@@ -515,6 +515,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.qualityReport, (_event, projectId: string) =>
     workspace.qualityReport(rootFor(projectId)),
   )
+  ipcMain.handle(IPC_CHANNELS.outlineList, (_event, projectId: string) =>
+    workspace.outline(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.worldbookEntities, (_event, projectId: string) =>
+    workspace.entities(rootFor(projectId)),
+  )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
     workspace.runs(rootFor(projectId)),

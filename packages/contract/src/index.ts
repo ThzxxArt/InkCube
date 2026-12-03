@@ -280,6 +280,26 @@ export interface SearchHit {
   score: number
 }
 
+export interface OutlineRow {
+  chapterNo: number
+  title: string
+  status: string
+  wordCount: number
+  score: number | null
+  beats: number
+}
+
+export interface WorldEntity {
+  id: string
+  kind: string
+  name: string
+  aliases: string[]
+  summary: string
+  locked: string | null
+  firstChapter: number | null
+  status: string
+}
+
 export interface MarketPlugin {
   id: string
   name: string
@@ -536,6 +556,8 @@ export const IPC_CHANNELS = {
   qualityList: 'ink:quality:list',
   qualityDetail: 'ink:quality:detail',
   qualityReport: 'ink:quality:report',
+  outlineList: 'ink:outline:list',
+  worldbookEntities: 'ink:worldbook:entities',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -583,6 +605,12 @@ export interface InkBridge {
     list(projectId: string): Promise<QualityRow[]>
     detail(projectId: string, chapterNo: number): Promise<ReviewDetail | null>
     report(projectId: string): Promise<string>
+  }
+  outline: {
+    list(projectId: string): Promise<OutlineRow[]>
+  }
+  worldbook: {
+    entities(projectId: string): Promise<WorldEntity[]>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>

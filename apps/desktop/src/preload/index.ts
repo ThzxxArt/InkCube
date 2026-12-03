@@ -23,6 +23,12 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.qualityDetail, projectId, chapterNo),
     report: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityReport, projectId),
   },
+  outline: {
+    list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.outlineList, projectId),
+  },
+  worldbook: {
+    entities: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookEntities, projectId),
+  },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),
     events: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceEvents, projectId, runId),

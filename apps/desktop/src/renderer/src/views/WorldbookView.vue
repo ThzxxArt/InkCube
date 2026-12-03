@@ -1,43 +1,29 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import { NTag } from 'naive-ui'
+import type { WorldEntity } from '@inkcube/contract'
+import { useProjectStore } from '@/stores/project'
 
-const entities = [
-  {
-    name: '沈砚',
-    kind: '人物',
-    locked: '左眼有疤',
-    conflict: 0,
-    summary: '主角。前巡夜人，现替人跑码头。动机：查清妹妹失踪。',
-  },
-  {
-    name: '阿棠',
-    kind: '人物',
-    locked: '旧船票编号 0713',
-    conflict: 1,
-    summary: '配角。码头引路人，说话总留半句。与东区断电有关。',
-  },
-  {
-    name: '老刁',
-    kind: '人物',
-    locked: '—',
-    conflict: 2,
-    summary: '第七码头管事。别名“刁管事”尚未登记，R-C-01 待处理。',
-  },
-  {
-    name: '第七码头',
-    kind: '地点',
-    locked: '分东西两区',
-    conflict: 0,
-    summary: '常年浓雾，东区入夜断电；账本交易在此发生。',
-  },
-  {
-    name: '雾港潮汐规则',
-    kind: '设定规则',
-    locked: '雾中视觉半径 < 5 米',
-    conflict: 0,
-    summary: '本章生效的世界硬规则；违背触发 R-C-10。',
-  },
-]
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const entities = ref<WorldEntity[]>([])
+
+async function load(): Promise<void> {
+  if (window.ink && projectId.value) {
+    entities.value = await window.ink.worldbook.entities(projectId.value)
+  }
+}
+
+function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
+  if (kind === '人物') return 'info'
+  if (kind === '地点') return 'success'
+  if (kind === '设定规则' || kind === '设定') return 'warning'
+  return 'default'
+}
+
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -49,25 +35,32 @@ const entities = [
         <p class="ink-muted">8 类账本：实体 / 伏笔 / 时间线 / 势力 / 能力 / 物品 / 称谓 / 禁忌。</p>
       </div>
       <div class="page-actions">
-        <n-tag :bordered="false" type="warning">2 处冲突</n-tag>
+        <n-tag :bordered="false" type="info">{{ entities.length }} 个实体</n-tag>
       </div>
     </header>
 
     <div class="entity-grid">
-      <article v-for="entity in entities" :key="entity.name" class="panel entity-card">
+      <article v-for="entity in entities" :key="entity.id" class="panel entity-card">
         <div class="panel-head">
           <h2>{{ entity.name }}</h2>
-          <n-tag size="small" :bordered="false" type="info">{{ entity.kind }}</n-tag>
+          <n-tag size="small" :bordered="false" :type="kindType(entity.kind)">
+            {{ entity.kind }}
+          </n-tag>
         </div>
-        <p class="ink-muted">{{ entity.summary }}</p>
+        <p class="ink-muted">{{ entity.summary || '尚无摘要；等待账本抽取或人工补录。' }}</p>
         <div class="entity-flags">
-          <span class="ink-chip">锁定：{{ entity.locked }}</span>
-          <span v-if="entity.conflict > 0" class="ink-chip danger"
-            >冲突 ×{{ entity.conflict }}</span
-          >
-          <span v-else class="ink-chip ok">一致</span>
+          <span class="ink-chip">锁定：{{ entity.locked ?? '—' }}</span>
+          <span v-if="entity.aliases.length" class="ink-chip">
+            别名：{{ entity.aliases.join('、') }}
+          </span>
+          <span class="ink-chip" :class="entity.status === 'alive' ? 'ok' : ''">
+            {{ entity.status }}
+          </span>
         </div>
       </article>
+      <div v-if="entities.length === 0" class="panel panel-note">
+        暂无实体；导入既有稿或夜航归档后会生成待复核账本。
+      </div>
     </div>
   </section>
 </template>

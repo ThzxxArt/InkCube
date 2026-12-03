@@ -2,7 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
-import type { CreateProjectInput, ProjectSummary, ReviewDetail } from '@inkcube/contract'
+import type {
+  CreateProjectInput,
+  OutlineRow,
+  ProjectSummary,
+  ReviewDetail,
+  WorldEntity,
+} from '@inkcube/contract'
 import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
@@ -192,9 +198,67 @@ export class WorkspaceService {
     }))
   }
 
+  outline(rootPathInput: string): OutlineRow[] {
+    const { root } = this.handleFor(rootPathInput)
+    return this.quality(root).map((row) => {
+      const planPath = join(root, 'plans', `ch${padded(row.chapterNo)}.chapter.yaml`)
+      let beats = 0
+      if (existsSync(planPath)) {
+        try {
+          const plan = parseYaml(readFileSync(planPath, 'utf8')) as {
+            beats?: unknown[]
+          } | null
+          beats = Array.isArray(plan?.beats) ? plan.beats.length : 0
+        } catch {
+          beats = 0
+        }
+      }
+      return {
+        chapterNo: row.chapterNo,
+        title: row.title,
+        status: row.status,
+        wordCount: row.wordCount,
+        score: row.score,
+        beats,
+      }
+    })
+  }
+
+  entities(rootPathInput: string): WorldEntity[] {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare(
+        `SELECT id, kind, name, aliases_json, fields_json, locked_json, first_chapter, status
+         FROM ledger_entity WHERE project_id = ? ORDER BY kind, name`,
+      )
+      .all(handle.id) as Array<{
+      id: string
+      kind: string
+      name: string
+      aliases_json: string | null
+      fields_json: string
+      locked_json: string | null
+      first_chapter: number | null
+      status: string | null
+    }>
+    return rows.map((row) => {
+      const fields = parseJsonObject(row.fields_json)
+      return {
+        id: row.id,
+        kind: row.kind,
+        name: row.name,
+        aliases: parseStringArray(row.aliases_json),
+        summary: typeof fields.summary === 'string' ? fields.summary : '',
+        locked: describeLocked(parseJsonValue(row.locked_json)),
+        firstChapter: row.first_chapter,
+        status: row.status ?? 'active',
+      }
+    })
+  }
+
   reviewDetail(rootPathInput: string, chapterNo: number): ReviewDetail | null {
     const { root } = this.handleFor(rootPathInput)
-    const path = join(root, 'reviews', `ch${String(chapterNo).padStart(3, '0')}.review.yaml`)
+    const path = join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`)
     if (!existsSync(path)) return null
     try {
       const raw = parseYaml(readFileSync(path, 'utf8')) as
@@ -494,4 +558,35 @@ function importHeading(title: string, chapterNo: number): string {
     return trimmed
   }
   return `第${chapterNo}章 ${trimmed}`
+}
+
+function parseJsonValue(value: string | null): unknown {
+  if (!value) return null
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    return null
+  }
+}
+
+function parseJsonObject(value: string | null): Record<string, unknown> {
+  const parsed = parseJsonValue(value)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {}
+}
+
+function parseStringArray(value: string | null): string[] {
+  const parsed = parseJsonValue(value)
+  return Array.isArray(parsed)
+    ? parsed.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function describeLocked(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(String).join('、')
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
 }

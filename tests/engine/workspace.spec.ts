@@ -246,4 +246,78 @@ describe('workspace service', () => {
       service.closeAll()
     }
   })
+
+  it('章卡表读 plans，设定集读 ledger_entity 并容忍脏 JSON', () => {
+    const { service, root } = workspace()
+    try {
+      const summary = service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n正文。')
+      service.savePlan(root, 1, {
+        title: '雾',
+        beats: [
+          { goal: '目标一', obstacle: '阻力', turn: '转折' },
+          { goal: '目标二', obstacle: '阻力', turn: '转折' },
+          { goal: '目标三', obstacle: '阻力', turn: '转折' },
+          { goal: '目标四', obstacle: '阻力', turn: '转折' },
+          { goal: '目标五', obstacle: '阻力', turn: '转折' },
+          { goal: '目标六', obstacle: '阻力', turn: '转折' },
+        ],
+      })
+      writeFileSync(join(root, 'plans/ch002.chapter.yaml'), 'bad: [', 'utf8')
+      service.saveDraft(root, 2, '# 第2章 船\n\n正文。')
+      const outline = service.outline(root)
+      expect(outline[0]).toMatchObject({ chapterNo: 1, beats: 6 })
+      expect(outline[1]).toMatchObject({ chapterNo: 2, beats: 0 })
+
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const insert = handle?.database.db.prepare(
+        `INSERT INTO ledger_entity
+         (id, project_id, kind, name, aliases_json, fields_json, locked_json, first_chapter, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      insert?.run(
+        'e1',
+        summary.id,
+        '人物',
+        '沈砚',
+        '["阿砚"]',
+        '{"summary":"主角"}',
+        '["左眼有疤"]',
+        1,
+        'alive',
+      )
+      insert?.run(
+        'e2',
+        summary.id,
+        '地点',
+        '码头',
+        'bad-json',
+        'not-json',
+        '"常年浓雾"',
+        null,
+        null,
+      )
+      insert?.run('e3', summary.id, '设定', '潮汐', null, '{}', '{"radius":5}', 2, 'active')
+      const entities = service.entities(root)
+      expect(entities[0]).toMatchObject({
+        name: '沈砚',
+        aliases: ['阿砚'],
+        summary: '主角',
+        locked: '左眼有疤',
+        firstChapter: 1,
+      })
+      expect(entities[1]).toMatchObject({
+        name: '码头',
+        aliases: [],
+        summary: '',
+        locked: '常年浓雾',
+      })
+      expect(entities[2]?.locked).toBe('{"radius":5}')
+      expect(entities[2]?.status).toBe('active')
+    } finally {
+      service.closeAll()
+    }
+  })
 })
