@@ -592,6 +592,23 @@ export class WorkspaceService {
     })
   }
 
+  async archiveChapter(rootPathInput: string, chapterNo: number) {
+    const { root } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) {
+      throw new InkError('INK_GATE_BLOCKED', '空章节不得归档')
+    }
+    const report = this.submitStage(root, chapterNo, 'P9', chapter.text)
+    if (!report.pass) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `P9 门控未通过：${report.blocking.map((finding) => finding.code).join(', ')}`,
+        report,
+      )
+    }
+    return this.archive(root, chapterNo, chapter.title, chapter.text, chapter.score ?? undefined)
+  }
+
   runs(rootPathInput: string): TraceRun[] {
     const { handle } = this.handleFor(rootPathInput)
     return new TraceService(handle.database).listRuns(handle.id)

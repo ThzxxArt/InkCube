@@ -9,6 +9,7 @@
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
+- **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
 - **稿件台**：Tiptap 3 + `@tiptap/markdown` Markdown 存储、800ms 防抖自动保存、字符级 diff（红删绿增）。
 - **开书向导**：目录选择、真实 `project.create`、8 个根条目落盘。
 - **质量台 / 轨迹台**：真实章节质量行、`reviews/chNNN.review.yaml` 15 维雷达、run 列表、事件流、回放/分叉。

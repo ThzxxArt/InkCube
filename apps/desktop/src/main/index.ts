@@ -580,17 +580,8 @@ function registerIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.pipelineArchive,
-    async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> => {
-      const root = rootFor(projectId)
-      const chapter = workspace.readChapter(root, chapterNo)
-      return workspace.archive(
-        root,
-        chapterNo,
-        chapter.title,
-        chapter.text,
-        chapter.score ?? undefined,
-      )
-    },
+    async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> =>
+      workspace.archiveChapter(rootFor(projectId), chapterNo),
   )
 
   ipcMain.handle(

@@ -468,6 +468,85 @@ describe('workspace service', () => {
     }
   })
 
+  it('归档必须过 P9 门控，空章/缺摘要直接拒绝', async () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const quote = '雾把码头吃掉了，连灯都只剩一团黄。'
+      const text = `# 第1章 雾
+
+${[
+  quote,
+  '沈砚想要找到账本，却听见身后有人喊他。',
+  '目标一：混入码头。目标二：找到账本。',
+  '目标三：与管事对峙。目标四：拿到账本。',
+  '目标五：离开雾港。',
+  '阿棠从雾里走出来。',
+  '***',
+  '管事老刁拦住了路。',
+  '沈砚必须做出选择。',
+  '他向前一步。',
+  '雾更浓了。',
+  '账本最后一页写着他自己的名字，竟然是他自己。',
+].join('\n\n')}`
+      service.saveDraft(root, 1, text)
+      service.saveChapterPlan(root, 1, {
+        title: '雾',
+        pov: '沈砚',
+        goal: '找到账本',
+        obstacle: '管事阻拦',
+        hook: '账本最后',
+        beats: [
+          { goal: '目标一', obstacle: '盘查', turn: '掩护' },
+          { goal: '目标二', obstacle: '管事', turn: '引开' },
+          { goal: '目标三', obstacle: '对峙', turn: '断电' },
+          { goal: '目标四', obstacle: '账本', turn: '拿到' },
+          { goal: '目标五', obstacle: '雾', turn: '离开' },
+        ],
+      })
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        scores,
+        issues: [],
+        proofs: [
+          { kind: 'opening', quote },
+          { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+          { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+        ],
+      })
+      mkdirSync(join(root, 'summary'), { recursive: true })
+      mkdirSync(join(root, 'handoff'), { recursive: true })
+      writeFileSync(
+        join(root, 'summary/ch001.card.yaml'),
+        [
+          '主线推进: 拿到账本',
+          '场景: 码头',
+          'cast: [沈砚, 阿棠]',
+          '道具变动: 账本转手',
+          '时间跨度: 一夜',
+          '伏笔动作: FS-004 advance',
+          '情绪曲线: 紧张上升',
+          '钩子: 名字',
+          '风险: 无',
+          '下章接口: 离开码头',
+        ].join('\n'),
+        'utf8',
+      )
+      writeFileSync(join(root, 'handoff/ch001.yaml'), 'nextChapter: 2\n', 'utf8')
+      const receipt = await service.archiveChapter(root, 1)
+      expect(receipt.idempotent).toBe(false)
+      expect(service.readChapter(root, 1).status).toBe('done')
+
+      service.saveDraft(root, 2, text)
+      await expect(service.archiveChapter(root, 2)).rejects.toThrow(InkError)
+      await expect(service.archiveChapter(root, 3)).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 提交走真实门控、idempotent 去重与 pipeline_state', () => {
     const { service, root } = workspace()
     try {
