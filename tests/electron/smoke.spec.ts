@@ -13,10 +13,12 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'inkcube-electron-'))
   const app = await electron.launch({
     executablePath: electronPath,
-    args: [join(root, 'apps/desktop/out/main/index.js'), '--no-sandbox'],
+    args: [join(root, 'apps/desktop/out/main/index.js')],
+    chromiumSandbox: false,
     env: {
       ...process.env,
       INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     },
   })

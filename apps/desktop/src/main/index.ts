@@ -707,7 +707,9 @@ function registerIpc(): void {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('app.inkcube.desktop')
   workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
-  const keychain = createSafeStorageKeychain()
+  const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
+    ? null
+    : createSafeStorageKeychain()
   secrets = new SecretService(keychain ?? new MemoryKeychain())
   loadDisabledPlugins()
 
