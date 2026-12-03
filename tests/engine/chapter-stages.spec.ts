@@ -430,6 +430,8 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       const snapshot = service.ledgerSnapshot(root)
       expect(snapshot.items?.[0]).toMatchObject({ name: '账本', state: 'destroyed' })
       expect(snapshot.entities?.[0]).toMatchObject({ name: '沈砚', status: 'dead' })
+      expect(service.involvedEntities(root, 1).map((entity) => entity.name)).toContain('沈砚')
+      expect(service.involvedEntities(root, 3)).toEqual([])
 
       const conflicts = service.reconcileLedger(root, 2)
       expect(conflicts.map((item) => item.code)).toEqual(

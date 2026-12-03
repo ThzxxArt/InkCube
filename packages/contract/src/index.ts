@@ -671,6 +671,7 @@ export const IPC_CHANNELS = {
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
   worldbookReconcile: 'ink:worldbook:reconcile',
+  worldbookInvolved: 'ink:worldbook:involved',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -762,6 +763,7 @@ export interface InkBridge {
     entities(projectId: string): Promise<WorldEntity[]>
     save(projectId: string, input: WorldEntityInput): Promise<WorldEntity>
     reconcile(projectId: string, chapterNo: number): Promise<LedgerConflict[]>
+    involved(projectId: string, chapterNo: number): Promise<WorldEntity[]>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>

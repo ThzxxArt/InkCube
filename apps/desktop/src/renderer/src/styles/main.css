@@ -333,6 +333,10 @@ kbd {
   gap: 6px;
 }
 
+.involved-row {
+  margin-bottom: 12px;
+}
+
 .ink-chip {
   display: inline-flex;
   align-items: center;

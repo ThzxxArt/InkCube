@@ -54,6 +54,8 @@ const api: InkBridge = {
     save: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.worldbookSave, projectId, input),
     reconcile: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.worldbookReconcile, projectId, chapterNo),
+    involved: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.worldbookInvolved, projectId, chapterNo),
   },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),

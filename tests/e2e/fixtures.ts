@@ -300,6 +300,28 @@ export const test = base.extend({
               quote: '左眼',
             },
           ],
+          involved: async () => [
+            {
+              id: 'e1',
+              kind: '人物',
+              name: '沈砚',
+              aliases: ['阿砚'],
+              summary: '主角',
+              locked: '左眼有疤',
+              firstChapter: 1,
+              status: 'alive',
+            },
+            {
+              id: 'e2',
+              kind: '人物',
+              name: '阿棠',
+              aliases: [],
+              summary: '码头引路人',
+              locked: '旧船票编号 0713',
+              firstChapter: 2,
+              status: 'alive',
+            },
+          ],
         },
         trace: {
           runs: async () => [

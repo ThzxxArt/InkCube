@@ -889,6 +889,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.worldbookReconcile, (_event, projectId: string, chapterNo: number) =>
     workspace.reconcileLedger(rootFor(projectId), chapterNo),
   )
+  ipcMain.handle(IPC_CHANNELS.worldbookInvolved, (_event, projectId: string, chapterNo: number) =>
+    workspace.involvedEntities(rootFor(projectId), chapterNo),
+  )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
     workspace.runs(rootFor(projectId)),

@@ -638,6 +638,17 @@ export class WorkspaceService {
       }))
   }
 
+  involvedEntities(rootPathInput: string, chapterNo: number): WorldEntity[] {
+    const { root } = this.handleFor(rootPathInput)
+    const text = this.readChapter(root, chapterNo).text
+    if (!text.trim()) return []
+    return this.entities(root).filter(
+      (entity) =>
+        text.includes(entity.name) ||
+        entity.aliases.some((alias) => alias.length > 0 && text.includes(alias)),
+    )
+  }
+
   saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {
     const { handle } = this.handleFor(rootPathInput)
     const kind = input.kind.trim()

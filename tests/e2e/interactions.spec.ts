@@ -70,6 +70,8 @@ test('稿件台生成这一章并更新状态', async ({ page }) => {
 test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/manuscript/4')
   await page.waitForSelector('.ink-editor-content')
+  await expect(page.locator('.manuscript-right')).toContainText('本章涉及实体')
+  await expect(page.locator('.manuscript-right')).toContainText('沈砚')
   await page.getByRole('button', { name: '修订 P5' }).click()
   await expect(page.locator('.suggestion-modal')).toContainText('逐段接受')
   await expect(page.locator('.suggestion-hunk')).toHaveCount(1)

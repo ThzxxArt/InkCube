@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NCheckbox, NModal, NTag, useMessage } from 'naive-ui'
+import type { WorldEntity } from '@inkcube/contract'
 import {
   applyParagraphHunks,
   countChars,
@@ -41,6 +42,7 @@ const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
 const showSuggestion = ref(false)
 const suggestionApplying = ref(false)
+const involved = ref<WorldEntity[]>([])
 const acceptedChanges = computed(
   () =>
     suggestionHunks.value.filter((hunk, index) => hunk.changed && suggestionAccepted.value[index])
@@ -123,6 +125,11 @@ async function revise(): Promise<void> {
   }
 }
 
+async function loadInvolved(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  involved.value = await window.ink.worldbook.involved(projectId.value, chapterNo.value)
+}
+
 async function acceptSuggestion(): Promise<void> {
   if (!projectId.value || !window.ink || suggestionApplying.value) return
   if (acceptedChanges.value === 0) {
@@ -139,6 +146,7 @@ async function acceptSuggestion(): Promise<void> {
     )
     text.value = snapshot.text
     await chapterStore.load(projectId.value, chapterNo.value)
+    await loadInvolved()
     showSuggestion.value = false
     stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
     message.success('修订建议已写入草稿')
@@ -239,6 +247,7 @@ onMounted(async () => {
   if (!projectId.value) return
   await chapterStore.load(projectId.value, chapterNo.value)
   if (chapterStore.current?.text) text.value = chapterStore.current.text
+  await loadInvolved()
   ready.value = true
 })
 
@@ -323,6 +332,17 @@ onBeforeUnmount(() => {
       </div>
 
       <aside class="panel manuscript-right">
+        <div class="panel-head">
+          <h2>本章涉及实体</h2>
+          <n-tag size="small" :bordered="false" type="info">{{ involved.length }}</n-tag>
+        </div>
+        <div v-if="involved.length" class="entity-chip-row involved-row">
+          <span v-for="entity in involved" :key="entity.id" class="ink-chip">
+            {{ entity.name }} · {{ entity.kind }}
+          </span>
+        </div>
+        <p v-else class="panel-note">账本中尚未匹配到本章实体；可在设定集补录。</p>
+
         <div class="panel-head">
           <h2>批注 / 问题</h2>
           <n-tag size="small" :bordered="false" type="error">1 阻断</n-tag>
