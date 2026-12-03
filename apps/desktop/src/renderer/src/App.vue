@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import { NButton, NConfigProvider, NMessageProvider, NTag, darkTheme } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -14,6 +14,7 @@ import { themeOverrides } from './theme'
 const { t } = useI18n()
 const projectStore = useProjectStore()
 const ui = useUiStore()
+const appVersion = ref('0.3.0')
 
 const projectId = computed(() => projectStore.activeProject?.id ?? 'demo-wugang')
 const navItems = computed(() => [
@@ -30,6 +31,11 @@ const navItems = computed(() => [
 
 onMounted(() => {
   void projectStore.load()
+  if (window.ink) {
+    void window.ink.app.info().then((info) => {
+      appVersion.value = info.version
+    })
+  }
 })
 
 function onKeydown(event: KeyboardEvent): void {
@@ -102,7 +108,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <n-button size="tiny" secondary block @click="$router.push('/onboarding')">
               + 新建项目
             </n-button>
-            <span class="ink-muted">v0.1.0 · rulepack 1.0.0</span>
+            <span class="ink-muted">v{{ appVersion }} · rulepack 1.0.0</span>
           </div>
         </aside>
 

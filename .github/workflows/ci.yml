@@ -142,7 +142,7 @@ jobs:
         run: pnpm rebuild:electron
 
       - name: Install display deps
-        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 fonts-wqy-zenhei
 
       - name: Electron smoke
         run: xvfb-run -a pnpm test:electron
