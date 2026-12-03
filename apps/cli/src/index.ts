@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { RULEPACK_VERSION } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { readProjectExport } from '@inkcube/engine'
+import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
@@ -16,6 +17,8 @@ const HELP = `InkCube CLI (headless)
   inkcube lint <file>            对章节 Markdown 跑确定性机检
   inkcube count <file>           按规则书 §11.1 统计字数
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
+  inkcube bundle <projectRoot>   打包 .inkproject（文件 + DB 快照 + manifest）
+  inkcube restore <bundle>       还原 .inkproject 到新目录
   inkcube rules                  输出规则包概览
   inkcube version                输出版本
 
@@ -165,6 +168,27 @@ async function main(): Promise<number> {
           `${JSON.stringify({ project: root, output: target, bytes: statSync(target).size })}\n`,
         )
       else process.stdout.write(`${target}\n`)
+      return 0
+    }
+    case 'bundle': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      if (!values.out) throw new Error('缺少 --out')
+      const manifest = await createProjectBundle(root, values.out)
+      if (values.json)
+        process.stdout.write(
+          `${JSON.stringify({ output: values.out, project: manifest.project, bytes: statSync(values.out).size })}\n`,
+        )
+      else process.stdout.write(`${values.out}\n`)
+      return 0
+    }
+    case 'restore': {
+      const bundle = args[0]
+      if (!bundle) throw new Error('缺少包路径')
+      if (!values.out) throw new Error('缺少 --out')
+      const summary = await restoreProjectBundle(bundle, values.out)
+      if (values.json) process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+      else process.stdout.write(`${summary.title} → ${summary.rootPath}\n`)
       return 0
     }
     default:

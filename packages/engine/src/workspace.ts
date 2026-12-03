@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type { CreateProjectInput, ProjectSummary, ReviewDetail } from '@inkcube/contract'
@@ -264,6 +264,28 @@ export class WorkspaceService {
   costService(rootPathInput: string, budgets: CostBudgets): CostService {
     const { handle } = this.handleFor(rootPathInput)
     return new CostService(handle.database, budgets)
+  }
+
+  /**
+   * 项目级数据库备份：VACUUM INTO 生成一致性快照，保留最近 retain 份。
+   * 正文文件仍在 chapters/，备份目录由调用方决定（默认 backups/）。
+   */
+  backup(rootPathInput: string, destinationDir?: string, retain = 5): string {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const dir = destinationDir ?? join(root, 'backups')
+    mkdirSync(dir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const target = join(dir, `inkcube-${stamp}-${randomUUID().slice(0, 8)}.db`)
+    handle.database.db.prepare('VACUUM INTO ?').run(target)
+    if (retain > 0) {
+      const backups = readdirSync(dir)
+        .filter((name) => /^inkcube-.*\.db$/u.test(name))
+        .sort()
+      for (const name of backups.slice(0, Math.max(0, backups.length - retain))) {
+        rmSync(join(dir, name), { force: true })
+      }
+    }
+    return target
   }
 
   savePlan(rootPathInput: string, chapterNo: number, plan: Record<string, unknown>): string {

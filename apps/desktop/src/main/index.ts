@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import JSZip from 'jszip'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
@@ -23,6 +24,8 @@ import {
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
+  createDiagnosticBundle,
+  createProjectBundle,
   evaluateGates,
   sha256,
   type NightModel,
@@ -409,6 +412,70 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.secretsClear, () => {
     secrets.delete(SECRET_REF)
   })
+  ipcMain.handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
+    workspace.backup(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.dataExportAll, async (): Promise<string> => {
+    const userData = app.getPath('userData')
+    const directory = join(userData, 'exports')
+    const temporary = join(userData, '.export-tmp')
+    mkdirSync(directory, { recursive: true })
+    mkdirSync(temporary, { recursive: true })
+    const zip = new JSZip()
+    const shelfPath = join(userData, 'shelf.json')
+    if (existsSync(shelfPath)) zip.file('shelf.json', readFileSync(shelfPath))
+    for (const project of workspace.list()) {
+      const bundlePath = join(temporary, `${project.id}.inkproject`)
+      await createProjectBundle(project.rootPath, bundlePath)
+      zip.file(`projects/${project.id}.inkproject`, readFileSync(bundlePath))
+      rmSync(bundlePath, { force: true })
+    }
+    zip.file(
+      'README.txt',
+      [
+        'InkCube 全部数据导出',
+        '',
+        'shelf.json 是书架索引；projects/*.inkproject 可用 inkcube restore 还原。',
+        '本包不包含系统钥匙串中的 API Key。',
+        '',
+      ].join('\n'),
+    )
+    const target = join(
+      directory,
+      `inkcube-data-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
+    )
+    writeFileSync(target, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
+    return target
+  })
+  ipcMain.handle(IPC_CHANNELS.dataOpenDirectory, async () => {
+    const error = await shell.openPath(app.getPath('userData'))
+    if (error) throw new Error(error)
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.diagnosticCreate,
+    async (_event, projectId?: string): Promise<string> => {
+      const directory = join(app.getPath('userData'), 'diagnostics')
+      mkdirSync(directory, { recursive: true })
+      const projectRoot = projectId ? rootFor(projectId) : undefined
+      const buffer = await createDiagnosticBundle({
+        app: {
+          name: 'InkCube',
+          version: app.getVersion(),
+          electron: process.versions.electron ?? '',
+          node: process.versions.node,
+          platform: process.platform,
+        },
+        plugins: listPlugins(),
+        projectRoot,
+      })
+      const target = join(
+        directory,
+        `inkcube-diagnostic-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
+      )
+      writeFileSync(target, buffer)
+      return target
+    },
+  )
   ipcMain.handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],

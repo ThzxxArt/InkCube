@@ -134,6 +134,9 @@ importers:
       electron-updater:
         specifier: 6.8.11
         version: 6.8.11(supports-color@7.2.0)
+      jszip:
+        specifier: 3.10.2
+        version: 3.10.2
       naive-ui:
         specifier: 2.45.3
         version: 2.45.3(vue@3.5.46(typescript@6.0.3))
@@ -206,6 +209,9 @@ importers:
       '@inkcube/store':
         specifier: workspace:*
         version: link:../store
+      jszip:
+        specifier: 3.10.2
+        version: 3.10.2
       yaml:
         specifier: 2.9.1
         version: 2.9.1

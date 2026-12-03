@@ -531,6 +531,10 @@ export const IPC_CHANNELS = {
   secretsStatus: 'ink:secrets:status',
   secretsSave: 'ink:secrets:save',
   secretsClear: 'ink:secrets:clear',
+  dataBackup: 'ink:data:backup',
+  dataExportAll: 'ink:data:export-all',
+  dataOpenDirectory: 'ink:data:open-directory',
+  diagnosticCreate: 'ink:diagnostic:create',
 } as const
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 
@@ -590,5 +594,11 @@ export interface InkBridge {
     status(): Promise<SecretStatus>
     save(value: string): Promise<SecretStatus>
     clear(): Promise<void>
+  }
+  data: {
+    backup(projectId: string): Promise<string>
+    exportAll(): Promise<string>
+    openDirectory(): Promise<void>
+    diagnostic(projectId?: string): Promise<string>
   }
 }

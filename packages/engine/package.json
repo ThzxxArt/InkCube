@@ -13,6 +13,7 @@
     "@inkcube/domain": "workspace:*",
     "@inkcube/rules": "workspace:*",
     "@inkcube/store": "workspace:*",
+    "jszip": "3.10.2",
     "yaml": "2.9.1"
   }
 }

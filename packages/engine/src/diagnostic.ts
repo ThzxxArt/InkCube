@@ -1,0 +1,173 @@
+import { existsSync } from 'node:fs'
+import { freemem, release, totalmem } from 'node:os'
+import { join } from 'node:path'
+import JSZip from 'jszip'
+import type { PluginSummary } from '@inkcube/contract'
+import { openDatabase } from '@inkcube/store'
+
+export interface DiagnosticAppInfo {
+  name: string
+  version: string
+  electron: string
+  node: string
+  platform: string
+}
+
+export interface DiagnosticInput {
+  app: DiagnosticAppInfo
+  plugins: PluginSummary[]
+  projectRoot?: string
+  runtime?: {
+    arch?: string
+    release?: string
+    totalMemory?: number
+    freeMemory?: number
+  }
+}
+
+export interface DiagnosticReport {
+  schema: 'inkcube/diagnostic@1'
+  generatedAt: string
+  app: DiagnosticAppInfo
+  runtime: Record<string, unknown>
+  plugins: PluginSummary[]
+  project: Record<string, unknown> | null
+  database: {
+    integrity: string
+    tables: Record<string, number>
+    recentEvents: Array<{
+      seq: number
+      runId: string
+      kind: string
+      at: string
+      payloadBytes: number
+    }>
+  } | null
+}
+
+/**
+ * 诊断包：版本、插件、DB 完整性、最近 500 条事件元数据、系统信息。
+ * 不包含正文、密钥、绝对路径；hash 类的完整性信息保留。
+ */
+export async function createDiagnosticBundle(input: DiagnosticInput): Promise<Buffer> {
+  const report = collectDiagnostic(input)
+  const zip = new JSZip()
+  zip.file('diagnostic.json', `${JSON.stringify(report, null, 2)}\n`)
+  zip.file(
+    'README.txt',
+    [
+      'InkCube 诊断包',
+      '',
+      '本包不包含正文、密钥或绝对路径。',
+      'diagnostic.json 记录版本、插件、数据库完整性与最近事件元数据。',
+      '如需附加失败章节片段，必须由用户显式勾选。',
+      '',
+    ].join('\n'),
+  )
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
+export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
+  const report: DiagnosticReport = {
+    schema: 'inkcube/diagnostic@1',
+    generatedAt: new Date().toISOString(),
+    app: input.app,
+    runtime: {
+      arch: input.runtime?.arch ?? process.arch,
+      release: input.runtime?.release ?? release(),
+      totalMemory: input.runtime?.totalMemory ?? totalmem(),
+      freeMemory: input.runtime?.freeMemory ?? freemem(),
+    },
+    plugins: input.plugins.map((plugin) => ({
+      ...plugin,
+      permissions: redactValue(plugin.permissions, input.projectRoot) as Record<string, unknown>,
+    })),
+    project: null,
+    database: null,
+  }
+  if (!input.projectRoot) return report
+  const databasePath = join(input.projectRoot, 'inkcube.db')
+  if (!existsSync(databasePath)) return report
+
+  const database = openDatabase({ path: databasePath })
+  try {
+    const integrity = String(database.db.pragma('integrity_check', { simple: true }))
+    const tables = database.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all() as Array<{ name: string }>
+    const counts: Record<string, number> = {}
+    for (const table of tables) {
+      const row = database.db.prepare(`SELECT count(*) AS count FROM "${table.name}"`).get() as {
+        count: number
+      }
+      counts[table.name] = row.count
+    }
+    const project = database.db
+      .prepare(
+        'SELECT id, genre, platform, total_chapters, schema_version, created_at FROM project LIMIT 1',
+      )
+      .get() as
+      | {
+          id: string
+          genre: string
+          platform: string
+          total_chapters: number
+          schema_version: number
+          created_at: string
+        }
+      | undefined
+    const events = database.db
+      .prepare(
+        `SELECT seq, run_id, kind, at, payload_bytes FROM run_event
+         ORDER BY seq DESC LIMIT 500`,
+      )
+      .all() as Array<{
+      seq: number
+      run_id: string
+      kind: string
+      at: string
+      payload_bytes: number
+    }>
+    report.project = project
+      ? {
+          id: project.id,
+          genre: project.genre,
+          platform: project.platform,
+          totalChapters: project.total_chapters,
+          schemaVersion: project.schema_version,
+          createdAt: project.created_at,
+        }
+      : null
+    report.database = {
+      integrity,
+      tables: counts,
+      recentEvents: events.reverse().map((event) => ({
+        seq: event.seq,
+        runId: event.run_id,
+        kind: event.kind,
+        at: event.at,
+        payloadBytes: event.payload_bytes,
+      })),
+    }
+  } finally {
+    database.close()
+  }
+  return report
+}
+
+function redactValue(value: unknown, secretPath?: string): unknown {
+  if (typeof value === 'string') {
+    if (!secretPath) return value
+    return value.split(secretPath).join('[project]')
+  }
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secretPath))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        redactValue(item, secretPath),
+      ]),
+    )
+  }
+  return value
+}

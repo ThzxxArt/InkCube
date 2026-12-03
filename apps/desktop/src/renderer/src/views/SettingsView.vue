@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
+import { useProjectStore } from '@/stores/project'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
 
 const message = useMessage()
 const ui = useUiStore()
 const settings = useSettingsStore()
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.activeProject?.id)
 const apiKey = ref('')
 const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
@@ -37,6 +40,48 @@ async function save(): Promise<void> {
     }
   } else {
     message.success('设置已保存到用户 patch 层')
+  }
+}
+
+async function backup(): Promise<void> {
+  if (!window.ink || !projectId.value) {
+    message.warning('请先打开一个项目')
+    return
+  }
+  try {
+    const path = await window.ink.data.backup(projectId.value)
+    message.success(`已备份：${path}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function openDataDirectory(): Promise<void> {
+  if (!window.ink) return
+  try {
+    await window.ink.data.openDirectory()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function exportAll(): Promise<void> {
+  if (!window.ink) return
+  try {
+    const path = await window.ink.data.exportAll()
+    message.success(`全部数据：${path}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function diagnostic(): Promise<void> {
+  if (!window.ink) return
+  try {
+    const path = await window.ink.data.diagnostic(projectId.value)
+    message.success(`诊断包：${path}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -115,10 +160,10 @@ onMounted(() => {
       <section class="panel">
         <div class="panel-head"><h2>数据</h2></div>
         <div class="page-actions wrap">
-          <n-button secondary>立即备份</n-button>
-          <n-button secondary>打开数据目录</n-button>
-          <n-button secondary>导出全部数据</n-button>
-          <n-button secondary>生成诊断包</n-button>
+          <n-button secondary @click="backup">立即备份</n-button>
+          <n-button secondary @click="openDataDirectory">打开数据目录</n-button>
+          <n-button secondary @click="exportAll">导出全部数据</n-button>
+          <n-button secondary @click="diagnostic">生成诊断包</n-button>
         </div>
         <p class="panel-note">项目即目录；删除进入 backups/deleted-&lt;ts&gt;/，不直接销毁。</p>
       </section>

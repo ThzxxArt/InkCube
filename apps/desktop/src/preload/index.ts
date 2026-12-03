@@ -67,6 +67,12 @@ const api: InkBridge = {
     save: (value) => ipcRenderer.invoke(IPC_CHANNELS.secretsSave, value),
     clear: () => ipcRenderer.invoke(IPC_CHANNELS.secretsClear),
   },
+  data: {
+    backup: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.dataBackup, projectId),
+    exportAll: () => ipcRenderer.invoke(IPC_CHANNELS.dataExportAll),
+    openDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.dataOpenDirectory),
+    diagnostic: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticCreate, projectId),
+  },
 }
 
 if (process.contextIsolated) {

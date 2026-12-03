@@ -1,9 +1,10 @@
-import { join } from 'node:path'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { TraceService, WorkspaceService } from '@inkcube/engine'
 import type { InkDatabase } from '@inkcube/store'
+import { openDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 function workspace(): { service: WorkspaceService; root: string; shelf: string } {
@@ -145,5 +146,76 @@ describe('workspace service', () => {
     const saved = service.saveDraft(root, 2, '没有标题的正文')
     expect(saved.title).toBe('第2章')
     service.closeAll()
+  })
+
+  it('项目备份生成可读快照并保留最近 5 份', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n备份正文。')
+      const dir = join(root, 'backups')
+      const created: string[] = []
+      for (let index = 0; index < 6; index += 1) created.push(service.backup(root, dir))
+      const files = readdirSync(dir).filter((name) => /^inkcube-.*\.db$/u.test(name))
+      expect(files).toHaveLength(5)
+      expect(existsSync(created[0] ?? '')).toBe(false)
+      const latest = created.at(-1)
+      expect(latest && existsSync(latest)).toBe(true)
+      const backup = openDatabase({ path: latest ?? '' })
+      try {
+        const row = backup.db.prepare('SELECT title FROM chapter WHERE no = 1').get() as {
+          title: string
+        }
+        expect(row.title).toBe('雾')
+      } finally {
+        backup.close()
+      }
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('默认备份目录、retain=0、成本服务与项目设置', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const target = service.backup(root)
+      expect(dirname(target)).toBe(join(root, 'backups'))
+      expect(service.backup(root, join(root, 'backups'), 0)).toContain('inkcube-')
+      const cost = service.costService(root, {
+        projectCents: 100,
+        chapterCents: 50,
+        dayCents: 100,
+      })
+      expect(cost.usage().remainingCents).toBe(100)
+      expect(service.projectSettings(root)).toMatchObject({ minScore: 120, budgetCents: 3000 })
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      handle?.database.db.prepare('DELETE FROM project').run()
+      expect(() => service.projectSettings(root)).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('review 缺 scores、缺 score、标量与损坏 YAML 都安全返回', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      mkdirSync(join(root, 'reviews'), { recursive: true })
+      const path = join(root, 'reviews/ch001.review.yaml')
+      writeFileSync(path, 'foo: bar\n', 'utf8')
+      expect(service.reviewDetail(root, 1)).toBeNull()
+      writeFileSync(path, 'scores:\n  R-W-01: {}\n', 'utf8')
+      expect(service.reviewDetail(root, 1)?.total).toBe(0)
+      expect(service.readReview(root, 2)).toBeNull()
+      writeFileSync(path, '42\n', 'utf8')
+      expect(service.readReview(root, 1)).toBeNull()
+      writeFileSync(path, 'bad: [\n', 'utf8')
+      expect(service.readReview(root, 1)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
   })
 })
