@@ -15,7 +15,7 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
       '--disable-gpu',
       '--disable-gpu-compositing',
       '--disable-dev-shm-usage',
-      join(root, 'tests/electron/main-wrapper.cjs'),
+      join(root, 'tests/electron/wrapper'),
     ],
     chromiumSandbox: false,
     env: {

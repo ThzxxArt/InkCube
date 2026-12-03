@@ -13,7 +13,7 @@ function log(message) {
 }
 
 log(`wrapper loaded argv=${process.argv.join(' ')}`)
-const entry = join(__dirname, '../../apps/desktop/out/main/index.js')
+const entry = join(__dirname, '../../../apps/desktop/out/main/index.js')
 import(entry)
   .then(() => log('main imported'))
   .catch((error) => {

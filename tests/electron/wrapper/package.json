@@ -1,0 +1,6 @@
+{
+  "name": "inkcube-electron-smoke",
+  "private": true,
+  "version": "0.3.0",
+  "main": "main.cjs"
+}
