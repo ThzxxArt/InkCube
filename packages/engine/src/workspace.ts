@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { InkError } from '@inkcube/contract'
+import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
   ChapterPlanInput,
   CreateProjectInput,
+  GateReport,
   OutlineRow,
+  PipelineStage,
   ProjectSummary,
   ReviewDetail,
   WorldEntity,
@@ -15,9 +17,11 @@ import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
+import { evaluateGates, type GateReview } from './gates.js'
 import type { RawChapter } from './import.js'
 import type { NightRunReport } from './nightrun.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
+import { scoreMachine } from './scoring.js'
 import { searchProject, type SearchHit } from './search.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
@@ -172,6 +176,174 @@ export class WorkspaceService {
 
   status(rootPathInput: string, chapterNo: number): ChapterSnapshot {
     return this.readChapter(rootPathInput, chapterNo)
+  }
+
+  pipelineStatus(
+    rootPathInput: string,
+    chapterNo: number,
+  ): {
+    stage: string
+    score: number | null
+    blockingCount: number
+    updatedAt: string
+  } {
+    const { handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare(
+        'SELECT stage, score, blocking_count, updated_at FROM pipeline_state WHERE project_id = ? AND chapter_no = ?',
+      )
+      .get(handle.id, chapterNo) as
+      | { stage: string; score: number | null; blocking_count: number; updated_at: number }
+      | undefined
+    if (row) {
+      return {
+        stage: row.stage,
+        score: row.score,
+        blockingCount: row.blocking_count,
+        updatedAt: new Date(row.updated_at).toISOString(),
+      }
+    }
+    const chapter = this.readChapter(rootPathInput, chapterNo)
+    return {
+      stage: chapter.status,
+      score: chapter.score,
+      blockingCount: 0,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  submitStage(
+    rootPathInput: string,
+    chapterNo: number,
+    stage: PipelineStage,
+    textInput?: string,
+    idemKey?: string,
+  ): GateReport {
+    const { root, handle } = this.handleFor(rootPathInput)
+    if (idemKey) {
+      const cached = handle.database.db
+        .prepare('SELECT result_json FROM idem_key WHERE key = ?')
+        .get(idemKey) as { result_json: string | null } | undefined
+      if (cached?.result_json) {
+        return { ...(JSON.parse(cached.result_json) as GateReport), idempotent: true }
+      }
+    }
+    const project = this.projects.summary(root)
+    const settings = this.projectSettings(root)
+    const chapter = this.readChapter(root, chapterNo)
+    const text = textInput ?? chapter.text
+    const subjectHash = sha256(text)
+    const reviewRaw = this.readReview(root, chapterNo)
+    const review = toGateReview(reviewRaw, subjectHash)
+    const plan = this.readChapterPlan(root, chapterNo)
+    const summaryCard = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
+    const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
+    const machine = scoreMachine(text, {
+      genre: project.genre,
+      wordsMin: settings.wordsMin,
+      wordsMax: settings.wordsMax,
+    })
+    const artifact = (schema: string): { schema: string; hash: string } => ({
+      schema,
+      hash: subjectHash,
+    })
+    const report = evaluateGates({
+      stage,
+      chapterNo,
+      projectId: project.id,
+      text,
+      project: {
+        genre: project.genre,
+        platform: project.platform,
+        stylePack: project.stylePack,
+        wordsMin: settings.wordsMin,
+        wordsMax: settings.wordsMax,
+        totalChapters: project.totalChapters,
+        minScore: settings.minScore,
+        budgetCents: settings.budgetCents,
+        rootPath: project.rootPath,
+        schemaVersion: 1,
+      },
+      plan: plan ?? undefined,
+      review,
+      check: {
+        subjectHash,
+        machine: {
+          hits: machine.hits.map((hit) => ({
+            code: hit.code,
+            severity: 'advisory',
+            count: 1,
+          })),
+        },
+      },
+      artifacts: {
+        project: artifact('inkcube/project@1'),
+        world_plan: artifact('inkcube/world-plan@1'),
+        chapter_plan: plan ? artifact('inkcube/chapter-plan@1') : undefined,
+        draft: artifact('inkcube/draft@1'),
+        review: review ? artifact('inkcube/review@1') : undefined,
+        check: artifact('inkcube/check@1'),
+        ledger: artifact('inkcube/ledger@1'),
+        final: artifact('inkcube/final@1'),
+        summary: summaryCard ? artifact('inkcube/summary@1') : undefined,
+        handoff: handoff ? artifact('inkcube/handoff@1') : undefined,
+      },
+      summaryCard: summaryCard ?? undefined,
+      handoff: handoff ?? undefined,
+      prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
+      rounds: 0,
+      maxReviseRounds: 3,
+      stylePack: project.stylePack,
+      minScore: settings.minScore,
+      rulepackVersion: RULEPACK_VERSION,
+      subjectHash,
+    })
+    const now = Date.now()
+    handle.database.transaction(() => {
+      handle.database.db
+        .prepare(
+          `INSERT INTO gate_result
+           (id, project_id, chapter_no, stage, rulepack_version, pass, blocking_json, advisory_json, evaluated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          randomUUID(),
+          project.id,
+          chapterNo,
+          stage,
+          report.rulepackVersion,
+          report.pass ? 1 : 0,
+          JSON.stringify(report.blocking),
+          JSON.stringify(report.advisory),
+          report.evaluatedAt,
+        )
+      handle.database.db
+        .prepare(
+          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = excluded.stage, score = excluded.score,
+             blocking_count = excluded.blocking_count, updated_at = excluded.updated_at`,
+        )
+        .run(
+          project.id,
+          chapterNo,
+          stage,
+          review?.scores ? computeScore(chapterNo, review.scores).total : chapter.score,
+          report.blocking.length,
+          now,
+        )
+      if (idemKey) {
+        handle.database.db
+          .prepare(
+            `INSERT INTO idem_key (key, caller, result_json, created_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at`,
+          )
+          .run(idemKey, `pipeline.submit:${stage}:${chapterNo}`, JSON.stringify(report), now)
+      }
+    })
+    return { ...report, idempotent: false }
   }
 
   quality(rootPathInput: string): QualityRow[] {
@@ -720,4 +892,74 @@ function describeLocked(value: unknown): string | null {
   if (Array.isArray(value)) return value.map(String).join('、')
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
+}
+
+function readYamlObject(path: string): Record<string, unknown> | null {
+  if (!existsSync(path)) return null
+  try {
+    const value = parseYaml(readFileSync(path, 'utf8')) as unknown
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function toGateReview(
+  raw: Record<string, unknown> | null,
+  subjectHash: string,
+): GateReview | undefined {
+  if (!raw) return undefined
+  const rawScores = raw.scores
+  const scores =
+    rawScores && typeof rawScores === 'object' && !Array.isArray(rawScores)
+      ? Object.fromEntries(
+          Object.entries(rawScores as Record<string, unknown>)
+            .map(([id, value]) => {
+              if (typeof value === 'number') return [id, value] as const
+              if (
+                value &&
+                typeof value === 'object' &&
+                typeof (value as { score?: unknown }).score === 'number'
+              ) {
+                return [id, (value as { score: number }).score] as const
+              }
+              return null
+            })
+            .filter((entry): entry is readonly [string, number] => entry !== null),
+        )
+      : undefined
+  const issues = Array.isArray(raw.issues)
+    ? raw.issues
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          code: String(item.code ?? 'R-X-00'),
+          severity: (item.severity === 'blocking' || item.severity === 'report'
+            ? item.severity
+            : 'advisory') as 'blocking' | 'advisory' | 'report',
+          anchor:
+            item.anchor && typeof item.anchor === 'object'
+              ? { quote: String((item.anchor as { quote?: unknown }).quote ?? '') }
+              : undefined,
+        }))
+    : []
+  const proofs = Array.isArray(raw.proofs)
+    ? raw.proofs
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          kind: String(item.kind ?? 'quote'),
+          quote: String(item.quote ?? ''),
+        }))
+    : []
+  return {
+    subjectHash: typeof raw.subjectHash === 'string' ? raw.subjectHash : subjectHash,
+    scores,
+    issues,
+    proofs,
+  }
 }

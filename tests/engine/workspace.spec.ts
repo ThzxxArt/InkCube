@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join, dirname } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
 import { TraceService, WorkspaceService } from '@inkcube/engine'
 import type { InkDatabase } from '@inkcube/store'
 import { openDatabase } from '@inkcube/store'
@@ -267,10 +268,12 @@ describe('workspace service', () => {
       service.saveDraft(root, 2, '# 第2章 船\n\n正文。')
       service.saveDraft(root, 3, '# 第3章 岸\n\n正文。')
       writeFileSync(join(root, 'plans/ch003.chapter.yaml'), 'title: 空节拍\n', 'utf8')
+      service.saveDraft(root, 4, '# 第4章 灯\n\n正文。')
       const outline = service.outline(root)
       expect(outline[0]).toMatchObject({ chapterNo: 1, beats: 6 })
       expect(outline[1]).toMatchObject({ chapterNo: 2, beats: 0 })
       expect(outline[2]).toMatchObject({ chapterNo: 3, beats: 0 })
+      expect(outline[3]).toMatchObject({ chapterNo: 4, beats: 0 })
 
       const handle = (
         service as unknown as { handles: Map<string, { database: InkDatabase }> }
@@ -304,6 +307,7 @@ describe('workspace service', () => {
       )
       insert?.run('e3', summary.id, '设定', '潮汐', null, '{}', '{"radius":5}', 2, 'active')
       insert?.run('e4', summary.id, '设定', '旧约', null, '[]', '123', null, null)
+      insert?.run('e5', summary.id, '设定', '空锁', null, '{}', null, null, null)
       const entities = service.entities(root)
       expect(entities.find((item) => item.name === '沈砚')).toMatchObject({
         aliases: ['阿砚'],
@@ -322,6 +326,7 @@ describe('workspace service', () => {
         summary: '',
         locked: '123',
       })
+      expect(entities.find((item) => item.name === '空锁')?.locked).toBeNull()
     } finally {
       service.closeAll()
     }
@@ -422,6 +427,101 @@ describe('workspace service', () => {
       })
       writeFileSync(join(root, 'plans/ch005.chapter.yaml'), '', 'utf8')
       expect(service.readChapterPlan(root, 5)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P4 提交走真实门控、idempotent 去重与 pipeline_state', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const quote = '雾把码头吃掉了，连灯都只剩一团黄。'
+      const text = `# 第1章 雾
+
+${[
+  quote,
+  '沈砚想要找到账本，却听见身后有人喊他。',
+  '目标一：混入码头。目标二：找到账本。',
+  '目标三：与管事对峙。目标四：拿到账本。',
+  '目标五：离开雾港。',
+  '阿棠从雾里走出来。',
+  '***',
+  '管事老刁拦住了路。',
+  '沈砚必须做出选择。',
+  '他向前一步。',
+  '雾更浓了。',
+  '账本最后一页写着他自己的名字，竟然是他自己。',
+].join('\n\n')}`
+      service.saveDraft(root, 1, text)
+      mkdirSync(join(root, 'summary'), { recursive: true })
+      mkdirSync(join(root, 'handoff'), { recursive: true })
+      writeFileSync(join(root, 'summary/ch001.card.yaml'), '[]', 'utf8')
+      writeFileSync(join(root, 'handoff/ch001.yaml'), 'bad: [', 'utf8')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P3')
+      const noText = service.submitStage(root, 1, 'P4')
+      expect(noText.pass).toBe(false)
+      expect(service.pipelineStatus(root, 1).blockingCount).toBeGreaterThan(0)
+      service.saveChapterPlan(root, 1, {
+        title: '雾',
+        pov: '沈砚',
+        goal: '找到账本',
+        obstacle: '管事阻拦',
+        hook: '账本最后',
+        beats: [
+          { goal: '目标一', obstacle: '盘查', turn: '掩护' },
+          { goal: '目标二', obstacle: '管事', turn: '引开' },
+          { goal: '目标三', obstacle: '对峙', turn: '断电' },
+          { goal: '目标四', obstacle: '账本', turn: '拿到' },
+          { goal: '目标五', obstacle: '雾', turn: '离开' },
+        ],
+      })
+      writeFileSync(
+        join(root, 'summary/ch001.card.yaml'),
+        '主线推进: 拿到账本\n场景: 码头\n',
+        'utf8',
+      )
+      writeFileSync(join(root, 'handoff/ch001.yaml'), 'nextChapter: 2\n', 'utf8')
+      const blocked = service.submitStage(root, 1, 'P4', text)
+      expect(blocked.pass).toBe(false)
+      expect(blocked.blocking.some((finding) => finding.gate === 'PG-07')).toBe(true)
+      expect(service.pipelineStatus(root, 1).blockingCount).toBeGreaterThan(0)
+
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        scores,
+        issues: [],
+        proofs: [
+          { kind: 'opening', quote },
+          { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+          { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+        ],
+      })
+      const passed = service.submitStage(root, 1, 'P4', text, 'idem-p4')
+      expect(passed.pass).toBe(true)
+      expect(passed.idempotent).toBe(false)
+      const duplicate = service.submitStage(root, 1, 'P4', text, 'idem-p4')
+      expect(duplicate.idempotent).toBe(true)
+      expect(duplicate.evaluatedAt).toBe(passed.evaluatedAt)
+      expect(service.pipelineStatus(root, 1)).toMatchObject({
+        stage: 'P4',
+        blockingCount: 0,
+        score: 150,
+      })
+      service.saveDraft(root, 2, text)
+      service.submitStage(root, 2, 'P4', text)
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const rows = handle?.database.db
+        .prepare('SELECT count(*) AS count FROM gate_result')
+        .get() as {
+        count: number
+      }
+      expect(rows.count).toBe(4)
     } finally {
       service.closeAll()
     }

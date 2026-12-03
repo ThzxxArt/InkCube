@@ -72,7 +72,7 @@ async function submit(): Promise<void> {
   const report = await window.ink.pipeline.submit(
     projectId.value,
     'P4',
-    { text: text.value },
+    { text: text.value, chapterNo: chapterNo.value },
     crypto.randomUUID(),
   )
   gateStore.applyReport(report)

@@ -15,7 +15,6 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
   IPC_CHANNELS,
   InkError,
-  RULEPACK_VERSION,
   type AppInfo,
   type ArchiveReceipt,
   type ChapterPlanInput,
@@ -38,10 +37,8 @@ import {
   WorkspaceService,
   createDiagnosticBundle,
   createProjectBundle,
-  evaluateGates,
   fetchMarketIndex,
   parseMarketIndex,
-  sha256,
   verifyMarketArtifact,
   type NightModel,
 } from '@inkcube/engine'
@@ -553,49 +550,30 @@ function registerIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.pipelineStatus,
     (_event, projectId: string, chapterNo: number): PipelineStatus => {
-      const chapter = workspace.readChapter(rootFor(projectId), chapterNo)
+      const status = workspace.pipelineStatus(rootFor(projectId), chapterNo)
       return {
         projectId,
         chapterNo,
-        stage: chapter.status as PipelineStatus['stage'],
-        score: chapter.score ?? undefined,
-        blockingCount: 0,
-        updatedAt: new Date().toISOString(),
+        stage: status.stage as PipelineStatus['stage'],
+        score: status.score ?? undefined,
+        blockingCount: status.blockingCount,
+        updatedAt: status.updatedAt,
       }
     },
   )
 
   ipcMain.handle(
     IPC_CHANNELS.pipelineSubmit,
-    (_event, projectId: string, stage: string, payload: unknown): GateReport => {
-      const summary = requireProject(projectId)
-      const chapter = workspace.readChapter(rootFor(projectId), 1)
-      const request = payload as { text?: string } | undefined
-      const text = request?.text ?? chapter.text
-      const hash = sha256(text)
-      return evaluateGates({
-        stage: stage as PipelineStage,
-        chapterNo: 1,
-        projectId,
-        text,
-        project: {
-          genre: summary.genre,
-          platform: summary.platform,
-          stylePack: summary.stylePack,
-          wordsMin: 2600,
-          wordsMax: 3400,
-          totalChapters: summary.totalChapters,
-          minScore: 120,
-          budgetCents: 3000,
-          rootPath: summary.rootPath,
-          schemaVersion: 1,
-        },
-        artifacts: {
-          draft: { schema: 'inkcube/draft@1', hash },
-        },
-        subjectHash: hash,
-        rulepackVersion: RULEPACK_VERSION,
-      })
+    (_event, projectId: string, stage: string, payload: unknown, idemKey?: string): GateReport => {
+      const request = payload as { text?: string; chapterNo?: number } | undefined
+      const chapterNo = request?.chapterNo ?? 1
+      return workspace.submitStage(
+        rootFor(projectId),
+        chapterNo,
+        stage as PipelineStage,
+        request?.text,
+        idemKey,
+      )
     },
   )
 

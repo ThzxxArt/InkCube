@@ -138,6 +138,7 @@ export interface GateReport {
   advisory: GateFinding[]
   evaluatedAt: string
   rulepackVersion: string
+  idempotent?: boolean
 }
 
 export interface ScoreDimension {
