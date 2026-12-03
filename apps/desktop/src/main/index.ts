@@ -892,6 +892,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.worldbookInvolved, (_event, projectId: string, chapterNo: number) =>
     workspace.involvedEntities(rootFor(projectId), chapterNo),
   )
+  ipcMain.handle(IPC_CHANNELS.worldbookForeshadows, (_event, projectId: string) =>
+    workspace.foreshadows(rootFor(projectId)),
+  )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
     workspace.runs(rootFor(projectId)),

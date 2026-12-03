@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { NButton, useMessage } from 'naive-ui'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import type { ForeshadowLedgerRow } from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
 import PipelineBoard from '@/components/PipelineBoard.vue'
@@ -15,8 +16,23 @@ const blueprintLoading = ref(false)
 const blueprintProgress = ref('')
 const blueprintResult = ref('')
 const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
+const foreshadows = ref<ForeshadowLedgerRow[]>([])
+const pendingForeshadows = computed(() =>
+  foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
+)
+const overdueForeshadows = computed(() => {
+  const archived = store.activeProject?.archivedChapters ?? 0
+  return pendingForeshadows.value.filter(
+    (item) => item.plannedPayoff !== null && item.plannedPayoff < archived,
+  )
+})
 const bars = [118, 124, 121, 130, 127, 132, 129, 135, 131, 128]
 const maxBar = Math.max(...bars)
+
+async function loadForeshadows(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  foreshadows.value = await window.ink.worldbook.foreshadows(projectId.value)
+}
 
 async function generateBlueprint(): Promise<void> {
   if (!window.ink || !projectId.value || blueprintLoading.value) return
@@ -33,6 +49,7 @@ async function generateBlueprint(): Promise<void> {
     blueprintProgress.value = '蓝图与章卡已生成'
     message.success('蓝图与章卡已生成，可在章卡表查看')
     await store.load()
+    await loadForeshadows()
   } catch (error) {
     blueprintProgress.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -41,6 +58,10 @@ async function generateBlueprint(): Promise<void> {
     blueprintLoading.value = false
   }
 }
+
+onMounted(() => {
+  void loadForeshadows()
+})
 </script>
 
 <template>
@@ -78,8 +99,8 @@ async function generateBlueprint(): Promise<void> {
       </div>
       <div class="stat-card">
         <span class="stat-label">未回收伏笔</span>
-        <strong>2</strong>
-        <span class="ink-muted">1 条逾期</span>
+        <strong>{{ pendingForeshadows.length }}</strong>
+        <span class="ink-muted">{{ overdueForeshadows.length }} 条逾期</span>
       </div>
     </div>
 

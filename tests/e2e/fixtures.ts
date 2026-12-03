@@ -322,6 +322,26 @@ export const test = base.extend({
               status: 'alive',
             },
           ],
+          foreshadows: async () => [
+            {
+              code: 'FS-001',
+              title: '账本名字',
+              state: 'advanced',
+              plantedChapter: 1,
+              plannedPayoff: 2,
+              paidChapter: null,
+              weight: 1,
+            },
+            {
+              code: 'FS-002',
+              title: '阿棠船票',
+              state: 'planted',
+              plantedChapter: 2,
+              plannedPayoff: 9,
+              paidChapter: null,
+              weight: 1,
+            },
+          ],
         },
         trace: {
           runs: async () => [

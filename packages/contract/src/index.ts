@@ -374,6 +374,16 @@ export interface LedgerConflict {
   quote?: string
 }
 
+export interface ForeshadowLedgerRow {
+  code: string
+  title: string
+  state: string
+  plantedChapter: number
+  plannedPayoff: number | null
+  paidChapter: number | null
+  weight: number
+}
+
 export interface ChapterPlanInput {
   title: string
   pov?: string
@@ -672,6 +682,7 @@ export const IPC_CHANNELS = {
   worldbookSave: 'ink:worldbook:save',
   worldbookReconcile: 'ink:worldbook:reconcile',
   worldbookInvolved: 'ink:worldbook:involved',
+  worldbookForeshadows: 'ink:worldbook:foreshadows',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -764,6 +775,7 @@ export interface InkBridge {
     save(projectId: string, input: WorldEntityInput): Promise<WorldEntity>
     reconcile(projectId: string, chapterNo: number): Promise<LedgerConflict[]>
     involved(projectId: string, chapterNo: number): Promise<WorldEntity[]>
+    foreshadows(projectId: string): Promise<ForeshadowLedgerRow[]>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>

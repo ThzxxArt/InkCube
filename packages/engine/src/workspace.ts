@@ -5,6 +5,7 @@ import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
   ChapterPlanInput,
   CreateProjectInput,
+  ForeshadowLedgerRow,
   GateReport,
   LedgerConflict,
   OutlineRow,
@@ -647,6 +648,33 @@ export class WorkspaceService {
         text.includes(entity.name) ||
         entity.aliases.some((alias) => alias.length > 0 && text.includes(alias)),
     )
+  }
+
+  foreshadows(rootPathInput: string): ForeshadowLedgerRow[] {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare(
+        `SELECT code, title, state, planted_chapter, planned_payoff, paid_chapter, weight
+         FROM ledger_foreshadow WHERE project_id = ? ORDER BY code`,
+      )
+      .all(handle.id) as Array<{
+      code: string
+      title: string
+      state: string
+      planted_chapter: number
+      planned_payoff: number | null
+      paid_chapter: number | null
+      weight: number
+    }>
+    return rows.map((row) => ({
+      code: row.code,
+      title: row.title,
+      state: row.state,
+      plantedChapter: row.planted_chapter,
+      plannedPayoff: row.planned_payoff,
+      paidChapter: row.paid_chapter,
+      weight: row.weight,
+    }))
   }
 
   saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {

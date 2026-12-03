@@ -425,11 +425,26 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       service.applyLedgerDelta(root, 1, [
         { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'destroyed' },
         { op: 'entity.upsert', kind: '人物', name: '沈砚', status: 'dead' },
+        {
+          op: 'foreshadow.upsert',
+          code: 'FS-001',
+          title: '账本名字',
+          plannedPayoff: 1,
+        },
       ])
       service.saveDraft(root, 2, DRAFT)
       const snapshot = service.ledgerSnapshot(root)
       expect(snapshot.items?.[0]).toMatchObject({ name: '账本', state: 'destroyed' })
       expect(snapshot.entities?.[0]).toMatchObject({ name: '沈砚', status: 'dead' })
+      expect(snapshot.foreshadows?.[0]).toMatchObject({
+        code: 'FS-001',
+        plannedPayoff: 1,
+      })
+      expect(service.foreshadows(root)[0]).toMatchObject({
+        code: 'FS-001',
+        title: '账本名字',
+        state: 'advanced',
+      })
       expect(service.involvedEntities(root, 1).map((entity) => entity.name)).toContain('沈砚')
       expect(service.involvedEntities(root, 3)).toEqual([])
 
