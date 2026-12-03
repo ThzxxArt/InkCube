@@ -2,15 +2,12 @@
 import { ref } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
 import { useUiStore } from '@/stores/ui'
+import { useSettingsStore } from '@/stores/settings'
 
 const message = useMessage()
 const ui = useUiStore()
-const drafterModel = ref('deepseek-v4-flash')
-const reviewerModel = ref('deepseek-v4-pro')
-const budget = ref<number | null>(30)
+const settings = useSettingsStore()
 const apiKey = ref('sk-****4f2a')
-const autoSave = ref(true)
-const nightRun = ref(true)
 
 const modelOptions = [
   { label: 'deepseek-v4-flash（低延迟）', value: 'deepseek-v4-flash' },
@@ -40,10 +37,12 @@ function save(): void {
           <span class="ink-muted">能力以探测结果为准</span>
         </div>
         <label class="field"
-          ><span>执笔模型</span><n-select v-model:value="drafterModel" :options="modelOptions"
+          ><span>执笔模型</span
+          ><n-select v-model:value="settings.drafterModel" :options="modelOptions"
         /></label>
         <label class="field"
-          ><span>评审模型</span><n-select v-model:value="reviewerModel" :options="modelOptions"
+          ><span>评审模型</span
+          ><n-select v-model:value="settings.reviewerModel" :options="modelOptions"
         /></label>
         <p class="panel-note">模型 ID 不硬编码；首次启动探测上下文、输出上限与价格。</p>
       </section>
@@ -63,10 +62,15 @@ function save(): void {
       <section class="panel">
         <div class="panel-head"><h2>预算</h2></div>
         <label class="field"
-          ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="0" :step="5"
+          ><span>单本预算（元）</span
+          ><n-input-number v-model:value="settings.budget" :min="0" :step="5"
         /></label>
-        <div class="switch-row"><span>夜航自动挂起</span><n-switch v-model:value="nightRun" /></div>
-        <div class="switch-row"><span>正文自动保存</span><n-switch v-model:value="autoSave" /></div>
+        <div class="switch-row">
+          <span>夜航自动挂起</span><n-switch v-model:value="settings.nightRun" />
+        </div>
+        <div class="switch-row">
+          <span>正文自动保存</span><n-switch v-model:value="settings.autoSave" />
+        </div>
         <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
       </section>
 

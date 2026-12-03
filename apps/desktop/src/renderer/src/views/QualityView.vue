@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { NButton, NTag } from 'naive-ui'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
+import ScoreRadar from '@/components/ScoreRadar.vue'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
 
@@ -9,9 +10,7 @@ const projectStore = useProjectStore()
 const qualityStore = useQualityStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const rows = computed(() => qualityStore.rows)
-const first = computed(() => rows.value[0])
-
-const values: Record<string, number> = {
+const fallback: Record<string, number> = {
   'R-W-01': 13,
   'R-W-02': 12,
   'R-W-03': 12,
@@ -28,7 +27,11 @@ const values: Record<string, number> = {
   'R-W-14': 4,
   'R-W-15': 3,
 }
-const detail = computeScore(4, values)
+const values = computed(() => qualityStore.detail?.dimensions ?? fallback)
+const detail = computed(() => computeScore(qualityStore.detail?.chapterNo ?? 4, values.value))
+const radarMax = computed(() =>
+  Object.fromEntries(SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max])),
+)
 
 function groupTag(group: 'A' | 'B' | 'C'): 'info' | 'warning' | 'default' {
   if (group === 'A') return 'info'
@@ -63,18 +66,12 @@ onMounted(() => {
         ><span class="ink-muted">含草稿</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">最高分</span
-        ><strong>{{ Math.max(0, ...rows.map((row) => row.score ?? 0)) }}</strong
+        <span class="stat-label">当前章总分</span><strong>{{ detail.total }}</strong
         ><span class="ink-muted">/ 150</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">平均分</span
-        ><strong>{{
-          rows.length
-            ? Math.round(rows.reduce((sum, row) => sum + (row.score ?? 0), 0) / rows.length)
-            : 0
-        }}</strong
-        ><span class="ink-muted">门槛 120</span>
+        <span class="stat-label">A 组</span><strong>{{ detail.groupA }}</strong
+        ><span class="ink-muted">/ 90</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">阻断项</span
@@ -83,48 +80,55 @@ onMounted(() => {
       </div>
     </div>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2>章节质量</h2>
-        <span class="ink-muted">真实数据来自 SQLite</span>
-      </div>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>章</th>
-            <th>标题</th>
-            <th>状态</th>
-            <th>字数</th>
-            <th>总分</th>
-            <th>阻断</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.chapterNo">
-            <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
-            <td>{{ row.title }}</td>
-            <td>
-              <n-tag
-                size="small"
-                :bordered="false"
-                :type="row.status === 'done' ? 'success' : 'warning'"
-                >{{ row.status }}</n-tag
-              >
-            </td>
-            <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
-            <td class="mono">{{ row.score ?? '—' }}</td>
-            <td class="mono">{{ row.blockingCount }}</td>
-          </tr>
-          <tr v-if="rows.length === 0">
-            <td colspan="6" class="ink-muted">暂无章节数据；打开项目并保存草稿后出现。</td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+    <div class="panel-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>15 维雷达</h2>
+          <span class="ink-muted">来自 reviews/chNNN.review.yaml</span>
+        </div>
+        <score-radar :values="values" :max="radarMax" />
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>章节质量</h2>
+          <span class="ink-muted">真实数据来自 SQLite</span>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>章</th>
+              <th>状态</th>
+              <th>字数</th>
+              <th>总分</th>
+              <th>阻断</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.chapterNo">
+              <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
+              <td>
+                <n-tag
+                  size="small"
+                  :bordered="false"
+                  :type="row.status === 'done' ? 'success' : 'warning'"
+                  >{{ row.status }}</n-tag
+                >
+              </td>
+              <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
+              <td class="mono">{{ row.score ?? '—' }}</td>
+              <td class="mono">{{ row.blockingCount }}</td>
+            </tr>
+            <tr v-if="rows.length === 0">
+              <td colspan="5" class="ink-muted">暂无章节数据；打开项目并保存草稿后出现。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>15 维详情（第 4 章示例）</h2>
+        <h2>15 维详情</h2>
         <span class="ink-muted"
           >A {{ detail.groupA }} / B {{ detail.groupB }} / C {{ detail.groupC }}</span
         >

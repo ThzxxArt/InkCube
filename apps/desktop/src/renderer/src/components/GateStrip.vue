@@ -1,10 +1,11 @@
 <script setup lang="ts">
-const gates = Array.from({ length: 15 }, (_, index) => `PG-${String(index + 1).padStart(2, '0')}`)
+import { useGateStore } from '@/stores/gates'
+
+const gateStore = useGateStore()
+const gates = gateStore.gateIds
 
 function statusFor(index: number): 'pass' | 'warn' | 'fail' {
-  if (index === 6) return 'fail'
-  if (index === 13) return 'warn'
-  return 'pass'
+  return gateStore.statuses[gates[index] ?? ''] ?? 'pass'
 }
 </script>
 

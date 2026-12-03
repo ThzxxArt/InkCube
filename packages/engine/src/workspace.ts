@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
-import type { CreateProjectInput, ProjectSummary } from '@inkcube/contract'
-import { countChars } from '@inkcube/domain'
+import type { CreateProjectInput, ProjectSummary, ReviewDetail } from '@inkcube/contract'
+import { countChars, computeScore } from '@inkcube/domain'
+import { parse as parseYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
@@ -176,6 +177,32 @@ export class WorkspaceService {
       score: row.score,
       blockingCount: row.blocking_count,
     }))
+  }
+
+  reviewDetail(rootPathInput: string, chapterNo: number): ReviewDetail | null {
+    const { root } = this.handleFor(rootPathInput)
+    const path = join(root, 'reviews', `ch${String(chapterNo).padStart(3, '0')}.review.yaml`)
+    if (!existsSync(path)) return null
+    try {
+      const raw = parseYaml(readFileSync(path, 'utf8')) as
+        { scores?: Record<string, { score?: number }> } | undefined
+      if (!raw?.scores) return null
+      const values = Object.fromEntries(
+        Object.entries(raw.scores).map(([id, value]) => [id, value.score ?? 0]),
+      )
+      const score = computeScore(chapterNo, values)
+      return {
+        chapterNo,
+        total: score.total,
+        groupA: score.groupA,
+        groupB: score.groupB,
+        groupC: score.groupC,
+        machineTotal: score.machineTotal,
+        dimensions: score.dimensions,
+      }
+    } catch {
+      return null
+    }
   }
 
   async archive(

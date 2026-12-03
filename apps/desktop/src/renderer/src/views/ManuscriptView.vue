@@ -2,14 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NTag } from 'naive-ui'
-import { countChars, diffText } from '@inkcube/domain'
+import { countChars, createAnchor, diffText, resolveAnchor } from '@inkcube/domain'
 import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
 import { useChapterStore } from '@/stores/chapter'
+import { useGateStore } from '@/stores/gates'
 import { useProjectStore } from '@/stores/project'
 
 const route = useRoute()
 const projectStore = useProjectStore()
 const chapterStore = useChapterStore()
+const gateStore = useGateStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const chapterNo = computed(() => Number(route.params.chapterNo ?? 4))
 const text = ref(`# 第4章 雾里的第七码头
@@ -31,14 +33,49 @@ const beats = [
   { id: 'B4', goal: '拿到账本', turn: '最后一页的名字' },
 ]
 const issues = [
-  { code: 'R-P-01', severity: 'blocking', text: '章末钩子力度不足：末段缺少新目标或悬念。' },
-  { code: 'R-L-09', severity: 'advisory', text: '第 2 段偏长，建议拆成两个呼吸点。' },
-  { code: 'R-C-01', severity: 'advisory', text: '“老刁”与账本“刁管事”未登记别称。' },
+  {
+    code: 'R-P-01',
+    severity: 'blocking',
+    text: '章末钩子力度不足：末段缺少新目标或悬念。',
+    quote: '账本最后一页',
+  },
+  {
+    code: 'R-L-09',
+    severity: 'advisory',
+    text: '第 2 段偏长，建议拆成两个呼吸点。',
+    quote: '雾把码头吃掉了',
+  },
+  {
+    code: 'R-C-01',
+    severity: 'advisory',
+    text: '“老刁”与账本“刁管事”未登记别称。',
+    quote: '管事老刁',
+  },
 ]
+const issueRows = computed(() =>
+  issues.map((issue) => {
+    const anchor = createAnchor(text.value, issue.quote)
+    return {
+      ...issue,
+      resolved: anchor ? resolveAnchor(text.value, anchor) : null,
+    }
+  }),
+)
 
 async function save(): Promise<void> {
   if (!projectId.value) return
   await chapterStore.save(projectId.value, chapterNo.value, text.value)
+}
+
+async function submit(): Promise<void> {
+  if (!projectId.value || !window.ink) return
+  const report = await window.ink.pipeline.submit(
+    projectId.value,
+    'P4',
+    { text: text.value },
+    crypto.randomUUID(),
+  )
+  gateStore.applyReport(report)
 }
 
 onMounted(async () => {
@@ -82,7 +119,7 @@ onBeforeUnmount(() => {
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
         <n-button :loading="chapterStore.saving" @click="save">保存草稿</n-button>
-        <n-button type="primary">提交 P4 评审</n-button>
+        <n-button type="primary" @click="submit">提交 P4 评审</n-button>
       </div>
     </header>
 
@@ -117,10 +154,20 @@ onBeforeUnmount(() => {
           <h2>批注 / 问题</h2>
           <n-tag size="small" :bordered="false" type="error">1 阻断</n-tag>
         </div>
-        <div v-for="issue in issues" :key="issue.code" class="issue-card" :class="issue.severity">
+        <div
+          v-for="issue in issueRows"
+          :key="issue.code"
+          class="issue-card"
+          :class="issue.severity"
+        >
           <div class="issue-code">{{ issue.code }}</div>
           <p>{{ issue.text }}</p>
-          <n-button size="tiny" text>定位 / 重新定位</n-button>
+          <div class="entity-chip-row">
+            <span class="ink-chip" :class="issue.resolved?.valid ? 'ok' : 'danger'">
+              {{ issue.resolved?.valid ? '锚点有效' : '锚点失效' }}
+            </span>
+            <n-button size="tiny" text>定位 / 重新定位</n-button>
+          </div>
         </div>
         <div class="panel-note">正文改动后锚点失配会显示“锚点失效”，不静默移动。</div>
         <div v-if="showDiff" class="diff-box">

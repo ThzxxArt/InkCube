@@ -212,6 +212,16 @@ export interface QualityRow {
   blockingCount: number
 }
 
+export interface ReviewDetail {
+  chapterNo: number
+  total: number
+  groupA: number
+  groupB: number
+  groupC: number
+  machineTotal: number
+  dimensions: Record<string, number>
+}
+
 export interface TraceRunSummary {
   id: string
   agentId: string
@@ -468,6 +478,7 @@ export const IPC_CHANNELS = {
   chapterRead: 'ink:chapter:read',
   chapterSaveDraft: 'ink:chapter:save-draft',
   qualityList: 'ink:quality:list',
+  qualityDetail: 'ink:quality:detail',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -500,6 +511,7 @@ export interface InkBridge {
   }
   quality: {
     list(projectId: string): Promise<QualityRow[]>
+    detail(projectId: string, chapterNo: number): Promise<ReviewDetail | null>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>

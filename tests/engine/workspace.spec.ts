@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { TraceService, WorkspaceService } from '@inkcube/engine'
@@ -81,6 +81,43 @@ describe('workspace service', () => {
       expect(service.replay(root, run.id)).not.toBe(run.id)
       expect(service.fork(root, run.id, 1)).not.toBe(run.id)
       expect(() => service.replay(root, 'missing')).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('reviewDetail 从 review.yaml 解析维度', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      mkdirSync(join(root, 'reviews'), { recursive: true })
+      writeFileSync(
+        join(root, 'reviews/ch001.review.yaml'),
+        `scores:
+  R-W-01: { score: 15 }
+  R-W-02: { score: 15 }
+  R-W-03: { score: 15 }
+  R-W-04: { score: 15 }
+  R-W-05: { score: 15 }
+  R-W-06: { score: 15 }
+  R-W-07: { score: 10 }
+  R-W-08: { score: 8 }
+  R-W-09: { score: 10 }
+  R-W-10: { score: 6 }
+  R-W-11: { score: 6 }
+  R-W-12: { score: 5 }
+  R-W-13: { score: 6 }
+  R-W-14: { score: 5 }
+  R-W-15: { score: 4 }
+`,
+        'utf8',
+      )
+      const detail = service.reviewDetail(root, 1)
+      expect(detail?.total).toBe(150)
+      expect(detail?.groupA).toBe(90)
+      expect(service.reviewDetail(root, 2)).toBeNull()
+      writeFileSync(join(root, 'reviews/ch002.review.yaml'), 'bad: [', 'utf8')
+      expect(service.reviewDetail(root, 2)).toBeNull()
     } finally {
       service.closeAll()
     }

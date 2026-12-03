@@ -1,9 +1,10 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { QualityRow } from '@inkcube/contract'
+import type { QualityRow, ReviewDetail } from '@inkcube/contract'
 
 export const useQualityStore = defineStore('quality', () => {
   const rows = ref<QualityRow[]>([])
+  const detail = ref<ReviewDetail | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -11,7 +12,11 @@ export const useQualityStore = defineStore('quality', () => {
     loading.value = true
     error.value = null
     try {
-      if (window.ink) rows.value = await window.ink.quality.list(projectId)
+      if (window.ink) {
+        rows.value = await window.ink.quality.list(projectId)
+        const first = rows.value.find((row) => row.score !== null) ?? rows.value[0]
+        detail.value = first ? await window.ink.quality.detail(projectId, first.chapterNo) : null
+      }
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -19,5 +24,5 @@ export const useQualityStore = defineStore('quality', () => {
     }
   }
 
-  return { rows, loading, error, load }
+  return { rows, detail, loading, error, load }
 })

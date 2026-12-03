@@ -937,6 +937,11 @@ kbd {
   gap: 6px;
 }
 
+.score-radar {
+  width: 100%;
+  height: 320px;
+}
+
 .dimension-row {
   display: grid;
   grid-template-columns: 64px minmax(90px, 0.7fr) 40px 60px minmax(80px, 1fr) 56px;
