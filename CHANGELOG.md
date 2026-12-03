@@ -12,6 +12,7 @@
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
 - **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；16 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。
+- **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **稿件台**：Tiptap 3 + `@tiptap/markdown` Markdown 存储、800ms 防抖自动保存、字符级 diff（红删绿增）。
 - **开书向导**：目录选择、真实 `project.create`、8 个根条目落盘。
 - **质量台 / 轨迹台**：真实章节质量行、`reviews/chNNN.review.yaml` 15 维雷达、run 列表、事件流、回放/分叉。

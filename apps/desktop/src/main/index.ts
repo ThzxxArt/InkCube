@@ -55,6 +55,10 @@ let nightRunActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
+if (process.env['INKCUBE_USER_DATA']) {
+  app.setPath('userData', resolve(process.env['INKCUBE_USER_DATA']))
+}
+
 function installedPluginsDirectory(): string {
   return join(app.getPath('userData'), 'plugins')
 }

@@ -7,5 +7,10 @@
     "moduleResolution": "Bundler",
     "types": ["node", "@playwright/test"]
   },
-  "include": ["./**/*.ts", "../../playwright.config.ts"]
+  "include": [
+    "./**/*.ts",
+    "../electron/**/*.ts",
+    "../../playwright.config.ts",
+    "../../playwright.electron.config.ts"
+  ]
 }

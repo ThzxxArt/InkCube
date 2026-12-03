@@ -113,6 +113,50 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
+  electron-smoke:
+    name: Electron smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Electron binary
+        run: node apps/desktop/node_modules/electron/install.js
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Rebuild native modules for Electron
+        run: pnpm rebuild:electron
+
+      - name: Install display deps
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1
+
+      - name: Electron smoke
+        run: xvfb-run -a pnpm test:electron
+
+      - name: Upload Electron screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: electron-smoke
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+
   visual:
     name: E2E visual (Chromium)
     runs-on: ubuntu-latest
