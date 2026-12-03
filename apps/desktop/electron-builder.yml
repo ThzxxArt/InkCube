@@ -1,6 +1,7 @@
 appId: app.inkcube.desktop
 productName: InkCube
 executableName: inkcube
+artifactName: inkcube-${version}-${arch}.${ext}
 copyright: Copyright © 2026 ThzxxArt
 directories:
   output: release
@@ -19,6 +20,7 @@ linux:
     - AppImage
     - deb
   category: Office
+  maintainer: ThzxxArt <thzxxart@users.noreply.github.com>
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
