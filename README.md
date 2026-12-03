@@ -23,8 +23,6 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 | 可运行内容 | Electron + Vue 五区工作台壳、领域纯函数、规则码表、SQLite 迁移、CLI、示例插件 |
 | 尚未实现 | 真实模型调用编排、完整七步归档事务、插件沙箱、夜航、Tiptap 批注锚点等（按 M1–M4 推进） |
 
-> **数据库驱动说明**：骨架阶段 `packages/store` 使用 Node 内置 `node:sqlite`，以避免原生模块编译门槛；生产适配器按架构书接入 `better-sqlite3`。该偏离已登记在 [docs/deviations.md](./docs/deviations.md) D-001，DDL / SQL 方言 / journal 语义不变。
-
 > 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
 
 ## 快速开始
@@ -33,11 +31,12 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 
 ```bash
 pnpm install
-pnpm dev            # 启动 Electron + Vue 工作台
-pnpm test           # 领域 / 规则 / 迁移测试
-pnpm typecheck      # Node + 主进程 + 渲染进程三端类型检查
-pnpm check:docs     # 校验四册文档的计数与交叉引用
-pnpm check:schema   # 在内存 SQLite 中执行迁移并校验 24 表 / 4 索引
+pnpm rebuild:electron   # 首次运行 Electron 前重建 better-sqlite3 原生 ABI
+pnpm dev                # 启动 Electron + Vue 工作台
+pnpm test               # 领域 / 规则 / 迁移测试
+pnpm typecheck          # Node + 主进程 + 渲染进程三端类型检查
+pnpm check:docs         # 校验四册文档的计数与交叉引用
+pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 24 表 / 4 索引
 ```
 
 常用脚本：
@@ -47,6 +46,7 @@ pnpm check:schema   # 在内存 SQLite 中执行迁移并校验 24 表 / 4 索�
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（需先构建） |
+| `pnpm rebuild:electron` | 重建 better-sqlite3 的 Electron ABI |
 | `pnpm test` | Vitest 单测 |
 | `pnpm coverage` | 覆盖率报告 |
 | `pnpm lint` / `pnpm format:check` | 代码规范 |

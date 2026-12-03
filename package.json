@@ -23,6 +23,7 @@
     "dev": "pnpm --filter @inkcube/desktop dev",
     "build": "pnpm --filter @inkcube/desktop build",
     "package": "pnpm --filter @inkcube/desktop package",
+    "rebuild:electron": "pnpm --filter @inkcube/desktop exec electron-builder install-app-deps",
     "typecheck": "pnpm run typecheck:node && pnpm run typecheck:main && pnpm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.json",
     "typecheck:main": "tsc --noEmit -p apps/desktop/tsconfig.node.json",

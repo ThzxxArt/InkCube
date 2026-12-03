@@ -27,7 +27,7 @@
 
 ### Notes
 
-- 当前 SQLite 开发适配器使用 Node 内置 `node:sqlite`，`packages/store` 已抽象驱动接口；生产适配器按架构书接入 `better-sqlite3`。
+- SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
 [Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.0...HEAD

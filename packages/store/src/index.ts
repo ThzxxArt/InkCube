@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { DatabaseSync } from 'node:sqlite'
+import Database from 'better-sqlite3'
 import { InkError } from '@inkcube/contract'
 
 export interface SchemaStats {
@@ -27,21 +27,22 @@ const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../../migrations', impo
 const SCHEMA_VERSION = 1
 
 /**
- * 轻量 SQLite 访问层。
+ * SQLite 访问层（架构书 §2 / §9）。
  *
- * 开发 / 测试默认使用 Node 内置 `node:sqlite`，避免原生模块编译门槛；
- * `better-sqlite3` 适配器按架构书 §9 在 M0 接入，接口保持不变。
+ * 驱动：better-sqlite3 13.2.0。
+ * - Node 单测 / CI 使用 Node ABI 的 prebuild；
+ * - Electron 运行时需执行 `pnpm rebuild:electron` 重建原生 ABI。
  */
 export class InkDatabase {
-  readonly db: DatabaseSync
+  readonly db: Database.Database
   readonly path: string
 
   constructor(options: OpenDatabaseOptions = {}) {
     this.path = options.path ?? ':memory:'
-    this.db = new DatabaseSync(this.path)
-    this.db.exec('PRAGMA journal_mode = WAL')
-    this.db.exec('PRAGMA foreign_keys = ON')
-    this.db.exec('PRAGMA synchronous = NORMAL')
+    this.db = new Database(this.path)
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('foreign_keys = ON')
+    this.db.pragma('synchronous = NORMAL')
     this.migrate(options.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
   }
 
@@ -54,14 +55,14 @@ export class InkDatabase {
       throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取迁移文件：${file}`, error)
     }
     this.db.exec(sql)
-    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+    this.db.pragma(`user_version = ${SCHEMA_VERSION}`)
   }
 
   private names(type: 'table' | 'index'): string[] {
     const rows = this.db
       .prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%'")
       .all(type)
-    return rows.map((row) => String((row as unknown as { name: unknown }).name))
+    return rows.map((row) => String((row as { name: unknown }).name))
   }
 
   stats(): SchemaStats {

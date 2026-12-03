@@ -5,7 +5,8 @@
 
 | # | 日期 | 偏离对象 | 偏离内容 | 理由 | 影响 | 回滚方案 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| D-001 | 2026-12-03 | 架构书 §2 / §9.1（SQLite 驱动） | 骨架阶段 `packages/store` 默认使用 Node 内置 `node:sqlite`；`better-sqlite3@13.2.0` 适配器在 M0 接入 | Node 24 已内置 SQLite，骨架/CI 不需要原生模块编译；先让迁移、事务与测试可复现 | 仅影响驱动实现；24 表 DDL、SQL 方言、`journal` 语义不变；生产仍按 `better-sqlite3` | 新增 `BetterSqliteDriver` 实现同一 `InkDatabase` 接口，切换默认 driver；跑 `check:schema` 与全部 store 测试 | 已批准 |
+
+> 当前没有已登记的规范偏离。新增偏离请按下方要求填写，并在合并前由维护者批准。
 
 ## 填写要求
 
