@@ -11,6 +11,8 @@ const electronPath = require('electron') as unknown as string
 
 test('真实 Electron 启动、preload 桥与窗口截图', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'inkcube-electron-'))
+  const logPath = join(root, 'test-results/electron-main.log')
+  mkdirSync(join(root, 'test-results'), { recursive: true })
   const app = await electron.launch({
     executablePath: electronPath,
     args: [join(root, 'apps/desktop/out/main/index.js')],
@@ -19,6 +21,7 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
       ...process.env,
       INKCUBE_USER_DATA: userData,
       INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      INKCUBE_SMOKE_LOG: logPath,
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     },
   })

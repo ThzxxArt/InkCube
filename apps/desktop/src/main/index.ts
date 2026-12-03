@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join, relative, resolve, sep } from 'node:path'
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -55,8 +56,28 @@ let nightRunActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
-if (process.env['INKCUBE_USER_DATA']) {
-  app.setPath('userData', resolve(process.env['INKCUBE_USER_DATA']))
+function smokeLog(message: string): void {
+  const path = process.env['INKCUBE_SMOKE_LOG']
+  if (!path) return
+  try {
+    appendFileSync(path, `${new Date().toISOString()} ${message}\n`)
+  } catch {
+    // 冒烟日志失败不影响应用
+  }
+}
+
+smokeLog('main module loaded')
+process.on('uncaughtException', (error) => smokeLog(`uncaught: ${error.stack ?? error}`))
+process.on('unhandledRejection', (error) => smokeLog(`unhandled: ${String(error)}`))
+
+try {
+  if (process.env['INKCUBE_USER_DATA']) {
+    app.setPath('userData', resolve(process.env['INKCUBE_USER_DATA']))
+  }
+  smokeLog(`userData ready: ${app.getPath('userData')}`)
+} catch (error) {
+  smokeLog(`setPath failed: ${String(error)}`)
+  throw error
 }
 
 function installedPluginsDirectory(): string {
@@ -704,24 +725,39 @@ function registerIpc(): void {
   })
 }
 
-app.whenReady().then(() => {
-  electronApp.setAppUserModelId('app.inkcube.desktop')
-  workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
-  const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE'] ? null : createSafeStorageKeychain()
-  secrets = new SecretService(keychain ?? new MemoryKeychain())
-  loadDisabledPlugins()
+app
+  .whenReady()
+  .then(() => {
+    smokeLog('app ready')
+    electronApp.setAppUserModelId('app.inkcube.desktop')
+    workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
+    smokeLog('workspace ready')
+    const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
+      ? null
+      : createSafeStorageKeychain()
+    secrets = new SecretService(keychain ?? new MemoryKeychain())
+    smokeLog('secrets ready')
+    loadDisabledPlugins()
+    smokeLog('plugins loaded')
 
-  app.on('browser-window-created', (_event, window) => {
-    optimizer.watchWindowShortcuts(window)
+    app.on('browser-window-created', (_event, window) => {
+      optimizer.watchWindowShortcuts(window)
+    })
+
+    registerIpc()
+    smokeLog('ipc ready')
+    createWindow()
+    smokeLog('window created')
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-
-  registerIpc()
-  createWindow()
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  .catch((error) => {
+    smokeLog(
+      `whenReady failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+    )
   })
-})
 
 app.on('window-all-closed', () => {
   workspace?.closeAll()
