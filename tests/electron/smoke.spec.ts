@@ -11,7 +11,7 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
   const logPath = join(root, 'test-results/electron-main.log')
   mkdirSync(join(root, 'test-results'), { recursive: true })
   const app = await electron.launch({
-    args: [join(root, 'apps/desktop/out/main/index.js')],
+    args: [join(root, 'tests/electron/main-wrapper.cjs')],
     chromiumSandbox: false,
     env: {
       ...process.env,
