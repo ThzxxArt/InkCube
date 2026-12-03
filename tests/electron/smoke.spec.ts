@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
@@ -38,8 +38,13 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
     })
     expect(info.name).toBe('InkCube')
     expect(info.version).toMatch(/^\d+\.\d+\.\d+/)
-    mkdirSync('test-results', { recursive: true })
-    await window.screenshot({ path: 'test-results/electron-smoke.png', fullPage: false })
+    const png = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      if (!window) throw new Error('没有可截图的窗口')
+      const image = await window.webContents.capturePage()
+      return image.toPNG().toString('base64')
+    })
+    writeFileSync(join(root, 'test-results/electron-smoke.png'), Buffer.from(png, 'base64'))
   } finally {
     await app.close()
     rmSync(userData, { recursive: true, force: true })
