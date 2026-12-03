@@ -76,6 +76,13 @@ export class AgentRuntime {
     const maxSteps = options.maxSteps ?? 12
     const budget = options.budgetTokens ?? agent.budget.maxTokensPerChapter
     const history = [...messages]
+    const allowed = new Set(agent.allowedTools)
+    const tools =
+      options.tools && allowed.has('*')
+        ? options.tools
+        : Object.fromEntries(
+            Object.entries(options.tools ?? {}).filter(([name]) => allowed.has(name)),
+          )
     let usedTokens = 0
     let text = ''
     let toolCallCount = 0
@@ -93,7 +100,7 @@ export class AgentRuntime {
         messages: history,
         maxOutputTokens: agent.maxOutputTokens,
         temperature: agent.temperature,
-        tools: options.tools ? Object.values(options.tools) : undefined,
+        tools: tools ? Object.values(tools) : undefined,
       })
       text = response.text
       usedTokens += (response.usage?.inputTokens ?? 0) + (response.usage?.outputTokens ?? 0)
@@ -102,19 +109,22 @@ export class AgentRuntime {
         toolCallCount += toolCalls.length
         history.push({ role: 'assistant', content: text })
         for (const call of toolCalls) {
-          const tool = options.tools?.[call.name]
+          const tool = tools[call.name]
           let result: ToolResult
           if (!tool) {
             result = {
               ok: false,
               error: {
-                code: 'INK_TOOL_NOT_FOUND',
-                message: `工具不存在：${call.name}`,
-                hint: '检查权限',
+                code: 'INK_PERMISSION_DENIED',
+                message: `工具不存在或未被 ${agent.id} 允许：${call.name}`,
+                hint: '检查 allowedTools',
               },
             }
           } else {
             try {
+              if (tool.validate && !tool.validate(call.args)) {
+                throw new Error(`工具参数不符合 schema：${call.name}`)
+              }
               result = await tool.handler(
                 call.args,
                 options.toolContext ?? { projectId: 'unknown', traceId: 'unknown' },
@@ -123,9 +133,9 @@ export class AgentRuntime {
               result = {
                 ok: false,
                 error: {
-                  code: 'INK_TOOL_NOT_FOUND',
+                  code: 'INK_SCHEMA_FIELD_MISSING',
                   message: error instanceof Error ? error.message : String(error),
-                  hint: '查看工具日志',
+                  hint: '修正参数后重试',
                 },
               }
             }

@@ -47,6 +47,7 @@ export interface ToolDefinition {
   description: string
   scopes: string[]
   idempotent?: boolean
+  validate?(args: unknown): boolean
   handler(args: unknown, ctx: ToolContext): Promise<ToolResult>
 }
 

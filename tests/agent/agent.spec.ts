@@ -89,7 +89,7 @@ describe('agent runtime', () => {
         return { ok: true, value: args }
       },
     }
-    const result = await new AgentRuntime(fake).run(agent, [], {
+    const result = await new AgentRuntime(fake).run({ ...agent, allowedTools: ['echo'] }, [], {
       tools: { echo: tool },
       toolContext: { projectId: 'p', traceId: 't' },
     })
@@ -98,17 +98,68 @@ describe('agent runtime', () => {
     expect(result.steps).toBe(2)
   })
 
-  it('工具 handler 抛错也不中断', async () => {
+  it('工具参数校验失败与未授权工具回灌错误', async () => {
+    const messages: string[] = []
     let calls = 0
     const fake: AgentModel = {
-      async complete() {
+      async complete(request) {
         calls += 1
+        messages.push(...request.messages.map((message) => message.content))
+        if (calls === 1) {
+          return {
+            text: '',
+            toolCalls: [
+              { id: '1', name: 'echo', args: { value: 42 } },
+              { id: '2', name: 'forbidden', args: {} },
+            ],
+          }
+        }
+        return { text: 'done' }
+      },
+    }
+    await new AgentRuntime(fake).run({ ...agent, allowedTools: ['echo'] }, [], {
+      tools: {
+        echo: {
+          name: 'echo',
+          title: 'Echo',
+          description: 'echo',
+          scopes: [],
+          validate: (args) =>
+            Boolean(args) &&
+            typeof args === 'object' &&
+            typeof (args as { value?: unknown }).value === 'string',
+          async handler() {
+            return { ok: true }
+          },
+        },
+        forbidden: {
+          name: 'forbidden',
+          title: 'Forbidden',
+          description: 'forbidden',
+          scopes: [],
+          async handler() {
+            return { ok: true }
+          },
+        },
+      },
+    })
+    expect(messages.join('\n')).toContain('INK_SCHEMA_FIELD_MISSING')
+    expect(messages.join('\n')).toContain('INK_PERMISSION_DENIED')
+  })
+
+  it('allowedTools 白名单过滤与 handler 异常回灌', async () => {
+    let calls = 0
+    let receivedTools: string[] = []
+    const fake: AgentModel = {
+      async complete(request) {
+        calls += 1
+        receivedTools = (request.tools ?? []).map((tool) => tool.name)
         return calls === 1
           ? { text: '', toolCalls: [{ id: '1', name: 'boom', args: {} }] }
           : { text: 'ok' }
       },
     }
-    const result = await new AgentRuntime(fake).run(agent, [], {
+    const result = await new AgentRuntime(fake).run({ ...agent, allowedTools: ['boom'] }, [], {
       tools: {
         boom: {
           name: 'boom',
@@ -119,8 +170,18 @@ describe('agent runtime', () => {
             throw new Error('tool boom')
           },
         },
+        other: {
+          name: 'other',
+          title: 'Other',
+          description: 'other',
+          scopes: [],
+          async handler() {
+            return { ok: true }
+          },
+        },
       },
     })
+    expect(receivedTools).toEqual(['boom'])
     expect(result.stoppedBy).toBe('completed')
     expect(result.toolCalls).toBe(1)
   })
