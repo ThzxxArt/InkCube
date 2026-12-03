@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import {
   cpSync,
   existsSync,
@@ -20,6 +20,7 @@ import {
   type ArchiveReceipt,
   type CreateProjectInput,
   type GateReport,
+  type MarketPlugin,
   type NightRunReport,
   type NightRunRequest,
   type PipelineStage,
@@ -36,7 +37,10 @@ import {
   createDiagnosticBundle,
   createProjectBundle,
   evaluateGates,
+  fetchMarketIndex,
+  parseMarketIndex,
   sha256,
+  verifyMarketArtifact,
   type NightModel,
 } from '@inkcube/engine'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
@@ -126,6 +130,8 @@ function pluginDirectories(): string[] {
     installedPluginsDirectory(),
     join(process.cwd(), 'examples/plugins'),
     join(app.getAppPath(), '../../examples/plugins'),
+    join(process.cwd(), 'plugins'),
+    join(app.getAppPath(), '../../plugins'),
   ]
   return [
     ...new Set(
@@ -155,6 +161,7 @@ function listPlugins(): PluginSummary[] {
         })
         if (seen.has(parsed.manifest.id)) continue
         const enabled = !disabledPlugins.has(parsed.manifest.id)
+        const resolved = resolve(root)
         result.push({
           id: parsed.manifest.id,
           name: parsed.manifest.name,
@@ -163,7 +170,12 @@ function listPlugins(): PluginSummary[] {
           enabled,
           status: enabled ? 'active' : 'disabled',
           permissions: parsed.manifest.permissions as Record<string, unknown>,
-          source: resolve(root) === resolve(installedRoot) ? 'installed' : 'example',
+          source:
+            resolved === resolve(installedRoot)
+              ? 'installed'
+              : resolved.includes(`${sep}examples${sep}`)
+                ? 'example'
+                : 'builtin',
         })
         seen.add(parsed.manifest.id)
       } catch {
@@ -188,71 +200,142 @@ async function installPlugin(): Promise<PluginSummary[]> {
     if (selected.toLowerCase().endsWith('.inkpkg') || selected.toLowerCase().endsWith('.zip')) {
       temporary = join(app.getPath('userData'), '.plugin-install', randomUUID())
       mkdirSync(temporary, { recursive: true })
-      const zip = await JSZip.loadAsync(readFileSync(selected))
-      for (const [name, entry] of Object.entries(zip.files)) {
-        const normalized = name.replaceAll('\\', '/')
-        if (entry.dir) continue
-        if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
-          throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件包路径越界：${name}`)
-        }
-        const target = join(temporary, normalized)
-        mkdirSync(join(target, '..'), { recursive: true })
-        writeFileSync(target, await entry.async('nodebuffer'))
-      }
+      await extractPluginArchive(selected, temporary)
       source = temporary
     }
-    let manifestPath = join(source, 'plugin.yaml')
-    if (!existsSync(manifestPath)) {
-      const directory = readdirSync(source, { withFileTypes: true }).find((entry) =>
-        entry.isDirectory(),
-      )
-      if (!directory) throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包缺少 plugin.yaml')
-      source = join(source, directory.name)
-      manifestPath = join(source, 'plugin.yaml')
-    }
-    const parsed = loadPluginManifest(manifestPath, {
-      hostVersion: app.getVersion(),
-      nodeVersion: process.versions.node,
-      baseDir: source,
-    })
-    if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
-      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
-    }
-    const relativeEntry = relative(source, parsed.entryPath)
-    if (
-      relativeEntry.startsWith('..') ||
-      resolve(source, relativeEntry) !== resolve(parsed.entryPath)
-    ) {
-      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
-    }
-    const sensitive =
-      (parsed.manifest.permissions.net?.length ?? 0) > 0 ||
-      (parsed.manifest.permissions.fs?.write?.length ?? 0) > 0 ||
-      (parsed.manifest.permissions.secrets?.length ?? 0) > 0
-    if (sensitive) {
-      const confirm = await dialog.showMessageBox({
-        type: 'warning',
-        title: '插件权限确认',
-        message: `插件「${parsed.manifest.name}」请求敏感权限`,
-        detail: JSON.stringify(parsed.manifest.permissions, null, 2),
-        buttons: ['取消', '允许'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户拒绝插件权限')
-    }
-    const target = join(
-      installedPluginsDirectory(),
-      `${parsed.manifest.id}@${parsed.manifest.version}`,
-    )
-    rmSync(target, { recursive: true, force: true })
-    mkdirSync(installedPluginsDirectory(), { recursive: true })
-    cpSync(source, target, { recursive: true })
-    disabledPlugins.delete(parsed.manifest.id)
-    persistDisabledPlugins()
-    return listPlugins()
+    return await installPluginAt(source)
   } finally {
     if (temporary) rmSync(temporary, { recursive: true, force: true })
+  }
+}
+
+async function extractPluginArchive(archive: string, destination: string): Promise<void> {
+  const zip = await JSZip.loadAsync(readFileSync(archive))
+  for (const [name, entry] of Object.entries(zip.files)) {
+    const normalized = name.replaceAll('\\', '/')
+    if (entry.dir) continue
+    if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件包路径越界：${name}`)
+    }
+    const target = join(destination, normalized)
+    mkdirSync(join(target, '..'), { recursive: true })
+    writeFileSync(target, await entry.async('nodebuffer'))
+  }
+}
+
+async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
+  let source = sourceInput
+  let manifestPath = join(source, 'plugin.yaml')
+  if (!existsSync(manifestPath)) {
+    const directory = readdirSync(source, { withFileTypes: true }).find((entry) =>
+      entry.isDirectory(),
+    )
+    if (!directory) throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包缺少 plugin.yaml')
+    source = join(source, directory.name)
+    manifestPath = join(source, 'plugin.yaml')
+  }
+  const parsed = loadPluginManifest(manifestPath, {
+    hostVersion: app.getVersion(),
+    nodeVersion: process.versions.node,
+    baseDir: source,
+  })
+  if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
+  }
+  const relativeEntry = relative(source, parsed.entryPath)
+  if (
+    relativeEntry.startsWith('..') ||
+    resolve(source, relativeEntry) !== resolve(parsed.entryPath)
+  ) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
+  }
+  const sensitive =
+    (parsed.manifest.permissions.net?.length ?? 0) > 0 ||
+    (parsed.manifest.permissions.fs?.write?.length ?? 0) > 0 ||
+    (parsed.manifest.permissions.secrets?.length ?? 0) > 0
+  if (sensitive) {
+    const confirm = await dialog.showMessageBox({
+      type: 'warning',
+      title: '插件权限确认',
+      message: `插件「${parsed.manifest.name}」请求敏感权限`,
+      detail: JSON.stringify(parsed.manifest.permissions, null, 2),
+      buttons: ['取消', '允许'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户拒绝插件权限')
+  }
+  const target = join(
+    installedPluginsDirectory(),
+    `${parsed.manifest.id}@${parsed.manifest.version}`,
+  )
+  rmSync(target, { recursive: true, force: true })
+  mkdirSync(installedPluginsDirectory(), { recursive: true })
+  cpSync(source, target, { recursive: true })
+  disabledPlugins.delete(parsed.manifest.id)
+  persistDisabledPlugins()
+  return listPlugins()
+}
+
+async function marketEntries(): Promise<MarketPlugin[]> {
+  const url = process.env['INKCUBE_PLUGIN_REGISTRY'] ?? 'https://plugins.inkcube.app/index/v1.json'
+  try {
+    return await fetchMarketIndex(url)
+  } catch {
+    const candidates = [
+      join(process.cwd(), 'resources/plugin-registry.json'),
+      join(app.getAppPath(), '../../resources/plugin-registry.json'),
+      join(process.resourcesPath, 'resources/plugin-registry.json'),
+    ]
+    for (const path of candidates) {
+      if (!existsSync(path)) continue
+      try {
+        return parseMarketIndex(JSON.parse(readFileSync(path, 'utf8')), 'bundled')
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
+}
+
+function bundledPluginPath(entry: MarketPlugin): string | undefined {
+  if (!entry.localPath) return undefined
+  const bases = [process.cwd(), join(app.getAppPath(), '../..'), app.getAppPath()]
+  for (const base of bases) {
+    const path = resolve(base, entry.localPath)
+    if (existsSync(join(path, 'plugin.yaml'))) return path
+  }
+  return undefined
+}
+
+async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
+  const entry = (await marketEntries()).find((item) => item.id === id)
+  if (!entry) throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场中不存在插件：${id}`)
+  const bundled = bundledPluginPath(entry)
+  if (bundled) return installPluginAt(bundled)
+  if (!entry.downloadUrl) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 缺少下载地址`)
+  }
+  const response = await fetch(entry.downloadUrl)
+  if (!response.ok) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${response.status}`)
+  }
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (!verifyMarketArtifact(buffer, entry.checksum)) {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件包 checksum 校验失败')
+  }
+  const temporary = join(app.getPath('userData'), '.plugin-install', randomUUID())
+  mkdirSync(temporary, { recursive: true })
+  try {
+    const archive = join(temporary, 'plugin.inkpkg')
+    writeFileSync(archive, buffer)
+    const extracted = join(temporary, 'extracted')
+    mkdirSync(extracted, { recursive: true })
+    await extractPluginArchive(archive, extracted)
+    return await installPluginAt(extracted)
+  } finally {
+    rmSync(temporary, { recursive: true, force: true })
   }
 }
 
@@ -524,6 +607,8 @@ function registerIpc(): void {
     persistDisabledPlugins()
   })
   ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
+  ipcMain.handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
+  ipcMain.handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
   ipcMain.handle(
     IPC_CHANNELS.nightRunStart,
     (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),

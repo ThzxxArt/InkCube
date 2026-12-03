@@ -20,6 +20,7 @@
 - **M4 数据管理**：项目级 `VACUUM INTO` 备份（保留 5 份）；`.inkproject` 整项目打包/原子还原（文件 + DB 快照 + manifest）；全部数据 zip；诊断包（版本/插件/完整性/事件元数据，脱敏无正文）；CLI `bundle` / `restore`。
 - **M4 投稿包**：13 项 SC-01..13 自查（machine 硬门槛 + 加权 19 分 / 通过线 16），平台章节命名、简介、标签、更新节奏、AI 声明、自查 Markdown；CLI `inkcube submission`。
 - **M4 插件安装**：本地目录 / `.inkpkg` zip、入口 checksum 校验、敏感权限确认、安装目录隔离；启用状态持久化到 `plugins.json`。
+- **M4 插件市场**：`plugins.inkcube.app/index/v1.json` 索引（`INKCUBE_PLUGIN_REGISTRY` 可换源），JSON 校验、tar/zip checksum、远端下载安装；索引不可达时回退内置官方目录，插件台可直接安装。
 - **M4 既有稿导入**：`.txt/.md` 按“第N章 / 楔子 / 序章 / 尾声 / 后记 / 番外”切分预览；`--commit` 落盘为 P3，`revision.actor = human:import`，写 `state/import.json` 与 `ledger/import-pending.yaml` 待复核。
 - **M4 统一检索**：正文 / 设定 / 账本 / 摘要跨目录检索，中文 bigram 近似、片段高亮、来源与路径；Ctrl+K 命令面板实时搜索并跳转章节。
 - **QA-04 审稿报告**：逐章得分 / A-B-C / 阻断项、未解决 issue、伏笔逾期、结论；`inkcube report` 与质量台“导出审稿报告”。

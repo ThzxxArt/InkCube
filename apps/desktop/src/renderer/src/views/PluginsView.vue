@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { NButton, NSwitch, NTag, useMessage } from 'naive-ui'
-import type { PluginSummary } from '@inkcube/contract'
+import { NButton, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
+import type { MarketPlugin, PluginSummary } from '@inkcube/contract'
 
 const message = useMessage()
 
@@ -36,6 +36,9 @@ const fallback: PluginSummary[] = [
 ]
 
 const plugins = ref<PluginSummary[]>([])
+const market = ref<MarketPlugin[]>([])
+const marketLoading = ref(false)
+const installing = ref<string | null>(null)
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
@@ -43,6 +46,35 @@ async function load(): Promise<void> {
   } else {
     plugins.value = fallback
   }
+}
+
+async function loadMarket(): Promise<void> {
+  if (!window.ink) return
+  marketLoading.value = true
+  try {
+    market.value = await window.ink.plugins.market()
+  } catch {
+    market.value = []
+  } finally {
+    marketLoading.value = false
+  }
+}
+
+async function installMarket(entry: MarketPlugin): Promise<void> {
+  if (!window.ink) return
+  installing.value = entry.id
+  try {
+    plugins.value = await window.ink.plugins.installMarket(entry.id)
+    message.success(`已安装 ${entry.name}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    installing.value = null
+  }
+}
+
+function installed(id: string): boolean {
+  return plugins.value.some((plugin) => plugin.id === id)
 }
 
 async function toggle(plugin: PluginSummary): Promise<void> {
@@ -71,6 +103,7 @@ function permissionsText(plugin: PluginSummary): string {
 
 onMounted(() => {
   void load()
+  void loadMarket()
 })
 </script>
 
@@ -118,5 +151,43 @@ onMounted(() => {
         </div>
       </article>
     </div>
+
+    <section class="panel plugin-market">
+      <div class="panel-head">
+        <h2>插件市场</h2>
+        <span class="ink-muted">远端索引不可达时回退到内置官方目录</span>
+      </div>
+      <div v-if="marketLoading" class="command-empty"><n-spin size="small" /> 加载市场…</div>
+      <div v-else-if="market.length === 0" class="panel-note">
+        市场索引暂不可用；可使用“安装插件”导入本地目录或 .inkpkg。
+      </div>
+      <div v-else class="plugin-grid">
+        <article v-for="entry in market" :key="entry.id" class="plugin-card market-card">
+          <div class="panel-head">
+            <div>
+              <h2>{{ entry.name }}</h2>
+              <p class="mono ink-muted">{{ entry.id }} · v{{ entry.version }}</p>
+            </div>
+            <n-tag size="small" :bordered="false" type="info">{{ entry.source }}</n-tag>
+          </div>
+          <p class="ink-muted market-desc">{{ entry.description }}</p>
+          <div class="entity-chip-row">
+            <span v-for="kind in entry.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
+            <span v-if="entry.author" class="ink-chip">{{ entry.author }}</span>
+          </div>
+          <div class="plugin-actions">
+            <n-button
+              size="tiny"
+              type="primary"
+              :disabled="installed(entry.id)"
+              :loading="installing === entry.id"
+              @click="installMarket(entry)"
+            >
+              {{ installed(entry.id) ? '已安装' : '安装' }}
+            </n-button>
+          </div>
+        </article>
+      </div>
+    </section>
   </section>
 </template>

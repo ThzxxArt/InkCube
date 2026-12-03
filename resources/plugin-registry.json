@@ -1,0 +1,39 @@
+{
+  "schema": "inkcube/registry@1",
+  "generatedAt": "2026-12-03T00:00:00.000Z",
+  "plugins": [
+    {
+      "id": "ink-plugin-gatepack-webnovel",
+      "name": "网文门控包",
+      "version": "0.1.0",
+      "description": "网文平台门控与规则包，覆盖质量列与禁词检查。",
+      "author": "ThzxxArt",
+      "kinds": ["gate", "rulepack"],
+      "permissions": { "fs": { "read": ["$project/outline/**"], "write": [] } },
+      "checksum": "sha256:dev-placeholder",
+      "localPath": "plugins/ink-gatepack-webnovel"
+    },
+    {
+      "id": "ink-plugin-agent-continuity",
+      "name": "连续性审计",
+      "version": "0.1.0",
+      "description": "逐章连续性审计 Agent，检查人物、时间线与账本一致性。",
+      "author": "ThzxxArt",
+      "kinds": ["agent"],
+      "permissions": { "llm": { "budget": { "maxCallsPerChapter": 1 } } },
+      "checksum": "sha256:dev-placeholder",
+      "localPath": "plugins/ink-agent-continuity"
+    },
+    {
+      "id": "ink-plugin-style-cold-suspense",
+      "name": "冷硬悬疑风格包",
+      "version": "0.1.0",
+      "description": "冷硬悬疑风格规则与主题令牌。",
+      "author": "ThzxxArt",
+      "kinds": ["rulepack", "theme"],
+      "permissions": { "fs": { "read": ["$plugin/**"], "write": [] } },
+      "checksum": "sha256:dev-placeholder",
+      "localPath": "plugins/ink-style-cold-suspense"
+    }
+  ]
+}

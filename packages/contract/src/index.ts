@@ -280,6 +280,20 @@ export interface SearchHit {
   score: number
 }
 
+export interface MarketPlugin {
+  id: string
+  name: string
+  version: string
+  description: string
+  author?: string
+  kinds: PluginKind[]
+  permissions: Record<string, unknown>
+  source: 'bundled' | 'remote'
+  checksum?: string
+  downloadUrl?: string
+  localPath?: string
+}
+
 export type RunEventKind =
   'system' | 'user' | 'assistant' | 'reasoning' | 'tool' | 'inject' | 'gate' | 'tx' | 'error'
 
@@ -537,6 +551,8 @@ export const IPC_CHANNELS = {
   pluginsList: 'ink:plugins:list',
   pluginsToggle: 'ink:plugins:toggle',
   pluginsInstall: 'ink:plugins:install',
+  pluginsMarket: 'ink:plugins:market',
+  pluginsInstallMarket: 'ink:plugins:install-market',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   secretsStatus: 'ink:secrets:status',
@@ -599,6 +615,8 @@ export interface InkBridge {
     list(): Promise<PluginSummary[]>
     toggle(id: string): Promise<void>
     install(): Promise<PluginSummary[]>
+    market(): Promise<MarketPlugin[]>
+    installMarket(id: string): Promise<PluginSummary[]>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>
