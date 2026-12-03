@@ -1,0 +1,44 @@
+import { expect, test } from './fixtures'
+
+test('命令面板搜索并跳转到章节', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.app-shell')
+  await page.keyboard.press('Control+K')
+  await page.waitForSelector('.command-panel')
+  await page.keyboard.type('码头')
+  await page.waitForSelector('.command-result')
+  await expect(page.locator('.command-result').first()).toContainText('第4章')
+  await page.locator('.command-result').first().click()
+  await expect(page).toHaveURL(/\/manuscript\/4/)
+  await expect(page.locator('.page-header h1')).toContainText('雾里的第七码头')
+})
+
+test('设定集编辑实体并保存', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/world')
+  await page.waitForSelector('.entity-card')
+  await page.getByRole('button', { name: '编辑' }).first().click()
+  await page.waitForSelector('.entity-modal')
+  const name = page.locator('.entity-modal').getByPlaceholder('沈砚')
+  await name.fill('沈砚')
+  await page.getByRole('button', { name: '保存实体' }).click()
+  await expect(page.locator('.entity-modal')).toBeHidden()
+})
+
+test('章卡编辑弹窗保存节拍', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/outline')
+  await page.waitForSelector('.data-table')
+  await page.getByRole('button', { name: '编辑章卡' }).first().click()
+  await page.waitForSelector('.entity-modal')
+  await expect(page.locator('.entity-modal')).toContainText('节拍（5–8）')
+  await page.getByRole('button', { name: '保存章卡' }).click()
+  await expect(page.locator('.entity-modal')).toBeHidden()
+})
+
+test('质量台下载 Markdown 审稿报告', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/quality')
+  await page.waitForSelector('.data-table')
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出审稿报告' }).click()
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toContain('审稿报告')
+})

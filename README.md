@@ -49,7 +49,7 @@ pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 �
 | `pnpm package` | electron-builder 打包（需先构建） |
 | `pnpm rebuild:electron` | 重建 better-sqlite3 的 Electron ABI |
 | `pnpm test` | Vitest 单测 / 集成测试 |
-| `pnpm test:e2e` | Playwright 视觉回归（10 个主界面 + 命令面板） |
+| `pnpm test:e2e` | Playwright E2E + 视觉回归（16 个测试 / 11 张基线） |
 | `pnpm test:e2e:update` | 更新视觉基线（需 WenQuanYi Zen Hei 字体） |
 | `pnpm coverage` | 覆盖率报告 |
 | `pnpm lint` / `pnpm format:check` | 代码规范 |
