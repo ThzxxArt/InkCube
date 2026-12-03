@@ -25,6 +25,10 @@ const api: InkBridge = {
   },
   outline: {
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.outlineList, projectId),
+    plan: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.outlinePlan, projectId, chapterNo),
+    savePlan: (projectId, chapterNo, plan) =>
+      ipcRenderer.invoke(IPC_CHANNELS.outlineSavePlan, projectId, chapterNo, plan),
   },
   worldbook: {
     entities: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookEntities, projectId),

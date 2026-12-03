@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type {
+  ChapterPlanInput,
   CreateProjectInput,
   OutlineRow,
   ProjectSummary,
@@ -315,8 +316,16 @@ export class WorkspaceService {
           input.status ?? 'active',
         )
     }
-    const entity = this.entities(rootPathInput).find((item) => item.id === id)
-    if (!entity) throw new InkError('INK_PROJECT_NOT_FOUND', `实体写入失败：${id}`)
+    const entity = {
+      id,
+      kind,
+      name,
+      aliases: input.aliases.filter(Boolean),
+      summary: input.summary,
+      locked: input.locked?.trim() || null,
+      firstChapter: input.firstChapter ?? null,
+      status: input.status ?? 'active',
+    }
     return entity
   }
 
@@ -464,6 +473,64 @@ export class WorkspaceService {
   savePlan(rootPathInput: string, chapterNo: number, plan: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`, plan)
+  }
+
+  readChapterPlan(rootPathInput: string, chapterNo: number): ChapterPlanInput | null {
+    const { root } = this.handleFor(rootPathInput)
+    const path = join(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`)
+    if (!existsSync(path)) return null
+    try {
+      const raw = parseYaml(readFileSync(path, 'utf8')) as Partial<ChapterPlanInput> | null
+      if (!raw || typeof raw !== 'object') return null
+      return {
+        title: String(raw.title ?? ''),
+        pov: String(raw.pov ?? ''),
+        goal: String(raw.goal ?? ''),
+        obstacle: String(raw.obstacle ?? ''),
+        hook: String(raw.hook ?? ''),
+        beats: Array.isArray(raw.beats)
+          ? raw.beats.map((beat) => ({
+              goal: String(beat.goal ?? ''),
+              obstacle: String(beat.obstacle ?? ''),
+              turn: String(beat.turn ?? ''),
+            }))
+          : [],
+        wordTarget:
+          raw.wordTarget &&
+          typeof raw.wordTarget === 'object' &&
+          typeof raw.wordTarget.min === 'number' &&
+          typeof raw.wordTarget.max === 'number'
+            ? { min: raw.wordTarget.min, max: raw.wordTarget.max }
+            : undefined,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  saveChapterPlan(rootPathInput: string, chapterNo: number, plan: ChapterPlanInput): void {
+    if (!plan.title.trim()) throw new InkError('INK_PROJECT_INVALID_FIELD', '章卡标题不能为空')
+    if (plan.beats.length < 5 || plan.beats.length > 8) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '章卡节拍必须 5–8 个')
+    }
+    if (
+      plan.beats.some((beat) => !beat.goal.trim() || !beat.obstacle.trim() || !beat.turn.trim())
+    ) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '节拍 goal/obstacle/turn 不能为空')
+    }
+    this.savePlan(rootPathInput, chapterNo, {
+      title: plan.title.trim(),
+      pov: plan.pov?.trim() ?? '',
+      goal: plan.goal?.trim() ?? '',
+      obstacle: plan.obstacle?.trim() ?? '',
+      hook: plan.hook?.trim() ?? '',
+      beats: plan.beats.map((beat) => ({
+        goal: beat.goal.trim(),
+        obstacle: beat.obstacle.trim(),
+        turn: beat.turn.trim(),
+      })),
+      wordTarget: plan.wordTarget ?? { min: 2600, max: 3400 },
+    })
   }
 
   saveNightRunReport(rootPathInput: string, report: NightRunReport): string {

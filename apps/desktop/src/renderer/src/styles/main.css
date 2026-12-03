@@ -1113,6 +1113,14 @@ kbd {
   width: min(720px, calc(100vw - 32px)) !important;
 }
 
+.beat-row {
+  display: grid;
+  grid-template-columns: 32px repeat(3, minmax(0, 1fr)) 32px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));

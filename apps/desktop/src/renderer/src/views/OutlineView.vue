@@ -1,12 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { NTag } from 'naive-ui'
-import type { OutlineRow } from '@inkcube/contract'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { NButton, NInput, NInputNumber, NModal, NTag, useMessage } from 'naive-ui'
+import type { ChapterPlanInput, OutlineRow } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 
+const message = useMessage()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const rows = ref<OutlineRow[]>([])
+const show = ref(false)
+const saving = ref(false)
+const chapterNo = ref(1)
+const form = reactive<ChapterPlanInput>({
+  title: '',
+  pov: '',
+  goal: '',
+  obstacle: '',
+  hook: '',
+  beats: [],
+  wordTarget: { min: 2600, max: 3400 },
+})
 
 function tagType(status: string): 'success' | 'warning' | 'info' | 'default' {
   if (status === 'done') return 'success'
@@ -17,6 +30,64 @@ function tagType(status: string): 'success' | 'warning' | 'info' | 'default' {
 async function load(): Promise<void> {
   if (window.ink && projectId.value) {
     rows.value = await window.ink.outline.list(projectId.value)
+  }
+}
+
+function emptyPlan(title: string): ChapterPlanInput {
+  return {
+    title,
+    pov: '',
+    goal: '',
+    obstacle: '',
+    hook: '',
+    beats: Array.from({ length: 6 }, () => ({ goal: '', obstacle: '', turn: '' })),
+    wordTarget: { min: 2600, max: 3400 },
+  }
+}
+
+async function openEdit(row: OutlineRow): Promise<void> {
+  chapterNo.value = row.chapterNo
+  const plan =
+    (window.ink && projectId.value
+      ? await window.ink.outline.plan(projectId.value, row.chapterNo)
+      : null) ?? emptyPlan(row.title)
+  Object.assign(form, {
+    title: plan.title || row.title,
+    pov: plan.pov ?? '',
+    goal: plan.goal ?? '',
+    obstacle: plan.obstacle ?? '',
+    hook: plan.hook ?? '',
+    beats: plan.beats.length ? plan.beats.map((beat) => ({ ...beat })) : emptyPlan(row.title).beats,
+    wordTarget: plan.wordTarget ?? { min: 2600, max: 3400 },
+  })
+  show.value = true
+}
+
+function addBeat(): void {
+  if (form.beats.length >= 8) return
+  form.beats.push({ goal: '', obstacle: '', turn: '' })
+}
+
+function removeBeat(index: number): void {
+  if (form.beats.length <= 5) return
+  form.beats.splice(index, 1)
+}
+
+async function save(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  saving.value = true
+  try {
+    await window.ink.outline.savePlan(projectId.value, chapterNo.value, {
+      ...form,
+      wordTarget: form.wordTarget ?? { min: 2600, max: 3400 },
+    })
+    show.value = false
+    await load()
+    message.success(`第 ${chapterNo.value} 章章卡已保存`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -31,7 +102,7 @@ onMounted(() => {
       <div>
         <p class="eyebrow">Outline</p>
         <h1>章卡表</h1>
-        <p class="ink-muted">章号、状态与节拍来自项目真实数据；章卡文件位于 plans/。</p>
+        <p class="ink-muted">章号、状态与节拍来自项目真实数据；点“编辑章卡”写入 plans/。</p>
       </div>
       <div class="page-actions">
         <n-tag :bordered="false" type="info">{{ rows.length }} 章</n-tag>
@@ -48,6 +119,7 @@ onMounted(() => {
             <th>字数</th>
             <th>评分</th>
             <th>节拍</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
@@ -62,12 +134,60 @@ onMounted(() => {
             <td class="mono">{{ chapter.wordCount.toLocaleString() }}</td>
             <td class="mono">{{ chapter.score ?? '—' }}</td>
             <td class="mono">{{ chapter.beats || '—' }}</td>
+            <td><n-button size="tiny" text @click="openEdit(chapter)">编辑章卡</n-button></td>
           </tr>
           <tr v-if="rows.length === 0">
-            <td colspan="6" class="ink-muted">暂无章节；保存草稿或生成章卡后出现。</td>
+            <td colspan="7" class="ink-muted">暂无章节；保存草稿或生成章卡后出现。</td>
           </tr>
         </tbody>
       </table>
     </section>
+
+    <n-modal
+      v-model:show="show"
+      preset="card"
+      title="章卡编辑"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <div class="nightrun-form">
+        <label class="field"><span>标题</span><n-input v-model:value="form.title" /></label>
+        <label class="field"><span>视角人物</span><n-input v-model:value="form.pov" /></label>
+        <label class="field"><span>目标</span><n-input v-model:value="form.goal" /></label>
+        <label class="field"><span>核心阻力</span><n-input v-model:value="form.obstacle" /></label>
+        <label class="field"><span>章末钩子</span><n-input v-model:value="form.hook" /></label>
+        <label class="field"
+          ><span>目标字数</span
+          ><n-input-number
+            :value="form.wordTarget?.min"
+            :min="1"
+            @update:value="
+              (value) =>
+                (form.wordTarget = { min: value ?? 2600, max: form.wordTarget?.max ?? 3400 })
+            "
+        /></label>
+      </div>
+
+      <div class="panel-head">
+        <h2>节拍（5–8）</h2>
+        <n-button size="tiny" secondary :disabled="form.beats.length >= 8" @click="addBeat"
+          >加一拍</n-button
+        >
+      </div>
+      <div v-for="(beat, index) in form.beats" :key="index" class="beat-row">
+        <span class="mono">#{{ index + 1 }}</span>
+        <n-input v-model:value="beat.goal" placeholder="目标" />
+        <n-input v-model:value="beat.obstacle" placeholder="阻力" />
+        <n-input v-model:value="beat.turn" placeholder="转折" />
+        <n-button size="tiny" text :disabled="form.beats.length <= 5" @click="removeBeat(index)"
+          >删</n-button
+        >
+      </div>
+
+      <div class="page-actions wrap">
+        <n-button @click="show = false">取消</n-button>
+        <n-button type="primary" :loading="saving" @click="save">保存章卡</n-button>
+      </div>
+    </n-modal>
   </section>
 </template>

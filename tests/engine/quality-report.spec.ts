@@ -74,8 +74,16 @@ describe('quality report', () => {
         scores: { 'R-W-01': 12 },
         issues: [{ code: 'R-P-01', severity: 'blocking', message: '钩子不足' }],
       })
+      service.saveDraft(root, 2, '# 第2章 船\n\n正文。')
+      service.saveDraft(root, 3, '# 第3章 岸\n\n正文。')
+      service.saveReview(root, 3, {
+        schema: 'inkcube/review@1',
+        scores: { 'R-W-01': 10 },
+        issues: [null, {}],
+      })
       const markdown = service.qualityReport(root)
       expect(markdown).toContain('钩子不足')
+      expect(markdown).toContain('R-X-00')
       expect(markdown).toContain('| 1 | 雾 |')
     } finally {
       service.closeAll()

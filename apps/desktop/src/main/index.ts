@@ -18,6 +18,7 @@ import {
   RULEPACK_VERSION,
   type AppInfo,
   type ArchiveReceipt,
+  type ChapterPlanInput,
   type CreateProjectInput,
   type GateReport,
   type MarketPlugin,
@@ -518,6 +519,14 @@ function registerIpc(): void {
   )
   ipcMain.handle(IPC_CHANNELS.outlineList, (_event, projectId: string) =>
     workspace.outline(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.outlinePlan, (_event, projectId: string, chapterNo: number) =>
+    workspace.readChapterPlan(rootFor(projectId), chapterNo),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.outlineSavePlan,
+    (_event, projectId: string, chapterNo: number, plan: ChapterPlanInput) =>
+      workspace.saveChapterPlan(rootFor(projectId), chapterNo, plan),
   )
   ipcMain.handle(IPC_CHANNELS.worldbookEntities, (_event, projectId: string) =>
     workspace.entities(rootFor(projectId)),

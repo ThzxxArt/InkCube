@@ -311,6 +311,16 @@ export interface WorldEntityInput {
   status?: string
 }
 
+export interface ChapterPlanInput {
+  title: string
+  pov?: string
+  goal?: string
+  obstacle?: string
+  hook?: string
+  beats: Array<{ goal: string; obstacle: string; turn: string }>
+  wordTarget?: { min: number; max: number }
+}
+
 export interface MarketPlugin {
   id: string
   name: string
@@ -568,6 +578,8 @@ export const IPC_CHANNELS = {
   qualityDetail: 'ink:quality:detail',
   qualityReport: 'ink:quality:report',
   outlineList: 'ink:outline:list',
+  outlinePlan: 'ink:outline:plan',
+  outlineSavePlan: 'ink:outline:save-plan',
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
   traceRuns: 'ink:trace:runs',
@@ -620,6 +632,8 @@ export interface InkBridge {
   }
   outline: {
     list(projectId: string): Promise<OutlineRow[]>
+    plan(projectId: string, chapterNo: number): Promise<ChapterPlanInput | null>
+    savePlan(projectId: string, chapterNo: number, plan: ChapterPlanInput): Promise<void>
   }
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>

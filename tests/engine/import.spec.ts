@@ -80,10 +80,14 @@ describe('existing manuscript import', () => {
         [
           { title: '第一章 雾', content: '导入正文一。', startLine: 1, chars: 5 },
           { title: '第2章 船', content: '导入正文二。', startLine: 3, chars: 5 },
+          { title: '正文', content: '无章号标题。', startLine: 5, chars: 5 },
+          { title: '', content: '空标题。', startLine: 7, chars: 4 },
         ],
         'legacy.txt',
       )
-      expect(snapshots).toHaveLength(2)
+      expect(snapshots).toHaveLength(4)
+      expect(snapshots[2]?.title).toBe('正文')
+      expect(snapshots[3]?.title).toBe('第4章')
       expect(snapshots[0]?.status).toBe('P3')
       expect(service.readChapter(root, 1).title).toBe('雾')
       expect(service.readChapter(root, 2).text).toContain('导入正文二')

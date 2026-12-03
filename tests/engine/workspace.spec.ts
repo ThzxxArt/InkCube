@@ -265,9 +265,12 @@ describe('workspace service', () => {
       })
       writeFileSync(join(root, 'plans/ch002.chapter.yaml'), 'bad: [', 'utf8')
       service.saveDraft(root, 2, '# 第2章 船\n\n正文。')
+      service.saveDraft(root, 3, '# 第3章 岸\n\n正文。')
+      writeFileSync(join(root, 'plans/ch003.chapter.yaml'), 'title: 空节拍\n', 'utf8')
       const outline = service.outline(root)
       expect(outline[0]).toMatchObject({ chapterNo: 1, beats: 6 })
       expect(outline[1]).toMatchObject({ chapterNo: 2, beats: 0 })
+      expect(outline[2]).toMatchObject({ chapterNo: 3, beats: 0 })
 
       const handle = (
         service as unknown as { handles: Map<string, { database: InkDatabase }> }
@@ -300,22 +303,25 @@ describe('workspace service', () => {
         null,
       )
       insert?.run('e3', summary.id, '设定', '潮汐', null, '{}', '{"radius":5}', 2, 'active')
+      insert?.run('e4', summary.id, '设定', '旧约', null, '[]', '123', null, null)
       const entities = service.entities(root)
-      expect(entities[0]).toMatchObject({
-        name: '沈砚',
+      expect(entities.find((item) => item.name === '沈砚')).toMatchObject({
         aliases: ['阿砚'],
         summary: '主角',
         locked: '左眼有疤',
         firstChapter: 1,
       })
-      expect(entities[1]).toMatchObject({
-        name: '码头',
+      expect(entities.find((item) => item.name === '码头')).toMatchObject({
         aliases: [],
         summary: '',
         locked: '常年浓雾',
       })
-      expect(entities[2]?.locked).toBe('{"radius":5}')
-      expect(entities[2]?.status).toBe('active')
+      expect(entities.find((item) => item.name === '潮汐')?.locked).toBe('{"radius":5}')
+      expect(entities.find((item) => item.name === '潮汐')?.status).toBe('active')
+      expect(entities.find((item) => item.name === '旧约')).toMatchObject({
+        summary: '',
+        locked: '123',
+      })
     } finally {
       service.closeAll()
     }
@@ -363,6 +369,59 @@ describe('workspace service', () => {
       expect(() =>
         service.saveEntity(root, { kind: ' ', name: 'x', aliases: [], summary: '' }),
       ).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章卡读写与 5–8 节拍校验', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const plan = {
+        title: '雾',
+        pov: '沈砚',
+        goal: '找到账本',
+        obstacle: '管事阻拦',
+        hook: '账本最后一页',
+        beats: Array.from({ length: 6 }, (_, index) => ({
+          goal: `目标${index + 1}`,
+          obstacle: '阻力',
+          turn: '转折',
+        })),
+      }
+      service.saveChapterPlan(root, 1, plan)
+      const read = service.readChapterPlan(root, 1)
+      expect(read).toMatchObject({ title: '雾', pov: '沈砚' })
+      expect(read?.beats).toHaveLength(6)
+      expect(read?.wordTarget).toEqual({ min: 2600, max: 3400 })
+      expect(service.readChapterPlan(root, 2)).toBeNull()
+
+      expect(() =>
+        service.saveChapterPlan(root, 1, { ...plan, beats: plan.beats.slice(0, 4) }),
+      ).toThrow(InkError)
+      expect(() =>
+        service.saveChapterPlan(root, 1, {
+          ...plan,
+          beats: plan.beats.map((beat) => ({ ...beat, goal: '' })),
+        }),
+      ).toThrow(InkError)
+      expect(() => service.saveChapterPlan(root, 1, { ...plan, title: ' ' })).toThrow(InkError)
+      writeFileSync(join(root, 'plans/ch003.chapter.yaml'), 'bad: [', 'utf8')
+      expect(service.readChapterPlan(root, 3)).toBeNull()
+      writeFileSync(
+        join(root, 'plans/ch004.chapter.yaml'),
+        'title: 极简\npov: null\nbeats: nope\nwordTarget: { min: 100 }\n',
+        'utf8',
+      )
+      expect(service.readChapterPlan(root, 4)).toMatchObject({
+        title: '极简',
+        pov: '',
+        beats: [],
+        wordTarget: undefined,
+      })
+      writeFileSync(join(root, 'plans/ch005.chapter.yaml'), '', 'utf8')
+      expect(service.readChapterPlan(root, 5)).toBeNull()
     } finally {
       service.closeAll()
     }
