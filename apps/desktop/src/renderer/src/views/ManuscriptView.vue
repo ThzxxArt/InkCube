@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NTag, useMessage } from 'naive-ui'
-import { countChars, createAnchor, diffText, resolveAnchor } from '@inkcube/domain'
+import { NButton, NCheckbox, NModal, NTag, useMessage } from 'naive-ui'
+import {
+  applyParagraphHunks,
+  countChars,
+  createAnchor,
+  diffParagraphs,
+  diffText,
+  resolveAnchor,
+  type ParagraphDiffHunk,
+} from '@inkcube/domain'
 import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
 import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
@@ -29,6 +37,18 @@ const generating = ref(false)
 const generationProgress = ref('')
 const stageBusy = ref<'revise' | 'check' | 'ledger' | 'finalize' | ''>('')
 const stageMessage = ref('')
+const suggestionHunks = ref<ParagraphDiffHunk[]>([])
+const suggestionAccepted = ref<boolean[]>([])
+const showSuggestion = ref(false)
+const suggestionApplying = ref(false)
+const acceptedChanges = computed(
+  () =>
+    suggestionHunks.value.filter((hunk, index) => hunk.changed && suggestionAccepted.value[index])
+      .length,
+)
+const changedHunks = computed(() =>
+  suggestionHunks.value.map((hunk, index) => ({ hunk, index })).filter((item) => item.hunk.changed),
+)
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 let autosave: ReturnType<typeof setTimeout> | undefined
 const beats = [
@@ -86,18 +106,53 @@ async function submit(): Promise<void> {
 async function revise(): Promise<void> {
   if (!projectId.value || !window.ink || stageBusy.value) return
   stageBusy.value = 'revise'
-  stageMessage.value = 'P5 修订中…'
+  stageMessage.value = 'P5 生成修订建议中…'
   try {
-    const result = await window.ink.chapter.revise(projectId.value, chapterNo.value, {})
-    text.value = result.text
-    stageMessage.value = `P5 修订完成 · 处理 ${result.issues} 条 issue`
-    message.success('修订已写入草稿')
+    await save()
+    const original = text.value
+    const result = await window.ink.chapter.suggest(projectId.value, chapterNo.value, {})
+    suggestionHunks.value = diffParagraphs(original, result.text)
+    suggestionAccepted.value = suggestionHunks.value.map(() => true)
+    showSuggestion.value = true
+    stageMessage.value = `P5 建议已生成 · 处理 ${result.issues} 条 issue · 待逐段确认`
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     stageBusy.value = ''
   }
+}
+
+async function acceptSuggestion(): Promise<void> {
+  if (!projectId.value || !window.ink || suggestionApplying.value) return
+  if (acceptedChanges.value === 0) {
+    message.warning('至少接受一个修改段落，或全部拒绝')
+    return
+  }
+  suggestionApplying.value = true
+  try {
+    const textValue = applyParagraphHunks(suggestionHunks.value, suggestionAccepted.value)
+    const snapshot = await window.ink.chapter.applyRevision(
+      projectId.value,
+      chapterNo.value,
+      textValue,
+    )
+    text.value = snapshot.text
+    await chapterStore.load(projectId.value, chapterNo.value)
+    showSuggestion.value = false
+    stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
+    message.success('修订建议已写入草稿')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    suggestionApplying.value = false
+  }
+}
+
+function rejectSuggestion(): void {
+  showSuggestion.value = false
+  stageMessage.value = 'P5 修订建议已全部拒绝，正文未改动'
+  message.info('已保留原文')
 }
 
 async function check(): Promise<void> {
@@ -235,6 +290,9 @@ onBeforeUnmount(() => {
       <n-button size="small" :loading="stageBusy === 'finalize'" @click="finalize"
         >定稿 P8</n-button
       >
+      <n-button v-if="changedHunks.length" size="small" @click="showSuggestion = true"
+        >查看修订建议</n-button
+      >
       <span v-if="stageMessage" class="ink-muted">{{ stageMessage }}</span>
     </div>
 
@@ -298,5 +356,45 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+
+    <n-modal
+      v-model:show="showSuggestion"
+      preset="card"
+      title="P5 修订建议 · 逐段接受"
+      class="suggestion-modal"
+      :bordered="false"
+      :mask-closable="false"
+    >
+      <p class="ink-muted">
+        共 {{ changedHunks.length }} 段修改。取消勾选即保留该段原文；未修改段落不会写入建议列表。
+      </p>
+      <div class="suggestion-list">
+        <article v-for="{ hunk, index } in changedHunks" :key="index" class="suggestion-hunk">
+          <n-checkbox
+            :checked="suggestionAccepted[index]"
+            @update:checked="(value: boolean) => (suggestionAccepted[index] = value)"
+            >采用本段</n-checkbox
+          >
+          <div class="suggestion-diff">
+            <p v-for="(paragraph, i) in hunk.before" :key="`b-${i}`" class="diff-delete">
+              {{ paragraph }}
+            </p>
+            <p v-for="(paragraph, i) in hunk.after" :key="`a-${i}`" class="diff-insert">
+              {{ paragraph }}
+            </p>
+          </div>
+        </article>
+      </div>
+      <div class="page-actions wrap">
+        <n-button @click="rejectSuggestion">全部拒绝</n-button>
+        <n-button
+          type="primary"
+          :loading="suggestionApplying"
+          :disabled="acceptedChanges === 0"
+          @click="acceptSuggestion"
+          >接受所选（{{ acceptedChanges }} 段）</n-button
+        >
+      </div>
+    </n-modal>
   </section>
 </template>

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { applyDiff, createAnchor, diffText, resolveAnchor } from '@inkcube/domain'
+import {
+  applyDiff,
+  applyParagraphHunks,
+  createAnchor,
+  diffParagraphs,
+  diffText,
+  resolveAnchor,
+  splitParagraphTexts,
+} from '@inkcube/domain'
 
 const text = '# 第1章 雾\n\n雾把码头吃掉了。\n\n沈砚往前走。'
 
@@ -49,5 +57,30 @@ describe('text anchors', () => {
     expect(diffText('abc', '').map((op) => op.type)).toContain('delete')
     expect(diffText('abc', 'xbc').map((op) => op.type)).toContain('insert')
     expect(diffText('相同', '相同').every((op) => op.type === 'equal')).toBe(true)
+  })
+
+  it('段落级建议 diff 支持逐段接受与拒绝', () => {
+    const before = '# 标题\n\n第一段\n\n第二段\n\n第三段'
+    const after = '# 标题\n\n第一段改\n\n第二段\n\n新增段\n\n第三段'
+    expect(splitParagraphTexts(before)).toEqual(['# 标题', '第一段', '第二段', '第三段'])
+    const hunks = diffParagraphs(before, after)
+    expect(hunks.filter((hunk) => hunk.changed)).toHaveLength(2)
+    expect(
+      applyParagraphHunks(
+        hunks,
+        hunks.map(() => true),
+      ),
+    ).toBe(after)
+    expect(
+      applyParagraphHunks(
+        hunks,
+        hunks.map(() => false),
+      ),
+    ).toBe(before)
+
+    const partial = hunks.map((hunk) => hunk.changed && hunk.after.includes('第一段改'))
+    const merged = applyParagraphHunks(hunks, partial)
+    expect(merged).toContain('第一段改')
+    expect(merged).not.toContain('新增段')
   })
 })

@@ -6,6 +6,7 @@ import {
 } from '@inkcube/contract'
 import { formatChapterHeading } from '@inkcube/domain'
 import type {
+  ChapterSnapshot,
   LedgerDeltaOperation,
   LedgerDeltaResult,
   ProjectSettings,
@@ -69,7 +70,7 @@ const SUMMARY_FIELDS = [
 export class ChapterStageService {
   constructor(private readonly workspace: WorkspaceService) {}
 
-  async revise(
+  async suggest(
     root: string,
     project: ProjectSummary,
     chapterNo: number,
@@ -93,9 +94,25 @@ ${chapter.text}`,
       temperature: 1.1,
     })
     const text = normalizeRevision(response.text, chapterNo, chapter.title)
-    this.workspace.saveDraft(root, chapterNo, text)
-    this.workspace.markStage(root, chapterNo, 'P5')
     return { text, costCents: response.costCents, issues: issues.length }
+  }
+
+  async revise(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<ReviseReport> {
+    const report = await this.suggest(root, project, chapterNo, model)
+    this.applyRevision(root, chapterNo, report.text)
+    return report
+  }
+
+  applyRevision(root: string, chapterNo: number, text: string): ChapterSnapshot {
+    if (!text.trim()) throw new InkError('INK_GATE_BLOCKED', '修订建议不能为空')
+    const snapshot = this.workspace.saveDraft(root, chapterNo, text)
+    this.workspace.markStage(root, chapterNo, 'P5')
+    return snapshot
   }
 
   check(root: string, chapterNo: number): GateReport {

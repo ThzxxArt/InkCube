@@ -649,6 +649,39 @@ async function reviseChapter(
   }
 }
 
+async function suggestChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterReviseRequest,
+): Promise<ChapterReviseReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).suggest(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.drafterModel),
+    )
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+function applyChapterRevision(projectId: string, chapterNo: number, text: string) {
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    return new ChapterStageService(workspace).applyRevision(rootFor(projectId), chapterNo, text)
+  } finally {
+    chapterStageActive = false
+  }
+}
+
 function checkChapter(projectId: string, chapterNo: number): GateReport {
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
@@ -803,6 +836,16 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterRevise,
     (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
       reviseChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterSuggest,
+    (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
+      suggestChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterApplyRevision,
+    (_event, projectId: string, chapterNo: number, text: string) =>
+      applyChapterRevision(projectId, chapterNo, text),
   )
   ipcMain.handle(IPC_CHANNELS.chapterCheck, (_event, projectId: string, chapterNo: number) =>
     checkChapter(projectId, chapterNo),

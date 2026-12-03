@@ -168,6 +168,24 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 建议模式不落盘，接受后才写 P5', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const suggestion = await stages.suggest(root, project, 1, fakeModel())
+      expect(suggestion.text).toContain('# 第1章 雾')
+      expect(service.readChapter(root, 1).text).toBe(DRAFT)
+      expect(service.readChapter(root, 1).status).toBe('P3')
+
+      const applied = stages.applyRevision(root, 1, suggestion.text)
+      expect(applied.text).toBe(suggestion.text)
+      expect(service.readChapter(root, 1).status).toBe('P5')
+      expect(() => stages.applyRevision(root, 1, '   ')).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P7 账本 delta 事务写入七类表并落盘', async () => {
     const { service, root, project } = setup()
     try {

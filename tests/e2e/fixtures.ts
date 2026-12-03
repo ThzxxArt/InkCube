@@ -144,6 +144,19 @@ export const test = base.extend({
             costCents: 5,
             issues: 1,
           }),
+          suggest: async (_projectId: string, no: number) => ({
+            text: chapter(no).text.replace(
+              '雾把码头吃掉了，连灯都只剩一团黄。',
+              '雾把整座码头吞掉了，连灯都只剩一团昏黄。',
+            ),
+            costCents: 5,
+            issues: 1,
+          }),
+          applyRevision: async (_projectId: string, no: number, textValue: string) => ({
+            ...chapter(no),
+            text: textValue,
+            status: 'P5',
+          }),
           check: async () => ({
             pass: true,
             blocking: [],

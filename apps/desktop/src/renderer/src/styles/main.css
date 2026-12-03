@@ -1165,6 +1165,36 @@ kbd {
   width: min(720px, calc(100vw - 32px)) !important;
 }
 
+.suggestion-modal {
+  width: min(900px, calc(100vw - 32px)) !important;
+}
+
+.suggestion-list {
+  display: grid;
+  gap: 10px;
+  max-height: 52vh;
+  overflow: auto;
+  margin: 10px 0;
+}
+
+.suggestion-hunk {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-2);
+}
+
+.suggestion-diff p {
+  margin: 4px 0;
+  padding: 2px 4px;
+  font-family: var(--ink-font-serif);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
 .beat-row {
   display: grid;
   grid-template-columns: 32px repeat(3, minmax(0, 1fr)) 32px;

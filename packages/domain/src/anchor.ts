@@ -99,9 +99,7 @@ export function diffText(before: string, after: string): DiffOperation[] {
   for (let i = a.length - 1; i >= 0; i -= 1) {
     for (let j = b.length - 1; j >= 0; j -= 1) {
       table[i]![j] =
-        a[i] === b[j]
-          ? (table[i + 1]![j + 1] ?? 0) + 1
-          : Math.max(table[i + 1]![j] ?? 0, table[i]![j + 1] ?? 0)
+        a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
     }
   }
   const operations: DiffOperation[] = []
@@ -143,4 +141,92 @@ export function applyDiff(before: string, operations: readonly DiffOperation[]):
     .filter((operation) => operation.type !== 'delete')
     .map((operation) => operation.value)
     .join('')
+}
+
+export interface ParagraphDiffHunk {
+  before: string[]
+  after: string[]
+  changed: boolean
+}
+
+export function splitParagraphTexts(text: string): string[] {
+  return text
+    .trim()
+    .split(/\n{2,}/u)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+}
+
+/**
+ * 段落级 LCS diff：用于 P5 修订建议的逐段接受/拒绝。
+ * changed=false 的段落两侧相同，不参与选择。
+ */
+export function diffParagraphs(before: string, after: string): ParagraphDiffHunk[] {
+  const a = splitParagraphTexts(before)
+  const b = splitParagraphTexts(after)
+  const table: number[][] = Array.from({ length: a.length + 1 }, () =>
+    Array.from({ length: b.length + 1 }, () => 0),
+  )
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      table[i]![j] =
+        a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
+    }
+  }
+  const operations: Array<{ type: 'equal' | 'delete' | 'insert'; value: string }> = []
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      operations.push({ type: 'equal', value: a[i]! })
+      i += 1
+      j += 1
+    } else if ((table[i + 1]![j] ?? 0) >= (table[i]![j + 1] ?? 0)) {
+      operations.push({ type: 'delete', value: a[i]! })
+      i += 1
+    } else {
+      operations.push({ type: 'insert', value: b[j]! })
+      j += 1
+    }
+  }
+  while (i < a.length) {
+    operations.push({ type: 'delete', value: a[i]! })
+    i += 1
+  }
+  while (j < b.length) {
+    operations.push({ type: 'insert', value: b[j]! })
+    j += 1
+  }
+
+  const hunks: ParagraphDiffHunk[] = []
+  let index = 0
+  while (index < operations.length) {
+    const operation = operations[index]!
+    if (operation.type === 'equal') {
+      hunks.push({ before: [operation.value], after: [operation.value], changed: false })
+      index += 1
+      continue
+    }
+    const beforeParagraphs: string[] = []
+    const afterParagraphs: string[] = []
+    while (index < operations.length && operations[index]!.type !== 'equal') {
+      const current = operations[index]!
+      if (current.type === 'delete') beforeParagraphs.push(current.value)
+      else afterParagraphs.push(current.value)
+      index += 1
+    }
+    hunks.push({ before: beforeParagraphs, after: afterParagraphs, changed: true })
+  }
+  return hunks
+}
+
+export function applyParagraphHunks(
+  hunks: readonly ParagraphDiffHunk[],
+  accepted: readonly boolean[],
+): string {
+  return hunks
+    .flatMap((hunk, index) =>
+      hunk.changed && accepted[index] === false ? hunk.before : hunk.after,
+    )
+    .join('\n\n')
 }

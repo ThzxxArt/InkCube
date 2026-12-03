@@ -655,6 +655,8 @@ export const IPC_CHANNELS = {
   chapterGenerate: 'ink:chapter:generate',
   chapterGenerateProgress: 'ink:chapter:generate-progress',
   chapterRevise: 'ink:chapter:revise',
+  chapterSuggest: 'ink:chapter:suggest',
+  chapterApplyRevision: 'ink:chapter:apply-revision',
   chapterCheck: 'ink:chapter:check',
   chapterSyncLedger: 'ink:chapter:sync-ledger',
   chapterFinalize: 'ink:chapter:finalize',
@@ -724,6 +726,12 @@ export interface InkBridge {
       chapterNo: number,
       request: ChapterReviseRequest,
     ): Promise<ChapterReviseReport>
+    suggest(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterReviseRequest,
+    ): Promise<ChapterReviseReport>
+    applyRevision(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
     check(projectId: string, chapterNo: number): Promise<GateReport>
     syncLedger(
       projectId: string,

@@ -25,6 +25,10 @@ const api: InkBridge = {
     },
     revise: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterRevise, projectId, chapterNo, request),
+    suggest: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterSuggest, projectId, chapterNo, request),
+    applyRevision: (projectId, chapterNo, text) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterApplyRevision, projectId, chapterNo, text),
     check: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterCheck, projectId, chapterNo),
     syncLedger: (projectId, chapterNo, request) =>
