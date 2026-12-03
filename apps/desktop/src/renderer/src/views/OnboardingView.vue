@@ -2,14 +2,20 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NInput, NInputNumber, NSelect } from 'naive-ui'
+import type { Genre, Platform, StylePackId } from '@inkcube/contract'
+import { useProjectStore } from '@/stores/project'
 
 const router = useRouter()
+const projectStore = useProjectStore()
 const step = ref(0)
 const title = ref('雾港档案')
-const genre = ref('悬疑')
-const platform = ref('fanqie')
-const stylePack = ref('cold-suspense')
+const genre = ref<Genre>('悬疑')
+const platform = ref<Platform>('fanqie')
+const stylePack = ref<StylePackId>('cold-suspense')
 const budget = ref<number | null>(30)
+const rootPath = ref('')
+const creating = ref(false)
+const error = ref<string | null>(null)
 
 const steps = ['题材与平台', '一句话种子', '文风层', '运营参数', '蓝图生成']
 const genreOptions = [
@@ -47,7 +53,41 @@ const styleOptions = [
 
 function next(): void {
   if (step.value < steps.length - 1) step.value += 1
-  else void router.push('/p/demo-wugang/command')
+  else void finish()
+}
+
+async function finish(): Promise<void> {
+  if (!rootPath.value) {
+    error.value = '请先选择项目目录'
+    step.value = 0
+    return
+  }
+  creating.value = true
+  error.value = null
+  try {
+    const id = await projectStore.create({
+      title: title.value,
+      genre: genre.value,
+      platform: platform.value,
+      stylePack: stylePack.value,
+      totalChapters: 120,
+      wordsMin: 2600,
+      wordsMax: 3400,
+      budgetCents: Math.round((budget.value ?? 30) * 100),
+      rootPath: rootPath.value,
+    })
+    if (id) void router.push(`/p/${id}/command`)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    creating.value = false
+  }
+}
+
+async function pickDirectory(): Promise<void> {
+  if (!window.ink) return
+  const selected = await window.ink.fs.pickDirectory()
+  if (selected) rootPath.value = selected
 }
 
 function prev(): void {
@@ -90,7 +130,14 @@ function prev(): void {
         <label class="field"
           ><span>平台</span><n-select v-model:value="platform" :options="platformOptions"
         /></label>
-        <p class="panel-note">平台决定默认规则包与字数区间。</p>
+        <label class="field">
+          <span>项目目录</span>
+          <div style="display: flex; gap: 8px">
+            <n-input :value="rootPath" readonly placeholder="选择一个空目录作为项目根" />
+            <n-button secondary @click="pickDirectory">选择</n-button>
+          </div>
+        </label>
+        <p class="panel-note">平台决定默认规则包与字数区间；项目目录将写入 8 个根条目。</p>
       </template>
 
       <template v-else-if="step === 1">
@@ -135,9 +182,11 @@ function prev(): void {
         </div>
       </template>
 
+      <p v-if="error" class="panel-note" style="color: var(--ink-danger)">{{ error }}</p>
+
       <div class="wizard-actions">
         <n-button secondary :disabled="step === 0" @click="prev">上一步</n-button>
-        <n-button type="primary" @click="next">{{
+        <n-button type="primary" :loading="creating" @click="next">{{
           step === steps.length - 1 ? '生成蓝图' : '下一步'
         }}</n-button>
       </div>

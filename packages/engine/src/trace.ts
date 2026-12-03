@@ -163,19 +163,33 @@ export class TraceService {
           trace_id: string
         }
       | undefined
-    if (!row) return undefined
-    return {
-      id: row.id,
-      projectId: row.project_id,
-      chapterNo: row.chapter_no,
-      agentId: row.agent_id,
-      stage: row.stage,
-      model: row.model,
-      status: row.status,
-      startedAt: row.started_at,
-      endedAt: row.ended_at,
-      traceId: row.trace_id,
-    }
+    return row ? rowToRun(row) : undefined
+  }
+
+  listRuns(projectId?: string): TraceRun[] {
+    const rows = (
+      projectId
+        ? this.database.db
+            .prepare('SELECT * FROM run WHERE project_id = ? ORDER BY started_at DESC')
+            .all(projectId)
+        : this.database.db.prepare('SELECT * FROM run ORDER BY started_at DESC').all()
+    ) as Array<{
+      id: string
+      project_id: string | null
+      chapter_no: number | null
+      agent_id: string
+      stage: string | null
+      model: string
+      status: string
+      started_at: string
+      ended_at: string | null
+      trace_id: string
+    }>
+    return rows.map(rowToRun)
+  }
+
+  events(runId: string): TraceEvent[] {
+    return this.eventsFor(runId)
   }
 
   rebuildRequest(runId: string): RequestSnapshot {
@@ -283,4 +297,30 @@ export class TraceService {
 
 function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function rowToRun(row: {
+  id: string
+  project_id: string | null
+  chapter_no: number | null
+  agent_id: string
+  stage: string | null
+  model: string
+  status: string
+  started_at: string
+  ended_at: string | null
+  trace_id: string
+}): TraceRun {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    chapterNo: row.chapter_no,
+    agentId: row.agent_id,
+    stage: row.stage,
+    model: row.model,
+    status: row.status,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    traceId: row.trace_id,
+  }
 }

@@ -1,43 +1,23 @@
 <script setup lang="ts">
-import { NTag } from 'naive-ui'
+import { computed, onMounted } from 'vue'
+import { NButton, NTag } from 'naive-ui'
+import { useProjectStore } from '@/stores/project'
+import { useTraceStore } from '@/stores/trace'
 
-const runs = [
-  {
-    id: 'run_01HX7',
-    agent: 'drafter',
-    stage: 'P3',
-    model: 'deepseek-v4-flash',
-    tokens: '18.2k',
-    cost: '¥0.012',
-    status: 'ok',
-  },
-  {
-    id: 'run_01HX6',
-    agent: 'reviewer',
-    stage: 'P4',
-    model: 'deepseek-v4-pro',
-    tokens: '9.4k',
-    cost: '¥0.031',
-    status: 'ok',
-  },
-  {
-    id: 'run_01HX5',
-    agent: 'continuity',
-    stage: 'P6',
-    model: 'deepseek-v4-flash',
-    tokens: '6.1k',
-    cost: '¥0.004',
-    status: 'failed',
-  },
-]
+const projectStore = useProjectStore()
+const traceStore = useTraceStore()
+const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const selected = computed(() => traceStore.runs.find((run) => run.id === traceStore.selectedRun))
 
-const events = [
-  { kind: 'system', at: '10:02:11', text: '进入 P4 评审 · rulepack 1.0.0' },
-  { kind: 'inject', at: '10:02:12', text: '注入 chapter_plan (820 tok) / summary_card (410 tok)' },
-  { kind: 'assistant', at: '10:02:19', text: '15 维评分完成：total 118，A 组 66/90' },
-  { kind: 'gate', at: '10:02:19', text: 'PG-07 blocking：总分低于 120' },
-  { kind: 'error', at: '10:02:20', text: 'INK_SCORE_BELOW_THRESHOLD · 定向修订' },
-]
+function eventText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return String(payload)
+  const record = payload as Record<string, unknown>
+  return String(record.message ?? record.content ?? record.kind ?? JSON.stringify(payload))
+}
+
+onMounted(() => {
+  if (projectId.value) void traceStore.load(projectId.value)
+})
 </script>
 
 <template>
@@ -49,55 +29,96 @@ const events = [
         <p class="ink-muted">append-only run_event；可回放、可分叉，模型到底看到了什么可查。</p>
       </div>
       <div class="page-actions">
-        <n-tag :bordered="false" type="info">最近 24h · 37 runs</n-tag>
+        <n-tag :bordered="false" type="info">{{ traceStore.runs.length }} runs</n-tag>
+        <n-button secondary @click="projectId && traceStore.load(projectId)">刷新</n-button>
       </div>
     </header>
 
     <div class="trace-grid">
       <section class="panel">
         <div class="panel-head"><h2>Run 列表</h2></div>
-        <div v-for="run in runs" :key="run.id" class="run-row">
+        <div
+          v-for="run in traceStore.runs"
+          :key="run.id"
+          class="run-row"
+          :class="{ selected: run.id === traceStore.selectedRun }"
+          @click="projectId && traceStore.select(projectId, run.id)"
+        >
           <div>
-            <strong class="mono">{{ run.id }}</strong>
-            <p class="ink-muted">{{ run.agent }} · {{ run.stage }} · {{ run.model }}</p>
+            <strong class="mono">{{ run.id.slice(0, 8) }}</strong>
+            <p class="ink-muted">{{ run.agentId }} · {{ run.stage ?? '—' }} · {{ run.model }}</p>
           </div>
           <div class="run-meta">
-            <span class="mono">{{ run.tokens }}</span>
-            <span class="mono">{{ run.cost }}</span>
-            <span class="health-dot" :class="run.status === 'ok' ? 'ok' : 'danger'" />
+            <span>{{ run.startedAt.slice(11, 19) }}</span>
+            <span
+              class="health-dot"
+              :class="run.status === 'ok' ? 'ok' : run.status === 'failed' ? 'danger' : 'warn'"
+            />
           </div>
+        </div>
+        <div v-if="traceStore.runs.length === 0" class="empty-panel">
+          暂无 run；完成一次流水线调用后出现。
         </div>
       </section>
 
       <section class="panel">
         <div class="panel-head">
           <h2>事件流</h2>
-          <n-tag size="small" :bordered="false">run_01HX6</n-tag>
+          <n-tag v-if="selected" size="small" :bordered="false">{{
+            selected.id.slice(0, 8)
+          }}</n-tag>
         </div>
         <ol class="event-list">
           <li
-            v-for="event in events"
-            :key="event.at + event.text"
+            v-for="event in traceStore.events"
+            :key="event.seq"
             class="event-row"
             :class="event.kind"
           >
-            <span class="mono event-at">{{ event.at }}</span>
+            <span class="mono event-at">{{ event.at.slice(11, 19) }}</span>
             <span class="event-kind">{{ event.kind }}</span>
-            <span>{{ event.text }}</span>
+            <span>{{ eventText(event.payload) }}</span>
           </li>
         </ol>
+        <div v-if="traceStore.events.length === 0" class="empty-panel">选择 run 查看事件。</div>
       </section>
     </div>
 
     <section class="panel">
-      <div class="panel-head"><h2>不变量</h2></div>
-      <div class="invariant-row">
-        <span class="ink-chip ok">INV-TRACE</span>
-        <span class="ink-muted">rebuild(request) == request</span>
-        <span class="ink-chip ok">INV-SEQ</span>
-        <span class="ink-muted">seq 连续无洞</span>
-        <span class="ink-chip ok">INV-TX</span>
-        <span class="ink-muted">committed manifest 与磁盘一致</span>
+      <div class="panel-head">
+        <h2>操作</h2>
+        <span class="ink-muted">回放 / 分叉会生成新 runId，不改历史</span>
+      </div>
+      <div class="page-actions">
+        <n-button
+          secondary
+          :disabled="!traceStore.selectedRun"
+          @click="
+            projectId &&
+            traceStore.selectedRun &&
+            traceStore.replay(projectId, traceStore.selectedRun)
+          "
+        >
+          回放
+        </n-button>
+        <n-button
+          secondary
+          :disabled="!traceStore.selectedRun"
+          @click="
+            projectId &&
+            traceStore.selectedRun &&
+            traceStore.fork(projectId, traceStore.selectedRun, 1)
+          "
+        >
+          从第 1 事件分叉
+        </n-button>
+      </div>
+      <div class="invariant-row" style="margin-top: 12px">
+        <span class="ink-chip ok">INV-TRACE</span
+        ><span class="ink-muted">rebuild(request) == request</span>
+        <span class="ink-chip ok">INV-SEQ</span><span class="ink-muted">seq 连续无洞</span>
+        <span class="ink-chip ok">INV-TX</span
+        ><span class="ink-muted">committed manifest 与磁盘一致</span>
       </div>
     </section>
   </section>

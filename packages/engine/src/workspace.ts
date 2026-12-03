@@ -1,0 +1,252 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { InkError } from '@inkcube/contract'
+import type { CreateProjectInput, ProjectSummary } from '@inkcube/contract'
+import { countChars } from '@inkcube/domain'
+import { ArchiveService } from './archive.js'
+import { ProjectService, type ProjectHandle } from './project.js'
+import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
+
+export interface ChapterSnapshot {
+  projectId: string
+  chapterNo: number
+  title: string
+  text: string
+  status: string
+  wordCount: number
+  score: number | null
+  contentHash: string | null
+}
+
+export interface QualityRow {
+  chapterNo: number
+  title: string
+  status: string
+  wordCount: number
+  score: number | null
+  blockingCount: number
+}
+
+export class WorkspaceService {
+  private readonly handles = new Map<string, ProjectHandle>()
+  private readonly projects = new ProjectService()
+
+  constructor(private readonly shelfPath: string) {
+    mkdirSync(dirname(shelfPath), { recursive: true })
+  }
+
+  list(): ProjectSummary[] {
+    return this.shelfRoots()
+      .map((root) => {
+        try {
+          return this.projects.summary(root)
+        } catch {
+          return null
+        }
+      })
+      .filter((item): item is ProjectSummary => item !== null)
+  }
+
+  create(input: CreateProjectInput): ProjectSummary {
+    const handle = this.projects.create(input)
+    this.handles.set(handle.rootPath, handle)
+    this.register(handle.rootPath)
+    return this.projects.summary(handle.rootPath)
+  }
+
+  open(rootPathInput: string): ProjectSummary {
+    const { root } = this.handleFor(rootPathInput)
+    return this.projects.summary(root)
+  }
+  close(rootPathInput: string): void {
+    const root = resolve(rootPathInput)
+    const handle = this.handles.get(root)
+    if (handle) {
+      handle.close()
+      this.handles.delete(root)
+    }
+  }
+
+  closeAll(): void {
+    for (const root of [...this.handles.keys()]) this.close(root)
+  }
+
+  rootFor(projectId: string): string | undefined {
+    return this.shelfRoots().find((root) => {
+      try {
+        return this.projects.summary(root).id === projectId
+      } catch {
+        return false
+      }
+    })
+  }
+
+  openByProjectId(projectId: string): string {
+    const root = this.rootFor(projectId)
+    if (!root) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
+    this.handleFor(root)
+    return root
+  }
+
+  readChapter(rootPathInput: string, chapterNo: number): ChapterSnapshot {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare(
+        'SELECT title, status, word_count, score, content_hash FROM chapter WHERE project_id = ? AND no = ?',
+      )
+      .get(handle.id, chapterNo) as
+      | {
+          title: string
+          status: string
+          word_count: number
+          score: number | null
+          content_hash: string | null
+        }
+      | undefined
+    const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
+    return {
+      projectId: handle.id,
+      chapterNo,
+      title: row?.title ?? `第${chapterNo}章`,
+      text: existsSync(path) ? readFileSync(path, 'utf8') : '',
+      status: row?.status ?? 'idle',
+      wordCount: row?.word_count ?? 0,
+      score: row?.score ?? null,
+      contentHash: row?.content_hash ?? null,
+    }
+  }
+
+  saveDraft(rootPathInput: string, chapterNo: number, text: string): ChapterSnapshot {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text, 'utf8')
+    const hash = sha256(text)
+    const title =
+      text
+        .split('\n')
+        .find((line) => line.startsWith('# '))
+        ?.replace(/^#\s*/, '') ?? `第${chapterNo}章`
+    handle.database.transaction(() => {
+      handle.database.db
+        .prepare(
+          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
+           ON CONFLICT(project_id, no) DO UPDATE SET
+             title = excluded.title, status = 'P3', word_count = excluded.word_count,
+             content_hash = excluded.content_hash, archived_at = NULL`,
+        )
+        .run(handle.id, chapterNo, title, countChars(text), hash)
+      handle.database.db
+        .prepare(
+          `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+           VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, 'human:editor')`,
+        )
+        .run(randomUUID(), handle.id, chapterNo, text, hash, new Date().toISOString())
+    })
+    return this.readChapter(root, chapterNo)
+  }
+
+  status(rootPathInput: string, chapterNo: number): ChapterSnapshot {
+    return this.readChapter(rootPathInput, chapterNo)
+  }
+
+  quality(rootPathInput: string): QualityRow[] {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare(
+        `SELECT c.no, c.title, c.status, c.word_count, c.score, COALESCE(p.blocking_count, 0) AS blocking_count
+         FROM chapter c LEFT JOIN pipeline_state p ON p.project_id = c.project_id AND p.chapter_no = c.no
+         WHERE c.project_id = ? ORDER BY c.no`,
+      )
+      .all(handle.id) as Array<{
+      no: number
+      title: string
+      status: string
+      word_count: number
+      score: number | null
+      blocking_count: number
+    }>
+    return rows.map((row) => ({
+      chapterNo: row.no,
+      title: row.title,
+      status: row.status,
+      wordCount: row.word_count,
+      score: row.score,
+      blockingCount: row.blocking_count,
+    }))
+  }
+
+  async archive(
+    rootPathInput: string,
+    chapterNo: number,
+    title: string,
+    text: string,
+    score?: number,
+  ) {
+    const { root, handle } = this.handleFor(rootPathInput)
+    return new ArchiveService(root, handle.database).archive({
+      projectId: handle.id,
+      chapterNo,
+      title,
+      content: text,
+      score,
+    })
+  }
+
+  runs(rootPathInput: string): TraceRun[] {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).listRuns(handle.id)
+  }
+
+  events(rootPathInput: string, runId: string): TraceEvent[] {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).events(runId)
+  }
+
+  replay(rootPathInput: string, runId: string): string {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).replay(runId)
+  }
+
+  fork(rootPathInput: string, runId: string, atSeq: number): string {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).fork(runId, atSeq)
+  }
+
+  private handleFor(rootPathInput: string): { root: string; handle: ProjectHandle } {
+    const root = resolve(rootPathInput)
+    let handle = this.handles.get(root)
+    if (!handle) {
+      handle = this.projects.open(root)
+      this.handles.set(root, handle)
+      this.register(root)
+    }
+    return { root, handle }
+  }
+
+  private register(rootPath: string): void {
+    const roots = this.shelfRoots()
+    if (!roots.includes(rootPath)) {
+      roots.push(rootPath)
+      writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
+    }
+  }
+
+  private shelfRoots(): string[] {
+    if (!existsSync(this.shelfPath)) return []
+    try {
+      const value = JSON.parse(readFileSync(this.shelfPath, 'utf8')) as unknown
+      return Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : []
+    } catch {
+      return []
+    }
+  }
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}

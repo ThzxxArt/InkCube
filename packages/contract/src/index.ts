@@ -189,6 +189,38 @@ export interface ProjectSummary {
   totalChapters: number
   averageScore: number | null
   updatedAt: string
+  rootPath: string
+}
+
+export interface ChapterSnapshot {
+  projectId: string
+  chapterNo: number
+  title: string
+  text: string
+  status: string
+  wordCount: number
+  score: number | null
+  contentHash: string | null
+}
+
+export interface QualityRow {
+  chapterNo: number
+  title: string
+  status: string
+  wordCount: number
+  score: number | null
+  blockingCount: number
+}
+
+export interface TraceRunSummary {
+  id: string
+  agentId: string
+  stage: string | null
+  model: string
+  status: string
+  startedAt: string
+  endedAt: string | null
+  traceId: string
 }
 
 export interface ArchiveReceipt {
@@ -433,6 +465,14 @@ export const IPC_CHANNELS = {
   projectList: 'ink:project:list',
   projectCreate: 'ink:project:create',
   projectOpen: 'ink:project:open',
+  chapterRead: 'ink:chapter:read',
+  chapterSaveDraft: 'ink:chapter:save-draft',
+  qualityList: 'ink:quality:list',
+  traceRuns: 'ink:trace:runs',
+  traceEvents: 'ink:trace:events',
+  traceReplay: 'ink:trace:replay',
+  traceFork: 'ink:trace:fork',
+  fsPickDirectory: 'ink:fs:pick-directory',
   pipelineStatus: 'ink:pipeline:status',
   pipelineSubmit: 'ink:pipeline:submit',
   pipelineArchive: 'ink:pipeline:archive',
@@ -453,6 +493,22 @@ export interface InkBridge {
     list(): Promise<ProjectSummary[]>
     create(input: CreateProjectInput): Promise<{ id: string }>
     open(id: string): Promise<void>
+  }
+  chapter: {
+    read(projectId: string, chapterNo: number): Promise<ChapterSnapshot>
+    saveDraft(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
+  }
+  quality: {
+    list(projectId: string): Promise<QualityRow[]>
+  }
+  trace: {
+    runs(projectId: string): Promise<TraceRunSummary[]>
+    events(projectId: string, runId: string): Promise<RunEvent[]>
+    replay(projectId: string, runId: string): Promise<string>
+    fork(projectId: string, runId: string, atSeq: number): Promise<string>
+  }
+  fs: {
+    pickDirectory(): Promise<string | null>
   }
   pipeline: {
     status(projectId: string, chapterNo: number): Promise<PipelineStatus>

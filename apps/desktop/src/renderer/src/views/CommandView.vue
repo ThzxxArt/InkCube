@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { NButton, NTag } from 'naive-ui'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import GateStrip from '@/components/GateStrip.vue'
 import StageRail from '@/components/StageRail.vue'
@@ -7,6 +8,7 @@ import { useProjectStore } from '@/stores/project'
 
 const store = useProjectStore()
 const router = useRouter()
+const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
 const bars = [118, 124, 121, 130, 127, 132, 129, 135, 131, 128]
 const maxBar = Math.max(...bars)
 </script>
@@ -20,7 +22,7 @@ const maxBar = Math.max(...bars)
         <p class="ink-muted">{{ store.activeProject?.title ?? '未打开项目' }} · 全书进度与下一步</p>
       </div>
       <div class="page-actions">
-        <n-button secondary @click="router.push('/p/demo-wugang/trace')">查看轨迹</n-button>
+        <n-button secondary @click="router.push(`/p/${projectId}/trace`)">查看轨迹</n-button>
         <n-button type="primary">开始夜航</n-button>
       </div>
     </header>
@@ -91,7 +93,7 @@ const maxBar = Math.max(...bars)
           章卡已就绪：6 个节拍，目标 2600–3400 字。生成后进入 P4 评审，最多 3 轮修订。
         </p>
       </div>
-      <n-button type="primary" @click="router.push('/p/demo-wugang/manuscript/4')">
+      <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/4`)">
         打开稿件台
       </n-button>
     </section>

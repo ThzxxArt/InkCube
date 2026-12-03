@@ -1,64 +1,25 @@
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { readdirSync } from 'node:fs'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
-import { IPC_CHANNELS, RULEPACK_VERSION } from '@inkcube/contract'
-import type {
-  AppInfo,
-  ArchiveReceipt,
-  CreateProjectInput,
-  GateReport,
-  PipelineStatus,
-  PluginSummary,
-  ProjectSummary,
-  RunEvent,
+import {
+  IPC_CHANNELS,
+  RULEPACK_VERSION,
+  type AppInfo,
+  type ArchiveReceipt,
+  type CreateProjectInput,
+  type GateReport,
+  type PipelineStage,
+  type PipelineStatus,
+  type PluginSummary,
+  type ProjectSummary,
+  type RunEvent,
 } from '@inkcube/contract'
+import { WorkspaceService, evaluateGates, sha256 } from '@inkcube/engine'
+import { loadPluginManifest } from '@inkcube/kernel'
 
-const sampleProjects: ProjectSummary[] = [
-  {
-    id: 'demo-wugang',
-    title: '雾港档案',
-    genre: '悬疑',
-    platform: 'fanqie',
-    stylePack: 'cold-suspense',
-    archivedChapters: 3,
-    totalChapters: 120,
-    averageScore: 128,
-    updatedAt: '2026-12-03T09:00:00+08:00',
-  },
-]
-
-const statuses = new Map<string, PipelineStatus>()
-
-const plugins: PluginSummary[] = [
-  {
-    id: 'ink-plugin-gatepack-webnovel',
-    name: '网文门控包',
-    version: '0.1.0',
-    kinds: ['gate', 'rulepack'],
-    enabled: true,
-    status: 'active',
-    permissions: { fs: { read: [], write: [] }, net: [] },
-  },
-  {
-    id: 'ink-plugin-agent-continuity',
-    name: '连续性审计',
-    version: '0.1.0',
-    kinds: ['agent'],
-    enabled: true,
-    status: 'active',
-    permissions: { llm: { budget: { maxCallsPerChapter: 1 } } },
-  },
-  {
-    id: 'ink-plugin-style-cold-suspense',
-    name: '冷硬悬疑风格包',
-    version: '0.1.0',
-    kinds: ['rulepack', 'theme'],
-    enabled: true,
-    status: 'active',
-    permissions: {},
-  },
-]
+let workspace: WorkspaceService
+const disabledPlugins = new Set<string>()
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -92,6 +53,63 @@ function createWindow(): void {
   }
 }
 
+function rootFor(projectId: string): string {
+  return workspace.openByProjectId(projectId)
+}
+
+function requireProject(projectId: string): ProjectSummary {
+  const summary = workspace.list().find((item) => item.id === projectId)
+  if (!summary) throw new Error(`项目不存在：${projectId}`)
+  return summary
+}
+
+function pluginDirectories(): string[] {
+  const candidates = [
+    join(process.cwd(), 'examples/plugins'),
+    join(app.getAppPath(), '../../examples/plugins'),
+  ]
+  return [
+    ...new Set(
+      candidates.filter((path) => {
+        try {
+          readdirSync(path)
+          return true
+        } catch {
+          return false
+        }
+      }),
+    ),
+  ]
+}
+
+function listPlugins(): PluginSummary[] {
+  const result: PluginSummary[] = []
+  for (const root of pluginDirectories()) {
+    for (const dir of readdirSync(root, { withFileTypes: true })) {
+      if (!dir.isDirectory() || dir.name === 'shared') continue
+      try {
+        const parsed = loadPluginManifest(join(root, dir.name, 'plugin.yaml'), {
+          hostVersion: '0.3.0',
+          nodeVersion: process.versions.node,
+        })
+        const enabled = !disabledPlugins.has(parsed.manifest.id)
+        result.push({
+          id: parsed.manifest.id,
+          name: parsed.manifest.name,
+          version: parsed.manifest.version,
+          kinds: parsed.manifest.kind,
+          enabled,
+          status: enabled ? 'active' : 'disabled',
+          permissions: parsed.manifest.permissions as Record<string, unknown>,
+        })
+      } catch {
+        // 无效清单由契约检查单独报告，这里不阻塞书架
+      }
+    }
+  }
+  return result
+}
+
 function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.appInfo, (): AppInfo => ({
     name: 'InkCube',
@@ -101,26 +119,51 @@ function registerIpc(): void {
     platform: process.platform,
   }))
 
-  ipcMain.handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => sampleProjects)
+  ipcMain.handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => workspace.list())
+  ipcMain.handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
+    const summary = workspace.create(input)
+    return { id: summary.id }
+  })
+  ipcMain.handle(IPC_CHANNELS.projectOpen, (_event, id: string) => {
+    workspace.openByProjectId(id)
+  })
 
-  ipcMain.handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => ({
-    id: randomUUID(),
-    title: input.title,
-  }))
+  ipcMain.handle(IPC_CHANNELS.chapterRead, (_event, projectId: string, chapterNo: number) =>
+    workspace.readChapter(rootFor(projectId), chapterNo),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterSaveDraft,
+    (_event, projectId: string, chapterNo: number, text: string) =>
+      workspace.saveDraft(rootFor(projectId), chapterNo, text),
+  )
+  ipcMain.handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
+    workspace.quality(rootFor(projectId)),
+  )
 
-  ipcMain.handle(IPC_CHANNELS.projectOpen, () => undefined)
+  ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
+    workspace.runs(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.traceEvents, (_event, projectId: string, runId: string) =>
+    workspace.events(rootFor(projectId), runId),
+  )
+  ipcMain.handle(IPC_CHANNELS.traceReplay, (_event, projectId: string, runId: string) =>
+    workspace.replay(rootFor(projectId), runId),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.traceFork,
+    (_event, projectId: string, runId: string, atSeq: number) =>
+      workspace.fork(rootFor(projectId), runId, atSeq),
+  )
 
   ipcMain.handle(
     IPC_CHANNELS.pipelineStatus,
     (_event, projectId: string, chapterNo: number): PipelineStatus => {
-      const key = `${projectId}:${chapterNo}`
-      const existing = statuses.get(key)
-      if (existing) return existing
+      const chapter = workspace.readChapter(rootFor(projectId), chapterNo)
       return {
         projectId,
         chapterNo,
-        stage: chapterNo <= 3 ? 'done' : 'idle',
-        score: chapterNo <= 3 ? 128 : undefined,
+        stage: chapter.status as PipelineStatus['stage'],
+        score: chapter.score ?? undefined,
         blockingCount: 0,
         updatedAt: new Date().toISOString(),
       }
@@ -129,44 +172,74 @@ function registerIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.pipelineSubmit,
-    (_event, projectId: string, stage: string, _payload: unknown): GateReport => {
-      statuses.set(`${projectId}:0`, {
+    (_event, projectId: string, stage: string, payload: unknown): GateReport => {
+      const summary = requireProject(projectId)
+      const chapter = workspace.readChapter(rootFor(projectId), 1)
+      const request = payload as { text?: string } | undefined
+      const text = request?.text ?? chapter.text
+      const hash = sha256(text)
+      return evaluateGates({
+        stage: stage as PipelineStage,
+        chapterNo: 1,
         projectId,
-        chapterNo: 0,
-        stage: stage as PipelineStatus['stage'],
-        blockingCount: 0,
-        updatedAt: new Date().toISOString(),
-      })
-      return {
-        pass: true,
-        blocking: [],
-        advisory: [],
-        evaluatedAt: new Date().toISOString(),
+        text,
+        project: {
+          genre: summary.genre,
+          platform: summary.platform,
+          stylePack: summary.stylePack,
+          wordsMin: 2600,
+          wordsMax: 3400,
+          totalChapters: summary.totalChapters,
+          minScore: 120,
+          budgetCents: 3000,
+          rootPath: summary.rootPath,
+          schemaVersion: 1,
+        },
+        artifacts: {
+          draft: { schema: 'inkcube/draft@1', hash },
+        },
+        subjectHash: hash,
         rulepackVersion: RULEPACK_VERSION,
-      }
+      })
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.pipelineArchive, (): ArchiveReceipt => ({
-    txid: randomUUID(),
-    idempotent: false,
-    committedAt: new Date().toISOString(),
-  }))
+  ipcMain.handle(
+    IPC_CHANNELS.pipelineArchive,
+    async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> => {
+      const root = rootFor(projectId)
+      const chapter = workspace.readChapter(root, chapterNo)
+      return workspace.archive(
+        root,
+        chapterNo,
+        chapter.title,
+        chapter.text,
+        chapter.score ?? undefined,
+      )
+    },
+  )
 
   ipcMain.handle(IPC_CHANNELS.pipelineRollback, () => undefined)
   ipcMain.handle(IPC_CHANNELS.runCancel, () => undefined)
-  ipcMain.handle(IPC_CHANNELS.runReplay, () => randomUUID())
+  ipcMain.handle(IPC_CHANNELS.runReplay, (_event, runId: string) => runId)
   ipcMain.handle(IPC_CHANNELS.eventsSubscribe, (): { events: RunEvent[] } => ({ events: [] }))
 
-  ipcMain.handle(IPC_CHANNELS.pluginsList, (): PluginSummary[] => plugins)
+  ipcMain.handle(IPC_CHANNELS.pluginsList, (): PluginSummary[] => listPlugins())
   ipcMain.handle(IPC_CHANNELS.pluginsToggle, (_event, id: string) => {
-    const plugin = plugins.find((item) => item.id === id)
-    if (plugin) plugin.enabled = !plugin.enabled
+    if (disabledPlugins.has(id)) disabledPlugins.delete(id)
+    else disabledPlugins.add(id)
+  })
+  ipcMain.handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 }
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('app.inkcube.desktop')
+  workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
 
   app.on('browser-window-created', (_event, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -181,5 +254,6 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
+  workspace?.closeAll()
   if (process.platform !== 'darwin') app.quit()
 })

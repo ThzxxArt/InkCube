@@ -149,7 +149,7 @@ export class ProjectService {
     try {
       const row = database.db
         .prepare(
-          `SELECT id, title, genre, platform, style_pack, total_chapters, created_at
+          `SELECT id, title, genre, platform, style_pack, total_chapters, created_at, root_path
            FROM project WHERE root_path = ?`,
         )
         .get(resolve(rootPath)) as
@@ -161,6 +161,7 @@ export class ProjectService {
             style_pack: ProjectSummary['stylePack']
             total_chapters: number
             created_at: string
+            root_path: string
           }
         | undefined
       if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${rootPath}`)
@@ -180,6 +181,7 @@ export class ProjectService {
         totalChapters: row.total_chapters,
         averageScore: average.avg === null ? null : Math.round(average.avg),
         updatedAt: row.created_at,
+        rootPath: row.root_path,
       }
     } finally {
       database.close()

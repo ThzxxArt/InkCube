@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { NTag } from 'naive-ui'
+import { computed, onMounted } from 'vue'
+import { NButton, NTag } from 'naive-ui'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
+import { useProjectStore } from '@/stores/project'
+import { useQualityStore } from '@/stores/quality'
+
+const projectStore = useProjectStore()
+const qualityStore = useQualityStore()
+const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const rows = computed(() => qualityStore.rows)
+const first = computed(() => rows.value[0])
 
 const values: Record<string, number> = {
   'R-W-01': 13,
@@ -19,14 +28,17 @@ const values: Record<string, number> = {
   'R-W-14': 4,
   'R-W-15': 3,
 }
-
-const score = computeScore(4, values)
+const detail = computeScore(4, values)
 
 function groupTag(group: 'A' | 'B' | 'C'): 'info' | 'warning' | 'default' {
   if (group === 'A') return 'info'
   if (group === 'B') return 'warning'
   return 'default'
 }
+
+onMounted(() => {
+  if (projectId.value) void qualityStore.load(projectId.value)
+})
 </script>
 
 <template>
@@ -38,36 +50,84 @@ function groupTag(group: 'A' | 'B' | 'C'): 'info' | 'warning' | 'default' {
         <p class="ink-muted">15 维 / 150 分；A 组 90、B 组 45、C 组 15，机检 29 分。</p>
       </div>
       <div class="page-actions">
-        <n-tag :bordered="false" :type="score.total >= 120 ? 'success' : 'warning'">
-          第 4 章 {{ score.total }} / 150
-        </n-tag>
-        <n-tag :bordered="false" type="info">A 组 {{ score.groupA }} / 90</n-tag>
+        <n-tag :bordered="false" type="info"
+          >已归档 {{ rows.filter((row) => row.status === 'done').length }} 章</n-tag
+        >
+        <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
       </div>
     </header>
 
     <div class="stat-grid">
       <div class="stat-card">
-        <span class="stat-label">总分</span><strong>{{ score.total }}</strong
+        <span class="stat-label">章节数</span><strong>{{ rows.length }}</strong
+        ><span class="ink-muted">含草稿</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">最高分</span
+        ><strong>{{ Math.max(0, ...rows.map((row) => row.score ?? 0)) }}</strong
+        ><span class="ink-muted">/ 150</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">平均分</span
+        ><strong>{{
+          rows.length
+            ? Math.round(rows.reduce((sum, row) => sum + (row.score ?? 0), 0) / rows.length)
+            : 0
+        }}</strong
         ><span class="ink-muted">门槛 120</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">A 核心叙事</span><strong>{{ score.groupA }}</strong
-        ><span class="ink-muted">/ 90</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">B 商业指标</span><strong>{{ score.groupB }}</strong
-        ><span class="ink-muted">/ 45</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">机检覆盖</span><strong>{{ score.machineTotal }}</strong
-        ><span class="ink-muted">/ 29</span>
+        <span class="stat-label">阻断项</span
+        ><strong>{{ rows.reduce((sum, row) => sum + row.blockingCount, 0) }}</strong
+        ><span class="ink-muted">全章合计</span>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>15 维得分</h2>
-        <span class="ink-muted">机检 5 维不可被模型覆盖</span>
+        <h2>章节质量</h2>
+        <span class="ink-muted">真实数据来自 SQLite</span>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>章</th>
+            <th>标题</th>
+            <th>状态</th>
+            <th>字数</th>
+            <th>总分</th>
+            <th>阻断</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rows" :key="row.chapterNo">
+            <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
+            <td>{{ row.title }}</td>
+            <td>
+              <n-tag
+                size="small"
+                :bordered="false"
+                :type="row.status === 'done' ? 'success' : 'warning'"
+                >{{ row.status }}</n-tag
+              >
+            </td>
+            <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
+            <td class="mono">{{ row.score ?? '—' }}</td>
+            <td class="mono">{{ row.blockingCount }}</td>
+          </tr>
+          <tr v-if="rows.length === 0">
+            <td colspan="6" class="ink-muted">暂无章节数据；打开项目并保存草稿后出现。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>15 维详情（第 4 章示例）</h2>
+        <span class="ink-muted"
+          >A {{ detail.groupA }} / B {{ detail.groupB }} / C {{ detail.groupC }}</span
+        >
       </div>
       <div class="dimension-list">
         <div v-for="dimension in SCORE_DIMENSIONS" :key="dimension.id" class="dimension-row">

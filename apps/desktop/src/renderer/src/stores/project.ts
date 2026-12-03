@@ -13,6 +13,7 @@ const fallbackProjects: ProjectSummary[] = [
     totalChapters: 120,
     averageScore: 128,
     updatedAt: '2026-12-03T09:00:00+08:00',
+    rootPath: '/tmp/inkcube-demo',
   },
 ]
 

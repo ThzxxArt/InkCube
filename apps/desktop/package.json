@@ -26,6 +26,7 @@
     "@inkcube/store": "workspace:*",
     "@inkcube/tools": "workspace:*",
     "@inkcube/ui": "workspace:*",
+    "@tiptap/markdown": "3.35.0",
     "@tiptap/starter-kit": "3.35.0",
     "@tiptap/vue-3": "3.35.0",
     "@vueuse/core": "15.1.0",

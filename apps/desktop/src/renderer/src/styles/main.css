@@ -749,6 +749,49 @@ kbd {
   line-height: 1.85;
 }
 
+.ink-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--ink-line);
+  border-radius: 10px;
+  background: var(--ink-bg-1);
+}
+
+.ink-editor-content {
+  max-width: 42em;
+  margin: 0 auto;
+  outline: none;
+  font-family: var(--ink-font-serif);
+  font-size: 16px;
+  line-height: 1.85;
+}
+
+.ink-editor-content p {
+  margin: 0 0 0.8em;
+  text-indent: 2em;
+}
+
+.ink-editor-content h1,
+.ink-editor-content h2 {
+  margin: 0 0 0.8em;
+  font-family: var(--ink-font-serif);
+  text-indent: 0;
+}
+
+.ink-editor-content blockquote {
+  margin: 0 0 0.8em;
+  padding-left: 12px;
+  border-left: 2px solid var(--ink-line);
+  color: var(--ink-text-2);
+}
+
+.ink-editor-content:focus-visible {
+  outline: 2px solid var(--ink-accent);
+  outline-offset: 4px;
+}
+
 .beat-card,
 .issue-card {
   padding: 8px 10px;
@@ -805,6 +848,37 @@ kbd {
   justify-content: space-between;
   color: var(--ink-text-3);
   font-size: 10px;
+}
+
+.diff-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-line);
+}
+
+.diff-content {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--ink-font-serif);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.diff-insert {
+  background: color-mix(in srgb, var(--ink-ok) 20%, transparent);
+  color: var(--ink-ok);
+}
+
+.diff-delete {
+  background: color-mix(in srgb, var(--ink-danger) 18%, transparent);
+  color: var(--ink-danger);
+  text-decoration: line-through;
+}
+
+.diff-equal {
+  color: var(--ink-text-2);
 }
 
 .data-table {

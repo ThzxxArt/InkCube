@@ -11,6 +11,25 @@ const api: InkBridge = {
     create: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCreate, input),
     open: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectOpen, id),
   },
+  chapter: {
+    read: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRead, projectId, chapterNo),
+    saveDraft: (projectId, chapterNo, text) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterSaveDraft, projectId, chapterNo, text),
+  },
+  quality: {
+    list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityList, projectId),
+  },
+  trace: {
+    runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),
+    events: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceEvents, projectId, runId),
+    replay: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceReplay, projectId, runId),
+    fork: (projectId, runId, atSeq) =>
+      ipcRenderer.invoke(IPC_CHANNELS.traceFork, projectId, runId, atSeq),
+  },
+  fs: {
+    pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.fsPickDirectory),
+  },
   pipeline: {
     status: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineStatus, projectId, chapterNo),

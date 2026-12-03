@@ -2,6 +2,7 @@ import { InkError } from '@inkcube/contract'
 import type { ChapterScore, ScoreDimension, Stage } from '@inkcube/contract'
 
 export * from './text.js'
+export * from './anchor.js'
 
 /* ------------------------------------------------------------------ */
 /* 状态机（架构书 §8.2 / 规则书 §2.1）                                 */

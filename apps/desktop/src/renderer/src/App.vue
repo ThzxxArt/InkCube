@@ -132,7 +132,7 @@ onMounted(() => {
           <gate-strip />
           <next-step-card
             title="领取 P3 任务书并生成初稿"
-            @action="$router.push('/p/demo-wugang/manuscript/4')"
+            @action="$router.push(`/p/${projectId}/manuscript/4`)"
           />
         </footer>
       </div>

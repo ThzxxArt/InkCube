@@ -1,25 +1,29 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NInput, NTag } from 'naive-ui'
-import { countChars } from '@inkcube/domain'
+import { NButton, NTag } from 'naive-ui'
+import { countChars, diffText } from '@inkcube/domain'
+import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
+import { useChapterStore } from '@/stores/chapter'
+import { useProjectStore } from '@/stores/project'
 
 const route = useRoute()
+const projectStore = useProjectStore()
+const chapterStore = useChapterStore()
+const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const chapterNo = computed(() => Number(route.params.chapterNo ?? 4))
 const text = ref(`# 第4章 雾里的第七码头
 
 雾把码头吃掉了，连灯都只剩一团黄。
 
-沈砚把鱼筐往上提了提，筐底压着的那本账册硌着肋骨。他数着自己的脚步，一、二、三，数到第十七步时，管事老刁的影子从雾里浮出来。
-
-“宵禁了。”老刁说。
-
-沈砚没有停。他听见阿棠在身后轻轻吹了一声口哨，那是约定好的信号——东区的灯会灭三息。
-
-“我来找一个人。”沈砚说。
-
-老刁笑了。他的笑像一把钝刀，慢慢地割开雾。`)
+沈砚把鱼筐往上提了提，筐底压着的那本账册硌着肋骨。他数着自己的脚步，一、二、三，数到第十七步时，管事老刁的影子从雾里浮出来。`)
 const chars = computed(() => countChars(text.value))
+const status = computed(() => chapterStore.current?.status ?? 'P4')
+const isDone = computed(() => status.value === 'done')
+const ready = ref(false)
+const showDiff = ref(false)
+const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
+let autosave: ReturnType<typeof setTimeout> | undefined
 const beats = [
   { id: 'B1', goal: '混入码头', turn: '用鱼筐掩护' },
   { id: 'B2', goal: '找到账本', turn: '阿棠引开' },
@@ -31,6 +35,37 @@ const issues = [
   { code: 'R-L-09', severity: 'advisory', text: '第 2 段偏长，建议拆成两个呼吸点。' },
   { code: 'R-C-01', severity: 'advisory', text: '“老刁”与账本“刁管事”未登记别称。' },
 ]
+
+async function save(): Promise<void> {
+  if (!projectId.value) return
+  await chapterStore.save(projectId.value, chapterNo.value, text.value)
+}
+
+onMounted(async () => {
+  if (!projectId.value) return
+  await chapterStore.load(projectId.value, chapterNo.value)
+  if (chapterStore.current?.text) text.value = chapterStore.current.text
+  ready.value = true
+})
+
+watch(
+  () => chapterStore.current,
+  (chapter) => {
+    if (chapter?.text) text.value = chapter.text
+  },
+)
+
+watch(text, () => {
+  if (!projectId.value || !ready.value || isDone.value) return
+  if (autosave) clearTimeout(autosave)
+  autosave = setTimeout(() => {
+    if (projectId.value) void chapterStore.save(projectId.value, chapterNo.value, text.value)
+  }, 800)
+})
+
+onBeforeUnmount(() => {
+  if (autosave) clearTimeout(autosave)
+})
 </script>
 
 <template>
@@ -39,11 +74,14 @@ const issues = [
       <div>
         <p class="eyebrow">Manuscript · 第 {{ chapterNo }} 章</p>
         <h1>雾里的第七码头</h1>
-        <p class="ink-muted">状态 P4 评审 · 版本 7 · 与上次归档对比 12 处</p>
+        <p class="ink-muted">状态 {{ status }} · 章节 {{ chapterNo }} · 与上次归档对比 12 处</p>
       </div>
       <div class="page-actions">
         <n-tag :bordered="false" type="warning">{{ chars }} 字 / 2600–3400</n-tag>
-        <n-button secondary>与上次归档对比</n-button>
+        <n-button secondary @click="showDiff = !showDiff">{{
+          showDiff ? '隐藏 diff' : '查看 diff'
+        }}</n-button>
+        <n-button :loading="chapterStore.saving" @click="save">保存草稿</n-button>
         <n-button type="primary">提交 P4 评审</n-button>
       </div>
     </header>
@@ -65,15 +103,12 @@ const issues = [
       </aside>
 
       <div class="panel manuscript-center">
-        <n-input
-          v-model:value="text"
-          type="textarea"
-          :autosize="{ minRows: 18, maxRows: 30 }"
-          placeholder="在此输入正文…"
-        />
+        <ManuscriptEditor v-model="text" :readonly="isDone" />
         <div class="editor-footer">
           <span>引擎口径 {{ chars }} 字</span>
-          <span class="ink-muted">自动保存 800ms · 已保存</span>
+          <span class="ink-muted">{{
+            chapterStore.saving ? '保存中…' : isDone ? '已归档 · 只读' : '草稿已载入'
+          }}</span>
         </div>
       </div>
 
@@ -88,6 +123,17 @@ const issues = [
           <n-button size="tiny" text>定位 / 重新定位</n-button>
         </div>
         <div class="panel-note">正文改动后锚点失配会显示“锚点失效”，不静默移动。</div>
+        <div v-if="showDiff" class="diff-box">
+          <div class="panel-head"><h2>与已保存版本的 diff</h2></div>
+          <p class="diff-content">
+            <span
+              v-for="(operation, index) in diffOps"
+              :key="index"
+              :class="`diff-${operation.type}`"
+              >{{ operation.value }}</span
+            >
+          </p>
+        </div>
       </aside>
     </div>
   </section>

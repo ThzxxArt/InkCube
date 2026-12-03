@@ -2,6 +2,16 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件。
+- **稿件台**：Tiptap 3 + `@tiptap/markdown` Markdown 存储、800ms 防抖自动保存、字符级 diff（红删绿增）。
+- **开书向导**：目录选择、真实 `project.create`、8 个根条目落盘。
+- **质量台 / 轨迹台**：真实章节质量行、run 列表、事件流、回放/分叉。
+- **插件台**：读取 20 个示例插件清单；启用/禁用状态真实切换。
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
@@ -50,7 +60,6 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.3.0
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.3.0...HEAD[0.3.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.3.0
 [0.2.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
