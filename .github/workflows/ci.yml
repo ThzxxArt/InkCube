@@ -157,6 +157,61 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
 
+  package-smoke:
+    name: Packaged app smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Rebuild native modules for Electron
+        run: pnpm rebuild:electron
+
+      - name: Package unpacked app
+        run: pnpm --filter @inkcube/desktop exec electron-builder --dir
+
+      - name: Install display deps
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 fonts-wqy-zenhei
+
+      - name: Launch packaged app and screenshot
+        run: |
+          APP=$(find apps/desktop/release/linux-unpacked -maxdepth 1 -type f -executable | head -n 1)
+          echo "app=$APP"
+          mkdir -p test-results
+          USER_DATA=$(mktemp -d)
+          timeout 90s xvfb-run -a env \
+            INKCUBE_USER_DATA="$USER_DATA" \
+            INKCUBE_DISABLE_SAFE_STORAGE=1 \
+            INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/packaged-smoke.png" \
+            "$APP" --no-sandbox --disable-gpu
+          test -s test-results/packaged-smoke.png
+
+      - name: Upload packaged screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-smoke
+          path: test-results/packaged-smoke.png
+          if-no-files-found: ignore
+
   visual:
     name: E2E visual (Chromium)
     runs-on: ubuntu-latest

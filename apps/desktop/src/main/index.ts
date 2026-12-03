@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { join, relative, resolve, sep } from 'node:path'
+import { join, dirname, relative, resolve, sep } from 'node:path'
 import {
   appendFileSync,
   cpSync,
@@ -79,6 +79,9 @@ try {
   if (process.env['INKCUBE_USER_DATA']) {
     app.setPath('userData', resolve(process.env['INKCUBE_USER_DATA']))
   }
+  if (process.env['INKCUBE_SMOKE_SCREENSHOT']) {
+    app.disableHardwareAcceleration()
+  }
   smokeLog(`userData ready: ${app.getPath('userData')}`)
 } catch (error) {
   smokeLog(`setPath failed: ${String(error)}`)
@@ -132,6 +135,24 @@ function createWindow(): void {
     if (mainWindow === window) mainWindow = null
   })
   mainWindow = window
+
+  const screenshotPath = process.env['INKCUBE_SMOKE_SCREENSHOT']
+  if (screenshotPath) {
+    window.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        const image = await window.webContents.capturePage()
+        mkdirSync(dirname(screenshotPath), { recursive: true })
+        writeFileSync(screenshotPath, image.toPNG())
+        smokeLog(`packaged screenshot written: ${screenshotPath}`)
+      } catch (error) {
+        smokeLog(`packaged screenshot failed: ${String(error)}`)
+        process.exitCode = 1
+      } finally {
+        app.quit()
+      }
+    })
+  }
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)

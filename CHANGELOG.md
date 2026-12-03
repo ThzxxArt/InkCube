@@ -16,6 +16,7 @@
 - **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **修复打包运行**：主进程改为把 `@inkcube/*` workspace 包打进 bundle，preload 改为 sandbox 兼容的 CJS `.cjs`；真实 Electron 冒烟验证 `window.ink` 桥可用。
 - **真实窗口截图**：Electron 冒烟用 `webContents.capturePage()` 输出截图；CI 安装中文字体，侧栏版本号改为读取 `app.info()`，不再写死。
+- **安装包冒烟**：`electron-builder --dir` 产出 `linux-unpacked`，CI 直接启动打包产物并输出 `packaged-smoke.png`，验证 asar、依赖与 native 模块。
 - **稿件台**：Tiptap 3 + `@tiptap/markdown` Markdown 存储、800ms 防抖自动保存、字符级 diff（红删绿增）。
 - **开书向导**：目录选择、真实 `project.create`、8 个根条目落盘。
 - **质量台 / 轨迹台**：真实章节质量行、`reviews/chNNN.review.yaml` 15 维雷达、run 列表、事件流、回放/分叉。
