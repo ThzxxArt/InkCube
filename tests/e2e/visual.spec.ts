@@ -1,0 +1,69 @@
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+
+async function stabilize(page: Page): Promise<void> {
+  await page.waitForSelector('.app-shell')
+  await page.addStyleTag({
+    content: `:root {
+      --ink-font-ui: 'WenQuanYi Zen Hei', sans-serif;
+      --ink-font-serif: 'WenQuanYi Zen Hei', serif;
+      --ink-font-mono: 'WenQuanYi Zen Hei', monospace;
+    }`,
+  })
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForTimeout(700)
+}
+
+async function assertNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  )
+  expect(overflow, '页面不应出现横向溢出').toBeLessThanOrEqual(1)
+}
+
+const pages = [
+  { name: 'shelf', path: '/#/' },
+  { name: 'command', path: '/#/p/demo-wugang/command' },
+  { name: 'manuscript', path: '/#/p/demo-wugang/manuscript/4' },
+  { name: 'quality', path: '/#/p/demo-wugang/quality' },
+  { name: 'outline', path: '/#/p/demo-wugang/outline' },
+  { name: 'worldbook', path: '/#/p/demo-wugang/world' },
+  { name: 'trace', path: '/#/p/demo-wugang/trace' },
+  { name: 'plugins', path: '/#/plugins' },
+  { name: 'settings', path: '/#/settings' },
+  { name: 'onboarding', path: '/#/onboarding' },
+] as const
+
+for (const item of pages) {
+  test(`视觉基线 · ${item.name}`, async ({ page }) => {
+    await page.goto(item.path)
+    await stabilize(page)
+    await assertNoHorizontalOverflow(page)
+    await expect(page).toHaveScreenshot(`${item.name}.png`, {
+      fullPage: false,
+      animations: 'disabled',
+    })
+  })
+}
+
+test('视觉基线 · 命令面板', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await stabilize(page)
+  await page.keyboard.press('Control+K')
+  await page.waitForSelector('.command-panel')
+  await page.keyboard.type('码头')
+  await page.waitForTimeout(400)
+  await assertNoHorizontalOverflow(page)
+  await expect(page).toHaveScreenshot('command-palette.png', {
+    fullPage: false,
+    animations: 'disabled',
+  })
+})
+
+test('主舞台可交互：书架进入项目', async ({ page }) => {
+  await page.goto('/#/')
+  await page.waitForSelector('.project-card')
+  await page.locator('.project-card').first().click()
+  await expect(page).toHaveURL(/\/p\/demo-wugang\/command/)
+  await expect(page.locator('h1')).toContainText('指挥台')
+})

@@ -113,6 +113,47 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
+  visual:
+    name: E2E visual (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install CJK font
+        run: sudo apt-get update && sudo apt-get install -y fonts-wqy-zenhei
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Visual regression
+        run: pnpm test:e2e
+
+      - name: Upload visual artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-visual
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+
   build:
     name: Build (${{ matrix.os }})
     strategy:

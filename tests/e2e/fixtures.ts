@@ -1,0 +1,356 @@
+import { test as base, expect } from '@playwright/test'
+
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    await page.addInitScript(() => {
+      const now = '2026-12-03T09:00:00+08:00'
+      const project = {
+        id: 'demo-wugang',
+        title: '雾港档案',
+        genre: '悬疑',
+        platform: 'fanqie',
+        stylePack: 'cold-suspense',
+        archivedChapters: 3,
+        totalChapters: 120,
+        averageScore: 128,
+        updatedAt: now,
+        rootPath: '/tmp/inkcube-demo',
+      }
+      const chapter = (no: number) => ({
+        projectId: project.id,
+        chapterNo: no,
+        title: `第${no}章 雾`,
+        text: `# 第${no}章 雾
+
+雾把码头吃掉了，连灯都只剩一团黄。
+
+沈砚想要找到账本，却听见身后有人喊他。
+
+***
+
+管事老刁拦住了路，阿棠从雾里走出来。
+
+账本最后一页写着他自己的名字。`,
+        status: 'P4',
+        wordCount: 2680,
+        score: 118,
+        contentHash: 'sha256-demo',
+      })
+      const scores = {
+        'R-W-01': 13,
+        'R-W-02': 12,
+        'R-W-03': 12,
+        'R-W-04': 13,
+        'R-W-05': 12,
+        'R-W-06': 11,
+        'R-W-07': 8,
+        'R-W-08': 6,
+        'R-W-09': 7,
+        'R-W-10': 5,
+        'R-W-11': 5,
+        'R-W-12': 4,
+        'R-W-13': 5,
+        'R-W-14': 4,
+        'R-W-15': 3,
+      }
+      const plugins = [
+        {
+          id: 'ink-plugin-gatepack-webnovel',
+          name: '网文门控包',
+          version: '0.1.0',
+          kinds: ['gate', 'rulepack'],
+          enabled: true,
+          status: 'active',
+          permissions: { fs: { read: [], write: [] }, net: [] },
+          source: 'builtin',
+        },
+        {
+          id: 'ink-plugin-agent-continuity',
+          name: '连续性审计',
+          version: '0.1.0',
+          kinds: ['agent'],
+          enabled: true,
+          status: 'active',
+          permissions: { llm: { budget: { maxCallsPerChapter: 1 } } },
+          source: 'builtin',
+        },
+        {
+          id: 'ink-plugin-style-cold-suspense',
+          name: '冷硬悬疑风格包',
+          version: '0.1.0',
+          kinds: ['rulepack', 'theme'],
+          enabled: false,
+          status: 'disabled',
+          permissions: {},
+          source: 'example',
+        },
+      ]
+      const market = [
+        {
+          id: 'ink-plugin-gatepack-webnovel',
+          name: '网文门控包',
+          version: '0.1.0',
+          description: '网文平台门控与规则包，覆盖质量列与禁词检查。',
+          author: 'ThzxxArt',
+          kinds: ['gate', 'rulepack'],
+          permissions: {},
+          source: 'bundled',
+        },
+        {
+          id: 'ink-plugin-market-continuity',
+          name: '连续性审计 Pro',
+          version: '0.2.0',
+          description: '跨章人物、时间线与账本一致性审计。',
+          author: 'InkCube Labs',
+          kinds: ['agent'],
+          permissions: { net: [] },
+          source: 'remote',
+        },
+      ]
+      ;(globalThis as unknown as { ink: unknown }).ink = {
+        app: {
+          info: async () => ({
+            name: 'InkCube',
+            version: '0.4.0',
+            electron: '45.5.0',
+            node: '24.9.0',
+            platform: 'linux',
+          }),
+        },
+        project: {
+          list: async () => [project],
+          create: async () => ({ id: project.id }),
+          open: async () => undefined,
+        },
+        chapter: {
+          read: async (_projectId: string, no: number) => chapter(no),
+          saveDraft: async (_projectId: string, no: number, text: string) => ({
+            ...chapter(no),
+            text,
+          }),
+        },
+        quality: {
+          list: async () =>
+            [1, 2, 3, 4, 5, 6].map((no) => ({
+              chapterNo: no,
+              title: no === 4 ? '雾里的第七码头' : `第${no}章`,
+              status: no <= 3 ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
+              wordCount: no <= 4 ? 3000 + no * 10 : 0,
+              score: no <= 4 ? 118 + no : null,
+              blockingCount: no === 4 ? 1 : 0,
+            })),
+          detail: async () => ({
+            chapterNo: 4,
+            total: 128,
+            groupA: 72,
+            groupB: 38,
+            groupC: 14,
+            machineTotal: 26,
+            dimensions: scores,
+          }),
+          report: async () => '# 雾港档案 审稿报告\n',
+        },
+        outline: {
+          list: async () =>
+            [1, 2, 3, 4, 5, 6].map((no) => ({
+              chapterNo: no,
+              title: no === 4 ? '雾里的第七码头' : `第${no}章`,
+              status: no <= 3 ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
+              wordCount: no <= 4 ? 3120 + no : 0,
+              score: no <= 4 ? 118 + no : null,
+              beats: no <= 4 ? 6 : 0,
+            })),
+          plan: async () => ({
+            title: '雾里的第七码头',
+            pov: '沈砚',
+            goal: '找到账本',
+            obstacle: '管事阻拦',
+            hook: '账本最后一页',
+            beats: Array.from({ length: 6 }, (_, index) => ({
+              goal: `目标${index + 1}`,
+              obstacle: '阻力',
+              turn: '转折',
+            })),
+            wordTarget: { min: 2600, max: 3400 },
+          }),
+          savePlan: async () => undefined,
+        },
+        worldbook: {
+          entities: async () => [
+            {
+              id: 'e1',
+              kind: '人物',
+              name: '沈砚',
+              aliases: ['阿砚'],
+              summary: '主角。前巡夜人，现替人跑码头。动机：查清妹妹失踪。',
+              locked: '左眼有疤',
+              firstChapter: 1,
+              status: 'alive',
+            },
+            {
+              id: 'e2',
+              kind: '人物',
+              name: '阿棠',
+              aliases: [],
+              summary: '码头引路人，说话总留半句。',
+              locked: '旧船票编号 0713',
+              firstChapter: 2,
+              status: 'alive',
+            },
+            {
+              id: 'e3',
+              kind: '地点',
+              name: '第七码头',
+              aliases: ['老码头'],
+              summary: '常年浓雾，东区入夜断电。',
+              locked: '分东西两区',
+              firstChapter: 1,
+              status: 'active',
+            },
+            {
+              id: 'e4',
+              kind: '设定规则',
+              name: '雾港潮汐规则',
+              aliases: [],
+              summary: '雾中视觉半径 < 5 米；违背触发 R-C-10。',
+              locked: '雾中视觉半径 < 5 米',
+              firstChapter: 1,
+              status: 'active',
+            },
+          ],
+          save: async (_projectId: string, entity: { id?: string }) => ({
+            ...entity,
+            id: entity.id ?? 'new',
+          }),
+        },
+        trace: {
+          runs: async () => [
+            {
+              id: 'run-000001',
+              agentId: 'drafter',
+              stage: 'P3',
+              model: 'deepseek-v4-flash',
+              status: 'ok',
+              startedAt: now,
+              endedAt: now,
+              traceId: 'trace-1',
+            },
+            {
+              id: 'run-000002',
+              agentId: 'reviewer',
+              stage: 'P4',
+              model: 'deepseek-v4-pro',
+              status: 'ok',
+              startedAt: now,
+              endedAt: now,
+              traceId: 'trace-2',
+            },
+          ],
+          events: async () => [
+            {
+              seq: 1,
+              runId: 'run-000001',
+              traceId: 'trace-1',
+              at: now,
+              kind: 'system',
+              payload: { content: '载入项目上下文' },
+            },
+            {
+              seq: 2,
+              runId: 'run-000001',
+              traceId: 'trace-1',
+              at: now,
+              kind: 'assistant',
+              payload: { content: '生成第 4 章初稿' },
+            },
+            {
+              seq: 3,
+              runId: 'run-000001',
+              traceId: 'trace-1',
+              at: now,
+              kind: 'gate',
+              payload: { gate: 'PG-07', pass: false },
+            },
+          ],
+          replay: async () => 'run-replay',
+          fork: async () => 'run-fork',
+        },
+        plugins: {
+          list: async () => plugins,
+          toggle: async () => undefined,
+          install: async () => plugins,
+          market: async () => market,
+          installMarket: async () => plugins,
+        },
+        pipeline: {
+          status: async () => ({
+            projectId: project.id,
+            chapterNo: 4,
+            stage: 'P4',
+            score: 118,
+            blockingCount: 1,
+            updatedAt: now,
+          }),
+          submit: async () => ({
+            pass: false,
+            blocking: [],
+            advisory: [],
+            evaluatedAt: now,
+            rulepackVersion: '1.0.0',
+          }),
+          archive: async () => ({ txid: 'tx', idempotent: false, committedAt: now }),
+          transition: async () => ({ stage: 'P4', updatedAt: now }),
+          rollback: async () => undefined,
+        },
+        run: { cancel: async () => undefined, replay: async () => 'run' },
+        events: { subscribe: async () => ({ events: [] }) },
+        fs: { pickDirectory: async () => '/tmp/inkcube-demo' },
+        nightRun: {
+          start: async () => ({
+            chapters: 1,
+            completed: 1,
+            skipped: 0,
+            paused: false,
+            costCents: 7,
+            records: [
+              { chapterNo: 4, score: 128, words: 3000, rejected: 0, costCents: 7, status: 'done' },
+            ],
+          }),
+          onProgress: () => () => undefined,
+        },
+        secrets: {
+          status: async () => ({ configured: true, tail: '4f2a' }),
+          save: async () => ({ configured: true, tail: '4f2a' }),
+          clear: async () => undefined,
+        },
+        data: {
+          backup: async () => '/tmp/inkcube-demo/backups/inkcube.db',
+          exportAll: async () => '/tmp/inkcube-data.zip',
+          openDirectory: async () => undefined,
+          diagnostic: async () => '/tmp/inkcube-diagnostic.zip',
+        },
+        search: {
+          query: async () => [
+            {
+              source: 'chapters',
+              title: '第4章 雾里的第七码头',
+              path: 'chapters/chapter-004.md',
+              snippet: '…雾把码头吃掉了，连灯都只剩一团黄。…',
+              score: 109,
+            },
+            {
+              source: 'outline',
+              title: '卷结构',
+              path: 'outline/volume-01.yaml',
+              snippet: '…第七码头与账本线索…',
+              score: 48,
+            },
+          ],
+        },
+      }
+    })
+    await use(page)
+  },
+})
+
+export { expect }

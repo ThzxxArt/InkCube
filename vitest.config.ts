@@ -22,6 +22,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.spec.ts'],
+    exclude: ['tests/e2e/**', 'node_modules/**'],
     environment: 'node',
     reporters: ['default'],
     coverage: {

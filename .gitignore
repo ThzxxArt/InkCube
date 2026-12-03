@@ -29,6 +29,10 @@ journal.jsonl
 pnpm-debug.log*
 npm-debug.log*
 
+# tests
+test-results/
+playwright-report/
+
 # editor / OS
 .DS_Store
 Thumbs.db
