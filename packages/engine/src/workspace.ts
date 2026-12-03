@@ -8,6 +8,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
 import type { RawChapter } from './import.js'
+import type { NightRunReport } from './nightrun.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
 import { searchProject, type SearchHit } from './search.js'
 import { ProjectService, type ProjectHandle } from './project.js'
@@ -335,6 +336,18 @@ export class WorkspaceService {
   savePlan(rootPathInput: string, chapterNo: number, plan: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`, plan)
+  }
+
+  saveNightRunReport(rootPathInput: string, report: NightRunReport): string {
+    const { root } = this.handleFor(rootPathInput)
+    const path = join(
+      root,
+      'state',
+      `nightrun-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+    )
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+    return path
   }
 
   /**

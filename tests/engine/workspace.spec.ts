@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -214,6 +214,34 @@ describe('workspace service', () => {
       expect(service.readReview(root, 1)).toBeNull()
       writeFileSync(path, 'bad: [\n', 'utf8')
       expect(service.readReview(root, 1)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('夜航日报写入 state/', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const path = service.saveNightRunReport(root, {
+        chapters: 1,
+        completed: 1,
+        skipped: 0,
+        paused: false,
+        costCents: 7,
+        records: [
+          {
+            chapterNo: 1,
+            score: 130,
+            words: 3000,
+            rejected: 0,
+            costCents: 7,
+            status: 'done',
+          },
+        ],
+      })
+      expect(path).toContain(join('state', 'nightrun-'))
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ completed: 1, costCents: 7 })
     } finally {
       service.closeAll()
     }

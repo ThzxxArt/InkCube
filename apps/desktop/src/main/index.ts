@@ -365,7 +365,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     const pipeline = new NightChapterPipeline(workspace)
     const model = createNightModel(apiKey, request)
 
-    return await night.run(
+    const report = await night.run(
       {
         chapters: request.chapters,
         budgetCents: request.budgetCents,
@@ -390,6 +390,8 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         return outcome
       },
     )
+    workspace.saveNightRunReport(root, report)
+    return report
   } finally {
     nightRunActive = false
   }
