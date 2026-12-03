@@ -1,0 +1,10 @@
+id: nightrun
+title: 夜航模式
+description: 无人值守、预算收紧；异常自动挂起，不跳过门控。
+nightRun: true
+budgetCents: 800
+maxChapters: 5
+minScore: 120
+plugins:
+  - gatepack-webnovel
+  - agent-continuity-auditor

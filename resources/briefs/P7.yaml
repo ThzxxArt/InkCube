@@ -1,0 +1,13 @@
+schema: inkcube/brief@1
+stage: P7
+role: engine
+objective: 依据正文 delta 更新 8 类账本，提交账本事务
+inputs:
+  - { kind: check, ref: 'checks/ch{{chapter}}.check.yaml', required: true }
+  - { kind: chapter, ref: 'chapters/chapter-{{chapterPadded}}.md', required: true }
+constraints:
+  must_include: [delta, evidence, txid]
+  must_avoid: [R-C-02, R-C-03, R-C-04, R-C-05, R-C-07, R-C-10]
+output: { schema: schemas/ledger-delta.json, format: yaml }
+budget: { maxCalls: 0, maxOutputTokens: 0 }
+digest: 'sha256:placeholder'

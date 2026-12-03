@@ -1,0 +1,15 @@
+schema: inkcube/brief@1
+stage: P5
+role: drafter
+objective: 只针对 blocker 涉及段落做定向修订，保持其余正文不变
+inputs:
+  - { kind: chapter, ref: 'chapters/chapter-{{chapterPadded}}.md', required: true }
+  - { kind: review, ref: 'reviews/ch{{chapter}}.review.yaml', required: true }
+  - { kind: gate_report, ref: 'reviews/ch{{chapter}}.final.yaml', required: false }
+constraints:
+  max_rounds: 3
+  must_include: [patch, reason]
+  must_avoid: [R-P-01, R-C-03, R-L-01]
+output: { schema: schemas/draft.json, format: markdown }
+budget: { maxCalls: 3, maxOutputTokens: 12000 }
+digest: 'sha256:placeholder'

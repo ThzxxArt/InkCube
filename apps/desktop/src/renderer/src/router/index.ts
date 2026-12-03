@@ -1,0 +1,28 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+import ShelfView from '@/views/ShelfView.vue'
+import CommandView from '@/views/CommandView.vue'
+import ManuscriptView from '@/views/ManuscriptView.vue'
+import OutlineView from '@/views/OutlineView.vue'
+import WorldbookView from '@/views/WorldbookView.vue'
+import QualityView from '@/views/QualityView.vue'
+import TraceView from '@/views/TraceView.vue'
+import PluginsView from '@/views/PluginsView.vue'
+import SettingsView from '@/views/SettingsView.vue'
+import OnboardingView from '@/views/OnboardingView.vue'
+
+export const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/', name: 'shelf', component: ShelfView },
+    { path: '/p/:projectId/command', name: 'command', component: CommandView },
+    { path: '/p/:projectId/manuscript/:chapterNo', name: 'manuscript', component: ManuscriptView },
+    { path: '/p/:projectId/outline', name: 'outline', component: OutlineView },
+    { path: '/p/:projectId/world', name: 'world', component: WorldbookView },
+    { path: '/p/:projectId/quality', name: 'quality', component: QualityView },
+    { path: '/p/:projectId/trace', name: 'trace', component: TraceView },
+    { path: '/plugins', name: 'plugins', component: PluginsView },
+    { path: '/settings', name: 'settings', component: SettingsView },
+    { path: '/onboarding', name: 'onboarding', component: OnboardingView },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+})

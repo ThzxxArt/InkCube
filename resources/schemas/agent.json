@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/agent.json",
+  "title": "InkCube Agent Definition",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "modelRole",
+    "allowedTools",
+    "temperature",
+    "maxOutputTokens",
+    "budget"
+  ],
+  "properties": {
+    "schema": { "const": "inkcube/agent@1" },
+    "id": { "type": "string" },
+    "title": { "type": "string" },
+    "modelRole": { "type": "string" },
+    "allowedTools": { "type": "array", "items": { "type": "string" } },
+    "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+    "maxOutputTokens": { "type": "integer", "minimum": 1 },
+    "budget": {
+      "type": "object",
+      "required": ["maxCallsPerChapter", "maxTokensPerChapter"],
+      "properties": {
+        "maxCallsPerChapter": { "type": "integer", "minimum": 0 },
+        "maxTokensPerChapter": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

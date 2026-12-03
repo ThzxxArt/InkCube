@@ -1,0 +1,29 @@
+# InkCube 模型能力表（示例）
+# 复制到 ~/.inkcube/config/models.yaml 后按实际探测结果修改。
+# 代码不得硬编码模型 ID；启动时 ModelProbe 会覆盖 context / maxOutput / price。
+schema: inkcube/models@1
+defaults:
+  drafter: deepseek-v4-flash
+  reviewer: deepseek-v4-pro
+  archivist: deepseek-v4-flash
+models:
+  - id: deepseek-v4-flash
+    context: 1000000
+    maxOutput: 16000
+    supportsTools: true
+    supportsJson: true
+    supportsThinking: true
+    price:
+      inputPerMTok: 0.7
+      outputPerMTok: 2.8
+      cacheHitPerMTok: 0.14
+  - id: deepseek-v4-pro
+    context: 1000000
+    maxOutput: 32000
+    supportsTools: true
+    supportsJson: true
+    supportsThinking: true
+    price:
+      inputPerMTok: 2.4
+      outputPerMTok: 9.6
+      cacheHitPerMTok: 0.48

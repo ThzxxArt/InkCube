@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: cold-suspense
+name: 冷硬悬疑
+metrics:
+  avgSentenceLen: { min: 18, max: 26 }
+  dialogueRatio: { min: 0.18, max: 0.28 }
+  idiomPerK: { min: 2, max: 6 }
+  rhetoricPerK: { min: 3, max: 7 }
+  shortSentenceRun: { min: 0.25, max: 0.40 }
+  paragraphMedian: { min: 60, max: 110 }
+  sensory: [vision, hearing]
+tolerance: 2.0

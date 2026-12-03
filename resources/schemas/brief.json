@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/brief.json",
+  "title": "InkCube Brief",
+  "type": "object",
+  "required": [
+    "schema",
+    "stage",
+    "role",
+    "objective",
+    "inputs",
+    "constraints",
+    "output",
+    "budget",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "inkcube/brief@1" },
+    "stage": { "type": "string", "pattern": "^P[0-9]$" },
+    "role": { "type": "string" },
+    "objective": { "type": "string" },
+    "inputs": { "type": "array" },
+    "constraints": { "type": "object" },
+    "output": { "type": "object" },
+    "budget": { "type": "object" },
+    "digest": { "type": "string", "pattern": "^sha256:" }
+  }
+}

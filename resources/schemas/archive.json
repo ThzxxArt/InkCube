@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/archive.json",
+  "title": "InkCube Archive Receipt",
+  "type": "object",
+  "required": ["schema", "txid", "manifest", "contentHash"],
+  "properties": {
+    "schema": { "const": "inkcube/archive@1" },
+    "txid": { "type": "string" },
+    "manifest": { "type": "object" },
+    "contentHash": { "type": "string", "pattern": "^sha256:" }
+  }
+}

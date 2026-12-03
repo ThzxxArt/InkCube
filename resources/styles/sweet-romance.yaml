@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: sweet-romance
+name: 甜宠言情
+metrics:
+  avgSentenceLen: { min: 20, max: 30 }
+  dialogueRatio: { min: 0.30, max: 0.45 }
+  idiomPerK: { min: 2, max: 6 }
+  rhetoricPerK: { min: 4, max: 9 }
+  shortSentenceRun: { min: 0.15, max: 0.30 }
+  paragraphMedian: { min: 40, max: 80 }
+  sensory: [touch, smell]
+tolerance: 2.0

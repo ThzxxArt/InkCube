@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: sci-fi-hard
+name: 硬科幻
+metrics:
+  avgSentenceLen: { min: 22, max: 34 }
+  dialogueRatio: { min: 0.10, max: 0.20 }
+  idiomPerK: { min: 0, max: 3 }
+  rhetoricPerK: { min: 2, max: 6 }
+  shortSentenceRun: { min: 0.10, max: 0.25 }
+  paragraphMedian: { min: 80, max: 140 }
+  sensory: [vision, concept]
+tolerance: 2.0

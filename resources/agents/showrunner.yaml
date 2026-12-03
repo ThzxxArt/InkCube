@@ -1,0 +1,11 @@
+schema: inkcube/agent@1
+id: showrunner
+title: 总编
+modelRole: showrunner
+brief: briefs/P8.yaml
+allowedTools: [chapter.read, gate.read, ledger.read, summary.read]
+temperature: 0.6
+maxOutputTokens: 4000
+budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 4000 }
+outputSchema: schemas/agent.json
+onFailure: pause

@@ -1,0 +1,117 @@
+# InkCube · 墨方
+
+> 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用：**模型负责写，引擎负责裁决、记账和兜底，作者负责拍板。**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-C8A15A.svg)](./LICENSE)
+[![Node](https://img.shields.io/badge/node-%E2%89%A524.9-4FAE7A.svg)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A511-5B8CFF.svg)](https://pnpm.io/)
+[![Status](https://img.shields.io/badge/status-engineering%20scaffold-D9A23B.svg)](./docs/InkCube-需求书.md)
+
+InkCube 不是「一键出书机」，而是一个**确定性的创作工作台**：把状态机、门控、账本、事务从提示词搬进代码，让长篇写作的「状态漂移、质量不可裁决、过程不可追溯、成本不可控」四个问题有工程解。
+
+- **确定性优先**：能用代码判定的，绝不让模型「记得」。
+- **一切皆插件**：模型、工具、智能体、阶段、门控、规则包、导出器、面板、主题都可装卸。
+- **作者主权**：AI 可以跑一夜，但每个关键跃迁都留人工闸门，任何一步可回退。
+- **本地优先**：项目就是一个目录，可 git、可手改、可整包带走；零遥测。
+
+## 当前状态
+
+| 项 | 状态 |
+| --- | --- |
+| 文档基线 | **v1.0.0**（需求 / 设计 / 架构 / 规则四册，2026-12-03 修订） |
+| 工程版本 | **0.1.0**（monorepo 骨架，M0 内核前的可运行地基） |
+| 可运行内容 | Electron + Vue 五区工作台壳、领域纯函数、规则码表、SQLite 迁移、CLI、示例插件 |
+| 尚未实现 | 真实模型调用编排、完整七步归档事务、插件沙箱、夜航、Tiptap 批注锚点等（按 M1–M4 推进） |
+
+> 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
+
+## 快速开始
+
+环境要求：**Node.js ≥ 24.9**、**pnpm ≥ 11**。
+
+```bash
+pnpm install
+pnpm dev            # 启动 Electron + Vue 工作台
+pnpm test           # 领域 / 规则 / 迁移测试
+pnpm typecheck      # Node + 主进程 + 渲染进程三端类型检查
+pnpm check:docs     # 校验四册文档的计数与交叉引用
+pnpm check:schema   # 在内存 SQLite 中执行迁移并校验 24 表 / 4 索引
+```
+
+常用脚本：
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
+| `pnpm build` | 构建桌面应用 |
+| `pnpm package` | electron-builder 打包（需先构建） |
+| `pnpm test` | Vitest 单测 |
+| `pnpm coverage` | 覆盖率报告 |
+| `pnpm lint` / `pnpm format:check` | 代码规范 |
+| `pnpm cli --help` | headless CLI |
+| `pnpm check:contract` | 插件清单 / 资源契约校验 |
+| `pnpm check:scale` | 600 章夹具性能基准入口 |
+
+## 目录结构
+
+```text
+inkcube/
+├─ apps/
+│  ├─ desktop/                 # Electron 主进程 + preload + Vue 渲染进程
+│  └─ cli/                     # headless CLI（CI / 夜航 / 批量导出）
+├─ packages/
+│  ├─ contract/                # 共享类型、错误码、IPC 契约
+│  ├─ domain/                  # 纯领域：字数、状态机、评分算术
+│  ├─ rules/                   # 67 条机检码、lint、门控求值
+│  ├─ store/                   # SQLite 迁移、事务、journal
+│  ├─ engine/                  # Pipeline / Gate / Ledger / Cost 服务
+│  ├─ agent/                   # Agent Runtime、上下文预算、子代理
+│  ├─ kernel/                  # Cordis 引导、插件装载、配置层
+│  ├─ providers/               # DeepSeek / OpenAI 兼容 provider
+│  ├─ tools/                   # 内置工具适配器
+│  ├─ export/                  # Markdown / TXT / EPUB / DOCX 导出
+│  ├─ ui/                      # 设计令牌与 Naive UI 主题
+│  └─ sdk/                     # 插件 SDK
+├─ plugins/                    # 官方示例插件
+├─ resources/                  # briefs / rulepacks / styles / agents
+├─ migrations/                 # SQLite DDL
+├─ tests/                      # unit / integration / fixtures
+├─ scripts/                    # docs / schema / contract / scale 检查
+├─ config/                     # 用户配置示例（profile / patch / models）
+└─ docs/                       # 四册规范 + ADR + 索引
+```
+
+## 文档
+
+| 文档 | 回答什么问题 |
+| --- | --- |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（96 条 FR / 41 条 NFR / 11 条 AC） |
+| [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / 视觉系统） |
+| [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
+| [规则书](./docs/InkCube-规则书.md) | 唯一判定权威（15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码） |
+
+从 [docs/README.md](./docs/README.md) 进入文档导航；架构决策记录见 [docs/adr](./docs/adr/)。
+
+## 路线图
+
+| 里程碑 | 范围 | 出口标准 |
+| --- | --- | --- |
+| **M0 内核**（4 周） | Cordis 引导、配置层、SQLite、插件装载、权限 | 20 个示例插件装卸零残留 |
+| **M1 引擎**（6 周） | 状态机、15 门控、规则包、评分、七步归档、轨迹 | headless 全流程归档 + 崩溃恢复 |
+| **M2 工作台**（6 周） | 五区 UI、稿件台、质量台、轨迹台、开书向导 | 设计验收 10 项全绿 |
+| **M3 多智能体**（4 周） | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
+| **M4 生态**（持续） | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
+
+## 参与贡献
+
+见 [CONTRIBUTING.md](./CONTRIBUTING.md)。提交前请至少跑：
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test && pnpm check:docs
+```
+
+安全问题请按 [SECURITY.md](./SECURITY.md) 私下报告，不要在公开 issue 中贴密钥或正文。
+
+## 许可
+
+[MIT](./LICENSE) © 2026 ThzxxArt

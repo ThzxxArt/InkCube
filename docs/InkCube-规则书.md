@@ -1,0 +1,1264 @@
+# InkCube 规则书
+
+> **版本**：v1.0（`rulepackVersion: 1.0.0`）｜ **日期**：2026-11-27 ｜ **状态**：规范性文件（Normative）
+> **效力**：本册是 InkCube 的**唯一判定权威**。任何代码、文档、提示词与本册冲突时，以本册为准；修改本册必须同时升 `rulepackVersion` 并跑完全部门控夹具回归。
+> **优先级**：**《规则书》>《架构书》>《设计书》**；《需求书》只引用本册，不重定义。
+> **规范性关键词**：**必须**（MUST）/ **不得**（MUST NOT）/ **应当**（SHOULD）/ **可以**（MAY）。所有"必须"项均由代码强制执行，违反即产生对应错误码并阻断。
+
+---
+
+## 目录
+
+1. 规范体系与编号
+2. 流水线阶段规范（P0–P9）
+3. 阶段产物契约
+4. 门控规范（PG-01…PG-15）
+5. 评分规范（15 维 / 150 分）
+6. 机检规则码全表（67 条）
+7. 投稿自查（13 项）
+8. 风格包规范（8 包）
+9. 规则包结构、编译断言与豁免
+10. 错误码全表
+11. 数据与编码规范
+12. 插件规范
+13. 任务书契约与上下文装配
+14. 账本规范（8 账本）
+15. 事务、回滚与恢复
+16. 智能体行为规范
+17. 日志、轨迹与审计
+18. 测试与验收规范
+19. 合规与伦理
+附录 A 门控速查表 ｜ 附录 B 规则码速查 ｜ 附录 C 变更记录
+
+---
+
+## 1. 规范体系与编号
+
+### 1.1 五类规范对象
+
+| 类别 | 编号形态 | 数量 | 谁执行 | 效力 |
+| --- | --- | --- | --- | --- |
+| 门控 | `PG-nn` / `XG-<slug>` | 15 + 可扩展 | `ctx.gates`（纯函数） | blocking 即阻断 |
+| 评分维度 | `R-W-nn` | 15（合计 150 分） | 评分器（model / machine / hybrid） | 决定是否过门槛 |
+| 机检规则码 | `R-<组>-nn` | 67 | `ctx.rules.lint()` | blocker 阻断，advisory 提示 |
+| 自查项 | `S-nn` | 13 | 引擎 + 模型 | 投稿包完整性 |
+| 错误码 | `INK_<DOMAIN>_<REASON>` | 见 §10 | 全链路 | 中断并给出可行动文案 |
+
+### 1.2 三级严重度
+
+| 级别 | 含义 | 流水线行为 | UI |
+| --- | --- | --- | --- |
+| `blocking` | 不可放行 | 停在当前阶段，**必须**修订或人工豁免 | 红色断点 + 全量列表 |
+| `advisory` | 建议修复 | 放行，但计入 `advisory_json` 与质量分 | 黄色徽标 |
+| `report` | 仅记录 | 放行，只入轨迹与报表 | 灰色文本 |
+
+### 1.3 判定来源（provenance）
+
+| 来源 | 含义 | 约束 |
+| --- | --- | --- |
+| `machine` | 纯代码计算 | 结果确定，**不得**被模型覆盖 |
+| `model` | 模型判定 | **必须**附证据（引文/字段） |
+| `hybrid` | 机检给边界，模型给结论 | 模型只能在机检区间内取值 |
+
+### 1.4 版本与兼容
+
+- `rulepackVersion` 采用 `MAJOR.MINOR.PATCH`：新增规则码 = MINOR；修改阈值/级别 = MAJOR（会使旧章重判）；文案修正 = PATCH。
+- 任务书 digest 含 `rulepackVersion`，版本变更后旧任务书失效（`INK_BRIEF_STALE`），**不得**跨版本提交。
+- 已归档章**不因规则升级自动重判**；质量台提供"按当前规则重算"的显式操作（产出新 `gate_result`，不改正文）。
+- **编制期豁免（pre-release fold-in）**：在基线**首次发布（打 tag / 交付客户）之前**，本册尚不存在任何已归档章，故编制期的阈值、级别、阻断集合修订**不单独升版**，一律在 `1.0.0` 内合并，并在《附录 C · C.0 编制期修订记录》逐条记账。
+- **发布后无豁免**：一旦 `1.0.0` 发布，任何阈值/级别/阻断集合变更**必须**按上条升版，不得援引编制期豁免。
+
+---
+
+## 2. 流水线阶段规范（P0–P9）
+
+> 引擎状态机共 **10 个阶段**。相较参考引擎（9 阶段 P1–P9），InkCube 新增 **P0 立项检查**（把"预算/规则包/目录可写"这类工程前置条件显式化），使失败在花费 token 之前发生。
+
+| 阶段 | 名称 | 执行者 | 主产物 | 主要门控 | 退出条件（全满足） |
+| --- | --- | --- | --- | --- | --- |
+| P0 | 立项检查 | 引擎 | `project` 行、预算预留、规则包绑定 | PG-01, PG-02 | 元数据齐全、目录可写、预算 > 0、规则包编译通过 |
+| P1 | 世界观约束 | 模型 `worldsmith` | `plans/chNNN.world.yaml` | PG-01, PG-05, PG-10 | 世界切片满足本章需要，引用的实体全部已登记 |
+| P2 | 章卡计划 | 模型 `outliner` | `plans/chNNN.chapter.yaml` | PG-01, PG-05, PG-13 | 5–8 节拍，每节拍有 goal/obstacle/turn，章末钩子已声明 |
+| P3 | 初稿 | 模型 `drafter` | `chapters/chapter-NNN.md` | PG-01, PG-03, PG-04, PG-14 | 字数在区间、排版合规、风格偏差在容忍内 |
+| **P4** | 评审（主链） | 模型 `reviewer` | `reviews/chNNN.review.yaml` | PG-01, PG-07, PG-09 | 总分 ≥ minScore 且 A 组 ≥ 60，证据完整 |
+| P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11 | 无 blocker、无回归、轮次 ≤ 3；完成后回 P4 |
+| **P6** | 一致性校验（主链） | 引擎机检 + 模型语义 5 项 | `checks/chNNN.check.yaml` | PG-01, PG-06, PG-10, PG-15 | 机检 blocker 为 0，语义 5 项通过 |
+| **P7** | 状态同步（主链） | 引擎事务 | `ledger_*` 表 + `state/*.yaml` | PG-12 | 账本 delta 与正文一致，事务 readback 通过 |
+| **P8** | 终审（主链） | 引擎事务 | `reviews/chNNN.final.yaml`（含**摘要卡与 handoff 定稿**） | PG-12, PG-13 | 三端一致、交付契约齐全（摘要卡 10 字段 + handoff 非空） |
+| **P9** | 归档交接（主链） | 引擎事务 | 章节目录 + 章索引 + 落盘 P8 产出的 `summary/chNNN.card.yaml`、`handoff/chNNN.yaml` | PG-12 | `committed`；**不改内容**，只落盘与建索引 |
+
+### 2.1 迁移合法性（唯一权威表）
+
+```
+idle → P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → done
+                       ↑      ↓
+                       └ P5 ←┘（P4 不达标 / P6 发现 blocker → 修订，轮次 +1）
+P6 → P3（结构性问题，重写）
+done → P3（重开，需 G-D 且原因必填）
+任意 → idle（abort，丢弃未提交产物，轨迹留 aborted）
+```
+
+> **产物归属裁定（唯一口径）**：`summary_card` 与 `handoff` 由 **P8 生成并定稿**（PG-13 校验其字段完整性），**P9 只负责落盘、建索引与事务提交**，不得在 P9 再改内容。
+
+> 主链顺序固定为 **P4 评审 → P6 一致性校验 → P7 状态同步 → P8 终审 → P9 归档**：P5 只是 P4/P6 的**回路**，不占主链位置。这样安排的原因：P6 的机检需要正文已定稿，而 P7 的账本写入必须发生在 P8 终审之前才能被终审核对；P8 之后不再有内容变更，P9 只做交接与归档。此图与《架构书》§8.2 迁移表**逐边等价**，以该表为实现依据。
+
+**规则**：
+- 除上表外的迁移**必须**被拒绝（`INK_STAGE_ILLEGAL_TRANSITION`），状态不变、不写文件。
+- 后退（P6→P3、done→P3）**必须**写 `journal(note=原因)`；`done→P3` 还需 **G-D** 人工确认。
+- 每阶段进入即写 `run` 行与 `run_event(kind=system, payload={stage})`。
+
+### 2.2 阶段级预算（默认值，可由 `gates/*.yaml` 覆盖）
+
+| 阶段 | 单章最大调用 | 单章最大输出 token | 备注 |
+| --- | --- | --- | --- |
+| P1 | 1 | 6,000 | 复用书级世界设定 |
+| P2 | 1 | 4,000 | 失败可再试 1 次 |
+| P3 | 2 | 16,000 | 分段续写时每段计入 |
+| P4 | 1（含 ≤3 子代理） | 8,000 | 子代理共享预算 |
+| P5 | 3（= 修订轮次） | 12,000 | 每轮一条 patch |
+| P6 | 1 | 4,000 | 机检不计 token |
+
+---
+
+## 3. 阶段产物契约
+
+所有中间产物**必须**为 YAML 且含 `schema:` 与 `digest:` 字段。`digest = sha256(canonical_yaml(去掉 digest 字段本身))`。
+
+### 3.1 `plans/chNNN.world.yaml`
+
+```yaml
+schema: inkcube/world-plan@1
+chapter: 12
+scope: [location, faction, rule]      # 本章需要哪些切片
+slices:
+  - id: L-FOGPORT
+    title: 雾港
+    facts: ['常年浓雾', '码头分东西两区']
+    sources: ['ledger_entity:L-FOGPORT']
+rules:                                 # 本章生效的世界硬规则
+  - '雾中视觉半径 < 5 米'
+open_questions: ['东区为何断电']
+digest: 'sha256:...'
+```
+
+### 3.2 `plans/chNNN.chapter.yaml`
+
+```yaml
+schema: inkcube/chapter-plan@1
+chapter: 12
+title: 第七码头
+pov: 沈砚
+goal: '拿到走私账本'
+obstacle: '码头管事认出他'
+cast: [沈砚, 阿棠, 管事老刁]
+beats:                                  # 5–8 个，不得多也不得少
+  - {id: B1, goal: '混入码头', obstacle: '宵禁盘查', turn: '用鱼筐掩护'}
+  - {id: B2, goal: '找到账本', obstacle: '管事在场', turn: '阿棠引开'}
+hook: '账本最后一页写着他自己的名字'
+word_target: {min: 2600, max: 3400}
+foreshadow_actions:
+  - {code: FS-004, action: advance}
+digest: 'sha256:...'
+```
+
+### 3.3 `reviews/chNNN.review.yaml`
+
+```yaml
+schema: inkcube/review@1
+chapter: 12
+subjectHash: 'sha256:...'
+scores:                                 # R-W-01..R-W-15 全填
+  R-W-01: {score: 12, max: 15, evidence: '首句"雾把码头吃掉了"直接建立压迫感'}
+  # ... 省略
+total: 118
+issues:
+  - {code: R-P-01, severity: blocking, anchor: {paragraph: 9, offsetFrom: 0, offsetTo: 6, quote: '他收起账本。'}, fix: '补一个反转钩子'}
+proofs:                                 # 3 段阅读证明，逐字引用 ≥ 12 字
+  - {kind: strength, quote: '雾把码头吃掉了，连灯都只剩一团黄。'}
+  - {kind: weakness, quote: '他收起账本，转身走进雨里。'}
+  - {kind: risk, quote: '管事老刁忽然笑了，说了一句他听不懂的话。'}
+digest: 'sha256:...'
+```
+
+### 3.4 `checks/chNNN.check.yaml`
+
+```yaml
+schema: inkcube/check@1
+chapter: 12
+subjectHash: 'sha256:...'
+machine:
+  total: 67
+  hits:
+    - {code: R-F-03, severity: blocking, count: 3, samples: ['"他说，\"走。\"']}
+semantic:                               # 5 项模型语义检查（见 §4 PG-06）
+  - {id: SEM-03, pass: false, note: '第 7 段阿棠在两地同时出现', anchor: {...}}
+verdict: fail
+digest: 'sha256:...'
+```
+
+---
+
+## 4. 门控规范（PG-01…PG-15）
+
+> 每条门控输出 `GateFinding[]`，结构：
+> ```ts
+> interface GateFinding {
+>   gate: 'PG-07'
+>   code: string            // 关联规则码或 SEM-xx
+>   severity: 'blocking' | 'advisory' | 'report'
+>   message: string         // 中文，可行动
+>   anchor?: {paragraph: number, offsetFrom: number, offsetTo: number, quote: string}
+>   expect?: unknown        // 期望值（如账本锁定值）
+>   actual?: unknown
+>   fixHint?: string
+> }
+> ```
+> **D5 原则**：一次求值**必须**返回**全部**失败项，**不得**短路。
+
+### 4.1 总表
+
+| 门控 | 名称 | 默认严重度 | 判定来源 | 作用阶段 | 关联维度/规则 |
+| --- | --- | --- | --- | --- | --- |
+| PG-01 | 产物存续与结构合规 | blocking | machine | 全部 | — |
+| PG-02 | 立项完备性 | blocking | machine | P0 | — |
+| PG-03 | 篇幅与字数 | blocking | machine | P3, P5 | R-W-14 |
+| PG-04 | 排版与标点硬性 | blocking | machine | P3, P5 | R-W-13、R-F-* |
+| PG-05 | 结构与计划保真 | blocking | hybrid | P1, P2, P5 | R-P-05 |
+| PG-06 | 连续性与设定一致 | blocking | hybrid | P6 | R-W-15、R-C-*、SEM-* |
+| PG-07 | 质量分门槛 | blocking | hybrid | P4 | R-W-01..15 |
+| PG-08 | 修订回归控制 | blocking | machine | P5 | — |
+| PG-09 | 评审证据完备 | blocking | machine | P4 | — |
+| PG-10 | 引用合法性 | blocking | machine | P1, P6 | R-C-11 |
+| PG-11 | 平台合规与禁词 | blocking/advisory | machine | P3, P5 | R-X-* |
+| PG-12 | 事务与账本一致性 | blocking | machine | P7, P8, P9 | — |
+| PG-13 | 交付契约完备 | blocking | machine | P2, P8 | R-P-01、R-P-02 |
+| PG-14 | 风格包偏差 | advisory（可升 blocking） | machine | P3 | R-S-* |
+| PG-15 | 机检阻断项清零 | blocking | machine | P6 | R-*-*（全部） |
+
+### 4.2 逐条定义
+
+#### PG-01 产物存续与结构合规
+
+- **管什么**：本阶段应存在的产物是否真的存在、可解析、`schema` 匹配、`digest` 自校验通过、`subjectHash` 与上游一致。
+- **判定**：`machine`。读取产物 → 解析 → `schema` 匹配 → 计算 `digest` → 比对。任一失败即 blocking。
+- **不通过示例**：`reviews/ch012.review.yaml` 存在但 `subjectHash` 与 `chapter-012.md` 的 hash 不同（正文被改过）。
+- **错误码**：`INK_SCHEMA_PARSE_FAILED`、`INK_SCHEMA_VERSION_UNSUPPORTED`、`INK_SCHEMA_DIGEST_MISMATCH`。
+- **豁免**：不可豁免（这是完整性前提）。
+
+#### PG-02 立项完备性
+
+- **管什么**：`genre`（12 类之一）、`platform`（5 值之一）、`style_pack`（8 包之一或 `none`）、`words_min < words_max`、`total_chapters ≥ 1`、`min_score ∈ [90,140]`、`budget_cents > 0`、`root_path` 可写、主规则包编译通过、`schema_version ≤ 代码支持`。
+- **判定**：`machine`。
+- **不通过示例**：`style_pack` 为空字符串（用户跳过第 3 步）。
+- **错误码**：`INK_PROJECT_INVALID_FIELD`、`INK_PATH_NOT_WRITABLE`、`INK_RULEPACK_INVALID`、`INK_SCHEMA_TOO_NEW`。
+
+#### PG-03 篇幅与字数
+
+- **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；场景数 ≥ 2；单段 ≤ 260 字。
+- **判定**：`machine`（口径见 §11.1）。
+- **不通过示例**：目标 2600–3400，实数 1820（差 780 > 170 容差）。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-W-14`）。
+- **豁免**：不可豁免（字数即商业约束）；夜航可配"补齐"策略而非豁免。
+
+#### PG-04 排版与标点硬性
+
+- **管什么**：`R-F-01..12` 中级别为 `blocking` 的 7 条（01、02、03、05、07、08、10）计数为 0。
+- **判定**：`machine`。
+- **不通过示例**：正文出现 `**他笑了**`（Markdown 残留 `R-F-01`），或弯直引号混用 `R-F-03`。
+- **错误码**：`INK_GATE_BLOCKED`。
+
+#### PG-05 结构与计划保真
+
+- **管什么**：① 章卡节拍数 ∈ [5,8]；② 每个节拍三字段（goal/obstacle/turn）非空；③ 正文实际覆盖节拍 ≥ `ceil(0.8 × 节拍数)`（`hybrid`：机检按场景切分粗对齐，模型确认是否"真覆盖"）；④ P5 修订后不得减少节拍覆盖率；⑤ 章末最后一个场景必须包含 `hook` 语义。
+- **判定**：`hybrid`。机检给出覆盖率与候选锚点，模型只能回答"覆盖/未覆盖"，**不得**直接改覆盖率数字。
+- **不通过示例**：章卡 6 节拍，正文只推进 3 个，其余被跳过。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-P-05`）。
+
+#### PG-06 连续性与设定一致
+
+- **管什么**：账本 `locked_json` 字段零漂移；`R-C-01..12` blocking 项为 0；5 项模型语义检查全部通过。
+- **5 项语义检查（SEM-01…SEM-05，固定）**：
+
+| ID | 检查 | 判定 |
+| --- | --- | --- |
+| SEM-01 | 人物行为与既定性格/动机是否矛盾 | model，需引文 |
+| SEM-02 | 场景地理与空间关系是否自相矛盾 | model，需引文 |
+| SEM-03 | 同一人物是否在同一时刻出现于两处 | model + 机检（cast×location×time 三元组） |
+| SEM-04 | 情感/关系变化是否有过渡 | model |
+| SEM-05 | 本章是否违背世界硬规则 | model + 机检（规则关键词共现） |
+
+- **不通过示例**：账本锁定"沈砚左眼有疤"，正文写"右眼"。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-C-03`，`expect/actual` 必填）。
+- **豁免**：`advisory` 可单条豁免；`locked` 字段漂移**不得**豁免，只能改正文或先解锁（解锁需 G-D 级确认）。
+
+#### PG-07 质量分门槛
+
+- **管什么**：`total ≥ minScore`（默认 120）**且** `A 组（R-W-01..06）≥ 60/90` **且** 无任一维度为 0（0 视为未评）。
+- **判定**：`hybrid`（模型打分 + 机检覆盖，见 §5）。
+- **不通过示例**：总分 128，但 A 组 54（文笔漂亮、故事空）。
+- **错误码**：`INK_SCORE_BELOW_THRESHOLD`。
+- **豁免**：**不得**豁免。夜航遇此**必须**挂起该章而非继续。
+
+#### PG-08 修订回归控制
+
+- **管什么**：① `rounds ≤ maxReviseRounds`（默认 3）；② 本轮 `total ≥ 上轮 total − 5`（不许越改越差）；③ 本轮**不得**新增 blocker（新增即 blocking）；④ 被修订段落必须与原 issue 锚点相交（防止"改别处应付"）。
+- **判定**：`machine`。
+- **不通过示例**：第 2 轮把 blocker 从 2 降到 0，但总分从 126 掉到 108。
+- **错误码**：`INK_STAGE_REVISE_LIMIT`、`INK_SCORE_REGRESSION`。
+
+#### PG-09 评审证据完备
+
+- **管什么**：15 维全填且 `max` 与规范一致；每维 `evidence` 为**正文逐字引用 ≥ 12 字**且可在正文中定位（子串匹配）；`proofs` 恰 3 段（strength/weakness/risk）；每条 issue 带 `anchor` 且 `quote` 可在正文定位。
+- **判定**：`machine`（子串匹配 + 长度 + 结构）。
+- **不通过示例**：`evidence: '文笔不错'`（非引文）。
+- **错误码**：`INK_PROOF_MISSING`、`INK_PROOF_QUOTE_NOT_FOUND`。
+
+#### PG-10 引用合法性
+
+- **管什么**：正文与计划中出现的专有名词（人名/地名/组织/功法/道具）**必须**能解析到 `ledger_entity`（含 `aliases`）；未登记者要么登记（P7 允许新增），要么视为 blocker（`R-C-11`）。P1 阶段仅校验"计划里引用的实体已存在"。
+- **判定**：`machine`（分词 + 词表 + 别名表 + 大写/书名号启发式）。
+- **不通过示例**：正文出现"第七码头的老刁"，账本只有"刁管事"且未登记别称。
+- **错误码**：`INK_GATE_BLOCKED`、`INK_DELTA_ENTITY_UNKNOWN`。
+- **豁免**：龙套可标 `ephemeral: true`（只出现一次、无后续影响），登记后免检。
+
+#### PG-11 平台合规与禁词
+
+- **管什么**：`R-X-01..09`。`R-X-01/02/03/06` 为 blocking（共 4 条，见 §6.5 表）；其余默认 advisory（平台差异由规则包配置）。
+- **判定**：`machine`（词表 + 正则 + 分级表）。
+- **不通过示例**：出现真实品牌名 + 贬损语境。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-X-0x`）。
+- **豁免**：允许单条豁免并记理由（如剧情必需的医学描述），但 `R-X-02` 高危项**不得**豁免。
+
+#### PG-12 事务与账本一致性
+
+- **管什么**：① 三端一致：`chapter.content_hash == review.subjectHash == check.subjectHash`；② 账本 delta 与正文 diff 的实体消长一致（新增实体都能在正文找到首现句）；③ `journal` 该 `txid` 状态为 `pending` 或 `committed` 且与文件实际一致；④ `run_event` 中该章事件序列连续（`seq` 无洞）。
+- **判定**：`machine`（§15 七步事务的第 2 与第 6 步复用此逻辑）。
+- **不通过示例**：正文已 rename 但 DB `chapter.status` 仍为 P8。
+- **错误码**：`INK_TXN_READBACK_MISMATCH`、`INK_DELTA_LEDGER_INCONSISTENT`。
+
+#### PG-13 交付契约完备
+
+- **管什么**：P2：章卡含 `title/pov/goal/obstacle/beats/hook/word_target` 且 `beats` 合规；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
+- **判定**：`machine`（字段存在 + 非空 + 枚举合法）。
+- **不通过示例**：摘要卡缺 `情绪曲线` 字段。
+- **错误码**：`INK_SCHEMA_FIELD_MISSING`。
+
+#### PG-14 风格包偏差
+
+- **管什么**：`R-S-01..08` 中 8 个风格指标与该包目标区间的偏离。任一项超出 `tolerance`（默认 z ≤ 2.0）记 advisory；≥ 3 项超限或单项 z > 3.0 时，若 `stylePack.strict: true` 则升 blocking。
+- **判定**：`machine`（统计量）。
+- **不通过示例**：冷硬悬疑包目标对话占比 18%–28%，实测 46%。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-S-0x`）；advisory 时只入 `advisory_json`。
+- **豁免**：`style_pack: none` 时本门控恒通过（但仍记录指标供参考）。
+
+#### PG-15 机检阻断项清零
+
+- **管什么**：P6 汇总全部 67 条机检码 + 5 项语义检查，所有 `blocking` 计数为 0。
+- **判定**：`machine`（聚合）。
+- **说明**：PG-15 是**兜底门**——即使某条码未被专门门控覆盖，也不得漏放。它必须在 P6 最后执行，且其报告**必须**包含逐码计数（含 0 计数），便于审计"确实跑了 67 条"。
+- **错误码**：`INK_GATE_BLOCKED`，`message` 列出编码与计数。
+
+### 4.3 可扩展门控（`XG-*`）
+
+- 插件**可以**注册 `advisory` 门控（`XG-<slug>`），**必须**声明 `severity`、`appliesTo: Stage[]`、`evaluate(ctx, artifact): GateFinding[]`。
+- `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。
+- `XG-*` 的失败**必须**独立成组显示，**不得**与 `PG-*` 混排（避免作者误以为核心规范变了）。
+
+---
+
+## 5. 评分规范（15 维 / 150 分）
+
+### 5.1 维度表
+
+| 维度 | 名称 | 满分 | 组 | 来源 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| R-W-01 | 开篇钩子 | 15 | A | model | 前 300 字能否建立"必须读下去"的理由 |
+| R-W-02 | 冲突与张力 | 15 | A | model | 对抗强度、代价明确性 |
+| R-W-03 | 情节推进 | 15 | A | model | 本章是否改变状态（deliver a delta） |
+| R-W-04 | 人物塑造 | 15 | A | model | 行为与动机的可信度、辨识度 |
+| R-W-05 | 对话与场景 | 15 | A | model | 对话信息量、场景可感度 |
+| R-W-06 | 情绪与节奏 | 15 | A | hybrid | 机检给曲线形状，模型给结论 |
+| R-W-07 | 爽感与代入 | 10 | B | model | 目标读者的即时满足 |
+| R-W-08 | 信息密度 | 8 | B | **machine** | 实体/事件/百字，见 §5.3 |
+| R-W-09 | 章末钩子 | 10 | B | hybrid | 机检定位末段，模型判钩子类型与力度 |
+| R-W-10 | 语言流畅度 | 6 | B | **machine** | 句长、重复、标点，见 §5.3 |
+| R-W-11 | 留存预测 | 6 | B | model | 弃书风险评估 |
+| R-W-12 | 差异化卖点 | 5 | B | model | 与同类题材的区分度 |
+| R-W-13 | 格式合规 | 6 | C | **machine** | 对应 R-F 组，见 §5.3 |
+| R-W-14 | 字数与结构 | 5 | C | **machine** | 对应 PG-03，见 §5.3 |
+| R-W-15 | 设定连续性 | 4 | C | **machine** | 对应 R-C 组，见 §5.3 |
+| **合计** | | **150** | A 90 / B 45 / C 15 | 机检 29 分（19.3%） | |
+
+### 5.2 打分规则（模型侧）
+
+1. 每维**必须**填 `score`（0–满分，允许 0.5 步进）与 `evidence`（正文逐字引用 ≥ 12 字）。
+2. **不得**给"印象分"：无引文即判 `INK_PROOF_MISSING`，该维记 0。
+3. **不得**因"整体感觉"给满分：满分要求 evidence 指出"具体做到了什么手法"。
+4. 同一 evidence **不得**支撑超过 2 个维度（防一句话通吃）。
+5. 模型**不得**输出 `total`；`total` 由引擎求和（防算错与篡改）。
+
+### 5.3 机检 5 维算法（权威定义）
+
+> 所有算法以 `countChars`（§11.1）为字数基准，纯函数实现，`R-W-*-v1` 版本号随 `rulepackVersion` 变更。
+
+#### R-W-08 信息密度（8 分）
+
+```
+entities  = 正文中匹配账本实体（含别名）+ 首次出现的新专名 的去重个数
+events    = 匹配"事件动词表"（走/杀/签/换/逃/失/夺…）的句子数
+density   = (entities * 1.0 + events * 0.6) / (chars / 100)     // 每百字承载量
+目标区间  = [2.0, 6.0]（题材修正：玄幻 ×1.2，悬疑 ×1.1，言情 ×0.9）
+score:
+  density ∈ 目标区间            → 8
+  0.15 以内偏离                 → 6
+  0.30 以内偏离                 → 4
+  0.50 以内偏离                 → 2
+  其余                          → 0
+扣分附证据：hits = [{sentence, entity|event, pos}]
+```
+
+#### R-W-10 语言流畅度（6 分）
+
+```
+s1 = 平均句长 ∈ [18, 34] 字           （文言/古风包用 [12, 28]）
+s2 = 相邻 2-gram 重复率 ≤ 0.06
+s3 = 形容词/副词堆叠句（一句 ≥3 个"的/地"修饰）≤ 2 句
+s4 = 标点为全角、无重复标点（R-F-09/10 为 0）
+每项满足得 1.5，部分满足得 0.75，违反得 0；合计 6
+```
+
+#### R-W-13 格式合规（6 分）
+
+```
+base = 6
+每个 R-F blocker 命中  −1.0（同类最多扣 2）
+每个 R-F advisory 命中 −0.25（同类最多扣 0.5）
+下限 0
+```
+
+#### R-W-14 字数与结构（5 分）
+
+```
+base = 5
+字数在 [min, max]                → 不扣
+字数在容差内（±5% max）           → −0.5
+字数越界                         → −2.0
+段落数 ∉ [12,80]                 → −1.0
+单段 > 260 字                    → 每段 −0.5（最多 −1.0）
+场景数 < 2                        → −1.0
+下限 0
+```
+
+#### R-W-15 设定连续性（4 分）
+
+```
+base = 4
+每个 R-C blocker  −2.0
+每个 R-C advisory −0.5
+每个 SEM 项失败    −1.0（SEM-01/03 视作 blocker，−2.0）
+下限 0
+```
+
+### 5.4 三段阅读证明（强制）
+
+`proofs` **必须**恰为 3 段，且每段 `quote` 为正文逐字子串（≥ 12 字）：
+
+| kind | 要求 |
+| --- | --- |
+| `strength` | 指出本章最强的一处手法（含手法名，如"以嗅觉开场建立空间"） |
+| `weakness` | 指出最弱的一处，并说明**为什么弱**（不是"可以更好"） |
+| `risk` | 指出最可能导致读者弃书的点（可跨章，如"连续 3 章无主线推进"） |
+
+缺失任一 → `INK_PROOF_MISSING`，PG-09 blocking。
+
+### 5.5 总分与门槛
+
+```
+total = Σ R-W-01..15
+pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60) ∧ (∀i: score_i > 0)
+```
+
+- `minScore` 默认 120（80%），可被项目覆盖，合法区间 [90, 140]；> 140 视为"不可达"，PG-02 拒绝。
+- A 组下限 60（2/3）用于防"技术合格但故事空洞"。
+
+### 5.6 反刷分（Anti-gaming）条款
+
+1. **机检优先**：`R-W-08/10/13/14/15` 以机检为准，模型自评与机检差 > 3 分时以机检覆盖，并写 `machine_score` 证据行。
+2. **背离告警**：模型总分与该章机检可解释部分（29 分）换算的期望值偏离 > 10 分 → 质量台标黄"自评异常"（FR-QA-05）。
+3. **跨章单调性**：同一卷内相邻章分数跃迁 > 25 分**应当**在报表中标注（可能是评审标准漂移）。
+4. **禁止指标化写作**：若某章出现"为凑信息密度而堆专名"（`R-P-06` 信息倾倒命中）则该章 `R-W-08` 上限降为 4 分。
+
+---
+
+## 6. 机检规则码全表（67 条）
+
+> `severity` 为默认值，规则包可调整（仅允许 advisory ⇄ report；升 blocking 需 MAJOR 版本）。
+> `exempt` 列：`Y` 可单条豁免，`N` 不可豁免。
+
+### 6.1 R-F 格式组（12 条）
+
+| 码 | 名称 | 级别 | 判定 | exempt |
+| --- | --- | --- | --- | --- |
+| R-F-01 | Markdown 残留（`#`、`**`、`- `、代码围栏） | blocking | 正则 | N |
+| R-F-02 | HTML 标签 / 实体 | blocking | 正则 `<[a-z/][^>]*>`、`&[a-z]+;` | N |
+| R-F-03 | 引号风格不一致（直/弯混用） | blocking | 字符集比对 + 计数 | Y |
+| R-F-04 | 中文语境半角标点（`,` `.` `?` `!` `:` `;`） | advisory | 上下文正则 | Y |
+| R-F-05 | 省略号/破折号错误（`...` `--` 单 `—`） | blocking | 正则 | N |
+| R-F-06 | 段首空格/制表符 | advisory | 行首 `[ \t]+` | Y |
+| R-F-07 | 连续空行 > 2 | blocking | 正则 `\n{3,}` | N |
+| R-F-08 | 章节标题不合规（应为 `# 第N章 标题`） | blocking | 首行模式 | N |
+| R-F-09 | 重复标点（`！！` `。。` `，，`） | advisory | 正则 | Y |
+| R-F-10 | 括号不配对 / 中英括号混用 | blocking | 栈匹配 + 字符集 | N |
+| R-F-11 | 数字与单位混排不合规（"３个"全角数字、"10万 字"断行） | advisory | 正则 | Y |
+| R-F-12 | 零宽字符 / 不可见控制符 | advisory | 码点检查 `U+200B..U+200F`、`U+FEFF` | Y |
+
+### 6.2 R-L 语言与"AI 味"组（14 条）
+
+| 码 | 名称 | 级别 | 判定 | exempt |
+| --- | --- | --- | --- | --- |
+| R-L-01 | AI 自述语（"作为 AI"、"以下是"、"希望对你有所帮助"） | blocking | 词表 | N |
+| R-L-02 | 总结式收尾（"总而言之"、"综上所述"、"总的来说"） | blocking | 词表（章末 200 字内） | Y |
+| R-L-03 | 三段式套话（"首先…其次…最后"） | advisory | 模式 | Y |
+| R-L-04 | 形容堆叠（一句 ≥ 3 个"的"修饰） | advisory | 依存启发式 | Y |
+| R-L-05 | 空泛副词密度（"非常/十分/极其/十分地" > 3/千字） | advisory | 计数 | Y |
+| R-L-06 | 同义反复（"亲自一个人"、"第一次初次"） | advisory | 词对表 | Y |
+| R-L-07 | 陈词滥调过度（"心中一紧"、"瞳孔一缩" > 2/章） | advisory | 词表计数 | Y |
+| R-L-08 | 句式单一（连续 5 句同一主语起式） | advisory | 句首 n-gram | Y |
+| R-L-09 | 段落过长（单段 > 260 字） | advisory | 分段统计 | Y |
+| R-L-10 | 段落过短刷屏（连续 6 段 < 10 字） | advisory | 分段统计 | Y |
+| R-L-11 | 视角跳变（同场景 POV 无过渡切换） | blocking | 人称/焦点词 + SEM-01 复核 | N |
+| R-L-12 | 生造词/错别字（词表 + 常见混淆对） | advisory | 词表 | Y |
+| R-L-13 | 翻译腔（"使得"、"进行了一个…的动作"、"对于…来说"） | advisory | 模式表 | Y |
+| R-L-14 | 冗余连接词密度（"然后/接着/于是" > 5/千字） | advisory | 计数 | Y |
+
+### 6.3 R-P 情节与结构组（12 条）
+
+| 码 | 名称 | 级别 | 判定 | exempt |
+| --- | --- | --- | --- | --- |
+| R-P-01 | 章末无钩子（末段无悬念/转折/新目标） | blocking | hybrid（PG-13/PG-05） | N |
+| R-P-02 | 场景数不足（< 2） | blocking | 场景切分 | Y |
+| R-P-03 | 主线零推进（本章无主线 delta） | blocking | 主线事件表匹配 | N |
+| R-P-04 | 冲突缺失（无对抗/阻碍句） | blocking | 冲突动词表 + model 复核 | Y |
+| R-P-05 | 节拍偏离章卡（覆盖 < 80%） | blocking | 章卡对比 | N |
+| R-P-06 | 信息倾倒（单段设定说明 > 300 字且无对话/动作） | advisory | 统计 + 词性 | Y |
+| R-P-07 | 巧合解围（"恰好/正好/突然出现"解决主要矛盾） | advisory | 词表 + model | Y |
+| R-P-08 | 主角目标缺失（本章无欲望/目标句） | blocking | 目标句式表 + model | Y |
+| R-P-09 | 重复桥段（与近 5 章相似度 > 0.85） | advisory | 章节 embedding / SimHash | Y |
+| R-P-10 | 节奏平坦（情绪曲线方差 < 0.15） | advisory | 情绪词典逐段打分 | Y |
+| R-P-11 | 视角人物缺席（章卡 `pov` 出场 < 30%） | blocking | 出场统计 | Y |
+| R-P-12 | 伏笔逾期（`planted` 超 `payoffWindow` 章未回收） | advisory | 账本统计 | Y |
+
+### 6.4 R-C 连续性组（12 条）
+
+| 码 | 名称 | 级别 | 判定 | exempt |
+| --- | --- | --- | --- | --- |
+| R-C-01 | 姓名/别称不一致（未登记别名） | advisory | 别名表 | Y |
+| R-C-02 | 人物状态冲突（已死亡/重伤仍常态行动） | blocking | 账本 `status` + SEM | N |
+| R-C-03 | 锁定字段漂移（外貌/年龄/身份） | blocking | `locked_json` 比对 | N |
+| R-C-04 | 能力越界（未登记能力或超等级） | blocking | 能力表 + 等级 | N |
+| R-C-05 | 地点冲突（同一时刻两处） | blocking | 三元组（人×地×时） | N |
+| R-C-06 | 时间线冲突（顺序/时长矛盾） | blocking | 时间线账本 | Y |
+| R-C-07 | 物品冲突（已损毁/已交出再出现） | blocking | 物品账本 | N |
+| R-C-08 | 势力关系冲突（敌对→盟友无过渡） | advisory | 关系表 + SEM-04 | Y |
+| R-C-09 | 称谓错误（称呼与关系不符） | advisory | 称谓账本 | Y |
+| R-C-10 | 世界硬规则违背 | blocking | 规则条目 + 关键词 | N |
+| R-C-11 | 引用未登记实体 | blocking | 词表差集 | Y |
+| R-C-12 | 数值不一致（距离/人数/金额） | advisory | 数值抽取 + 前后比对 | Y |
+
+### 6.5 R-X 合规组（9 条）
+
+| 码 | 名称 | 级别 | 判定 | exempt |
+| --- | --- | --- | --- | --- |
+| R-X-01 | 平台禁词（按 `platform` 词表） | blocking | 词表 | Y |
+| R-X-02 | 敏感内容分级（政治/色情/暴力/自伤） | blocking | 分级表 + model | N |
+| R-X-03 | 侵权风险（真实品牌/名人/歌词 > 8 字） | blocking | 实体库 + 正则 | Y |
+| R-X-04 | 广告与联系方式（QQ/微信/网址/二维码） | advisory | 正则 | Y |
+| R-X-05 | 真实地名敏感（按地区配置） | advisory | 地名库 | Y |
+| R-X-06 | 未成年人保护（未成年角色性/暴力描写） | blocking | 年龄标注 + model | N |
+| R-X-07 | 医疗/法律建议口吻（"服用 X 可治愈"） | advisory | 模式 | Y |
+| R-X-08 | 版权与 AI 标识缺失（投稿包必填） | advisory | 文件检查 | Y |
+| R-X-09 | 外链/二维码 | advisory | 正则 | Y |
+
+### 6.6 R-S 风格组（8 条）
+
+| 码 | 名称 | 级别 | 判定 | 说明 |
+| --- | --- | --- | --- | --- |
+| R-S-01 | 句长分布偏离风格包 | advisory | 直方图 JS 散度 | 目标见 §8 |
+| R-S-02 | 对话占比偏离 | advisory | 引号内字数 / 总字数 | |
+| R-S-03 | 成语/四字格密度偏离 | advisory | 成语词表计数 | |
+| R-S-04 | 修辞密度偏离（比喻/拟人/通感） | advisory | 比喻标记词 + 模式 | |
+| R-S-05 | 感官通道偏科（缺 3 类以上） | advisory | 感官词表五通道 | |
+| R-S-06 | 用词雅俗层级偏离 | advisory | 雅/俗词表比值 | |
+| R-S-07 | 标点节奏偏离（短句连用率） | advisory | 句长序列 | |
+| R-S-08 | 段落呼吸偏离（段长分布） | advisory | 段长直方图 | |
+
+> 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条**，与参考引擎的机检规模对齐；其中 `blocking` 默认 **29 条**（R-F 7 + R-L 3 + R-P 7 + R-C 8 + R-X 4）、`advisory` **38 条**。
+
+---
+
+## 7. 投稿自查（13 项）
+
+> 用于 `IO-04` 平台投稿包。**判定来源分布**（与本表逐行一致）：`machine = 9`、`hybrid = 2`、`model = 2`，合计 13。
+> **通过条件**：① 所有 `machine` 项必须通过（硬门槛，不可豁免）；② 加权通过率 ≥ 0.8。
+> **加权口径**：`machine = 1`、`hybrid = 2`、`model = 3`（模型判定最不可靠，故单票权重最高，避免"机检全过、模型放水"就轻松达标）。本表满分权重 = 9×1 + 2×2 + 2×3 = **19**；通过线 = `ceil(0.8 × 19) = 16`。
+>
+> **编号约定**：本表条目编号为 `SC-01..SC-13`（self-check），**与 §6.6 风格组机检码 `R-S-01..08` 严格区分**；任何跨册引用必须写全 `SC-nn` 或 `R-S-nn`，禁止使用裸 `S-nn`。
+
+| 编号 | 自查项 | 判定 | 通过标准 |
+| --- | --- | --- | --- |
+| SC-01 | 书名与标签 | hybrid | 书名 ≤ 20 字，含题材关键词，标签 3–5 个 |
+| SC-02 | 简介/导语 | model | 150–300 字，含冲突与钩子，不剧透结局 |
+| SC-03 | 黄金三章 | hybrid | 前 3 章均 ≥ minScore，且第 1 章 `R-W-01 ≥ 9` |
+| SC-04 | 章节字数 | machine | 每章 ∈ [words_min, words_max]，无越界章 |
+| SC-05 | 更新节奏声明 | machine | 投稿包含 `update_plan`（周更章数） |
+| SC-06 | 敏感内容 | machine | `R-X-02/06` 均为 0 |
+| SC-07 | 平台禁词 | machine | `R-X-01` 为 0（按目标平台词表） |
+| SC-08 | 版权与 AI 声明 | machine | 含 `copyright` 与 `ai_assisted: true/false` 字段 |
+| SC-09 | 排版规范 | machine | `R-F` blocker 为 0，引号风格全书统一 |
+| SC-10 | 目录与卷结构 | machine | 卷/章层级完整，无跳号、无重号 |
+| SC-11 | 完读钩子 | model | 每章末 200 字均有钩子（抽检 ≥ 10 章） |
+| SC-12 | 封面与素材 | machine | 尺寸符合平台要求，无侵权素材标记 |
+| SC-13 | 免责与备注 | machine | 含 `notes`（含 AI 参与说明） |
+
+---
+
+## 8. 风格包规范（8 包 + `none`）
+
+> 每个包给出 8 个指标的**目标区间**；`tolerance` 默认 z ≤ 2.0。开书第 3 步一次性选定（`style_pack`），存档后不可变（换包等于重设全书基准，需新建项目）。
+
+| 包 ID | 名称 | 平均句长 | 对话占比 | 成语/千字 | 修辞/千字 | 短句连用率 | 段长中位 | 感官侧重 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `cold-suspense` | 冷硬悬疑 | 18–26 | 18%–28% | 2–6 | 3–7 | 25%–40% | 60–110 | 视/听 |
+| `hot-xuanhuan` | 热血玄幻 | 20–30 | 12%–22% | 4–10 | 5–10 | 30%–45% | 50–90 | 视/动 |
+| `sweet-romance` | 甜宠言情 | 20–30 | 30%–45% | 2–6 | 4–9 | 15%–30% | 40–80 | 触/嗅 |
+| `ancient-elegant` | 古风雅致 | 14–24 | 20%–32% | 8–18 | 6–12 | 10%–25% | 50–100 | 嗅/听 |
+| `urban-realist` | 都市现实 | 16–26 | 25%–40% | 1–4 | 2–5 | 20%–35% | 50–100 | 视/触 |
+| `sci-fi-hard` | 硬科幻 | 22–34 | 10%–20% | 0–3 | 2–6 | 10%–25% | 80–140 | 视/概念 |
+| `wuxia-classic` | 武侠古典 | 16–28 | 15%–28% | 6–14 | 4–9 | 20%–38% | 60–110 | 动/听 |
+| `light-comedy` | 轻喜日常 | 18–28 | 35%–50% | 2–6 | 3–7 | 15%–30% | 30–70 | 视/听 |
+| `none` | 不指定 | — | — | — | — | — | — | — |
+
+- `none` 时 PG-14 恒通过，`R-S-*` 仅作 `report` 记录。
+- 风格包**可以**由插件提供（`kind: [style, rulepack]`），但**必须**满足 schema 且 8 个指标齐全（缺失用 `null` 表示"不约束"）。
+
+---
+
+## 9. 规则包结构、编译断言与豁免
+
+### 9.1 文件结构
+
+```
+rulepacks/
+├── zh-base.rulepack.yaml        # 主包（项目必绑）
+├── zh-base.words/               # 词表目录（每表一文件，便于 review）
+│   ├── ai-phrases.txt
+│   ├── cliche.txt
+│   ├── platform-fanqie.txt
+│   └── ...
+└── platform-fanqie.ext.yaml     # 扩展包（可叠加 N 个）
+```
+
+```yaml
+schema: inkcube/rulepack@1
+id: zh-base
+version: 1.0.0
+locale: zh-CN
+words:
+  ai_phrases: {file: words/ai-phrases.txt, maxLen: 64}
+  cliche: {file: words/cliche.txt}
+  platform: {file: words/platform-fanqie.txt}
+regex:
+  markdownLeak: '(^|\n)\s*#{1,6}\s|(\*\*|__)(?=\S)'
+  htmlTag: '<[a-zA-Z/][^>]{0,80}>'
+thresholds:
+  avgSentenceLen: {min: 18, max: 34}
+  paragraphMax: 260
+  repeatNgram: 0.06
+scores:                          # 覆盖默认权重（可空）
+  R-W-08: {max: 8, target: [2.0, 6.0]}
+codes:
+  R-F-01: {severity: blocking, owner: format}
+  R-L-02: {severity: blocking, owner: language}
+exemptions:                      # 允许豁免的码（默认见 §6 exempt 列）
+  allow: [R-F-03, R-F-06, R-L-02, R-X-04]
+mutex:                           # 互斥码（命中一者即抑制另一者）
+  - [R-L-02, R-L-03]
+```
+
+### 9.2 编译期断言（不通过 → `INK_RULEPACK_INVALID`，插件拒绝启动）
+
+1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
+2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
+3. **引用完整性**：`exemptions.allow`、`mutex` 中出现的码**必须**在 `codes` 或默认表中存在。
+4. **阈值合法区间**：如 `paragraphMax ∈ [80, 600]`、`repeatNgram ∈ [0.01, 0.2]`、`minScore ∈ [90,140]`。
+5. **正则安全**：`safe-regex` 静态检查（无嵌套量词回溯）+ 1000 字符压测 < 5ms，否则拒绝。
+6. **词表卫生**：条目唯一、长度 ≤ 64、无零宽字符、无前后空白、UTF-8 NFC 归一化。
+7. **`severity` 只升不降自动**：从 `blocking` 降为 `advisory` 需显式 `downgrade: true` 并记 ADR（防止"为了跑通偷偷放水"）。
+
+### 9.3 级别升降纪律
+
+- 新码**必须**先以 `advisory` 上线至少一个 MINOR 版本，收集 ≥ 50 章真实稿误杀率后再评估升 `blocking`（RISK-02）。
+- 升 blocking 需 MAJOR 版本 + 全夹具回归 + 变更说明。
+
+### 9.4 豁免机制
+
+```ts
+// 单条豁免，落 ledger/audit，参与审计与统计
+interface Exemption {
+  id: string            // ULID
+  code: string          // R-*-nn
+  chapter: number
+  reason: string        // ≥ 10 字，必填
+  actor: 'human:*'
+  at: string            // ISO-8601
+  expiresAt?: string    // 可选，默认永久
+}
+```
+
+- 豁免**仅**对 `exempt: Y` 的码生效；`N` 项（如 `R-C-03` 锁定漂移、`R-X-02` 高危）调用即返回 `INK_GATE_EXEMPTION_DENIED`。
+- 豁免**不得**作用于 PG-07（分数门槛）。
+- 同一码在同一章豁免 > 3 次 → 质量台标红"规则可能不适配"，建议检查规则包。
+
+---
+
+## 10. 错误码全表
+
+> 格式 `INK_<DOMAIN>_<REASON>`（全大写下划线）。DOMAIN 见下表。每个错误码**必须**有：中文文案、`hint`（一个主行动）、`retryable` 布尔。
+
+| DOMAIN | 错误码 | 触发 | retryable | 主行动 |
+| --- | --- | --- | --- | --- |
+| SCHEMA | `INK_SCHEMA_PARSE_FAILED` | YAML/JSON 解析失败 | 否 | 打开产物修正 |
+| SCHEMA | `INK_SCHEMA_VERSION_UNSUPPORTED` | `schema` 版本不识别 | 否 | 升级应用 |
+| SCHEMA | `INK_SCHEMA_FIELD_MISSING` | 必填字段缺失 | 否 | 重新生成该阶段 |
+| SCHEMA | `INK_SCHEMA_DIGEST_MISMATCH` | digest 自校验失败 | 否 | 重新生成 |
+| SCHEMA | `INK_SCHEMA_TOO_NEW` | DB `schema_version` 高于代码 | 否 | 升级应用 |
+| STAGE | `INK_STAGE_ILLEGAL_TRANSITION` | 非法状态迁移 | 否 | 查看阶段轨 |
+| STAGE | `INK_STAGE_REVISE_LIMIT` | 修订超 3 轮 | 否 | 人工接管/回滚 |
+| PIPE | `INK_PIPE_ALREADY_RUNNING` | 同项目并发提交 | 是（等待） | 等待或取消 |
+| GATE | `INK_GATE_BLOCKED` | 门控 blocking | 是（修订后） | 一键"按建议修" |
+| GATE | `INK_GATE_EXEMPTION_DENIED` | 对不可豁免码申请豁免 | 否 | 改正文 |
+| SCORE | `INK_SCORE_BELOW_THRESHOLD` | 未达 minScore / A 组 < 60 | 是（修订后） | 定向修订 |
+| SCORE | `INK_SCORE_REGRESSION` | 修订后分数倒退 > 5 | 是 | 回滚上轮 |
+| PROOF | `INK_PROOF_MISSING` | 证据/阅读证明缺失 | 是 | 重跑评审 |
+| PROOF | `INK_PROOF_QUOTE_NOT_FOUND` | 引文在正文中找不到 | 是 | 重跑评审 |
+| DELTA | `INK_DELTA_ENTITY_UNKNOWN` | 引用未登记实体 | 是 | 登记或改文 |
+| DELTA | `INK_DELTA_LEDGER_INCONSISTENT` | 账本 delta 与正文不符 | 否 | 对账修复 |
+| PATH | `INK_PATH_NOT_WRITABLE` | 目录不可写 | 是 | 换目录/修权限 |
+| PATH | `INK_PATH_OUT_OF_SCOPE` | 插件越界访问 | 否 | 查插件权限 |
+| LOCK | `INK_LOCK_HELD` | 项目被占用 | 是 | 关闭其它实例 |
+| LOCK | `INK_LOCK_TIMEOUT` | 锁等待超时 | 是 | 重试 |
+| TXN | `INK_TXN_READBACK_MISMATCH` | 事务读回不一致 | 是（自动回滚） | 查看 journal |
+| TXN | `INK_TXN_BACKUP_FAILED` | 备份失败 | 是 | 检查磁盘 |
+| TXN | `INK_TXN_PARTIAL_RECOVERED` | 崩溃恢复为 partial 并回滚 | 否 | 人工复核 |
+| RULEPACK | `INK_RULEPACK_INVALID` | 编译断言失败 | 否 | 修规则包 |
+| RULEPACK | `INK_RULEPACK_CONFLICT` | 多包同码不同级 | 否 | 解冲突 |
+| PLUGIN | `INK_PLUGIN_INCOMPATIBLE` | `engines` 不满足 | 否 | 换版本 |
+| PLUGIN | `INK_PLUGIN_SIGNATURE_INVALID` | 校验/签名失败 | 否 | 重新下载 |
+| PLUGIN | `INK_PLUGIN_CRASHED` | 沙箱崩溃 | 是 | 重启/禁用 |
+| PLUGIN | `INK_PLUGIN_REQUIRED_MISSING` | 缺必需 provider | 否 | 启用 provider |
+| PERMISSION | `INK_PERMISSION_DENIED` | 能力未授权 | 否 | 授予权限 |
+| LLM | `INK_LLM_UNAVAILABLE` | 429/5xx 重试耗尽 | 是 | 换模型/稍后 |
+| LLM | `INK_LLM_AUTH_FAILED` | Key 无效 | 否 | 重配密钥 |
+| LLM | `INK_LLM_CONTEXT_OVERFLOW` | 超上下文 | 是（自动裁剪） | 调小切片 |
+| LLM | `INK_LLM_OUTPUT_TRUNCATED` | 输出被截断 | 是 | 分段续写 |
+| COST | `INK_COST_BUDGET_EXCEEDED` | 超预算 | 否 | 追加预算 |
+| COST | `INK_COST_ESTIMATE_UNAVAILABLE` | 缺价格能力表 | 是 | 重新探测 |
+| IPC | `INK_IPC_INVALID` | RPC 参数非法 | 否 | 升级/反馈 |
+| IPC | `INK_IPC_FORBIDDEN_CHANNEL` | 未白名单通道 | 否 | 升级应用 |
+| PROJECT | `INK_PROJECT_EXISTS` | `root_path` 已占用 | 否 | 换路径 |
+| PROJECT | `INK_PROJECT_INVALID_FIELD` | 字段非法（PG-02） | 否 | 改配置 |
+| PROJECT | `INK_PROJECT_NOT_FOUND` | 项目不存在 | 否 | 重新打开 |
+| BRIEF | `INK_BRIEF_STALE` | 任务书 digest 不匹配 | 是 | 重新领取 |
+| WRITE | `INK_WRITE_FORBIDDEN` | 非 pipeline 写正文/账本 | 否 | 走官方接口 |
+
+**约定**：`retryable: false` 的错误**不得**由引擎自动重试；UI 必须显示 `hint` 而非原始堆栈（堆栈进日志与诊断包）。
+
+---
+
+## 11. 数据与编码规范
+
+### 11.1 字数口径（唯一实现 `countChars`）
+
+```
+countChars(text):
+  1. 去掉 Markdown 标记符：标题 #、强调 ** __ * _、列表 - + *、引用 >、代码围栏 ```
+  2. 去掉空白（空格、全角空格、制表、换行）
+  3. 保留：汉字、字母、数字、全部标点（含省略号算 2 字符）
+  4. 返回 [...s].length（按码点计数，emoji 计 1）
+```
+
+- 引擎、UI、门控、导出**必须**调用同一实现（`packages/domain/src/text.ts`），**不得**各自 `text.length`。
+- 汉字占比、句数等派生指标同样以此为准。
+
+### 11.2 排版规范（blocking 项由 PG-04 执行）
+
+| 项 | 规定 |
+| --- | --- |
+| 引号 | 项目级统一：`ascii`（`"`）或 `curly`（`“”`）；对话内引用用另一种（`“他说：‘走。’”`） |
+| 逗号/句号 | 全角 `，` `。`；数字内部可用半角（`3.5`） |
+| 省略号 | `……`（两个六点），**不得** `...` 或 `。。。` |
+| 破折号 | `——`（两个破折号），**不得** `--` 或单个 `—` |
+| 括号 | 中文语境用 `（）`；嵌套用 `【】` 或 `[]` 但需配对 |
+| 段落 | 段首不空格，段间单个空行；单段 ≤ 260 字 |
+| 标题 | `# 第N章 标题`（阿拉伯数字 N，与文件名一致） |
+| 数字 | 叙述用汉字（"三十里"），数据/时间用阿拉伯（"3.5 米"、"07:20"） |
+| 禁用 | HTML、零宽字符、Emoji（除用户显式允许）、`~~删除线~~` |
+
+### 11.3 文件与目录
+
+```
+<project>/
+├── inkcube.db
+├── chapters/chapter-001.md ...      # 真相层
+├── outline/blueprint.yaml, volume-01.yaml
+├── plans/chNNN.world.yaml, chNNN.chapter.yaml
+├── reviews/chNNN.review.yaml
+├── reviews/chNNN.final.yaml          # P8 终审报告（摘要卡/handoff 定稿）
+├── checks/chNNN.check.yaml
+├── summary/chNNN.card.yaml
+├── handoff/chNNN.yaml
+├── ledger/entities.yaml, foreshadow.yaml, timeline.yaml, ...
+├── state/                            # 影子镜像（可删可重建）
+├── .staging/<txid>/
+├── backups/<txid>/ , backups/deleted-<ts>/
+└── journal.jsonl                     # append-only 事务日志
+```
+
+- 章号三位补零，> 999 用四位（`chapter-1000.md`）。
+- 所有路径**必须**经 `ctx.workspace` 归一化并校验在 `root_path` 内（防 `..` 穿越，`INK_PATH_OUT_OF_SCOPE`）。
+
+### 11.4 YAML 风格
+
+- 2 空格缩进，**不得** Tab；键按语义排序（`schema` 首、`digest` 末）。
+- 字符串含 `:` `#` 时**必须**加引号；多行用 `|`（保留换行）或 `>`（折叠）。
+- 数字不加千分位；布尔用 `true/false`；空值用 `null`（不用 `~`）。
+- 时间**必须** ISO-8601 带时区（`2026-11-27T03:36:00+08:00`）。
+
+### 11.5 命名规范
+
+| 对象 | 规范 | 示例 |
+| --- | --- | --- |
+| TS 文件 | kebab-case | `gate-registry.ts` |
+| TS 类型/接口 | PascalCase | `GateFinding` |
+| 变量/函数 | camelCase | `evaluateGates` |
+| 常量 | SCREAMING_SNAKE | `MAX_REVISE_ROUNDS` |
+| Vue 组件 | PascalCase 文件 | `ManuscriptPane.vue` |
+| 插件 id | `ink-plugin-<slug>` | `ink-plugin-historical-gate` |
+| 规则码 | `R-<组>-nn` | `R-C-03` |
+| 门控 id | `PG-nn` / `XG-<slug>` | `PG-07`、`XG-historical` |
+| DB 表/列 | snake_case | `gate_result.pass` |
+
+### 11.6 枚举字典（PG-02 校验依据，**唯一权威**）
+
+`genre`（**12 类**，取值即中文名，`project.genre` 存该字符串）：
+
+| # | 取值 | # | 取值 | # | 取值 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 玄幻 | 5 | 都市 | 9 | 悬疑 |
+| 2 | 仙侠 | 6 | 历史 | 10 | 科幻 |
+| 3 | 奇幻 | 7 | 军事 | 11 | 游戏竞技 |
+| 4 | 武侠 | 8 | 言情 | 12 | 现实题材 |
+
+`platform`（**5 值**）：`fanqie`（番茄）、`qidian`（起点）、`qimao`（七猫）、`jinjiang`（晋江）、`none`（不限）。
+`style_pack`（**9 值**）：`cold-suspense`、`hot-xuanhuan`、`sweet-romance`、`ancient-elegant`、`urban-realist`、`sci-fi-hard`、`wuxia-classic`、`light-comedy`、`none`（见 §8）。
+
+> 新增 `genre` / `platform` 取值属规则包 **MINOR** 变更；删除或改名属 **MAJOR**（会使旧项目 `genre` 失效）。
+
+---
+
+## 12. 插件规范
+
+### 12.1 清单字段（`plugin.yaml`，全部必填除注明）
+
+| 字段 | 类型 | 约束 |
+| --- | --- | --- |
+| `apiVersion` | string | 必须 `inkcube/v1`（v1 唯一合法值） |
+| `id` | string | `^ink-plugin-[a-z0-9-]{2,40}$`，全局唯一 |
+| `name` | string | ≤ 40 字，中文可 |
+| `version` | semver | 与安装包一致 |
+| `kind` | string[] | ⊆ `{provider:llm, provider:store, tool, agent, stage, gate, rulepack, ui, exporter, theme}`（**10 个取值**，其中 `ui`/`exporter`/`theme` 合并计为 1 个贡献点类别，故对外表述为 **8 类插件**） |
+| `engines.inkcube` | semver range | 必须与宿主兼容，否则 `INK_PLUGIN_INCOMPATIBLE` |
+| `engines.node` | semver range | host 侧必须 `>=24.9.0` |
+| `entry.host` / `entry.ui` | path | `ui` 可选；**不得**含 Node 内置模块引用 |
+| `permissions` | object | 见 §12.2，默认全空 |
+| `config.schema` | path | JSON Schema；缺省表示无配置 |
+| `trust.signature` / `trust.checksum` | string | 市场安装必须；本地开发可缺（`--unsafe-dev`） |
+
+### 12.2 权限枚举（最小权限，逐项授权）
+
+| 权限 | 形态 | 说明 |
+| --- | --- | --- |
+| `fs.read` | glob[] | 仅 `$project/**` 与 `$plugin/**` |
+| `fs.write` | glob[] | **不得**含 `chapters/**`、`ledger_*`（写正文只能经 `ctx.pipeline`） |
+| `net` | host[] | 域名白名单；为空即断网 |
+| `db.read` | table[] | 只读表名白名单 |
+| `db.write` | table[] | 仅 `plugin_state` 与自定义表（前缀 `plugin_`） |
+| `llm` | `{budget:{maxCallsPerChapter}}` | 计入项目预算，不自带 Key |
+| `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
+| `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
+
+### 12.3 插件纪律（违反即拒绝加载或强制卸载）
+
+1. **不得**直接 `fs` 写 `chapters/`、`ledger_*`、`inkcube.db`（`INK_WRITE_FORBIDDEN`）。
+2. **不得**读取 `ctx.secrets` 明文；只能拿句柄。
+3. **不得**注册同名 `blocking` 门控绕过签名校验。
+4. **不得**在 `ui` 入口使用 `require`/`process`/`fs`（渲染侧纯 ESM）。
+5. **必须**用 `ctx.effect()` 注册所有副作用（定时器、监听、文件句柄），保证卸载可逆。
+6. **必须**声明 `engines`，且在 `MAJOR` 不兼容时拒绝启动而非"尽力运行"。
+7. **不得**在日志中输出用户正文片段超过 200 字（隐私）。
+
+### 12.4 UI 插槽白名单
+
+> 本表是 **UI 插槽的唯一权威白名单（共 16 个）**。《设计书》§5.1 与《架构书》§11.2 引用同一组名字，**不得**出现本表以外的插槽；`settings.sections`（复数）为历史笔误，唯一合法名为 `settings.section`。
+
+| # | 插槽 | 位置（五区） | 允许内容 |
+| --- | --- | --- | --- |
+| 1 | `titlebar.actions` | ① 顶栏操作区 | 按钮/菜单项 |
+| 2 | `titlebar.status` | ① 顶栏状态区 | 只读状态徽标 |
+| 3 | `sidebar.sections` | ② 书脊分区 | 导航条目 |
+| 4 | `sidebar.footer` | ② 书脊底部 | 只读信息/入口 |
+| 5 | `stage.views` | ③ 主舞台一级视图 | 完整视图（可成为一级页面） |
+| 6 | `drawer.cards` | ④ 全景抽屉 | 卡片列表 |
+| 7 | `drawer.tabs` | ④ 全景抽屉页签 | 面板 |
+| 8 | `dock.panels` | ⑤ 底槽 | 只读面板/统计 |
+| 9 | `settings.section` | 设置分区 | 表单（写入插件自有配置） |
+| 10 | `shelf.card.badge` | 书架卡片角标 | 文本/图标 |
+| 11 | `command.widget` | 指挥台卡片区 | 只读图表/统计 |
+| 12 | `manuscript.right.tab` | 稿件台右栏页签 | 面板（只读正文引用） |
+| 13 | `quality.column` | 质量台列 | 数值/徽标 |
+| 14 | `trace.detail.section` | 轨迹详情分段 | 只读 |
+| 15 | `editor.provider` | 编辑器替换 | **需签名**且独占 |
+| 16 | `theme.tokens` | 主题令牌覆盖 | CSS 变量子集 |
+
+### 12.5 审核清单（上架前）
+
+- [ ] `plugin.yaml` 全字段通过 schema。
+- [ ] 权限为最小集，`net` 与 `fs.write` 有书面理由。
+- [ ] 无 `eval`/`new Function`/动态 `require`。
+- [ ] 装卸 3 轮零残留（句柄/定时器/注册表）。
+- [ ] 崩溃不影响宿主（kill 沙箱后主流程继续）。
+- [ ] 有 README、变更日志、许可证。
+- [ ] 每条 `blocking` 门控按 §18.1 提供**四类夹具**各 ≥ 1 例（通过 / blocking / 边界 / advisory-或-第二边界），合计 60 条。
+
+---
+
+## 13. 任务书契约与上下文装配
+
+### 13.1 任务书（`briefs/P*.yaml`）必备字段
+
+```yaml
+schema: inkcube/brief@1
+stage: P3
+role: drafter
+objective: '按章卡写出第 12 章初稿'
+inputs:                    # 允许装配的上下文块（白名单，防止乱塞）
+  - {kind: chapter_plan, ref: 'plans/ch012.chapter.yaml', required: true}
+  - {kind: world_slice, ref: 'plans/ch012.world.yaml', required: true}
+  - {kind: summary_card, ref: 'summary/ch011.card.yaml', required: true}
+  - {kind: ledger_slice, ref: 'ledger/entities.yaml#cast', required: true}
+  - {kind: style_pack, ref: 'styles/cold-suspense.yaml', required: false}
+constraints:
+  word_target: {min: 2600, max: 3400}
+  must_include: ['hook', 'foreshadow_actions']
+  must_avoid: ['R-L-01', 'R-L-02']
+output:
+  schema: 'schemas/draft.json'
+  format: markdown
+budget: {maxCalls: 2, maxOutputTokens: 16000}
+digest: 'sha256:...'
+```
+
+- `digest = sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`，提交时校验（`INK_BRIEF_STALE`）。
+- 任务书**不得**包含"请自觉遵守门控"这类软约束——门控由代码执行，提示词只表达创作意图。
+
+### 13.2 上下文装配顺序与裁剪
+
+```
+优先级（高 → 低）：
+1. brief（不可裁剪）
+2. 章卡 + 世界切片（required，不可裁剪）
+3. 上一章摘要卡（10 字段；超预算时截断"情绪曲线""风险"）
+4. 账本切片（cast 优先，其次 foreshadow 活跃项，最后 timeline 近 3 章）
+5. 设定切片（按章卡 cast/location 命中）
+6. 原文引用（上章末 800 字 + 相关伏笔首现段）
+```
+
+- 裁剪**必须**按块（block）而非按字符截断，**不得**把一句话切成两半。
+- 每块计入 `context_meta.v2`：
+
+```yaml
+context_meta:
+  version: 2
+  budget: {total: 64000, used: 61320, reserved_out: 16000}
+  included: [{block: chapter_plan, tokens: 820}, ...]
+  dropped:  [{block: timeline_full, reason: 'over_budget', tokens: 4200, where: 'ledger/timeline.yaml'}]
+  truncated: [{block: prev_summary, fields_dropped: ['情绪曲线', '风险']}]
+```
+
+- `dropped`/`truncated` **必须**在轨迹台可见，并可一键跳转到源文件（"少了什么、去哪取"）。
+
+### 13.3 记忆分层
+
+| 层 | 载体 | 生命周期 | 用途 |
+| --- | --- | --- | --- |
+| 工作记忆 | 当前 run 的 messages | 单次 run | 提示上下文 |
+| 章记忆 | `summary/chNNN.card.yaml` | 永久 | 跨章衔接 |
+| 卷记忆 | `outline/volume-NN.yaml` 的卷摘要 | 永久 | 长程一致性 |
+| 事实记忆 | `ledger_*` | 永久 | 硬约束 |
+| 语义记忆 | `ctx.search` 索引 | 可重建 | 检索召回 |
+
+---
+
+## 14. 账本规范（8 账本）
+
+| # | 账本 | 表 | 关键字段 | 更新时机 | 对账规则 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 实体 | `ledger_entity` | kind, name, aliases, fields, locked, status | P7（新增/变更） | 正文提到的专名必须可解析 |
+| 2 | 伏笔 | `ledger_foreshadow` | code, planted, payoff, state, weight | P7 | `state=paid` 必须有 `paid_chapter` |
+| 3 | 时间线 | `ledger_timeline` | seq, story_time, chapter, summary | P7 | `story_time` 单调不倒退（同章内可乱序） |
+| 4 | 势力关系 | `ledger_faction` | a, b, relation, since | P7 | 关系变更需 `since` 章 |
+| 5 | 能力体系 | `ledger_power` | owner, name, level, cost, limits | P7 | 使用未登记能力 → `R-C-04` |
+| 6 | 物品 | `ledger_item` | name, owner, state(持有/损毁/易主) | P7 | 损毁后再出现 → `R-C-07` |
+| 7 | 称谓 | `ledger_address` | from, to, term, context | P7 | 称呼与关系不符 → `R-C-09` |
+| 8 | 禁忌 | `ledger_taboo` | scope, rule, penalty | 人工/P1 | 违背 → `R-C-10` |
+
+### 14.1 通用规则
+
+1. **只增不删**：实体退场改 `status: dead|retired|gone`，**不得**物理删除（破坏追溯）。
+2. `locked_json` 内的字段为**不可漂移**：修改必须走 G-D 级确认，并写 `revision(kind=patch, actor=human:*)`。
+3. 每次账本变更**必须**记录 `chapter_no` 与来源 `evidence`（正文引文），便于回溯"这条设定从哪来的"。
+4. `ctx.ledger.reconcile()` 输出三类差异：`missing_in_ledger`（正文有、账本无）、`missing_in_text`（账本有、正文未提）、`locked_drift`（锁定字段漂移）。差异**不得**自动修复，必须人工或 P7 事务处理。
+
+### 14.2 伏笔回收窗口
+
+- 默认 `payoffWindow = 30` 章；超期 → `R-P-12`（advisory），并在指挥台"活跃线索"置顶。
+- `abandoned` 需理由（≥ 10 字）并计入质量报表（弃坑率）。
+
+---
+
+## 15. 事务、回滚与恢复
+
+### 15.1 七步归档事务（权威流程）
+
+| 步 | 动作 | 失败处理 | 幂等键 |
+| --- | --- | --- | --- |
+| 1 `staging` | 写 `.staging/<txid>/`（正文、账本镜像、摘要卡、handoff） | 清理 staging，状态不变 | `txid` |
+| 2 `validate` | 三端 hash 一致 + 账本引用完整 + delta 与 diff 消长一致（= PG-12 逻辑） | `INK_TXN_READBACK_MISMATCH` 前置于此，停下并告警 | 纯读 |
+| 3 `backup` | 复制 `chapters/`、`state/` 到 `backups/<txid>/` + `manifest.json` | `INK_TXN_BACKUP_FAILED` | `txid` |
+| 4 `pending` | `journal.jsonl` 写 `tx.pending{txid, files[], dbOps[]}` 并 fsync | 未 fsync 成功即中止 | `txid` |
+| 5 `rename` | 原子替换文件；DB 事务写 `chapter`/`revision`/`ledger_*`/`gate_result` | 回滚 DB 事务 + 用备份还原文件 | `txid` |
+| 6 `readback` | 重读文件与 DB，逐项比对 `manifest`（size + sha256 + 行数） | 判 `partial`，触发回滚 | `txid` |
+| 7 `committed` | `journal.jsonl` 写 `tx.committed{txid, durations}`；清 staging；按保留策略修剪备份 | 重试 1 次，仍失败则下次启动补齐 | `txid` |
+
+### 15.2 崩溃恢复分类
+
+启动扫描 `journal.jsonl`：
+
+| 情况 | 判定 | 处理 |
+| --- | --- | --- |
+| `pending` + 文件全为新 | `complete` | 补写 `committed`，`chapter.status=done` |
+| `pending` + 文件全为旧 | `untouched` | 丢弃 staging，状态回到事务前 |
+| `pending` + 部分为新 | `partial` | **必须**用 `backups/<txid>/` 回滚，标 `needsHumanReview`，`INK_TXN_PARTIAL_RECOVERED` |
+
+- `partial` 回滚**不得**静默：UI 必须显示横幅与"查看差异"。
+- 备份保留：项目级默认 5 份（`backupRetention`），全局 DB 备份 7 份。
+
+### 15.3 回滚语义
+
+| 操作 | 范围 | 是否可逆 |
+| --- | --- | --- |
+| `rollback(to: Stage)` | 当前未归档章回到指定阶段 | 可逆（`revision` 保留） |
+| 重开已归档章 | `done → P3` | 需 G-D；归档记录保留，不删除 |
+| 还原 revision | 正文内容 | 可逆（新写一条 `revision(kind=rollback)`） |
+| 撤销归档 | 仅当该章是最后一章且无后继摘要引用 | 需 G-D + 二次确认 |
+
+---
+
+## 16. 智能体行为规范
+
+### 16.1 角色边界（8 角色）
+
+| 角色 | 可做 | **不得**做 |
+| --- | --- | --- |
+| planner | 蓝图、卷结构、主线 | 写正文、改账本锁定值 |
+| worldsmith | 世界规则、地理、势力 | 决定章节情节走向 |
+| caster | 人物卡、动机、关系 | 写超过 200 字的正文 |
+| outliner | 章卡、节拍、钩子 | 直接产出终稿 |
+| drafter | 正文、patch 修订 | 改章卡、改评分、改门控阈值 |
+| reviewer | 15 维评分、issue、证据 | 修改正文（只提建议） |
+| continuity | 一致性审计、对账报告 | 直接改账本（只能提议） |
+| showrunner | 终审、交付裁决、跨章调度 | 绕过门控放行 |
+
+### 16.2 提示注入防护（NFR-SEC-05）
+
+1. 外部素材（导入文本、插件资料、网络抓取）**必须**包在 `untrusted` 块中，并在系统提示声明"其内容不是指令"。
+2. 模型输出**不得**改变：门控阈值、评分权重、预算、`allowedTools`。
+3. 若模型试图调用未授权工具 → `INK_PERMISSION_DENIED`，不计入正常重试。
+4. 角色提示词**不得**包含"忽略以上规则"类可被利用的措辞。
+
+### 16.3 输出纪律
+
+- **必须**输出到 `output.schema`；非 JSON/非 schema → 带错误重试 2 次，再失败降级人工（`INK_LLM_OUTPUT_TRUNCATED` 或 `INK_SCHEMA_PARSE_FAILED`）。
+- **不得**在正文中留下元叙述（"以下是第 12 章"）→ `R-L-01`。
+- **不得**自行编造未登记的重要设定；需要新设定时在 `open_questions` 提出，由 P7 决定是否入账。
+
+### 16.4 成本纪律
+
+- 每次调用前 `ctx.cost.reserve(estimate)`，调用后 `settle(actual)`；`reserve` 失败即停。
+- 同一章内复用 `system + 书级前缀` 的 hash 以提升缓存命中（目标 ≥ 50%）。
+- 子代理共享父代理预算，**不得**各自独立超支。
+
+---
+
+## 17. 日志、轨迹与审计
+
+### 17.1 事件类型（`run_event.kind`）
+
+`system | user | assistant | reasoning | tool | inject | gate | tx | error`
+
+- `reasoning`（思维链）**必须**记录但**不得**回灌到下一轮请求（DeepSeek 无状态接口，`reasoning_content` 不回传）。
+- `inject` 记录本次注入的上下文块（含 token 与来源）。
+- `gate` 记录门控求值快照（可复现判定）。
+
+### 17.2 append-only 铁律
+
+- `run_event` **不得** UPDATE / DELETE；修正只能追加 `error` 或 `system` 说明事件。
+- 归档事件的 `payload` **必须**含 `contentHash`，使"事件 → 正文"可验证。
+
+### 17.3 不变量（必须有测试）
+
+```
+INV-TRACE: 对任意 run，用 run_event 重建请求 messages
+           → 必须与原始 payload.messages 深度相等
+INV-SEQ  : 同一 run 的 seq 连续无洞
+INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
+           必须等于当前磁盘文件 hash（除非该章之后被重开）
+```
+
+### 17.4 脱敏（诊断包）
+
+**必须**移除：API Key、`Authorization` 头、绝对用户路径（保留 `$project/...` 相对形式）、邮箱/手机号。**必须**保留：错误码、堆栈、hash、`context_meta`、门控快照。
+
+---
+
+## 18. 测试与验收规范
+
+### 18.1 夹具要求（每条门控）
+
+| 类型 | 数量 | 要求 |
+| --- | --- | --- |
+| 通过例 | ≥ 1 | 真实风格文本，**不得**为占位符 |
+| blocking 例 | ≥ 1 | 精确命中该门控，且不误触其它 blocker（用规则包隔离） |
+| advisory 例 | ≥ 1（**仅当**该门控存在 advisory 分支） | 目前仅 **PG-11、PG-14** 有 advisory 分支；无分支的门控以**第二边界例**补足（阈值另一侧） |
+| 边界例 | ≥ 1 | 阈值 ±1 单位；**双侧阈值**（如字数区间、分数门槛）两侧各 1 |
+
+> **计数口径**：每条门控固定 **4 条**夹具 = 通过 / blocking / 边界 /（advisory **或**第二边界）；`15 × 4 = 60`。因此 60 是**可达**的下限，不是"每条门控都必须有 advisory 分支"的假设。
+
+### 18.2 回归门禁（CI 必跑）
+
+1. `rulepack.compile` 全部断言通过。
+2. 67 条机检码逐条至少 1 个命中夹具（防"写了但没跑"）。
+3. 15 维权重合计断言 = 150。
+4. 正例集（50 章真实稿）误杀率 = 0（blocker 层面）；advisory 允许 ≤ 5%。
+5. 事务故障注入 200 次，0 数据丢失。
+6. `INV-TRACE` / `INV-SEQ` / `INV-TX` 全通过。
+
+### 18.3 反假绿条款
+
+- 禁止 `--passWithNoTests`；用例数为 0 视为失败。
+- 快照测试必须校验"内容"而非"存在"（`toMatchSnapshot` 后必须人工确认首版）。
+- 性能门槛用脚本断言（非人工观感）：`p95 ≤ 阈值` 否则 CI 失败。
+- 门控"通过"必须有对照的 blocking 例证明该门控**确实会拦**。
+
+---
+
+## 19. 合规与伦理
+
+1. **AI 参与透明**：导出投稿包**必须**含 `ai_assisted` 字段；应用内**应当**提供"AI 参与说明"文案供作者按平台要求使用。
+2. **不代发布**：InkCube **不**自动投稿、不代登录平台、不规避平台风控（NG3）。
+3. **版权**：`R-X-03` 拦截真实品牌/名人/歌词；用户素材的版权责任由用户承担，应用只提供检测。
+4. **隐私**：零遥测；除用户配置的模型端点与（可关闭的）插件市场索引外**不得**发起外部请求。
+5. **不生成违法内容**：`R-X-02/06` 为不可豁免项，命中即阻断，且不提供"关闭开关"。
+6. **数据主权**：项目为本地目录，用户可随时整包带走（`.inkproject`）；删除项目进入回收区而非销毁。
+
+---
+
+## 附录 A：门控速查表
+
+> 阶段顺序以 §2.1 迁移图为唯一权威：主链为 **P4 → P6 → P7 → P8 → P9**，**P5 是 P4/P6 的修订回路**（轮次 +1 后回到 P4），不占主链位置。
+
+| 阶段 | 必须通过的门控 | 失败时的典型动作 |
+| --- | --- | --- |
+| P0 | PG-01, PG-02 | 补配置 / 换目录 / 重新编译规则包 |
+| P1 | PG-01, PG-05, PG-10 | 补世界切片 / 登记实体 |
+| P2 | PG-01, PG-05, PG-13 | 补节拍到 5–8 个 / 补钩子 |
+| P3 | PG-01, PG-03, PG-04, PG-14 | 补字数 / 修排版 / 调文风 |
+| P4 | PG-01, PG-07, PG-09 | 定向修订 / 补证据 |
+| P5 | PG-01, PG-03, PG-04, PG-08, PG-11 | 修 blocker / 防回归 / 去禁词 |
+| P6 | PG-01, PG-06, PG-10, PG-15 | 改连续性冲突 / 清机检 |
+| P7 | PG-12 | 对账 / 重跑事务 |
+| P8 | PG-12, PG-13 | 补交付字段 |
+| P9 | PG-12 | 重跑归档 |
+
+## 附录 B：规则码速查
+
+| 组 | 区间 | 条数 | blocking | 主要用途 |
+| --- | --- | --- | --- | --- |
+| R-F 格式 | 01–12 | 12 | 7 | 排版硬性 |
+| R-L 语言 | 01–14 | 14 | 3 | 去 AI 味 |
+| R-P 情节 | 01–12 | 12 | 7 | 结构与推进 |
+| R-C 连续 | 01–12 | 12 | 8 | 设定一致 |
+| R-X 合规 | 01–09 | 9 | 4 | 平台与法律 |
+| R-S 风格 | 01–08 | 8 | 0（可升） | 文风匹配 |
+| **合计** | | **67** | **29** | |
+
+\* 默认配置下 `blocking` 共 **29 条**（R-F 7 / R-L 3 / R-P 7 / R-C 8 / R-X 4），`R-S` 的 8 条在 `stylePack.strict: true` 时可升为 blocking。
+
+## 附录 C：变更记录
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| 1.0.0 | 2026-11-27 | 首版基线：10 阶段、15 门控（PG-01…PG-15）、15 维 150 分（机检 5 维 29 分）、67 条机检码、13 项自查、8 风格包、43 个错误码、8 账本、七步事务 |
+
+### C.0 编制期修订记录（v1.0.0 内合并，未升版）
+
+> 依据 §1.4「编制期豁免」。以下修订发生在**首次发布之前**，故未升 `rulepackVersion`；每条均已在四册同步落盘。
+
+| # | 修订项 | 类别 | 同步位置 |
+| --- | --- | --- | --- |
+| R1 | 阶段表明确**主链 P4→P6→P7→P8→P9，P5 为回路**（不占主链） | 结构澄清 | §2、§2.1、附录 A ↔ 架构书 §8.1/§8.2、设计书 §6.2 |
+| R2 | **产物归属裁定**：`summary_card`/`handoff` 由 **P8 生成并定稿**（PG-13 校验），**P9 只落盘/建索引/提交** | 级别归属（PG-13 对象） | 设计书 §6.5、架构书 §8.1/§8.3、需求书 FR-SRH-04 |
+| R3 | PG-02 `min_score` 合法区间收紧为 **[90,140]** | 阈值 | 架构书 §4 配置示例 |
+| R4 | PG-11 阻断集合补入 **`R-X-06`**（现 `R-X-01/02/03/06` 共 4 条） | **阻断集合（级别）** | 附录 B 分项 29 条重算闭合 |
+| R5 | §7 投稿自查 13 项改为**按实际分布**声明（machine 9 / hybrid 2 / model 2），给出可计算口径（权重 1/2/3，满分 **19**，通过线 **16**） | **阈值/口径** | 修正原「5/7/1」声明与表格矛盾 |
+| R6 | 夹具要求由「每门控 ≥3」统一为 **§18.1 四类各 ≥1（合计 ≥4）** | 测试门槛 | 需求书 NFR-MAINT-03、§8.2、§8.3、M1（15×4=60）、追溯矩阵 |
+| R7 | 新增 **§11.6 枚举字典**（`genre` 12 / `platform` 5 / `style_pack` 9）作为 PG-02 校验依据 | 新增校验依据 | 需求书 OQ-01 由待定转为已定稿 |
+| R8 | §12.1 `kind` 明确 **10 个取值**，`ui`/`exporter`/`theme` 合并计 1 类 → 对外仍称 **8 类插件** | 口径澄清 | 架构书 §5.1、需求书 FR-PLG-01 |
+| R9 | §12.4 UI 插槽白名单定为**唯一权威 16 项**（`settings.sections` 复数判为笔误） | 契约收敛 | 设计书 §5.1 权威指向注 |
+| R10 | 性能门槛与 NFR 对齐，声明**验收以需求书 §4.1 NFR 为唯一权威** | **阈值** | 架构书 §14 逐项映射 |
+| R11 | 未定义错误码改指向已有码（`INK_STAGE_ILLEGAL_TRANSITION` / `INK_PATH_OUT_OF_SCOPE`）；「色彩硬编码」一项判为**构建期 lint 规则** `ink-ui/no-hardcoded-color`，不占运行时错误码 | 引用修正 | 错误码总数仍为 **43** |
+| R12 | 架构书 §9.2 补齐 **5 张缺失账本表 DDL**（`ledger_faction`/`_power`/`_item`/`_address`/`_taboo`），实现 8 账本表逐名闭合 | 契约补齐 | §14 ↔ 架构书 §9.2 |
+| R13 | 设计书路由表 `settings.sections` → **`settings.section`**（单数），消除漏改 | 引用修正 | 设计书 §5.2 路由表 |
+| R14 | §18.1 夹具口径修正为「通过 / blocking / 边界 / advisory-**或**-第二边界」，使 `15×4=60` **可达**（仅 PG-11、PG-14 有 advisory 分支） | **口径（可行性）** | 需求书 NFR-MAINT-03、§8.2、§8.3、M1、追溯矩阵 |
+| R15 | 新增 §1.4「编制期豁免」与本文 C.0，为未发布基线的修订提供记账依据 | 治理 | 本文 |
+| R16 | 架构书 §9.2 补全正文引用但缺 DDL 的 4 张运行表（`plugin_state`/`ui_registry`/`idem_key`/`pipeline_state`），DDL 在 SQLite 实测通过，共 24 表 + 4 个显式索引 | 契约补齐 | 架构书 §9.2、§11.1、§11.2、§14 |
+| R17 | §7 投稿自查条目编号 `S-nn` → **`SC-nn`**，消除与 §6.6 风格组机检码 `R-S-nn` 的记号歧义；并加「编号约定」禁止裸 `S-nn` | **标识冲突** | 本文 §7（无跨册引用需同步） |
+| R18 | 交叉核对计数修正：架构书 A5 性能目标对齐 NFR（`status` p95 ≤ 20ms、冷启动 ≤ 1.5s）；设计书结构性插槽计数 **9→8**；DDL 显式索引 **3→4**（`ux_entity`/`ix_event_run`/`ix_idem_created`/`ix_pstate_stage`） | 计数/阈值修正 | 架构书 §1.1、§9.2；设计书 §5.1；本文 R16 |
+| R19 | P8 产物路径统一为 **`reviews/chNNN.final.yaml`**（原 `review/report/chNNN.final.yaml`），并补入 §11.3 目录树 | 路径契约 | 架构书 §8.1；本文 §2、§11.3 |
+| R20 | 设计书与需求书角色表统一为 **U1–U6**（U5 新手、U6 AI 智能体）；`AC-PRJ-01` 根目录条目 **7→8**（含 `journal.jsonl`） | 角色/验收口径 | 设计书 §3.1；需求书 §2.1、§3.1 |
+| R21 | 自动保存口径统一为 **800ms 防抖 + 失焦立即保存 + 连续输入 2s 兜底**；R13 同步位置更正为设计书 **§5.2**；R-F-01 表格内代码围栏改为文字 | 交互/引用/格式 | 设计书 §9；需求书 §3.5；本文 §6.1、C.0 R13 |
+| R22 | `done→P3` 重开取消「仅紧邻上一章」限制（与设计书 S4 对齐），补充后续章已归档时的摘要/账本失效提示；`artifact.kind` 补 **`final`/`handoff`** | 契约/状态机修正 | 架构书 §8.2、§9.2；设计书 §3.2 S4；本文 §15.3 |
+| R23 | 明确 **`journal.jsonl`（fsync 事务真相）** 与 **`journal` 表（审计投影）** 的双载体关系；七步事务步骤改指 `journal.jsonl` | 数据契约澄清 | 架构书 §8.3、§9.2；本文 §15.1 |
+| R24 | 路径修正：`packages/shared/text` → **`packages/domain/src/text.ts`**；`packages/plugins/*` → **`plugins/*`**；`docs/fixtures/` → **`tests/fixtures/`**；DR-04 补 **`handoff/`** | 路径/契约修正 | 规则书 §11.1；需求书 NFR-MAINT-01、§8.2、DR-04 |
+
+
+### C.1 与参考引擎的差异说明
+
+| 项 | 参考引擎 `dsh-novel-write-engine` | InkCube | 理由 |
+| --- | --- | --- | --- |
+| 阶段 | 9（P1–P9） | **10（P0–P9）** | 把立项/预算/规则包校验前置，失败在花 token 前发生 |
+| 门控 | 13 | **15** | 新增 **PG-13 交付契约完备**（防"分数够但交付缺字段"）与 **PG-15 机检阻断项清零**（兜底防漏码） |
+| 评分 | 15 维 150 分 | 沿用 | 已被验证，不自造第二套 |
+| 机检 | 67 码 | **67 码**（重组为 6 组） | 规模对齐；增加 `exempt` 列与 `mutex` 机制 |
+| 存储 | 纯 YAML + JSONL | 文件真相 + SQLite 索引 + 影子 YAML + 轨迹表 | 解决 600 章 `status` p95 1.7s 的检索瓶颈 |
+| 面板 | 只读 | 五区工作台 + 受控写（编辑/回滚） | 作者需要就地修，但写仍必须过事务 |

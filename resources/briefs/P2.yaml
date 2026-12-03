@@ -1,0 +1,15 @@
+schema: inkcube/brief@1
+stage: P2
+role: outliner
+objective: 产出 5–8 个节拍的章卡，并声明章末钩子
+inputs:
+  - { kind: world_slice, ref: 'plans/ch{{chapter}}.world.yaml', required: true }
+  - { kind: blueprint, ref: outline/blueprint.yaml, required: true }
+  - { kind: prev_summary, ref: 'summary/ch{{prev}}.card.yaml', required: true }
+constraints:
+  must_include: [title, pov, goal, obstacle, beats, hook, word_target]
+  beats: 5-8
+  must_avoid: [R-P-01, R-P-05, R-P-11]
+output: { schema: schemas/brief.json, format: yaml }
+budget: { maxCalls: 1, maxOutputTokens: 4000 }
+digest: 'sha256:placeholder'

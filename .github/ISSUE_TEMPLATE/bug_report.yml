@@ -1,0 +1,68 @@
+name: Bug report
+description: 报告一个可复现的缺陷
+title: '[bug] '
+labels: ['bug', 'triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告。请先确认：**不要**贴 API Key、书稿正文、绝对路径或其它隐私数据。
+        安全问题请走 SECURITY.md 的私下渠道。
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / commit
+      placeholder: '0.1.0 或 commit sha'
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响区域
+      options:
+        - 桌面端 UI
+        - 流水线 / 状态机
+        - 门控 / 评分 / 规则包
+        - 账本 / 数据层
+        - 插件系统
+        - 导出 / 导入
+        - 文档
+        - 其它
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 最小、可重复的步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 请附错误码（INK_*）与脱敏后的日志片段
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境
+      placeholder: 'OS / Node / pnpm / Electron / 是否开发模式'
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已移除密钥、正文与个人路径
+          required: true

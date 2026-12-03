@@ -1,0 +1,100 @@
+import type { AgentId, GateId, PluginKind, Stage, UiSlot } from '@inkcube/contract'
+
+export interface PluginContext {
+  readonly pluginId: string
+  log(message: string, fields?: Record<string, unknown>): void
+  registerTool(tool: ToolDefinition): void
+  registerAgent(agent: AgentDefinitionLike): void
+  registerGate(gate: GateDefinitionLike): void
+  registerStage(stage: StageDefinitionLike): void
+  registerUi(slot: UiSlot, contribution: UiContribution): void
+}
+
+export interface PluginDefinition {
+  id: string
+  name: string
+  version: string
+  kinds: PluginKind[]
+  apply(ctx: PluginContext): void | Promise<void>
+}
+
+export interface ToolDefinition {
+  name: string
+  title: string
+  description: string
+  scopes: string[]
+  idempotent?: boolean
+  handler(args: unknown, ctx: ToolContext): Promise<ToolResult>
+}
+
+export interface ToolContext {
+  projectId: string
+  chapterNo?: number
+  traceId: string
+}
+
+export interface ToolResult<T = unknown> {
+  ok: boolean
+  value?: T
+  render?: string
+  error?: { code: string; message: string; hint: string }
+  meta?: { truncated?: boolean; total?: number; fetchHint?: string }
+}
+
+export interface AgentDefinitionLike {
+  id: AgentId | string
+  title: string
+  modelRole: string
+  allowedTools: string[]
+  temperature: number
+  maxOutputTokens: number
+  budget: { maxCallsPerChapter: number; maxTokensPerChapter: number }
+}
+
+export interface GateDefinitionLike {
+  id: GateId
+  title: string
+  severity: 'blocking' | 'advisory'
+  order: number
+  appliesTo: Stage[]
+}
+
+export interface StageDefinitionLike {
+  id: string
+  title: string
+  after: Stage
+  produces: string[]
+}
+
+export interface UiContribution {
+  id: string
+  title: string
+  component: unknown
+}
+
+export function definePlugin(definition: PluginDefinition): PluginDefinition {
+  if (!/^ink-plugin-[a-z0-9-]{2,40}$/.test(definition.id)) {
+    throw new Error(`插件 id 不合规：${definition.id}（应为 ink-plugin-<slug>）`)
+  }
+  return definition
+}
+
+export function defineTool(tool: ToolDefinition): ToolDefinition {
+  return tool
+}
+
+export function defineAgent(agent: AgentDefinitionLike): AgentDefinitionLike {
+  return agent
+}
+
+export function defineGate(gate: GateDefinitionLike): GateDefinitionLike {
+  return gate
+}
+
+export function defineStage(stage: StageDefinitionLike): StageDefinitionLike {
+  return stage
+}
+
+export function defineUi(contribution: UiContribution): UiContribution {
+  return contribution
+}

@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: urban-realist
+name: 都市现实
+metrics:
+  avgSentenceLen: { min: 16, max: 26 }
+  dialogueRatio: { min: 0.25, max: 0.40 }
+  idiomPerK: { min: 1, max: 4 }
+  rhetoricPerK: { min: 2, max: 5 }
+  shortSentenceRun: { min: 0.20, max: 0.35 }
+  paragraphMedian: { min: 50, max: 100 }
+  sensory: [vision, touch]
+tolerance: 2.0

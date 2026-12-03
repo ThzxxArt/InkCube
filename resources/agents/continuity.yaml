@@ -1,0 +1,11 @@
+schema: inkcube/agent@1
+id: continuity
+title: 连续性审计
+modelRole: continuity
+brief: briefs/P6.yaml
+allowedTools: [chapter.read, ledger.read, rules.lint, ledger.reconcile]
+temperature: 0.2
+maxOutputTokens: 6000
+budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 6000 }
+outputSchema: schemas/agent.json
+onFailure: pause

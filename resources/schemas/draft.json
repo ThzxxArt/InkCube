@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/draft.json",
+  "title": "InkCube Draft",
+  "type": "object",
+  "required": ["schema", "chapter", "content"],
+  "properties": {
+    "schema": { "const": "inkcube/draft@1" },
+    "chapter": { "type": "integer", "minimum": 1 },
+    "content": { "type": "string" }
+  }
+}

@@ -1,0 +1,144 @@
+schema: inkcube/rulepack@1
+id: zh-base
+version: 1.0.0
+locale: zh-CN
+words:
+  ai_phrases: { file: words/ai-phrases.txt, maxLen: 64 }
+  cliche: { file: words/cliche.txt, maxLen: 64 }
+  platform: { file: words/platform-fanqie.txt, maxLen: 64 }
+regex:
+  markdownLeak: '(^|\n)\s*#{1,6}\s|(\*\*|__)(?=\S)'
+  htmlTag: '<[a-zA-Z/][^>]{0,80}>'
+thresholds:
+  avgSentenceLen: { min: 18, max: 34 }
+  paragraphMax: 260
+  repeatNgram: 0.06
+  minScore: 120
+scores:
+  R-W-08: { max: 8, target: [2.0, 6.0] }
+  R-W-10: { max: 6 }
+  R-W-13: { max: 6 }
+  R-W-14: { max: 5 }
+  R-W-15: { max: 4 }
+codes:
+  R-F-01: { severity: blocking, owner: format, exempt: false }
+  R-F-02: { severity: blocking, owner: format, exempt: false }
+  R-F-03: { severity: blocking, owner: format, exempt: true }
+  R-F-04: { severity: advisory, owner: format, exempt: true }
+  R-F-05: { severity: blocking, owner: format, exempt: false }
+  R-F-06: { severity: advisory, owner: format, exempt: true }
+  R-F-07: { severity: blocking, owner: format, exempt: false }
+  R-F-08: { severity: blocking, owner: format, exempt: false }
+  R-F-09: { severity: advisory, owner: format, exempt: true }
+  R-F-10: { severity: blocking, owner: format, exempt: false }
+  R-F-11: { severity: advisory, owner: format, exempt: true }
+  R-F-12: { severity: advisory, owner: format, exempt: true }
+  R-L-01: { severity: blocking, owner: language, exempt: false }
+  R-L-02: { severity: blocking, owner: language, exempt: true }
+  R-L-03: { severity: advisory, owner: language, exempt: true }
+  R-L-04: { severity: advisory, owner: language, exempt: true }
+  R-L-05: { severity: advisory, owner: language, exempt: true }
+  R-L-06: { severity: advisory, owner: language, exempt: true }
+  R-L-07: { severity: advisory, owner: language, exempt: true }
+  R-L-08: { severity: advisory, owner: language, exempt: true }
+  R-L-09: { severity: advisory, owner: language, exempt: true }
+  R-L-10: { severity: advisory, owner: language, exempt: true }
+  R-L-11: { severity: blocking, owner: language, exempt: false }
+  R-L-12: { severity: advisory, owner: language, exempt: true }
+  R-L-13: { severity: advisory, owner: language, exempt: true }
+  R-L-14: { severity: advisory, owner: language, exempt: true }
+  R-P-01: { severity: blocking, owner: plot, exempt: false }
+  R-P-02: { severity: blocking, owner: plot, exempt: true }
+  R-P-03: { severity: blocking, owner: plot, exempt: false }
+  R-P-04: { severity: blocking, owner: plot, exempt: true }
+  R-P-05: { severity: blocking, owner: plot, exempt: false }
+  R-P-06: { severity: advisory, owner: plot, exempt: true }
+  R-P-07: { severity: advisory, owner: plot, exempt: true }
+  R-P-08: { severity: blocking, owner: plot, exempt: true }
+  R-P-09: { severity: advisory, owner: plot, exempt: true }
+  R-P-10: { severity: advisory, owner: plot, exempt: true }
+  R-P-11: { severity: blocking, owner: plot, exempt: true }
+  R-P-12: { severity: advisory, owner: plot, exempt: true }
+  R-C-01: { severity: advisory, owner: continuity, exempt: true }
+  R-C-02: { severity: blocking, owner: continuity, exempt: false }
+  R-C-03: { severity: blocking, owner: continuity, exempt: false }
+  R-C-04: { severity: blocking, owner: continuity, exempt: false }
+  R-C-05: { severity: blocking, owner: continuity, exempt: false }
+  R-C-06: { severity: blocking, owner: continuity, exempt: true }
+  R-C-07: { severity: blocking, owner: continuity, exempt: false }
+  R-C-08: { severity: advisory, owner: continuity, exempt: true }
+  R-C-09: { severity: advisory, owner: continuity, exempt: true }
+  R-C-10: { severity: blocking, owner: continuity, exempt: false }
+  R-C-11: { severity: blocking, owner: continuity, exempt: true }
+  R-C-12: { severity: advisory, owner: continuity, exempt: true }
+  R-X-01: { severity: blocking, owner: compliance, exempt: true }
+  R-X-02: { severity: blocking, owner: compliance, exempt: false }
+  R-X-03: { severity: blocking, owner: compliance, exempt: true }
+  R-X-04: { severity: advisory, owner: compliance, exempt: true }
+  R-X-05: { severity: advisory, owner: compliance, exempt: true }
+  R-X-06: { severity: blocking, owner: compliance, exempt: false }
+  R-X-07: { severity: advisory, owner: compliance, exempt: true }
+  R-X-08: { severity: advisory, owner: compliance, exempt: true }
+  R-X-09: { severity: advisory, owner: compliance, exempt: true }
+  R-S-01: { severity: advisory, owner: style, exempt: true }
+  R-S-02: { severity: advisory, owner: style, exempt: true }
+  R-S-03: { severity: advisory, owner: style, exempt: true }
+  R-S-04: { severity: advisory, owner: style, exempt: true }
+  R-S-05: { severity: advisory, owner: style, exempt: true }
+  R-S-06: { severity: advisory, owner: style, exempt: true }
+  R-S-07: { severity: advisory, owner: style, exempt: true }
+  R-S-08: { severity: advisory, owner: style, exempt: true }
+exemptions:
+  allow:
+    [
+      R-F-03,
+      R-F-04,
+      R-F-06,
+      R-F-09,
+      R-F-11,
+      R-F-12,
+      R-L-02,
+      R-L-03,
+      R-L-04,
+      R-L-05,
+      R-L-06,
+      R-L-07,
+      R-L-08,
+      R-L-09,
+      R-L-10,
+      R-L-12,
+      R-L-13,
+      R-L-14,
+      R-P-02,
+      R-P-04,
+      R-P-06,
+      R-P-07,
+      R-P-08,
+      R-P-09,
+      R-P-10,
+      R-P-11,
+      R-P-12,
+      R-C-01,
+      R-C-06,
+      R-C-08,
+      R-C-09,
+      R-C-11,
+      R-C-12,
+      R-X-01,
+      R-X-03,
+      R-X-04,
+      R-X-05,
+      R-X-07,
+      R-X-08,
+      R-X-09,
+      R-S-01,
+      R-S-02,
+      R-S-03,
+      R-S-04,
+      R-S-05,
+      R-S-06,
+      R-S-07,
+      R-S-08,
+    ]
+mutex:
+  - [R-L-02, R-L-03]

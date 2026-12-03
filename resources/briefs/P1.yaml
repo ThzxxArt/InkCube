@@ -1,0 +1,14 @@
+schema: inkcube/brief@1
+stage: P1
+role: worldsmith
+objective: 为本章装配世界切片与生效硬规则
+inputs:
+  - { kind: blueprint, ref: outline/blueprint.yaml, required: true }
+  - { kind: ledger_slice, ref: 'ledger/entities.yaml#location,faction,rule', required: true }
+  - { kind: chapter_plan, ref: 'plans/ch{{chapter}}.chapter.yaml', required: false }
+constraints:
+  must_include: [scope, slices, rules, open_questions]
+  must_avoid: [R-C-10, R-C-11]
+output: { schema: schemas/brief.json, format: yaml }
+budget: { maxCalls: 1, maxOutputTokens: 6000 }
+digest: 'sha256:placeholder'

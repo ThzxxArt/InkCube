@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@inkcube/contract": ["./packages/contract/src/index.ts"],
+      "@inkcube/domain": ["./packages/domain/src/index.ts"],
+      "@inkcube/rules": ["./packages/rules/src/index.ts"],
+      "@inkcube/store": ["./packages/store/src/index.ts"],
+      "@inkcube/engine": ["./packages/engine/src/index.ts"],
+      "@inkcube/agent": ["./packages/agent/src/index.ts"],
+      "@inkcube/kernel": ["./packages/kernel/src/index.ts"],
+      "@inkcube/sdk": ["./packages/sdk/src/index.ts"],
+      "@inkcube/providers": ["./packages/providers/src/index.ts"],
+      "@inkcube/tools": ["./packages/tools/src/index.ts"],
+      "@inkcube/export": ["./packages/export/src/index.ts"],
+      "@inkcube/ui": ["./packages/ui/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/**/src/**/*.ts",
+    "apps/cli/src/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts"
+  ],
+  "exclude": ["node_modules", "**/dist", "**/out"]
+}

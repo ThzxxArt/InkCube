@@ -1,0 +1,17 @@
+apiVersion: inkcube/v1
+id: ink-plugin-agent-continuity
+name: 连续性审计
+version: 0.1.0
+kind: [agent]
+author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry:
+  host: ./src/index.ts
+permissions:
+  llm: { budget: { maxCallsPerChapter: 1 } }
+  db: { read: ['chapters', 'ledger_entity', 'ledger_timeline'], write: [] }
+config:
+  defaults: { everyNChapters: 1, strictCross: true }
+trust:
+  checksum: 'sha256:dev-placeholder'

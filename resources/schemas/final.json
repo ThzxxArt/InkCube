@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/final.json",
+  "title": "InkCube Final Report",
+  "type": "object",
+  "required": ["schema", "chapter", "score", "summary_card", "handoff"],
+  "properties": {
+    "schema": { "const": "inkcube/final@1" },
+    "chapter": { "type": "integer", "minimum": 1 },
+    "score": { "type": "integer", "minimum": 0, "maximum": 150 },
+    "summary_card": { "type": "object" },
+    "handoff": { "type": "object" }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/ledger-delta.json",
+  "title": "InkCube Ledger Delta",
+  "type": "object",
+  "required": ["schema", "chapter", "delta"],
+  "properties": {
+    "schema": { "const": "inkcube/ledger-delta@1" },
+    "chapter": { "type": "integer", "minimum": 1 },
+    "delta": { "type": "array" }
+  }
+}

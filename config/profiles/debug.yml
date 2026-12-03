@@ -1,0 +1,10 @@
+id: debug
+title: 调试模式
+description: 全工具、全轨迹、内存插件实验；仅本地使用。
+nightRun: false
+unsafeDev: true
+traceLevel: trace
+plugins:
+  - gatepack-webnovel
+  - agent-continuity-auditor
+  - style-cold-suspense

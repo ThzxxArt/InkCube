@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/check.json",
+  "title": "InkCube Check",
+  "type": "object",
+  "required": ["schema", "chapter", "subjectHash", "machine", "semantic", "verdict"],
+  "properties": {
+    "schema": { "const": "inkcube/check@1" },
+    "chapter": { "type": "integer", "minimum": 1 },
+    "subjectHash": { "type": "string", "pattern": "^sha256:" },
+    "machine": { "type": "object" },
+    "semantic": { "type": "array", "minItems": 5, "maxItems": 5 },
+    "verdict": { "enum": ["pass", "fail"] }
+  }
+}

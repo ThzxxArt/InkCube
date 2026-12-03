@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
+import { useUiStore } from '@/stores/ui'
+
+const message = useMessage()
+const ui = useUiStore()
+const drafterModel = ref('deepseek-v4-flash')
+const reviewerModel = ref('deepseek-v4-pro')
+const budget = ref<number | null>(30)
+const apiKey = ref('sk-****4f2a')
+const autoSave = ref(true)
+const nightRun = ref(true)
+
+const modelOptions = [
+  { label: 'deepseek-v4-flash（低延迟）', value: 'deepseek-v4-flash' },
+  { label: 'deepseek-v4-pro（高质量）', value: 'deepseek-v4-pro' },
+]
+
+function save(): void {
+  message.success('设置已保存到用户 patch 层')
+}
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Settings</p>
+        <h1>设置</h1>
+        <p class="ink-muted">模型、密钥、预算、外观、数据与诊断。</p>
+      </div>
+      <div class="page-actions"><n-button type="primary" @click="save">保存</n-button></div>
+    </header>
+
+    <div class="settings-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>模型</h2>
+          <span class="ink-muted">能力以探测结果为准</span>
+        </div>
+        <label class="field"
+          ><span>执笔模型</span><n-select v-model:value="drafterModel" :options="modelOptions"
+        /></label>
+        <label class="field"
+          ><span>评审模型</span><n-select v-model:value="reviewerModel" :options="modelOptions"
+        /></label>
+        <p class="panel-note">模型 ID 不硬编码；首次启动探测上下文、输出上限与价格。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>密钥</h2>
+          <span class="ink-muted">只显示尾号</span>
+        </div>
+        <label class="field"
+          ><span>DeepSeek API Key</span
+          ><n-input v-model:value="apiKey" type="password" show-password-on="click"
+        /></label>
+        <p class="panel-note">存系统钥匙串；不落明文到项目目录、日志或轨迹。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>预算</h2></div>
+        <label class="field"
+          ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="0" :step="5"
+        /></label>
+        <div class="switch-row"><span>夜航自动挂起</span><n-switch v-model:value="nightRun" /></div>
+        <div class="switch-row"><span>正文自动保存</span><n-switch v-model:value="autoSave" /></div>
+        <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>外观</h2></div>
+        <div class="switch-row">
+          <span>暗色主题</span><n-switch :value="ui.isDark" @update:value="ui.toggleTheme()" />
+        </div>
+        <p class="panel-note">正文对比度 ≥ 7:1；尊重 prefers-reduced-motion。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>数据</h2></div>
+        <div class="page-actions wrap">
+          <n-button secondary>立即备份</n-button>
+          <n-button secondary>打开数据目录</n-button>
+          <n-button secondary>导出全部数据</n-button>
+          <n-button secondary>生成诊断包</n-button>
+        </div>
+        <p class="panel-note">项目即目录；删除进入 backups/deleted-&lt;ts&gt;/，不直接销毁。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>诊断</h2></div>
+        <p class="ink-muted">版本 0.1.0 · Electron 45.5.0 · Node 24.9+ · rulepack 1.0.0</p>
+        <p class="panel-note">诊断包脱敏：去掉密钥与绝对路径，保留 hash。</p>
+      </section>
+    </div>
+  </section>
+</template>

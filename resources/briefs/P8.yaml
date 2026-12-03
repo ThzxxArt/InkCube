@@ -1,0 +1,16 @@
+schema: inkcube/brief@1
+stage: P8
+role: showrunner
+objective: 终审并定稿摘要卡 10 字段与 handoff
+inputs:
+  - { kind: chapter, ref: 'chapters/chapter-{{chapterPadded}}.md', required: true }
+  - { kind: review, ref: 'reviews/ch{{chapter}}.review.yaml', required: true }
+  - { kind: check, ref: 'checks/ch{{chapter}}.check.yaml', required: true }
+  - { kind: ledger, ref: 'ledger/entities.yaml', required: true }
+constraints:
+  summary_card_fields: 10
+  handoff_required: true
+  must_avoid: [R-C-03, R-P-01]
+output: { schema: schemas/final.json, format: yaml }
+budget: { maxCalls: 1, maxOutputTokens: 4000 }
+digest: 'sha256:placeholder'

@@ -1,0 +1,11 @@
+schema: inkcube/agent@1
+id: drafter
+title: 执笔
+modelRole: drafter
+brief: briefs/P3.yaml
+allowedTools: [ledger.read, worldbook.read, summary.read, chapter.write]
+temperature: 1.4
+maxOutputTokens: 16000
+budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 60000 }
+outputSchema: schemas/agent.json
+onFailure: retry(2, exponential)

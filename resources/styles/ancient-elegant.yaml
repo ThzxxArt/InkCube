@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: ancient-elegant
+name: 古风雅致
+metrics:
+  avgSentenceLen: { min: 14, max: 24 }
+  dialogueRatio: { min: 0.20, max: 0.32 }
+  idiomPerK: { min: 8, max: 18 }
+  rhetoricPerK: { min: 6, max: 12 }
+  shortSentenceRun: { min: 0.10, max: 0.25 }
+  paragraphMedian: { min: 50, max: 100 }
+  sensory: [smell, hearing]
+tolerance: 2.0

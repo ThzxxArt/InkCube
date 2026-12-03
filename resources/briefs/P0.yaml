@@ -1,0 +1,13 @@
+schema: inkcube/brief@1
+stage: P0
+role: engine
+objective: 校验项目元数据、预算、规则包绑定与目录可写性
+inputs:
+  - { kind: project_meta, ref: inkcube.db#project, required: true }
+  - { kind: rulepack, ref: rulepacks/zh-base.rulepack.yaml, required: true }
+constraints:
+  must_include: [genre, platform, style_pack, budget_cents, min_score]
+  must_avoid: []
+output: { schema: schemas/brief.json, format: yaml }
+budget: { maxCalls: 0, maxOutputTokens: 0 }
+digest: 'sha256:placeholder'

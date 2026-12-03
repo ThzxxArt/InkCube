@@ -1,0 +1,45 @@
+# InkCube 组合根（示例）
+# 实际位置：~/.inkcube/config/inkcube.yml
+- id: kernel-loader
+  name: '@deepseek-ai/cordis-plugin-loader'
+  config:
+    baseDir: ./
+
+- id: store-sqlite
+  name: 'ink-store-sqlite'
+  config:
+    file: '~/Library/Application Support/InkCube/inkcube.db'
+    journalMode: wal
+    busyTimeoutMs: 5000
+
+- id: llm-deepseek
+  name: 'ink-llm-deepseek'
+  config:
+    provider: deepseek
+    baseUrl: 'https://api.deepseek.com'
+    keyRef: 'keychain://inkcube/deepseek'
+    models:
+      drafter: ${capability.lowLatency}
+      reviewer: ${capability.highQuality}
+      archivist: ${capability.lowLatency}
+
+- id: pipeline-core
+  name: 'ink-pipeline'
+  config:
+    stages: [P0, P1, P2, P3, P4, P5, P6, P7, P8, P9]
+    maxReviseRounds: 3
+
+- id: gatepack-webnovel
+  name: 'ink-gatepack-webnovel'
+  config:
+    minScore: 120
+    stylePack:
+      id: cold-suspense
+      strict: false
+
+- id: agent-continuity-auditor
+  name: 'ink-agent-continuity'
+  disabled: false
+  config:
+    everyNChapters: 1
+    strictCross: true

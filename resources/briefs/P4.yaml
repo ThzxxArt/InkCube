@@ -1,0 +1,16 @@
+schema: inkcube/brief@1
+stage: P4
+role: reviewer
+objective: 对第 {{chapter}} 章做 15 维评分、问题清单与 3 段阅读证明
+inputs:
+  - { kind: chapter, ref: 'chapters/chapter-{{chapterPadded}}.md', required: true }
+  - { kind: chapter_plan, ref: 'plans/ch{{chapter}}.chapter.yaml', required: true }
+  - { kind: machine_score, ref: 'checks/ch{{chapter}}.check.yaml', required: false }
+constraints:
+  must_include: [scores, issues, proofs]
+  proofs: 3
+  min_quote: 12
+  must_avoid: [R-P-01, R-C-03, R-L-01]
+output: { schema: schemas/review.json, format: yaml }
+budget: { maxCalls: 1, maxOutputTokens: 8000 }
+digest: 'sha256:placeholder'

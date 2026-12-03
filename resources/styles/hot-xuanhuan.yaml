@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: hot-xuanhuan
+name: 热血玄幻
+metrics:
+  avgSentenceLen: { min: 20, max: 30 }
+  dialogueRatio: { min: 0.12, max: 0.22 }
+  idiomPerK: { min: 4, max: 10 }
+  rhetoricPerK: { min: 5, max: 10 }
+  shortSentenceRun: { min: 0.30, max: 0.45 }
+  paragraphMedian: { min: 50, max: 90 }
+  sensory: [vision, motion]
+tolerance: 2.0

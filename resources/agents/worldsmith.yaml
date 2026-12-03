@@ -1,0 +1,11 @@
+schema: inkcube/agent@1
+id: worldsmith
+title: 世界观
+modelRole: worldsmith
+brief: briefs/P1.yaml
+allowedTools: [ledger.read, worldbook.read, worldbook.write]
+temperature: 0.8
+maxOutputTokens: 6000
+budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 6000 }
+outputSchema: schemas/agent.json
+onFailure: retry(2, exponential)

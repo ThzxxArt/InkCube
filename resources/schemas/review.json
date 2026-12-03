@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/review.json",
+  "title": "InkCube Review",
+  "type": "object",
+  "required": ["schema", "chapter", "subjectHash", "scores", "issues", "proofs"],
+  "properties": {
+    "schema": { "const": "inkcube/review@1" },
+    "chapter": { "type": "integer", "minimum": 1 },
+    "subjectHash": { "type": "string", "pattern": "^sha256:" },
+    "scores": { "type": "object" },
+    "issues": { "type": "array" },
+    "proofs": { "type": "array", "minItems": 3, "maxItems": 3 }
+  }
+}

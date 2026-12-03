@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/pipeline.json",
+  "title": "InkCube Pipeline",
+  "type": "object",
+  "required": ["stages", "maxReviseRounds"],
+  "properties": {
+    "stages": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^P[0-9]$" },
+      "minItems": 10,
+      "maxItems": 10
+    },
+    "maxReviseRounds": { "type": "integer", "minimum": 1, "maximum": 3 }
+  }
+}

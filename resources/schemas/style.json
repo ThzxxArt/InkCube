@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/style.json",
+  "title": "InkCube Style Pack",
+  "type": "object",
+  "required": ["schema", "id", "name", "metrics", "tolerance"],
+  "properties": {
+    "schema": { "const": "inkcube/style@1" },
+    "id": { "type": "string" },
+    "name": { "type": "string" },
+    "metrics": { "type": "object" },
+    "tolerance": { "type": "number", "minimum": 0 }
+  }
+}

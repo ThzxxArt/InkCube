@@ -1,0 +1,18 @@
+apiVersion: inkcube/v1
+id: ink-plugin-style-cold-suspense
+name: 冷硬悬疑风格包
+version: 0.1.0
+kind: [rulepack, theme]
+author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry:
+  host: ./src/index.ts
+  ui: ./src/index.ts
+permissions:
+  fs: { read: ['$plugin/**'], write: [] }
+  ui: { slots: ['theme.tokens'] }
+config:
+  defaults: { tolerance: 2.0 }
+trust:
+  checksum: 'sha256:dev-placeholder'

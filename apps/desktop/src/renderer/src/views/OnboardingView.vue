@@ -1,0 +1,146 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { NButton, NInput, NInputNumber, NSelect } from 'naive-ui'
+
+const router = useRouter()
+const step = ref(0)
+const title = ref('雾港档案')
+const genre = ref('悬疑')
+const platform = ref('fanqie')
+const stylePack = ref('cold-suspense')
+const budget = ref<number | null>(30)
+
+const steps = ['题材与平台', '一句话种子', '文风层', '运营参数', '蓝图生成']
+const genreOptions = [
+  '玄幻',
+  '仙侠',
+  '奇幻',
+  '武侠',
+  '都市',
+  '历史',
+  '军事',
+  '言情',
+  '悬疑',
+  '科幻',
+  '游戏竞技',
+  '现实题材',
+].map((value) => ({ label: value, value }))
+const platformOptions = [
+  { label: '番茄', value: 'fanqie' },
+  { label: '起点', value: 'qidian' },
+  { label: '七猫', value: 'qimao' },
+  { label: '晋江', value: 'jinjiang' },
+  { label: '不限', value: 'none' },
+]
+const styleOptions = [
+  { label: '冷硬悬疑', value: 'cold-suspense' },
+  { label: '热血玄幻', value: 'hot-xuanhuan' },
+  { label: '甜宠言情', value: 'sweet-romance' },
+  { label: '古风雅致', value: 'ancient-elegant' },
+  { label: '都市现实', value: 'urban-realist' },
+  { label: '硬科幻', value: 'sci-fi-hard' },
+  { label: '武侠古典', value: 'wuxia-classic' },
+  { label: '轻喜日常', value: 'light-comedy' },
+  { label: 'none（不指定）', value: 'none' },
+]
+
+function next(): void {
+  if (step.value < steps.length - 1) step.value += 1
+  else void router.push('/p/demo-wugang/command')
+}
+
+function prev(): void {
+  if (step.value > 0) step.value -= 1
+}
+</script>
+
+<template>
+  <section class="page onboarding-page">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Onboarding</p>
+        <h1>5 步开书</h1>
+        <p class="ink-muted">目标 6 分钟；第 3 步风格包必须显式选择，之后一次性锁定。</p>
+      </div>
+      <n-button quaternary @click="router.push('/')">退出向导</n-button>
+    </header>
+
+    <div class="wizard-steps">
+      <div
+        v-for="(label, index) in steps"
+        :key="label"
+        class="wizard-step"
+        :class="{ active: index === step, done: index < step }"
+      >
+        <span class="wizard-index">{{ index + 1 }}</span>
+        <span>{{ label }}</span>
+      </div>
+    </div>
+
+    <section class="panel wizard-panel">
+      <template v-if="step === 0">
+        <h2>题材与平台</h2>
+        <label class="field"
+          ><span>书名</span><n-input v-model:value="title" placeholder="例如：雾港档案"
+        /></label>
+        <label class="field"
+          ><span>题材</span><n-select v-model:value="genre" :options="genreOptions"
+        /></label>
+        <label class="field"
+          ><span>平台</span><n-select v-model:value="platform" :options="platformOptions"
+        /></label>
+        <p class="panel-note">平台决定默认规则包与字数区间。</p>
+      </template>
+
+      <template v-else-if="step === 1">
+        <h2>一句话种子</h2>
+        <label class="field"
+          ><span>一句话 premise</span
+          ><n-input
+            type="textarea"
+            :rows="4"
+            placeholder="一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。"
+        /></label>
+        <p class="panel-note">可跳过；提供 8 个灵感骰子，可一键改写。</p>
+      </template>
+
+      <template v-else-if="step === 2">
+        <h2>文风层</h2>
+        <label class="field"
+          ><span>风格包（一次性选择）</span
+          ><n-select v-model:value="stylePack" :options="styleOptions"
+        /></label>
+        <p class="panel-note">不提供“稍后再选”。`none` 时 PG-14 恒通过；选错需重建项目。</p>
+      </template>
+
+      <template v-else-if="step === 3">
+        <h2>运营参数</h2>
+        <label class="field"
+          ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="0" :step="5"
+        /></label>
+        <p class="panel-note">默认 30 元/本；夜航默认 8 元/夜。</p>
+      </template>
+
+      <template v-else>
+        <h2>蓝图生成</h2>
+        <p class="ink-muted">
+          将生成全书蓝图 + 第一卷卷纲 + 前 10 张章卡；生成后停在 G-B 人工闸门。
+        </p>
+        <div class="blueprint-preview">
+          <span class="ink-chip">卷结构 3 卷</span>
+          <span class="ink-chip">主线 1 条</span>
+          <span class="ink-chip">主要人物 ≤ 12</span>
+          <span class="ink-chip">核心设定 ≤ 20</span>
+        </div>
+      </template>
+
+      <div class="wizard-actions">
+        <n-button secondary :disabled="step === 0" @click="prev">上一步</n-button>
+        <n-button type="primary" @click="next">{{
+          step === steps.length - 1 ? '生成蓝图' : '下一步'
+        }}</n-button>
+      </div>
+    </section>
+  </section>
+</template>

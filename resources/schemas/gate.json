@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/gate.json",
+  "title": "InkCube Gate",
+  "type": "object",
+  "required": ["id", "title", "severity", "order", "appliesTo"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^(PG|XG)-" },
+    "title": { "type": "string" },
+    "severity": { "enum": ["blocking", "advisory"] },
+    "order": { "type": "integer" },
+    "appliesTo": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inkcube.app/schemas/rulepack.json",
+  "title": "InkCube Rulepack",
+  "type": "object",
+  "required": ["schema", "id", "version", "locale", "codes"],
+  "properties": {
+    "schema": { "const": "inkcube/rulepack@1" },
+    "id": { "type": "string" },
+    "version": { "type": "string" },
+    "locale": { "type": "string" },
+    "codes": {
+      "type": "object",
+      "minProperties": 67,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["severity", "owner"],
+        "properties": {
+          "severity": { "enum": ["blocking", "advisory", "report"] },
+          "owner": { "type": "string" },
+          "exempt": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

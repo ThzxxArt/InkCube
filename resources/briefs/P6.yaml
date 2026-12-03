@@ -1,0 +1,15 @@
+schema: inkcube/brief@1
+stage: P6
+role: continuity
+objective: 机检 67 码 + 5 项语义检查，确认三端一致
+inputs:
+  - { kind: chapter, ref: 'chapters/chapter-{{chapterPadded}}.md', required: true }
+  - { kind: review, ref: 'reviews/ch{{chapter}}.review.yaml', required: true }
+  - { kind: ledger_slice, ref: 'ledger/entities.yaml#locked', required: true }
+constraints:
+  must_include: [machine, semantic, verdict]
+  semantic: [SEM-01, SEM-02, SEM-03, SEM-04, SEM-05]
+  must_avoid: [R-C-03, R-C-04, R-C-05, R-C-07, R-C-10, R-C-11]
+output: { schema: schemas/check.json, format: yaml }
+budget: { maxCalls: 1, maxOutputTokens: 4000 }
+digest: 'sha256:placeholder'

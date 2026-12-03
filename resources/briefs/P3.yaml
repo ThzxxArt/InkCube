@@ -1,0 +1,17 @@
+schema: inkcube/brief@1
+stage: P3
+role: drafter
+objective: 按章卡写出第 {{chapter}} 章初稿
+inputs:
+  - { kind: chapter_plan, ref: 'plans/ch{{chapter}}.chapter.yaml', required: true }
+  - { kind: world_slice, ref: 'plans/ch{{chapter}}.world.yaml', required: true }
+  - { kind: summary_card, ref: 'summary/ch{{prev}}.card.yaml', required: true }
+  - { kind: ledger_slice, ref: 'ledger/entities.yaml#cast', required: true }
+  - { kind: style_pack, ref: 'styles/{{stylePack}}.yaml', required: false }
+constraints:
+  word_target: { min: 2600, max: 3400 }
+  must_include: [hook, foreshadow_actions]
+  must_avoid: [R-L-01, R-L-02]
+output: { schema: schemas/draft.json, format: markdown }
+budget: { maxCalls: 2, maxOutputTokens: 16000 }
+digest: 'sha256:placeholder'

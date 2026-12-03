@@ -1,0 +1,392 @@
+/**
+ * @inkcube/contract
+ *
+ * 单一契约源：主进程 / preload / renderer / CLI / 插件共享。
+ * 本包不得依赖任何其它 @inkcube/*，保持零环。
+ */
+
+export const RULEPACK_VERSION = '1.0.0'
+export const DEFAULT_MIN_SCORE = 120
+export const DEFAULT_MAX_REVISE_ROUNDS = 3
+export const DEFAULT_NIGHT_RUN_CHAPTERS = 5
+export const DEFAULT_NIGHT_RUN_BUDGET_CENTS = 800
+
+export const STAGES = [
+  'idle',
+  'P0',
+  'P1',
+  'P2',
+  'P3',
+  'P4',
+  'P5',
+  'P6',
+  'P7',
+  'P8',
+  'P9',
+  'done',
+] as const
+export type Stage = (typeof STAGES)[number]
+export type PipelineStage = Exclude<Stage, 'idle' | 'done'>
+
+export const PIPELINE_STAGES = STAGES.filter(
+  (stage): stage is PipelineStage => stage !== 'idle' && stage !== 'done',
+)
+
+export const GENRES = [
+  '玄幻',
+  '仙侠',
+  '奇幻',
+  '武侠',
+  '都市',
+  '历史',
+  '军事',
+  '言情',
+  '悬疑',
+  '科幻',
+  '游戏竞技',
+  '现实题材',
+] as const
+export type Genre = (typeof GENRES)[number]
+
+export const PLATFORMS = ['fanqie', 'qidian', 'qimao', 'jinjiang', 'none'] as const
+export type Platform = (typeof PLATFORMS)[number]
+
+export const STYLE_PACKS = [
+  'cold-suspense',
+  'hot-xuanhuan',
+  'sweet-romance',
+  'ancient-elegant',
+  'urban-realist',
+  'sci-fi-hard',
+  'wuxia-classic',
+  'light-comedy',
+  'none',
+] as const
+export type StylePackId = (typeof STYLE_PACKS)[number]
+
+export const PLUGIN_KINDS = [
+  'provider:llm',
+  'provider:store',
+  'tool',
+  'agent',
+  'stage',
+  'gate',
+  'rulepack',
+  'ui',
+  'exporter',
+  'theme',
+] as const
+export type PluginKind = (typeof PLUGIN_KINDS)[number]
+
+export const UI_SLOTS = [
+  'titlebar.actions',
+  'titlebar.status',
+  'sidebar.sections',
+  'sidebar.footer',
+  'stage.views',
+  'drawer.cards',
+  'drawer.tabs',
+  'dock.panels',
+  'settings.section',
+  'shelf.card.badge',
+  'command.widget',
+  'manuscript.right.tab',
+  'quality.column',
+  'trace.detail.section',
+  'editor.provider',
+  'theme.tokens',
+] as const
+export type UiSlot = (typeof UI_SLOTS)[number]
+
+export const AGENT_IDS = [
+  'planner',
+  'worldsmith',
+  'caster',
+  'outliner',
+  'drafter',
+  'reviewer',
+  'continuity',
+  'showrunner',
+] as const
+export type AgentId = (typeof AGENT_IDS)[number]
+
+export type GateSeverity = 'blocking' | 'advisory' | 'report'
+export type GateId = `PG-${string}` | `XG-${string}`
+export type RuleCodeGroup = 'F' | 'L' | 'P' | 'C' | 'X' | 'S'
+
+export interface Anchor {
+  paragraph: number
+  offsetFrom: number
+  offsetTo: number
+  quote: string
+}
+
+export interface GateFinding {
+  gate: GateId
+  code: string
+  severity: GateSeverity
+  message: string
+  anchor?: Anchor
+  expect?: unknown
+  actual?: unknown
+  fixHint?: string
+}
+
+export interface GateReport {
+  pass: boolean
+  blocking: GateFinding[]
+  advisory: GateFinding[]
+  evaluatedAt: string
+  rulepackVersion: string
+}
+
+export interface ScoreDimension {
+  id: `R-W-${string}`
+  name: string
+  max: number
+  group: 'A' | 'B' | 'C'
+  source: 'machine' | 'model' | 'hybrid'
+}
+
+export interface ChapterScore {
+  chapterNo: number
+  total: number
+  groupA: number
+  groupB: number
+  groupC: number
+  machineTotal: number
+  dimensions: Record<string, number>
+}
+
+export interface PipelineStatus {
+  projectId: string
+  chapterNo: number
+  stage: Stage
+  score?: number
+  blockingCount: number
+  updatedAt: string
+}
+
+export interface CreateProjectInput {
+  title: string
+  genre: Genre
+  platform: Platform
+  stylePack: StylePackId
+  totalChapters: number
+  wordsMin: number
+  wordsMax: number
+  budgetCents: number
+  rootPath: string
+}
+
+export interface ProjectSummary {
+  id: string
+  title: string
+  genre: Genre
+  platform: Platform
+  stylePack: StylePackId
+  archivedChapters: number
+  totalChapters: number
+  averageScore: number | null
+  updatedAt: string
+}
+
+export interface ArchiveReceipt {
+  txid: string
+  idempotent: boolean
+  committedAt: string
+}
+
+export type RunEventKind =
+  'system' | 'user' | 'assistant' | 'reasoning' | 'tool' | 'inject' | 'gate' | 'tx' | 'error'
+
+export interface RunEvent {
+  seq: number
+  runId: string
+  traceId: string
+  at: string
+  kind: RunEventKind
+  payload: unknown
+}
+
+export interface AppInfo {
+  name: string
+  version: string
+  electron: string
+  node: string
+  platform: string
+}
+
+export interface PluginSummary {
+  id: string
+  name: string
+  version: string
+  kinds: PluginKind[]
+  enabled: boolean
+  status: 'active' | 'disabled' | 'failed'
+  permissions: Record<string, unknown>
+  lastError?: string
+}
+
+export type InkErrorCode =
+  | 'INK_SCHEMA_PARSE_FAILED'
+  | 'INK_SCHEMA_VERSION_UNSUPPORTED'
+  | 'INK_SCHEMA_FIELD_MISSING'
+  | 'INK_SCHEMA_DIGEST_MISMATCH'
+  | 'INK_SCHEMA_TOO_NEW'
+  | 'INK_STAGE_ILLEGAL_TRANSITION'
+  | 'INK_STAGE_REVISE_LIMIT'
+  | 'INK_PIPE_ALREADY_RUNNING'
+  | 'INK_GATE_BLOCKED'
+  | 'INK_GATE_EXEMPTION_DENIED'
+  | 'INK_SCORE_BELOW_THRESHOLD'
+  | 'INK_SCORE_REGRESSION'
+  | 'INK_PROOF_MISSING'
+  | 'INK_PROOF_QUOTE_NOT_FOUND'
+  | 'INK_DELTA_ENTITY_UNKNOWN'
+  | 'INK_DELTA_LEDGER_INCONSISTENT'
+  | 'INK_PATH_NOT_WRITABLE'
+  | 'INK_PATH_OUT_OF_SCOPE'
+  | 'INK_LOCK_HELD'
+  | 'INK_LOCK_TIMEOUT'
+  | 'INK_TXN_READBACK_MISMATCH'
+  | 'INK_TXN_BACKUP_FAILED'
+  | 'INK_TXN_PARTIAL_RECOVERED'
+  | 'INK_RULEPACK_INVALID'
+  | 'INK_RULEPACK_CONFLICT'
+  | 'INK_PLUGIN_INCOMPATIBLE'
+  | 'INK_PLUGIN_SIGNATURE_INVALID'
+  | 'INK_PLUGIN_CRASHED'
+  | 'INK_PLUGIN_REQUIRED_MISSING'
+  | 'INK_PERMISSION_DENIED'
+  | 'INK_LLM_UNAVAILABLE'
+  | 'INK_LLM_AUTH_FAILED'
+  | 'INK_LLM_CONTEXT_OVERFLOW'
+  | 'INK_LLM_OUTPUT_TRUNCATED'
+  | 'INK_COST_BUDGET_EXCEEDED'
+  | 'INK_COST_ESTIMATE_UNAVAILABLE'
+  | 'INK_IPC_INVALID'
+  | 'INK_IPC_FORBIDDEN_CHANNEL'
+  | 'INK_PROJECT_EXISTS'
+  | 'INK_PROJECT_INVALID_FIELD'
+  | 'INK_PROJECT_NOT_FOUND'
+  | 'INK_BRIEF_STALE'
+  | 'INK_WRITE_FORBIDDEN'
+
+export interface InkErrorMeta {
+  domain: string
+  retryable: boolean
+  hint: string
+}
+
+export const INK_ERROR_META: Record<InkErrorCode, InkErrorMeta> = {
+  INK_SCHEMA_PARSE_FAILED: { domain: 'SCHEMA', retryable: false, hint: '打开产物修正' },
+  INK_SCHEMA_VERSION_UNSUPPORTED: { domain: 'SCHEMA', retryable: false, hint: '升级应用' },
+  INK_SCHEMA_FIELD_MISSING: { domain: 'SCHEMA', retryable: false, hint: '重新生成该阶段' },
+  INK_SCHEMA_DIGEST_MISMATCH: { domain: 'SCHEMA', retryable: false, hint: '重新生成' },
+  INK_SCHEMA_TOO_NEW: { domain: 'SCHEMA', retryable: false, hint: '升级应用' },
+  INK_STAGE_ILLEGAL_TRANSITION: { domain: 'STAGE', retryable: false, hint: '查看阶段轨' },
+  INK_STAGE_REVISE_LIMIT: { domain: 'STAGE', retryable: false, hint: '人工接管/回滚' },
+  INK_PIPE_ALREADY_RUNNING: { domain: 'PIPE', retryable: true, hint: '等待或取消' },
+  INK_GATE_BLOCKED: { domain: 'GATE', retryable: true, hint: '一键"按建议修"' },
+  INK_GATE_EXEMPTION_DENIED: { domain: 'GATE', retryable: false, hint: '改正文' },
+  INK_SCORE_BELOW_THRESHOLD: { domain: 'SCORE', retryable: true, hint: '定向修订' },
+  INK_SCORE_REGRESSION: { domain: 'SCORE', retryable: true, hint: '回滚上轮' },
+  INK_PROOF_MISSING: { domain: 'PROOF', retryable: true, hint: '重跑评审' },
+  INK_PROOF_QUOTE_NOT_FOUND: { domain: 'PROOF', retryable: true, hint: '重跑评审' },
+  INK_DELTA_ENTITY_UNKNOWN: { domain: 'DELTA', retryable: true, hint: '登记或改文' },
+  INK_DELTA_LEDGER_INCONSISTENT: { domain: 'DELTA', retryable: false, hint: '对账修复' },
+  INK_PATH_NOT_WRITABLE: { domain: 'PATH', retryable: true, hint: '换目录/修权限' },
+  INK_PATH_OUT_OF_SCOPE: { domain: 'PATH', retryable: false, hint: '查插件权限' },
+  INK_LOCK_HELD: { domain: 'LOCK', retryable: true, hint: '关闭其它实例' },
+  INK_LOCK_TIMEOUT: { domain: 'LOCK', retryable: true, hint: '重试' },
+  INK_TXN_READBACK_MISMATCH: { domain: 'TXN', retryable: true, hint: '查看 journal' },
+  INK_TXN_BACKUP_FAILED: { domain: 'TXN', retryable: true, hint: '检查磁盘' },
+  INK_TXN_PARTIAL_RECOVERED: { domain: 'TXN', retryable: false, hint: '人工复核' },
+  INK_RULEPACK_INVALID: { domain: 'RULEPACK', retryable: false, hint: '修规则包' },
+  INK_RULEPACK_CONFLICT: { domain: 'RULEPACK', retryable: false, hint: '解冲突' },
+  INK_PLUGIN_INCOMPATIBLE: { domain: 'PLUGIN', retryable: false, hint: '换版本' },
+  INK_PLUGIN_SIGNATURE_INVALID: { domain: 'PLUGIN', retryable: false, hint: '重新下载' },
+  INK_PLUGIN_CRASHED: { domain: 'PLUGIN', retryable: true, hint: '重启/禁用' },
+  INK_PLUGIN_REQUIRED_MISSING: { domain: 'PLUGIN', retryable: false, hint: '启用 provider' },
+  INK_PERMISSION_DENIED: { domain: 'PERMISSION', retryable: false, hint: '授予权限' },
+  INK_LLM_UNAVAILABLE: { domain: 'LLM', retryable: true, hint: '换模型/稍后' },
+  INK_LLM_AUTH_FAILED: { domain: 'LLM', retryable: false, hint: '重配密钥' },
+  INK_LLM_CONTEXT_OVERFLOW: { domain: 'LLM', retryable: true, hint: '调小切片' },
+  INK_LLM_OUTPUT_TRUNCATED: { domain: 'LLM', retryable: true, hint: '分段续写' },
+  INK_COST_BUDGET_EXCEEDED: { domain: 'COST', retryable: false, hint: '追加预算' },
+  INK_COST_ESTIMATE_UNAVAILABLE: { domain: 'COST', retryable: true, hint: '重新探测' },
+  INK_IPC_INVALID: { domain: 'IPC', retryable: false, hint: '升级/反馈' },
+  INK_IPC_FORBIDDEN_CHANNEL: { domain: 'IPC', retryable: false, hint: '升级应用' },
+  INK_PROJECT_EXISTS: { domain: 'PROJECT', retryable: false, hint: '换路径' },
+  INK_PROJECT_INVALID_FIELD: { domain: 'PROJECT', retryable: false, hint: '改配置' },
+  INK_PROJECT_NOT_FOUND: { domain: 'PROJECT', retryable: false, hint: '重新打开' },
+  INK_BRIEF_STALE: { domain: 'BRIEF', retryable: true, hint: '重新领取' },
+  INK_WRITE_FORBIDDEN: { domain: 'WRITE', retryable: false, hint: '走官方接口' },
+}
+
+export class InkError extends Error {
+  readonly code: InkErrorCode
+  readonly hint: string
+  readonly retryable: boolean
+  readonly details?: unknown
+
+  constructor(code: InkErrorCode, message?: string, details?: unknown) {
+    super(message ?? code)
+    this.name = 'InkError'
+    this.code = code
+    this.hint = INK_ERROR_META[code].hint
+    this.retryable = INK_ERROR_META[code].retryable
+    this.details = details
+  }
+}
+
+export const IPC_CHANNELS = {
+  appInfo: 'ink:app:info',
+  projectList: 'ink:project:list',
+  projectCreate: 'ink:project:create',
+  projectOpen: 'ink:project:open',
+  pipelineStatus: 'ink:pipeline:status',
+  pipelineSubmit: 'ink:pipeline:submit',
+  pipelineArchive: 'ink:pipeline:archive',
+  pipelineRollback: 'ink:pipeline:rollback',
+  runCancel: 'ink:run:cancel',
+  runReplay: 'ink:run:replay',
+  eventsSubscribe: 'ink:events:subscribe',
+  pluginsList: 'ink:plugins:list',
+  pluginsToggle: 'ink:plugins:toggle',
+} as const
+export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
+
+export interface InkBridge {
+  app: {
+    info(): Promise<AppInfo>
+  }
+  project: {
+    list(): Promise<ProjectSummary[]>
+    create(input: CreateProjectInput): Promise<{ id: string }>
+    open(id: string): Promise<void>
+  }
+  pipeline: {
+    status(projectId: string, chapterNo: number): Promise<PipelineStatus>
+    submit(
+      projectId: string,
+      stage: PipelineStage,
+      payload: unknown,
+      idemKey: string,
+    ): Promise<GateReport>
+    archive(projectId: string, chapterNo: number): Promise<ArchiveReceipt>
+    rollback(projectId: string, to: PipelineStage, reason: string): Promise<void>
+  }
+  run: {
+    cancel(runId: string): Promise<void>
+    replay(runId: string, model?: string): Promise<string>
+  }
+  events: {
+    subscribe(since: number): Promise<{ events: RunEvent[] }>
+  }
+  plugins: {
+    list(): Promise<PluginSummary[]>
+    toggle(id: string): Promise<void>
+  }
+}

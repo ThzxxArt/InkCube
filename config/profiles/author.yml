@@ -1,0 +1,8 @@
+id: author
+title: 作者模式
+description: 交互式写作；保留全部人工闸门。
+nightRun: false
+plugins:
+  - gatepack-webnovel
+  - agent-continuity-auditor
+  - style-cold-suspense

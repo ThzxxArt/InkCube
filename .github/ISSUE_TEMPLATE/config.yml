@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/ThzxxArt/InkCube/security/advisories/new
+    about: 请勿公开披露漏洞；走 Private vulnerability reporting。
+  - name: 文档导航
+    url: https://github.com/ThzxxArt/InkCube/blob/main/docs/README.md
+    about: 先读四册规范与关键数字速查。

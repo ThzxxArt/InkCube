@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "types": ["vite/client"],
+    "paths": {
+      "@/*": ["./src/renderer/src/*"],
+      "@inkcube/contract": ["../../packages/contract/src/index.ts"],
+      "@inkcube/domain": ["../../packages/domain/src/index.ts"],
+      "@inkcube/rules": ["../../packages/rules/src/index.ts"],
+      "@inkcube/engine": ["../../packages/engine/src/index.ts"],
+      "@inkcube/sdk": ["../../packages/sdk/src/index.ts"],
+      "@inkcube/ui": ["../../packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["src/renderer/src/**/*.ts", "src/renderer/src/**/*.d.ts", "src/renderer/src/**/*.vue"]
+}

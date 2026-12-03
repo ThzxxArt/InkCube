@@ -1,0 +1,19 @@
+{
+  "name": "@inkcube/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "inkcube": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@inkcube/contract": "workspace:*",
+    "@inkcube/domain": "workspace:*",
+    "@inkcube/engine": "workspace:*",
+    "@inkcube/rules": "workspace:*",
+    "@inkcube/store": "workspace:*"
+  }
+}

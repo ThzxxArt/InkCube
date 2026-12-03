@@ -1,0 +1,12 @@
+schema: inkcube/style@1
+id: wuxia-classic
+name: 武侠古典
+metrics:
+  avgSentenceLen: { min: 16, max: 28 }
+  dialogueRatio: { min: 0.15, max: 0.28 }
+  idiomPerK: { min: 6, max: 14 }
+  rhetoricPerK: { min: 4, max: 9 }
+  shortSentenceRun: { min: 0.20, max: 0.38 }
+  paragraphMedian: { min: 60, max: 110 }
+  sensory: [motion, hearing]
+tolerance: 2.0

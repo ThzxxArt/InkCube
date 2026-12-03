@@ -1,0 +1,14 @@
+schema: inkcube/brief@1
+stage: P9
+role: engine
+objective: 落盘 P8 定稿的 summary/handoff，建索引并提交七步归档事务
+inputs:
+  - { kind: final, ref: 'reviews/ch{{chapter}}.final.yaml', required: true }
+  - { kind: summary_card, ref: 'summary/ch{{chapter}}.card.yaml', required: true }
+  - { kind: handoff, ref: 'handoff/ch{{chapter}}.yaml', required: true }
+constraints:
+  must_include: [txid, manifest, contentHash]
+  must_avoid: []
+output: { schema: schemas/archive.json, format: yaml }
+budget: { maxCalls: 0, maxOutputTokens: 0 }
+digest: 'sha256:placeholder'
