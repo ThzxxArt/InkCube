@@ -135,6 +135,34 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('已有章卡时跳过 P2 模型调用', async () => {
+    const { service, root, project } = setup()
+    try {
+      const purposes: string[] = []
+      const model: NightModel = {
+        async complete(request) {
+          purposes.push(request.purpose)
+          const payload = { plan, draft: DRAFT, review, summary }[request.purpose] ?? plan
+          return {
+            text: typeof payload === 'string' ? payload : JSON.stringify(payload),
+            costCents: 7,
+          }
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model, plan },
+        service.projectSettings(root),
+      )
+      expect(purposes).toEqual(['draft', 'review', 'summary'])
+      expect(outcome.report.blocking).toEqual([])
+      expect(outcome.archived).toBe(true)
+      expect(service.readChapterPlan(root, 1)?.title).toBe('雾')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('评价证明失配时门控阻断，保留草稿不归档', async () => {
     const { service, root, project } = setup()
     try {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NTag } from 'naive-ui'
+import { NButton, NTag, useMessage } from 'naive-ui'
 import { countChars, createAnchor, diffText, resolveAnchor } from '@inkcube/domain'
 import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
 import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
 import { useProjectStore } from '@/stores/project'
 
+const message = useMessage()
 const route = useRoute()
 const projectStore = useProjectStore()
 const chapterStore = useChapterStore()
@@ -24,6 +25,8 @@ const status = computed(() => chapterStore.current?.status ?? 'P4')
 const isDone = computed(() => status.value === 'done')
 const ready = ref(false)
 const showDiff = ref(false)
+const generating = ref(false)
+const generationProgress = ref('')
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 let autosave: ReturnType<typeof setTimeout> | undefined
 const beats = [
@@ -78,6 +81,33 @@ async function submit(): Promise<void> {
   gateStore.applyReport(report)
 }
 
+async function generate(): Promise<void> {
+  if (!projectId.value || !window.ink || generating.value) return
+  generating.value = true
+  generationProgress.value = '准备生成…'
+  const unsubscribe = window.ink.chapter.onGenerateProgress((progress) => {
+    generationProgress.value = progress
+  })
+  try {
+    const report = await window.ink.chapter.generate(projectId.value, chapterNo.value, {
+      minScore: 120,
+      autoRevise: true,
+    })
+    await chapterStore.load(projectId.value, chapterNo.value)
+    if (chapterStore.current?.text) text.value = chapterStore.current.text
+    generationProgress.value = report.archived
+      ? `已归档 · ${report.score} 分`
+      : `未归档 · ${report.score} 分 / ${report.blocking} 个阻断项`
+    message.success(report.archived ? '本章生成并归档' : '本章已生成，仍有阻断项')
+  } catch (error) {
+    generationProgress.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    unsubscribe()
+    generating.value = false
+  }
+}
+
 onMounted(async () => {
   if (!projectId.value) return
   await chapterStore.load(projectId.value, chapterNo.value)
@@ -119,9 +149,11 @@ onBeforeUnmount(() => {
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
         <n-button :loading="chapterStore.saving" @click="save">保存草稿</n-button>
+        <n-button :loading="generating" secondary @click="generate">生成这一章</n-button>
         <n-button type="primary" @click="submit">提交 P4 评审</n-button>
       </div>
     </header>
+    <p v-if="generationProgress" class="panel-note generation-progress">{{ generationProgress }}</p>
 
     <div class="manuscript-grid">
       <aside class="panel manuscript-left">

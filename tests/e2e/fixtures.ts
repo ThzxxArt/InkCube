@@ -128,6 +128,16 @@ export const test = base.extend({
             ...chapter(no),
             text,
           }),
+          generate: async (_projectId: string, no: number) => ({
+            chapterNo: no,
+            score: 128,
+            archived: true,
+            gatePass: true,
+            costCents: 7,
+            blocking: 0,
+            status: 'done',
+          }),
+          onGenerateProgress: () => () => undefined,
         },
         quality: {
           list: async () =>

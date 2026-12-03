@@ -881,6 +881,10 @@ kbd {
   color: var(--ink-text-2);
 }
 
+.generation-progress {
+  margin: -4px 0 0;
+}
+
 .data-table {
   width: 100%;
   border-collapse: collapse;

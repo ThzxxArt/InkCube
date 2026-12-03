@@ -10,8 +10,10 @@
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
-- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；17 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
+- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；18 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成 + 单章生成），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
 - **P0–P2 生成链**：`BlueprintPipeline` 一次生成全书蓝图、人物/势力/世界规则与连续章卡；落盘 `outline/blueprint.yaml`、`plans/`、`ledger_entity`，章节推进 P2；指挥台可触发。
+- **单章生成**：稿件台“生成这一章”复用已有章卡，执行 P3–P9（初稿/评审/摘要/门控/归档），支持一次自动修订；真实模型调用并回写 review/state。
+- **E2E 扩展**：18 个 Playwright 测试，新增蓝图生成与单章生成交互。
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。
 - **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **修复打包运行**：主进程改为把 `@inkcube/*` workspace 包打进 bundle，preload 改为 sandbox 兼容的 CJS `.cjs`；真实 Electron 冒烟验证 `window.ink` 桥可用。

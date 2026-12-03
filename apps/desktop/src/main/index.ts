@@ -20,6 +20,8 @@ import {
   type ArchiveReceipt,
   type BlueprintReport,
   type BlueprintRequest,
+  type ChapterGenerateReport,
+  type ChapterGenerateRequest,
   type ChapterPlanInput,
   type CreateProjectInput,
   type GateReport,
@@ -58,6 +60,7 @@ let secrets: SecretService
 let mainWindow: BrowserWindow | null = null
 let nightRunActive = false
 let blueprintActive = false
+let chapterGenerationActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
@@ -516,6 +519,78 @@ async function runBlueprint(
   }
 }
 
+async function generateChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterGenerateRequest,
+): Promise<ChapterGenerateReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterGenerationActive) {
+    throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有章节生成任务在运行')
+  }
+  chapterGenerationActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    const settings = workspace.projectSettings(root)
+    const model = createNightModel(apiKey, {
+      chapters: 1,
+      budgetCents: settings.budgetCents,
+      minScore: request.minScore,
+      autoRevise: request.autoRevise,
+      onError: 'pause',
+      drafterModel: request.drafterModel,
+      reviewerModel: request.reviewerModel,
+    })
+    const pipeline = new NightChapterPipeline(workspace)
+    const plan = workspace.readChapterPlan(root, chapterNo) ?? undefined
+    let outcome = await pipeline.run(
+      root,
+      {
+        project,
+        chapterNo,
+        attempt: 1,
+        model,
+        plan,
+        onProgress: (message) => {
+          mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+        },
+      },
+      { ...settings, minScore: request.minScore },
+    )
+    let costCents = outcome.costCents
+    if (request.autoRevise && !outcome.archived) {
+      outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo,
+          attempt: 2,
+          model,
+          plan,
+          onProgress: (message) => {
+            mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+          },
+        },
+        { ...settings, minScore: request.minScore },
+      )
+      costCents += outcome.costCents
+    }
+    return {
+      chapterNo,
+      score: outcome.score,
+      archived: outcome.archived,
+      gatePass: outcome.gatePass,
+      costCents,
+      blocking: outcome.report.blocking.length,
+      status: outcome.archived ? 'done' : 'skipped',
+    }
+  } finally {
+    chapterGenerationActive = false
+  }
+}
+
 async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
@@ -602,6 +677,11 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterSaveDraft,
     (_event, projectId: string, chapterNo: number, text: string) =>
       workspace.saveDraft(rootFor(projectId), chapterNo, text),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterGenerate,
+    (_event, projectId: string, chapterNo: number, request: ChapterGenerateRequest) =>
+      generateChapter(projectId, chapterNo, request),
   )
   ipcMain.handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
     workspace.quality(rootFor(projectId)),

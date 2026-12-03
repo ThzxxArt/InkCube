@@ -16,6 +16,13 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterRead, projectId, chapterNo),
     saveDraft: (projectId, chapterNo, text) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSaveDraft, projectId, chapterNo, text),
+    generate: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterGenerate, projectId, chapterNo, request),
+    onGenerateProgress: (listener) => {
+      const handler = (_event: unknown, message: string): void => listener(message)
+      ipcRenderer.on(IPC_CHANNELS.chapterGenerateProgress, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.chapterGenerateProgress, handler)
+    },
   },
   quality: {
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityList, projectId),

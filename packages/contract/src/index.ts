@@ -204,6 +204,23 @@ export interface ChapterSnapshot {
   contentHash: string | null
 }
 
+export interface ChapterGenerateRequest {
+  minScore: number
+  autoRevise: boolean
+  drafterModel?: string
+  reviewerModel?: string
+}
+
+export interface ChapterGenerateReport {
+  chapterNo: number
+  score: number
+  archived: boolean
+  gatePass: boolean
+  costCents: number
+  blocking: number
+  status: 'done' | 'skipped' | 'paused'
+}
+
 export interface QualityRow {
   chapterNo: number
   title: string
@@ -590,6 +607,8 @@ export const IPC_CHANNELS = {
   projectOpen: 'ink:project:open',
   chapterRead: 'ink:chapter:read',
   chapterSaveDraft: 'ink:chapter:save-draft',
+  chapterGenerate: 'ink:chapter:generate',
+  chapterGenerateProgress: 'ink:chapter:generate-progress',
   qualityList: 'ink:quality:list',
   qualityDetail: 'ink:quality:detail',
   qualityReport: 'ink:quality:report',
@@ -644,6 +663,12 @@ export interface InkBridge {
   chapter: {
     read(projectId: string, chapterNo: number): Promise<ChapterSnapshot>
     saveDraft(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
+    generate(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterGenerateRequest,
+    ): Promise<ChapterGenerateReport>
+    onGenerateProgress(listener: (message: string) => void): () => void
   }
   quality: {
     list(projectId: string): Promise<QualityRow[]>

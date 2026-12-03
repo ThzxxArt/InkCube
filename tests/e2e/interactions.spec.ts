@@ -42,6 +42,13 @@ test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await expect(page.locator('.next-panel')).toContainText('10 张章卡')
 })
 
+test('稿件台生成这一章并更新状态', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.getByRole('button', { name: '生成这一章' }).click()
+  await expect(page.locator('.generation-progress')).toContainText('已归档')
+})
+
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')

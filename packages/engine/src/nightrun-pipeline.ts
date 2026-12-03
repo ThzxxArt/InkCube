@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { InkError, RULEPACK_VERSION, type GateReport, type ProjectSummary } from '@inkcube/contract'
+import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
 import { evaluateGates, type GateContext } from './gates.js'
 import { scoreMachine } from './scoring.js'
@@ -34,6 +35,7 @@ export interface NightChapterInput {
   chapterNo: number
   attempt: number
   model: NightModel
+  plan?: ChapterPlanInput
   onProgress?: (message: string) => void
 }
 
@@ -100,18 +102,24 @@ export class NightChapterPipeline {
     const progress = input.onProgress ?? (() => undefined)
 
     progress(`第 ${chapterNo} 章：生成章卡`)
-    const planResponse = await model.complete({
-      purpose: 'plan',
-      chapterNo,
-      modelRole: 'drafter',
-      temperature: 0.7,
-      maxTokens: 1800,
-      system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: planPrompt(project, chapterNo, settings),
-    })
-    spentCents += planResponse.costCents
-    const plan = parsePlan(planResponse.text)
-    this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
+    let plan: ChapterPlan
+    if (input.plan) {
+      plan = normalizePlan(input.plan)
+      this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
+    } else {
+      const planResponse = await model.complete({
+        purpose: 'plan',
+        chapterNo,
+        modelRole: 'drafter',
+        temperature: 0.7,
+        maxTokens: 1800,
+        system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+        prompt: planPrompt(project, chapterNo, settings),
+      })
+      spentCents += planResponse.costCents
+      plan = parsePlan(planResponse.text)
+      this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
+    }
 
     progress(`第 ${chapterNo} 章：生成初稿`)
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
@@ -295,6 +303,30 @@ function summaryPrompt(project: ProjectSummary, chapterNo: number, draft: string
 {"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":${chapterNo + 1},"openThreads":[],"notes":""}}
 十个字段都必须非空。正文：
 ${draft}`
+}
+
+function normalizePlan(input: ChapterPlanInput): ChapterPlan {
+  if (!input.title.trim()) throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 title')
+  if (input.beats.length < 5 || input.beats.length > 8) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beats 必须 5–8 个')
+  }
+  const beats = input.beats.map((beat) => ({
+    goal: String(beat.goal ?? '').trim(),
+    obstacle: String(beat.obstacle ?? '').trim(),
+    turn: String(beat.turn ?? '').trim(),
+  }))
+  if (beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beat 字段缺失')
+  }
+  return {
+    title: input.title.trim(),
+    pov: input.pov?.trim() ?? '',
+    goal: input.goal?.trim() ?? '',
+    obstacle: input.obstacle?.trim() ?? '',
+    beats,
+    hook: input.hook?.trim() ?? '',
+    wordTarget: input.wordTarget ?? { min: 2600, max: 3400 },
+  }
 }
 
 function parsePlan(text: string): ChapterPlan {
