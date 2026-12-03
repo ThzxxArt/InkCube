@@ -207,8 +207,10 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       )
       expect(result.costCents).toBe(5)
       expect(result.receipt.idempotent).toBe(false)
+      expect(result.report.pass).toBe(true)
       expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(true)
       expect(existsSync(join(root, 'handoff/ch001.yaml'))).toBe(true)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(true)
       expect(service.readChapter(root, 1).status).toBe('done')
       expect(service.pipelineStatus(root, 1).stage).toBe('P9')
     } finally {

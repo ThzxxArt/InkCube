@@ -1260,6 +1260,11 @@ export class WorkspaceService {
     }
   }
 
+  saveFinal(rootPathInput: string, chapterNo: number, final: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'reviews', `ch${padded(chapterNo)}.final.yaml`, final)
+  }
+
   readReview(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
     const { root } = this.handleFor(rootPathInput)
     const path = join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`)

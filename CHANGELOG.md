@@ -21,6 +21,7 @@
 - **真实窗口截图**：Electron 冒烟用 `webContents.capturePage()` 输出截图；CI 安装中文字体，侧栏版本号改为读取 `app.info()`，不再写死。
 - **安装包冒烟**：`electron-builder --dir` 产出 `linux-unpacked`，CI 直接启动打包产物并输出 `packaged-smoke.png`，验证 asar、依赖与 native 模块。
 - **AppImage / deb 安装级 E2E**：CI 构建 AppImage 与 deb；启动 AppImage，安装 deb 后启动已安装应用、截图，再卸载并确认包已移除。
+- **macOS / Windows 安装级 E2E**：CI 构建 DMG 与 NSIS；挂载 DMG 复制 `.app` 到 `/Applications` 后启动、截图、移除；静默安装 NSIS 后启动已安装程序、截图，再静默卸载并确认可执行文件已删。
 - **稿件台**：Tiptap 3 + `@tiptap/markdown` Markdown 存储、800ms 防抖自动保存、字符级 diff（红删绿增）。
 - **开书向导**：目录选择、真实 `project.create`、8 个根条目落盘。
 - **质量台 / 轨迹台**：真实章节质量行、`reviews/chNNN.review.yaml` 15 维雷达、run 列表、事件流、回放/分叉。

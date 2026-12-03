@@ -255,6 +255,7 @@ export interface ChapterFinalizeRequest {
 export interface ChapterFinalizeReport {
   receipt: ArchiveReceipt
   costCents: number
+  report: GateReport
 }
 
 export interface QualityRow {

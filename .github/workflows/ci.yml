@@ -306,6 +306,172 @@ jobs:
             test-results/deb-smoke.png
           if-no-files-found: ignore
 
+  installer-smoke-macos:
+    name: DMG install smoke (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Rebuild native modules for Electron
+        run: pnpm rebuild:electron
+
+      - name: Build DMG
+        run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg
+
+      - name: Mount DMG, install, launch and remove app
+        run: |
+          DMG=$(find apps/desktop/release -maxdepth 1 -name '*.dmg' | head -n 1)
+          echo "dmg=$DMG"
+          test -n "$DMG"
+          MOUNT=$(mktemp -d /tmp/inkcube-dmg.XXXXXX)
+          hdiutil attach "$DMG" -nobrowse -quiet -mountpoint "$MOUNT"
+          APP=$(find "$MOUNT" -maxdepth 2 -name '*.app' | head -n 1)
+          echo "app=$APP"
+          test -n "$APP"
+          sudo rm -rf /Applications/InkCube.app
+          sudo cp -R "$APP" /Applications/
+          hdiutil detach "$MOUNT" -quiet
+          BIN=/Applications/InkCube.app/Contents/MacOS/InkCube
+          echo "installed_bin=$BIN"
+          test -x "$BIN"
+          xattr -dr com.apple.quarantine /Applications/InkCube.app || true
+          codesign --force --deep --sign - /Applications/InkCube.app
+          mkdir -p test-results
+          USER_DATA=$(mktemp -d)
+          node --input-type=commonjs -e '
+            const { spawnSync } = require("node:child_process");
+            const [userData, screenshot, bin] = process.argv.slice(1);
+            const env = {
+              ...process.env,
+              INKCUBE_USER_DATA: userData,
+              INKCUBE_DISABLE_SAFE_STORAGE: "1",
+              INKCUBE_SMOKE_SCREENSHOT: screenshot,
+            };
+            const result = spawnSync(bin, ["--disable-gpu"], {
+              env,
+              timeout: 90_000,
+              stdio: "inherit",
+            });
+            if (result.error) {
+              console.error(result.error);
+              process.exit(1);
+            }
+            process.exit(result.status ?? 1);
+          ' "$USER_DATA" "$PWD/test-results/macos-smoke.png" "$BIN"
+          test -s test-results/macos-smoke.png
+          sudo rm -rf /Applications/InkCube.app
+          test ! -e /Applications/InkCube.app
+
+      - name: Upload macOS installer screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-smoke-macos
+          path: test-results/macos-smoke.png
+          if-no-files-found: ignore
+
+  installer-smoke-windows:
+    name: NSIS install smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Rebuild native modules for Electron
+        run: pnpm rebuild:electron
+
+      - name: Build NSIS installer
+        run: pnpm --filter @inkcube/desktop exec electron-builder --win nsis
+
+      - name: Install, launch and uninstall
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/release -Filter '*.exe' |
+            Where-Object { $_.Name -notlike 'Uninstall*' } |
+            Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          Write-Host "installer=$($installer.FullName)"
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "installer exit $($process.ExitCode)" }
+
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'InkCube.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $app) {
+            $app = Get-ChildItem "$env:ProgramFiles" -Recurse -Filter 'InkCube.exe' -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+          }
+          if (-not $app) { throw 'installed InkCube.exe not found' }
+          Write-Host "installed_bin=$($app.FullName)"
+
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          $userData = Join-Path $env:RUNNER_TEMP 'inkcube-userdata'
+          $screenshot = Join-Path $PWD 'test-results/windows-smoke.png'
+          $env:INKCUBE_USER_DATA = $userData
+          $env:INKCUBE_DISABLE_SAFE_STORAGE = '1'
+          $env:INKCUBE_SMOKE_SCREENSHOT = $screenshot
+          $launch = Start-Process -FilePath $app.FullName -ArgumentList '--disable-gpu' -PassThru
+          if (-not $launch.WaitForExit(90000)) {
+            $launch.Kill()
+            throw 'installed app did not exit within 90s'
+          }
+          if ($launch.ExitCode -ne 0) { throw "installed app exit $($launch.ExitCode)" }
+          if (-not (Test-Path $screenshot)) { throw 'installed app did not write screenshot' }
+
+          $installDir = $app.Directory.FullName
+          $uninstaller = Get-ChildItem $installDir -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw 'uninstaller not found' }
+          $remove = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "uninstaller exit $($remove.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path $app.FullName) { throw 'InkCube.exe still present after uninstall' }
+
+      - name: Upload Windows installer screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-smoke-windows
+          path: test-results/windows-smoke.png
+          if-no-files-found: ignore
+
   visual:
     name: E2E visual (Chromium)
     runs-on: ubuntu-latest

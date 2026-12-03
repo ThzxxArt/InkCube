@@ -175,6 +175,13 @@ export const test = base.extend({
               committedAt: now,
             },
             costCents: 5,
+            report: {
+              pass: true,
+              blocking: [],
+              advisory: [],
+              evaluatedAt: now,
+              rulepackVersion: '1.0.0',
+            },
           }),
         },
         quality: {

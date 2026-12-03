@@ -140,6 +140,7 @@ async function finalize(): Promise<void> {
   stageMessage.value = 'P8 摘要与定稿中…'
   try {
     const result = await window.ink.chapter.finalize(projectId.value, chapterNo.value, {})
+    gateStore.applyReport(result.report)
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`

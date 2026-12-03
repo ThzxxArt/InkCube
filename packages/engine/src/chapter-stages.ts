@@ -43,6 +43,7 @@ export interface LedgerSyncReport extends LedgerDeltaResult {
 export interface FinalizeReport {
   receipt: ArchiveReceipt
   costCents: number
+  report: GateReport
 }
 
 const SUMMARY_FIELDS = [
@@ -124,9 +125,25 @@ ${chapter.text}`,
     })
     const parsed = parseSummary(response.text)
     this.workspace.saveSummary(root, chapterNo, parsed.summary, parsed.handoff)
+    this.workspace.saveFinal(root, chapterNo, {
+      schema: 'inkcube/final@1',
+      chapter: chapterNo,
+      subjectHash: chapter.contentHash ?? '',
+      summary: parsed.summary,
+      handoff: parsed.handoff,
+      finalizedAt: new Date().toISOString(),
+    })
+    const report = this.workspace.submitStage(root, chapterNo, 'P8')
+    if (!report.pass) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `P8 门控未通过：${report.blocking.map((finding) => finding.code).join(', ')}`,
+        report,
+      )
+    }
     this.workspace.markStage(root, chapterNo, 'P8')
     const receipt = await this.workspace.archiveChapter(root, chapterNo)
-    return { receipt, costCents: response.costCents }
+    return { receipt, costCents: response.costCents, report }
   }
 
   async syncLedger(
