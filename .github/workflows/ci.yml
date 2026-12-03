@@ -276,9 +276,9 @@ jobs:
           PKG=$(dpkg-deb -f "$DEB" Package)
           echo "package=$PKG"
           sudo apt-get install -y "./$DEB"
-          BIN=$(dpkg -L "$PKG" | grep -E '/(inkcube|InkCube)$' | head -n 1)
+          BIN=$(command -v inkcube || true)
           if [ -z "$BIN" ]; then
-            BIN=$(dpkg -L "$PKG" | grep -E '/opt/.*/inkcube$' | head -n 1)
+            BIN=$(dpkg -L "$PKG" | grep -E '^/opt/.*/inkcube$' | head -n 1)
           fi
           echo "installed_bin=$BIN"
           test -n "$BIN"
