@@ -1,0 +1,538 @@
+import type { GateFinding, GateReport, PipelineStage, StylePackId } from '@inkcube/contract'
+import { RULEPACK_VERSION, DEFAULT_MIN_SCORE } from '@inkcube/contract'
+import { SCORE_DIMENSIONS, computeScore, countChars, countParagraphs } from '@inkcube/domain'
+import { detectAll, type DetectionContext, type LedgerSnapshot } from '@inkcube/rules'
+
+export interface GateProject {
+  genre: string
+  platform: string
+  stylePack: string
+  wordsMin: number
+  wordsMax: number
+  totalChapters: number
+  minScore: number
+  budgetCents: number
+  rootPath: string
+  schemaVersion: number
+}
+
+export interface GateReview {
+  subjectHash?: string
+  scores?: Record<string, number>
+  issues?: Array<{
+    code: string
+    severity: 'blocking' | 'advisory' | 'report'
+    anchor?: { quote: string }
+  }>
+  proofs?: Array<{ kind: string; quote: string }>
+}
+
+export interface GateCheck {
+  subjectHash?: string
+  machine?: { hits?: Array<{ code: string; severity: string; count?: number }> }
+  semantic?: Array<{ id: string; pass: boolean; note?: string }>
+}
+
+export interface GateArtifact {
+  path?: string
+  hash?: string
+  schema?: string
+  data?: unknown
+}
+
+export interface GateContext {
+  stage: PipelineStage
+  chapterNo: number
+  projectId?: string
+  text: string
+  project?: GateProject
+  plan?: {
+    title?: string
+    pov?: string
+    goal?: string
+    obstacle?: string
+    beats?: Array<{ goal: string; obstacle: string; turn: string }>
+    hook?: string
+    wordTarget?: { min: number; max: number }
+  }
+  review?: GateReview
+  check?: GateCheck
+  summaryCard?: Record<string, unknown>
+  handoff?: Record<string, unknown>
+  artifacts?: Partial<Record<string, GateArtifact>>
+  ledger?: LedgerSnapshot
+  prevChapterText?: string
+  previousScore?: number
+  rounds?: number
+  maxReviseRounds?: number
+  stylePack?: StylePackId
+  styleStrict?: boolean
+  minScore?: number
+  rulepackVersion?: string
+  journal?: Array<{ txid: string; state: string; manifestHash?: string }>
+  runEvents?: Array<{ seq: number }>
+  subjectHash?: string
+}
+
+const REQUIRED_ARTIFACTS: Record<PipelineStage, string[]> = {
+  P0: ['project'],
+  P1: ['world_plan'],
+  P2: ['chapter_plan'],
+  P3: ['draft'],
+  P4: ['review'],
+  P5: ['draft'],
+  P6: ['check'],
+  P7: ['ledger'],
+  P8: ['final'],
+  P9: ['summary', 'handoff'],
+}
+
+function finding(
+  gate: GateFinding['gate'],
+  code: string,
+  severity: GateFinding['severity'],
+  message: string,
+  fixHint?: string,
+): GateFinding {
+  return { gate, code, severity, message, fixHint }
+}
+
+function blockingCodes(context: GateContext): GateFinding[] {
+  return detectAll(context.text, detectionContext(context))
+    .filter((item) => item.severity === 'blocking')
+    .map((item) => finding('PG-15', item.code, 'blocking', item.message))
+}
+
+function detectionContext(context: GateContext): DetectionContext {
+  return {
+    chapterNo: context.chapterNo,
+    quotes: 'ascii',
+    platform: context.project?.platform as DetectionContext['platform'],
+    stylePack: context.stylePack,
+    wordsMin: context.project?.wordsMin,
+    wordsMax: context.project?.wordsMax,
+    plan: context.plan,
+    ledger: context.ledger,
+    prevChapterText: context.prevChapterText,
+    rounds: context.rounds,
+  }
+}
+
+function gate01(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  for (const required of REQUIRED_ARTIFACTS[context.stage]) {
+    const artifact = context.artifacts?.[required]
+    if (!artifact) {
+      findings.push(
+        finding('PG-01', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `缺少产物：${required}`),
+      )
+      continue
+    }
+    if (!artifact.schema) {
+      findings.push(
+        finding('PG-01', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `产物缺少 schema：${required}`),
+      )
+    }
+    if (!artifact.hash) {
+      findings.push(
+        finding('PG-01', 'INK_SCHEMA_DIGEST_MISMATCH', 'blocking', `产物缺少 hash：${required}`),
+      )
+    }
+  }
+  if (context.subjectHash) {
+    for (const artifact of Object.values(context.artifacts ?? {})) {
+      if (artifact?.hash && artifact.hash !== context.subjectHash) {
+        findings.push(
+          finding(
+            'PG-01',
+            'INK_SCHEMA_DIGEST_MISMATCH',
+            'blocking',
+            '产物 hash 与 subjectHash 不一致',
+          ),
+        )
+        break
+      }
+    }
+  }
+  return findings
+}
+
+function gate02(context: GateContext): GateFinding[] {
+  const project = context.project
+  if (!project) return [finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '缺少项目元数据')]
+  const findings: GateFinding[] = []
+  if (!project.genre || !project.platform || !project.stylePack) {
+    findings.push(
+      finding(
+        'PG-02',
+        'INK_PROJECT_INVALID_FIELD',
+        'blocking',
+        'genre/platform/style_pack 不能为空',
+      ),
+    )
+  }
+  if (project.wordsMin <= 0 || project.wordsMin >= project.wordsMax) {
+    findings.push(finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '字数区间非法'))
+  }
+  if (project.totalChapters < 1) {
+    findings.push(finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '总章数必须 ≥ 1'))
+  }
+  if (project.minScore < 90 || project.minScore > 140) {
+    findings.push(
+      finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', 'minScore 必须在 [90,140]'),
+    )
+  }
+  if (project.budgetCents <= 0) {
+    findings.push(finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '预算必须 > 0'))
+  }
+  if (project.schemaVersion > 1) {
+    findings.push(finding('PG-02', 'INK_SCHEMA_TOO_NEW', 'blocking', 'schema_version 高于代码支持'))
+  }
+  return findings
+}
+
+function gate03(context: GateContext): GateFinding[] {
+  const min = context.project?.wordsMin ?? context.plan?.wordTarget?.min ?? 0
+  const max = context.project?.wordsMax ?? context.plan?.wordTarget?.max ?? 0
+  const findings: GateFinding[] = []
+  if (min > 0 && max > 0) {
+    const chars = countChars(context.text)
+    const tolerance = Math.ceil(max * 0.05)
+    if (chars < min - tolerance || chars > max + tolerance) {
+      findings.push(
+        finding('PG-03', 'R-W-14', 'blocking', `字数 ${chars} 不在 [${min},${max}] ±5%`),
+      )
+    }
+  }
+  const paragraphCount = countParagraphs(context.text)
+  if (paragraphCount < 12 || paragraphCount > 80) {
+    findings.push(finding('PG-03', 'R-W-14', 'blocking', `段落数 ${paragraphCount} 不在 [12,80]`))
+  }
+  const longParagraph = context.text
+    .split(/\n\s*\n/)
+    .find((paragraph) => countChars(paragraph) > 260)
+  if (longParagraph) findings.push(finding('PG-03', 'R-W-14', 'blocking', '单段超过 260 字'))
+  if (context.text.split(/\n\s*\*\*\*\s*\n/).length < 2) {
+    findings.push(finding('PG-03', 'R-W-14', 'blocking', '场景数不足 2'))
+  }
+  return findings
+}
+
+function gate04(context: GateContext): GateFinding[] {
+  return detectAll(context.text, detectionContext(context))
+    .filter((item) => item.code.startsWith('R-F-') && item.severity === 'blocking')
+    .map((item) => finding('PG-04', item.code, 'blocking', item.message))
+}
+
+function gate05(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  const beats = context.plan?.beats ?? []
+  if (beats.length < 5 || beats.length > 8) {
+    findings.push(finding('PG-05', 'R-P-05', 'blocking', `节拍数 ${beats.length} 不在 [5,8]`))
+  }
+  for (const [index, beat] of beats.entries()) {
+    if (!beat.goal || !beat.obstacle || !beat.turn) {
+      findings.push(finding('PG-05', 'R-P-05', 'blocking', `节拍 ${index + 1} 字段缺失`))
+    }
+  }
+  if (beats.length > 0) {
+    const covered = beats.filter(
+      (beat) => beat.goal && context.text.includes(beat.goal.slice(0, 4)),
+    ).length
+    if (covered / beats.length < 0.8) {
+      findings.push(
+        finding('PG-05', 'R-P-05', 'blocking', `节拍覆盖率 ${covered}/${beats.length} < 80%`),
+      )
+    }
+  }
+  if (context.plan?.hook && !context.text.includes(context.plan.hook.slice(0, 4))) {
+    findings.push(finding('PG-05', 'R-P-01', 'blocking', '章末钩子未体现'))
+  }
+  return findings
+}
+
+function gate06(context: GateContext): GateFinding[] {
+  const findings = detectAll(context.text, detectionContext(context))
+    .filter((item) => item.code.startsWith('R-C-') && item.severity === 'blocking')
+    .map((item) => finding('PG-06', item.code, 'blocking', item.message, '对账或改正文'))
+  for (const semantic of context.check?.semantic ?? []) {
+    if (!semantic.pass) {
+      findings.push(
+        finding('PG-06', semantic.id, 'blocking', `语义检查失败：${semantic.note ?? semantic.id}`),
+      )
+    }
+  }
+  return findings
+}
+
+function gate07(context: GateContext): GateFinding[] {
+  const review = context.review
+  if (!review?.scores) {
+    return [finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', '缺少评审分数')]
+  }
+  const score = computeScore(context.chapterNo, review.scores)
+  const minScore = context.minScore ?? context.project?.minScore ?? DEFAULT_MIN_SCORE
+  const findings: GateFinding[] = []
+  if (score.total < minScore) {
+    findings.push(
+      finding(
+        'PG-07',
+        'INK_SCORE_BELOW_THRESHOLD',
+        'blocking',
+        `总分 ${score.total} < ${minScore}`,
+      ),
+    )
+  }
+  if (score.groupA < 60) {
+    findings.push(
+      finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', `A 组 ${score.groupA} < 60`),
+    )
+  }
+  for (const dimension of SCORE_DIMENSIONS) {
+    if ((score.dimensions[dimension.id] ?? 0) <= 0) {
+      findings.push(
+        finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', `维度 ${dimension.id} 为 0`),
+      )
+    }
+  }
+  return findings
+}
+
+function gate08(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  const rounds = context.rounds ?? 0
+  const max = context.maxReviseRounds ?? 3
+  if (rounds > max)
+    findings.push(
+      finding('PG-08', 'INK_STAGE_REVISE_LIMIT', 'blocking', `修订 ${rounds} 轮 > ${max}`),
+    )
+  const review = context.review
+  if (review?.scores && context.previousScore !== undefined) {
+    const score = computeScore(context.chapterNo, review.scores)
+    if (score.total < context.previousScore - 5) {
+      findings.push(
+        finding(
+          'PG-08',
+          'INK_SCORE_REGRESSION',
+          'blocking',
+          `分数倒退：${context.previousScore} → ${score.total}`,
+        ),
+      )
+    }
+  }
+  const newBlockers = review?.issues?.filter((issue) => issue.severity === 'blocking') ?? []
+  if (newBlockers.length > 0 && context.previousScore !== undefined) {
+    findings.push(
+      finding(
+        'PG-08',
+        'INK_GATE_BLOCKED',
+        'blocking',
+        `修订后仍有 ${newBlockers.length} 个 blocker`,
+      ),
+    )
+  }
+  for (const issue of newBlockers) {
+    if (issue.anchor?.quote && !context.text.includes(issue.anchor.quote)) {
+      findings.push(finding('PG-08', 'INK_GATE_BLOCKED', 'blocking', '修订锚点不在正文中'))
+    }
+  }
+  return findings
+}
+
+function gate09(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  const review = context.review
+  if (!review?.scores) return [finding('PG-09', 'INK_PROOF_MISSING', 'blocking', '缺少评分')]
+  for (const dimension of SCORE_DIMENSIONS) {
+    if (review.scores[dimension.id] === undefined) {
+      findings.push(
+        finding('PG-09', 'INK_PROOF_MISSING', 'blocking', `维度 ${dimension.id} 未评分`),
+      )
+    }
+  }
+  const proofs = review.proofs ?? []
+  if (proofs.length !== 3) {
+    findings.push(
+      finding('PG-09', 'INK_PROOF_MISSING', 'blocking', `阅读证明应为 3 段，实际 ${proofs.length}`),
+    )
+  }
+  for (const proof of proofs) {
+    if (countChars(proof.quote) < 12 || !context.text.includes(proof.quote)) {
+      findings.push(
+        finding(
+          'PG-09',
+          'INK_PROOF_QUOTE_NOT_FOUND',
+          'blocking',
+          '阅读证明引文不可定位或不足 12 字',
+        ),
+      )
+    }
+  }
+  for (const issue of review.issues ?? []) {
+    if (issue.anchor?.quote && !context.text.includes(issue.anchor.quote)) {
+      findings.push(
+        finding('PG-09', 'INK_PROOF_QUOTE_NOT_FOUND', 'blocking', 'issue 锚点引文不可定位'),
+      )
+    }
+  }
+  return findings
+}
+
+function gate10(context: GateContext): GateFinding[] {
+  return detectAll(context.text, detectionContext(context))
+    .filter((item) => item.code === 'R-C-11' && item.severity === 'blocking')
+    .map((item) => finding('PG-10', 'R-C-11', 'blocking', item.message))
+}
+
+function gate11(context: GateContext): GateFinding[] {
+  return detectAll(context.text, detectionContext(context))
+    .filter((item) => item.code.startsWith('R-X-') && item.severity === 'blocking')
+    .map((item) => finding('PG-11', item.code, 'blocking', item.message))
+}
+
+function gate12(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  const hashes = [
+    context.subjectHash,
+    context.review?.subjectHash,
+    context.check?.subjectHash,
+  ].filter((value): value is string => Boolean(value))
+  if (hashes.length > 1 && new Set(hashes).size > 1) {
+    findings.push(
+      finding('PG-12', 'INK_TXN_READBACK_MISMATCH', 'blocking', '三端 subjectHash 不一致'),
+    )
+  }
+  for (const entry of context.journal ?? []) {
+    if (!['pending', 'committed', 'rolled_back'].includes(entry.state)) {
+      findings.push(
+        finding(
+          'PG-12',
+          'INK_TXN_READBACK_MISMATCH',
+          'blocking',
+          `非法 journal 状态：${entry.state}`,
+        ),
+      )
+    }
+  }
+  const events = context.runEvents ?? []
+  for (let index = 1; index < events.length; index += 1) {
+    if ((events[index]?.seq ?? 0) !== (events[index - 1]?.seq ?? 0) + 1) {
+      findings.push(
+        finding('PG-12', 'INK_TXN_READBACK_MISMATCH', 'blocking', 'run_event seq 不连续'),
+      )
+      break
+    }
+  }
+  return findings
+}
+
+function gate13(context: GateContext): GateFinding[] {
+  const findings: GateFinding[] = []
+  if (context.stage === 'P2') {
+    for (const field of [
+      'title',
+      'pov',
+      'goal',
+      'obstacle',
+      'beats',
+      'hook',
+      'wordTarget',
+    ] as const) {
+      if (!context.plan?.[field])
+        findings.push(
+          finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `章卡缺字段：${field}`),
+        )
+    }
+  }
+  if (context.stage === 'P8' || context.stage === 'P9') {
+    const required = [
+      '主线推进',
+      '场景',
+      'cast',
+      '道具变动',
+      '时间跨度',
+      '伏笔动作',
+      '情绪曲线',
+      '钩子',
+      '风险',
+      '下章接口',
+    ]
+    for (const field of required) {
+      if (!context.summaryCard?.[field]) {
+        findings.push(
+          finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `摘要卡缺字段：${field}`),
+        )
+      }
+    }
+    if (!context.handoff || Object.keys(context.handoff).length === 0) {
+      findings.push(finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', 'handoff 为空'))
+    }
+  }
+  return findings
+}
+
+function gate14(context: GateContext): GateFinding[] {
+  if (!context.stylePack || context.stylePack === 'none') return []
+  const findings = detectAll(context.text, detectionContext(context))
+    .filter((item) => item.code.startsWith('R-S-'))
+    .map((item) => ({
+      finding: finding('PG-14', item.code, 'advisory', item.message),
+      code: item.code,
+    }))
+  if (
+    context.styleStrict &&
+    (findings.length >= 3 || findings.some((item) => item.code === 'R-S-01'))
+  ) {
+    return findings.map((item) => ({ ...item.finding, severity: 'blocking' as const }))
+  }
+  return findings.map((item) => item.finding)
+}
+
+function gate15(context: GateContext): GateFinding[] {
+  const findings = blockingCodes(context)
+  const machine = context.check?.machine?.hits ?? []
+  for (const hit of machine) {
+    if (hit.severity === 'blocking' && (hit.count ?? 1) > 0) {
+      findings.push(finding('PG-15', hit.code, 'blocking', `机检阻断项未清零：${hit.code}`))
+    }
+  }
+  return findings
+}
+
+const GATES = [
+  gate01,
+  gate02,
+  gate03,
+  gate04,
+  gate05,
+  gate06,
+  gate07,
+  gate08,
+  gate09,
+  gate10,
+  gate11,
+  gate12,
+  gate13,
+  gate14,
+  gate15,
+]
+
+export function evaluateGates(context: GateContext): GateReport {
+  const findings = GATES.flatMap((gate) => gate(context))
+  const blocking = findings.filter((item) => item.severity === 'blocking')
+  const advisory = findings.filter((item) => item.severity !== 'blocking')
+  return {
+    pass: blocking.length === 0,
+    blocking,
+    advisory,
+    evaluatedAt: new Date().toISOString(),
+    rulepackVersion: context.rulepackVersion ?? RULEPACK_VERSION,
+  }
+}
+
+export function evaluateGate(gate: GateFinding['gate'], context: GateContext): GateFinding[] {
+  const index = Number(gate.slice(3)) - 1
+  const handler = GATES[index]
+  if (!handler) throw new Error(`未知门控：${gate}`)
+  return handler(context).filter((item) => item.gate === gate)
+}

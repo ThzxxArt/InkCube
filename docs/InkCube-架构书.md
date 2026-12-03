@@ -42,7 +42,7 @@
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
-| 语言 | `typescript` | **7.0.2** | 原生级类型检查性能；`verbatimModuleSyntax` + `strict` |
+| 语言 | `typescript` | **6.0.3** | 成熟 JS API，与 `vue-tsc` / `typescript-eslint` 同版本；`verbatimModuleSyntax` + `strict` |
 | 运行时 | Node.js | **≥ 24.9** | 原生 `node:sqlite` 兜底、`--experimental-strip-types` 生态成熟 |
 | 桌面壳 | `electron` | **45.5.0** | 主进程 + `utilityProcess` 多进程能力 |
 | 构建 | `electron-vite` | **6.0.0** | main/preload/renderer 三端统一 Vite 构建 |
@@ -796,9 +796,15 @@ CREATE TABLE pipeline_state (          -- `status` 物化投影（NFR-PERF-03：
   updated_at INTEGER NOT NULL, PRIMARY KEY (project_id, chapter_no)
 );
 CREATE INDEX ix_pstate_stage ON pipeline_state(project_id, stage);
+
+CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
+  project_id TEXT NOT NULL, chapter_no INTEGER NOT NULL,
+  content_hash TEXT NOT NULL, txid TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, chapter_no, content_hash)
+);
 ```
 
-> **表集合闭合（25 张）**：上列 DDL 既覆盖《规则书》§14 的全部 **8 张账本表**（`ledger_entity` / `_foreshadow` / `_timeline` / `_faction` / `_power` / `_item` / `_address` / `_taboo`），也补全了正文引用但原先遗漏 DDL 的 5 张运行表（`plugin_state` / `ui_registry` / `idem_key` / `pipeline_state` / `plugin_audit`）。校验方式：本文 SQL 块在 SQLite 内存库 `executescript` 通过，共 **25 张表 + 5 个显式索引**（`ux_entity`、`ix_event_run`、`ix_idem_created`、`ix_pstate_stage`、`ix_audit_plugin_at`）。与 §14 表逐名对应；`ledger_taboo` 由**人工/P1** 维护，其余 7 张由 **P7** 写入。
+> **表集合闭合（26 张）**：上列 DDL 既覆盖《规则书》§14 的全部 **8 张账本表**（`ledger_entity` / `_foreshadow` / `_timeline` / `_faction` / `_power` / `_item` / `_address` / `_taboo`），也补全了正文引用但原先遗漏 DDL 的 6 张运行表（`plugin_state` / `ui_registry` / `idem_key` / `pipeline_state` / `plugin_audit` / `archive_digest`）。校验方式：本文 SQL 块在 SQLite 内存库 `executescript` 通过，共 **26 张表 + 5 个显式索引**（`ux_entity`、`ix_event_run`、`ix_idem_created`、`ix_pstate_stage`、`ix_audit_plugin_at`）。与 §14 表逐名对应；`ledger_taboo` 由**人工/P1** 维护，其余 7 张由 **P7** 写入。
 
 > **journal 双载体**：`journal.jsonl` 是崩溃恢复的 fsync 顺序日志（append-only 事务真相）；`journal` 表是其事务审计投影（查询/报表用，可从文件重建）。启动恢复以文件为准；恢复完成后与表对账，不一致时以文件为准并追加 `error` 审计事件。
 

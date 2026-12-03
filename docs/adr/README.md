@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | [0001](./0001-record-architecture-decisions.md) | 采用 ADR 记录架构决策 | 已接受 | 2026-12-03 |
 | [0002](./0002-monorepo-and-package-boundaries.md) | Monorepo 与包边界 | 已接受 | 2026-12-03 |
-| [0003](./0003-typescript7-and-vue-tsc.md) | TypeScript 7 与 vue-tsc 的双编译器策略 | 已接受 | 2026-12-03 |
+| [0003](./0003-typescript7-and-vue-tsc.md) | TypeScript 7 与 vue-tsc 的双编译器策略 | 被 ADR-0004 取代 | 2026-12-03 |
+| [0004](./0004-unified-typescript-6.md) | 统一 TypeScript 6.0.3 | 已接受 | 2026-12-03 |
 
 > 架构书 §18 的 ADR-01…ADR-10 是产品级既有决策；本目录记录工程落地过程中新增的决策。两者编号独立，引用时请写明来源。

@@ -11,7 +11,6 @@ export default tseslint.config(
       '**/coverage/**',
       '**/release/**',
       'docs/**',
-      'scripts/alias-typescript6.cjs',
     ],
   },
   js.configs.recommended,

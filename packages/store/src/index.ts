@@ -79,8 +79,8 @@ export class InkDatabase {
 
   assertSchema(): SchemaStats {
     const stats = this.stats()
-    if (stats.tables !== 25) {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应为 25 张表，实际 ${stats.tables}`)
+    if (stats.tables !== 26) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应为 26 张表，实际 ${stats.tables}`)
     }
     if (stats.indexes !== 5) {
       throw new InkError('INK_SCHEMA_PARSE_FAILED', `应有 5 个显式索引，实际 ${stats.indexes}`)
@@ -107,7 +107,13 @@ export class InkDatabase {
     this.db
       .prepare(
         `INSERT INTO journal (txid, project_id, kind, state, manifest_json, at, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(txid) DO UPDATE SET
+           kind = excluded.kind,
+           state = excluded.state,
+           manifest_json = excluded.manifest_json,
+           at = excluded.at,
+           note = excluded.note`,
       )
       .run(
         entry.txid,

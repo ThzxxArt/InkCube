@@ -1,0 +1,286 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { InkError, type RunEventKind } from '@inkcube/contract'
+import type { InkDatabase } from '@inkcube/store'
+
+export interface TraceRunInput {
+  projectId?: string | null
+  chapterNo?: number | null
+  agentId: string
+  stage?: string | null
+  model: string
+  traceId?: string
+}
+
+export interface TraceRun {
+  id: string
+  projectId: string | null
+  chapterNo: number | null
+  agentId: string
+  stage: string | null
+  model: string
+  status: string
+  startedAt: string
+  endedAt: string | null
+  traceId: string
+}
+
+export interface TraceEvent {
+  seq: number
+  runId: string
+  traceId: string
+  at: string
+  kind: RunEventKind
+  payload: unknown
+}
+
+export interface ChatMessageSnapshot {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string
+}
+
+export interface RequestSnapshot {
+  messages: ChatMessageSnapshot[]
+  model?: string
+  temperature?: number
+  maxOutputTokens?: number
+}
+
+export class TraceService {
+  constructor(private readonly database: InkDatabase) {}
+
+  startRun(input: TraceRunInput): TraceRun {
+    const id = randomUUID()
+    const traceId = input.traceId ?? randomUUID()
+    const startedAt = new Date().toISOString()
+    this.database.db
+      .prepare(
+        `INSERT INTO run (id, project_id, chapter_no, agent_id, stage, model, status, started_at, trace_id)
+         VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
+      )
+      .run(
+        id,
+        input.projectId ?? null,
+        input.chapterNo ?? null,
+        input.agentId,
+        input.stage ?? null,
+        input.model,
+        startedAt,
+        traceId,
+      )
+    return {
+      id,
+      projectId: input.projectId ?? null,
+      chapterNo: input.chapterNo ?? null,
+      agentId: input.agentId,
+      stage: input.stage ?? null,
+      model: input.model,
+      status: 'running',
+      startedAt,
+      endedAt: null,
+      traceId,
+    }
+  }
+
+  finishRun(runId: string, status: 'ok' | 'failed' | 'aborted'): void {
+    this.database.db
+      .prepare('UPDATE run SET status = ?, ended_at = ? WHERE id = ?')
+      .run(status, new Date().toISOString(), runId)
+  }
+
+  append(runId: string, kind: RunEventKind, payload: unknown): TraceEvent {
+    const run = this.getRun(runId)
+    if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
+    const at = new Date().toISOString()
+    const result = this.database.db
+      .prepare(
+        `INSERT INTO run_event (run_id, trace_id, at, kind, payload_json, payload_bytes)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        runId,
+        run.traceId,
+        at,
+        kind,
+        JSON.stringify(payload),
+        Buffer.byteLength(JSON.stringify(payload)),
+      )
+    return {
+      seq: Number(result.lastInsertRowid),
+      runId,
+      traceId: run.traceId,
+      at,
+      kind,
+      payload,
+    }
+  }
+
+  appendRequest(runId: string, request: RequestSnapshot): TraceEvent {
+    for (const message of request.messages) {
+      this.append(runId, message.role, { content: message.content })
+    }
+    return this.append(runId, 'inject', {
+      kind: 'request',
+      model: request.model,
+      temperature: request.temperature,
+      maxOutputTokens: request.maxOutputTokens,
+      requestHash: hash(JSON.stringify(request)),
+    })
+  }
+
+  since(seq: number): TraceEvent[] {
+    const rows = this.database.db
+      .prepare('SELECT * FROM run_event WHERE seq > ? ORDER BY seq LIMIT 1000')
+      .all(seq) as Array<{
+      seq: number
+      run_id: string
+      trace_id: string
+      at: string
+      kind: RunEventKind
+      payload_json: string
+    }>
+    return rows.map((row) => ({
+      seq: row.seq,
+      runId: row.run_id,
+      traceId: row.trace_id,
+      at: row.at,
+      kind: row.kind,
+      payload: JSON.parse(row.payload_json) as unknown,
+    }))
+  }
+
+  getRun(runId: string): TraceRun | undefined {
+    const row = this.database.db.prepare('SELECT * FROM run WHERE id = ?').get(runId) as
+      | {
+          id: string
+          project_id: string | null
+          chapter_no: number | null
+          agent_id: string
+          stage: string | null
+          model: string
+          status: string
+          started_at: string
+          ended_at: string | null
+          trace_id: string
+        }
+      | undefined
+    if (!row) return undefined
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      chapterNo: row.chapter_no,
+      agentId: row.agent_id,
+      stage: row.stage,
+      model: row.model,
+      status: row.status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      traceId: row.trace_id,
+    }
+  }
+
+  rebuildRequest(runId: string): RequestSnapshot {
+    const events = this.eventsFor(runId)
+    const messages: ChatMessageSnapshot[] = []
+    for (const event of events) {
+      if (
+        event.kind === 'system' ||
+        event.kind === 'user' ||
+        event.kind === 'assistant' ||
+        event.kind === 'tool'
+      ) {
+        const content = (event.payload as { content?: string } | undefined)?.content
+        if (content) messages.push({ role: event.kind, content })
+      }
+    }
+    const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
+    const meta = requestEvent?.payload as
+      { model?: string; temperature?: number; maxOutputTokens?: number } | undefined
+    return {
+      messages,
+      model: meta?.model,
+      temperature: meta?.temperature,
+      maxOutputTokens: meta?.maxOutputTokens,
+    }
+  }
+
+  assertInvariant(runId: string): void {
+    const request = this.rebuildRequest(runId)
+    const events = this.eventsFor(runId)
+    const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
+    const storedHash = (requestEvent?.payload as { requestHash?: string } | undefined)?.requestHash
+    if (!storedHash) {
+      throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '缺少请求快照')
+    }
+    if (storedHash !== hash(JSON.stringify(request))) {
+      throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', 'INV-TRACE 重建请求不一致')
+    }
+  }
+
+  replay(runId: string): string {
+    const run = this.getRun(runId)
+    if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
+    const next = this.startRun({
+      projectId: run.projectId,
+      chapterNo: run.chapterNo,
+      agentId: run.agentId,
+      stage: run.stage,
+      model: run.model,
+    })
+    for (const event of this.eventsFor(runId)) {
+      this.append(next.id, event.kind, event.payload)
+    }
+    return next.id
+  }
+
+  fork(runId: string, atSeq: number): string {
+    const run = this.getRun(runId)
+    if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
+    const next = this.startRun({
+      projectId: run.projectId,
+      chapterNo: run.chapterNo,
+      agentId: run.agentId,
+      stage: run.stage,
+      model: run.model,
+    })
+    for (const event of this.eventsFor(runId).filter((item) => item.seq <= atSeq)) {
+      this.append(next.id, event.kind, event.payload)
+    }
+    return next.id
+  }
+
+  assertSequence(): void {
+    const events = this.since(0)
+    for (let index = 1; index < events.length; index += 1) {
+      const previous = events[index - 1]
+      const current = events[index]
+      if (previous && current && current.seq !== previous.seq + 1) {
+        throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', 'INV-SEQ 事件序列断洞')
+      }
+    }
+  }
+
+  private eventsFor(runId: string): TraceEvent[] {
+    const rows = this.database.db
+      .prepare('SELECT * FROM run_event WHERE run_id = ? ORDER BY seq')
+      .all(runId) as Array<{
+      seq: number
+      run_id: string
+      trace_id: string
+      at: string
+      kind: RunEventKind
+      payload_json: string
+    }>
+    return rows.map((row) => ({
+      seq: row.seq,
+      runId: row.run_id,
+      traceId: row.trace_id,
+      at: row.at,
+      kind: row.kind,
+      payload: JSON.parse(row.payload_json) as unknown,
+    }))
+  }
+}
+
+function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}

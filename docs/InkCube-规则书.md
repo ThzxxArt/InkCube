@@ -1251,6 +1251,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 | R23 | 明确 **`journal.jsonl`（fsync 事务真相）** 与 **`journal` 表（审计投影）** 的双载体关系；七步事务步骤改指 `journal.jsonl` | 数据契约澄清 | 架构书 §8.3、§9.2；本文 §15.1 |
 | R24 | 路径修正：`packages/shared/text` → **`packages/domain/src/text.ts`**；`packages/plugins/*` → **`plugins/*`**；`docs/fixtures/` → **`tests/fixtures/`**；DR-04 补 **`handoff/`** | 路径/契约修正 | 规则书 §11.1；需求书 NFR-MAINT-01、§8.2、DR-04 |
 | R25 | 补 §12.2 要求的 **`plugin_audit`** 审计表与索引，表集合 **24→25**、显式索引 **4→5**，闭合插件跨权限审计契约 | 契约补齐 | 架构书 §9.2、§12.2；迁移 `0001_init.sql` |
+| R26 | 工具链统一：TypeScript **7.0.2 → 6.0.3**，移除 vue-tsc / ESLint 的 TS6 兼容层与 `@typescript/typescript6` | 工具链统一 | 架构书 §2；设计书技术栈；ADR-0003 / ADR-0004 |
+| R27 | 补 §8.4 要求的 **`archive_digest`** 归档幂等表，表集合 **25→26**（显式索引仍 5） | 契约补齐 | 架构书 §8.4、§9.2；迁移 `0001_init.sql` |
 
 
 ### C.1 与参考引擎的差异说明

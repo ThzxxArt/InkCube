@@ -1,19 +1,30 @@
 import { InkError } from '@inkcube/contract'
-import type { GateReport, PipelineStage, PipelineStatus, Stage } from '@inkcube/contract'
+import type {
+  ArchiveReceipt,
+  GateReport,
+  PipelineStage,
+  PipelineStatus,
+  Stage,
+} from '@inkcube/contract'
 import { assertLegalTransition, isLegalTransition, nextStages } from '@inkcube/domain'
 import { evaluateTextGates } from '@inkcube/rules'
 import type { LintOptions } from '@inkcube/rules'
+import { evaluateGates, type GateContext } from './gates.js'
+import type { ArchiveInput, ArchiveService } from './archive.js'
 
 export interface PipelineEngineOptions {
   now?: () => string
+  archive?: ArchiveService
 }
 
 export class PipelineEngine {
   private readonly statuses = new Map<string, PipelineStatus>()
   private readonly now: () => string
+  private readonly archiveService?: ArchiveService
 
   constructor(initial: PipelineStatus[] = [], options: PipelineEngineOptions = {}) {
     this.now = options.now ?? (() => new Date().toISOString())
+    this.archiveService = options.archive
     for (const status of initial) {
       this.statuses.set(this.key(status.projectId, status.chapterNo), status)
     }
@@ -80,6 +91,17 @@ export class PipelineEngine {
     return report
   }
 
+  evaluateChapter(context: GateContext): GateReport {
+    const report = evaluateGates(context)
+    const current = this.status(context.projectId ?? 'unknown', context.chapterNo)
+    this.statuses.set(this.key(current.projectId, context.chapterNo), {
+      ...current,
+      blockingCount: report.blocking.length,
+      updatedAt: this.now(),
+    })
+    return report
+  }
+
   submit(
     projectId: string,
     chapterNo: number,
@@ -97,8 +119,18 @@ export class PipelineEngine {
     return this.evaluate(projectId, chapterNo, text, options)
   }
 
-  archive(): never {
-    throw new InkError('INK_GATE_BLOCKED', '七步归档事务尚未在骨架中实现；M1 将按架构书 §8.3 接入')
+  async archive(input: ArchiveInput): Promise<ArchiveReceipt> {
+    if (!this.archiveService) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', '未配置归档服务')
+    }
+    const receipt = await this.archiveService.archive(input)
+    const current = this.status(input.projectId, input.chapterNo)
+    this.statuses.set(this.key(input.projectId, input.chapterNo), {
+      ...current,
+      stage: 'done',
+      updatedAt: this.now(),
+    })
+    return receipt
   }
 }
 
@@ -118,3 +150,7 @@ export function createPipelineEngine(
 
 export { isLegalTransition }
 export * from './project.js'
+export * from './gates.js'
+export * from './scoring.js'
+export * from './archive.js'
+export * from './trace.js'

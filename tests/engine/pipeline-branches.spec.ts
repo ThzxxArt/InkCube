@@ -39,8 +39,10 @@ describe('pipeline engine branches', () => {
     expect(() => engine.submit('p1', 1, 'P2', clean)).toThrow(InkError)
   })
 
-  it('archive 明确未实现、isLegalTransition 导出', () => {
-    expect(() => new PipelineEngine().archive()).toThrow(InkError)
+  it('archive 未配置归档服务时拒绝、isLegalTransition 导出', async () => {
+    await expect(
+      new PipelineEngine().archive({ projectId: 'p1', chapterNo: 1, title: 't', content: 'x' }),
+    ).rejects.toThrow(InkError)
     expect(isLegalTransition('P4', 'P6')).toBe(true)
   })
 

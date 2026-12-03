@@ -1,0 +1,271 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import { ArchiveService, ProjectService, fileSize, sha256 } from '@inkcube/engine'
+import { tempProject } from '../kernel/helpers.js'
+
+function project(): {
+  root: string
+  projectId: string
+  handle: ReturnType<ProjectService['create']>
+} {
+  const root = join(tempProject(), 'book')
+  const handle = new ProjectService().create({
+    title: '雾港档案',
+    genre: '悬疑',
+    platform: 'fanqie',
+    stylePack: 'cold-suspense',
+    totalChapters: 120,
+    wordsMin: 2600,
+    wordsMax: 3400,
+    budgetCents: 3000,
+    rootPath: root,
+  })
+  return { root, projectId: handle.id, handle }
+}
+
+describe('seven-step archive', () => {
+  it('归档写入正文 / revision / digest / journal 并 readback 成功', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      const content = '# 第1章 雾\n\n雾把码头吃掉了。'
+      const receipt = await service.archive({
+        projectId,
+        chapterNo: 1,
+        title: '雾',
+        content,
+        score: 128,
+        files: { 'summary/ch001.card.yaml': 'schema: inkcube/summary@1\n' },
+      })
+      expect(receipt.idempotent).toBe(false)
+      expect(readFileSync(join(root, 'chapters/chapter-001.md'), 'utf8')).toBe(content)
+      expect(readFileSync(join(root, 'summary/ch001.card.yaml'), 'utf8')).toContain('schema')
+      const chapter = handle.database.db
+        .prepare('SELECT status, score, content_hash FROM chapter WHERE project_id = ? AND no = 1')
+        .get(projectId) as { status: string; score: number; content_hash: string }
+      expect(chapter.status).toBe('done')
+      expect(chapter.score).toBe(128)
+      expect(chapter.content_hash).toBe(sha256(content))
+      const digest = handle.database.db
+        .prepare('SELECT txid FROM archive_digest WHERE project_id = ? AND chapter_no = 1')
+        .get(projectId) as { txid: string }
+      expect(digest.txid).toBe(receipt.txid)
+      const journal = readFileSync(join(root, 'journal.jsonl'), 'utf8').trim().split('\n')
+      expect(journal.some((line) => JSON.parse(line).type === 'tx.pending')).toBe(true)
+      expect(journal.some((line) => JSON.parse(line).type === 'tx.committed')).toBe(true)
+      expect(
+        handle.database.db
+          .prepare('SELECT count(*) c FROM revision WHERE project_id = ?')
+          .get(projectId),
+      ).toEqual({ c: 1 })
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('同内容幂等，expectedHash 不匹配拒绝，受保护路径拒绝', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      const content = '# 第1章 雾\n\n正文。'
+      const first = await service.archive({ projectId, chapterNo: 1, title: '雾', content })
+      const second = await service.archive({ projectId, chapterNo: 1, title: '雾', content })
+      expect(second.idempotent).toBe(true)
+      expect(second.txid).toBe(first.txid)
+      await expect(
+        service.archive({
+          projectId,
+          chapterNo: 2,
+          title: '二',
+          content: 'x',
+          expectedHash: 'bad',
+        }),
+      ).rejects.toThrow(InkError)
+      await expect(
+        service.archive({
+          projectId,
+          chapterNo: 3,
+          title: '三',
+          content: 'x',
+          files: { 'journal.jsonl': 'bad' },
+        }),
+      ).rejects.toThrow(InkError)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('recover 分类 complete / untouched / partial 并恢复备份', () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      const completeTx = 'tx-complete'
+      const completeContent = 'complete'
+      const completeFile = {
+        path: 'chapters/chapter-010.md',
+        hash: sha256(completeContent),
+        size: 8,
+      }
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'chapters/chapter-010.md'), completeContent)
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({ type: 'tx.pending', txid: completeTx, at: new Date().toISOString(), files: [completeFile] })}\n`,
+      )
+
+      const untouchedTx = 'tx-untouched'
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({ type: 'tx.pending', txid: untouchedTx, at: new Date().toISOString(), files: [{ path: 'chapters/chapter-011.md', hash: 'x', size: 1 }] })}\n`,
+        { flag: 'a' },
+      )
+
+      const partialTx = 'tx-partial'
+      handle.database.db
+        .prepare(
+          "INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at) VALUES (?, 12, '旧', 'new', 1, NULL, 'new', NULL)",
+        )
+        .run(projectId)
+      mkdirSync(join(root, 'backups', partialTx, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'backups', partialTx, 'chapters/chapter-012.md'), 'old')
+      writeFileSync(join(root, 'chapters/chapter-012.md'), 'new')
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid: partialTx,
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 12,
+          files: [
+            { path: 'chapters/chapter-012.md', hash: sha256('new'), size: 3 },
+            { path: 'summary/ch012.card.yaml', hash: 'missing', size: 1 },
+          ],
+        })}\n`,
+        { flag: 'a' },
+      )
+
+      const report = service.recover()
+      expect(report.complete).toContain(completeTx)
+      expect(report.untouched).toContain(untouchedTx)
+      expect(report.partial).toContain(partialTx)
+      expect(readFileSync(join(root, 'chapters/chapter-012.md'), 'utf8')).toBe('old')
+      const chapter = handle.database.db
+        .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = 12')
+        .get(projectId) as { status: string }
+      expect(chapter.status).toBe('P3')
+      expect(existsSync(join(root, 'journal.jsonl'))).toBe(true)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('无 journal 恢复为空；缺项目 / 越界路径归档失败', async () => {
+    const { root, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      expect(service.recover()).toEqual({ complete: [], untouched: [], partial: [] })
+      await expect(
+        service.archive({ projectId: 'missing', chapterNo: 1, title: 'x', content: 'x' }),
+      ).rejects.toThrow(InkError)
+      await expect(
+        service.archive({
+          projectId: handle.id,
+          chapterNo: 1,
+          title: 'x',
+          content: 'x',
+          files: { '../escape.txt': 'x' },
+        }),
+      ).rejects.toThrow(InkError)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('保留策略只保留最近 5 份备份', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      for (let index = 0; index < 7; index += 1) {
+        mkdirSync(join(root, 'backups', `old-${index}`), { recursive: true })
+      }
+      const service = new ArchiveService(root, handle.database)
+      await service.archive({ projectId, chapterNo: 1, title: '一', content: '# 第1章\n\n正文。' })
+      const backups = readdirSync(join(root, 'backups')).filter((name) => !name.startsWith('.'))
+      expect(backups.length).toBeLessThanOrEqual(5)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('覆盖已有章节、空路径/受保护路径与工具函数', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      await service.archive({ projectId, chapterNo: 1, title: '一', content: 'old' })
+      const second = await service.archive({ projectId, chapterNo: 1, title: '一', content: 'new' })
+      expect(second.idempotent).toBe(false)
+      expect(readFileSync(join(root, 'chapters/chapter-001.md'), 'utf8')).toBe('new')
+      await expect(
+        service.archive({ projectId, chapterNo: 2, title: '二', content: 'x', files: { '': 'x' } }),
+      ).rejects.toThrow(InkError)
+      await expect(
+        service.archive({
+          projectId,
+          chapterNo: 2,
+          title: '二',
+          content: 'x',
+          files: { 'backups/x': 'x' },
+        }),
+      ).rejects.toThrow(InkError)
+      expect(sha256('x')).toHaveLength(64)
+      expect(fileSize(join(root, 'chapters/chapter-001.md'))).toBe(3)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('partial 无备份目录时仍标记 P3；pending 空文件归 untouched', () => {
+    const { root, projectId, handle } = project()
+    try {
+      handle.database.db
+        .prepare(
+          "INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at) VALUES (?, 20, '旧', 'new', 1, NULL, 'new', NULL)",
+        )
+        .run(projectId)
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'chapters/chapter-020.md'), 'new')
+      const records = [
+        { type: 'tx.pending', txid: 'empty', at: new Date().toISOString(), files: [] },
+        {
+          type: 'tx.pending',
+          txid: 'partial',
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 20,
+          files: [
+            { path: 'chapters/chapter-020.md', hash: sha256('new'), size: 3 },
+            { path: 'summary/missing.yaml', hash: 'x', size: 1 },
+          ],
+        },
+      ]
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        records.map((record) => JSON.stringify(record)).join('\n'),
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.untouched).toContain('empty')
+      expect(report.partial).toContain('partial')
+      expect(
+        (
+          handle.database.db
+            .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = 20')
+            .get(projectId) as { status: string }
+        ).status,
+      ).toBe('P3')
+    } finally {
+      handle.close()
+    }
+  })
+})

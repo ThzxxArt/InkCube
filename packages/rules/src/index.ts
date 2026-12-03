@@ -428,6 +428,8 @@ export function codesByGroup(group: RuleCodeGroup): RuleCodeDefinition[] {
   return RULE_CODES.filter((code) => code.group === group)
 }
 
+export * from './detectors.js'
+
 export interface RulepackIntegrity {
   dimensions: number
   dimensionTotal: number

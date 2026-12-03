@@ -22,8 +22,10 @@ describe('PipelineEngine（骨架）', () => {
     expect(() => engine.submit('p1', 1, 'P2', clean)).toThrow(InkError)
   })
 
-  it('归档在骨架中明确未实现', () => {
+  it('archive 未配置归档服务时拒绝', async () => {
     const engine = new PipelineEngine()
-    expect(() => engine.archive()).toThrow(InkError)
+    await expect(
+      engine.archive({ projectId: 'p1', chapterNo: 1, title: 't', content: 'x' }),
+    ).rejects.toThrow(InkError)
   })
 })

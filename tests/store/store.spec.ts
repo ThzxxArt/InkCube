@@ -27,16 +27,16 @@ function syntheticSql(tables: number, indexes: number, ledgers: number): string 
 describe('store branches', () => {
   it('迁移文件缺失与自定义 migration', () => {
     expect(() => openDatabase({ migrationsDir: '/nonexistent' })).toThrow(InkError)
-    const database = openDatabase({ migrationsDir: migrationDir(syntheticSql(25, 5, 8)) })
+    const database = openDatabase({ migrationsDir: migrationDir(syntheticSql(26, 5, 8)) })
     try {
-      expect(database.assertSchema().tables).toBe(25)
+      expect(database.assertSchema().tables).toBe(26)
     } finally {
       database.close()
     }
   })
 
   it('表 / 索引 / 账本数量不匹配时抛错', () => {
-    for (const sql of [syntheticSql(1, 0, 0), syntheticSql(25, 4, 8), syntheticSql(25, 5, 7)]) {
+    for (const sql of [syntheticSql(1, 0, 0), syntheticSql(26, 4, 8), syntheticSql(26, 5, 7)]) {
       const database = openDatabase({ migrationsDir: migrationDir(sql) })
       try {
         expect(() => database.assertSchema()).toThrow(InkError)

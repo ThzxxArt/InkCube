@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase } from '@inkcube/store'
 
 describe('SQLite schema（架构书 §9.2）', () => {
-  it('25 表 / 5 显式索引 / 8 账本表', () => {
+  it('26 表 / 5 显式索引 / 8 账本表', () => {
     const database = openDatabase()
     try {
       const stats = database.assertSchema()
-      expect(stats.tables).toBe(25)
+      expect(stats.tables).toBe(26)
       expect(stats.indexes).toBe(5)
       expect(stats.ledgerTables).toBe(8)
     } finally {

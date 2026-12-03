@@ -1,6 +1,6 @@
 # ADR-0003：TypeScript 7 与 vue-tsc 的双编译器策略
 
-- **状态**：已接受
+- **状态**：**已废弃**（被 [ADR-0004](./0004-unified-typescript-6.md) 取代）
 - **日期**：2026-12-03
 - **决策者**：ThzxxArt / InkCube maintainers
 

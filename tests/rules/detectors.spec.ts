@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest'
+import { detectAll } from '@inkcube/rules'
+import type { DetectionContext } from '@inkcube/rules'
+
+const title = '# 第1章 测试\n\n'
+
+function codes(text: string, context: DetectionContext = {}): Set<string> {
+  return new Set(detectAll(text, context).map((finding) => finding.code))
+}
+
+describe('67 条机检码逐码夹具', () => {
+  it('R-F 格式组 12 条', () => {
+    const cases: Array<[string, string]> = [
+      ['R-F-01', `${title}**粗体**`],
+      ['R-F-02', `${title}<b>x</b>`],
+      ['R-F-03', `${title}"直"“弯”`],
+      ['R-F-04', `${title}中文,中文`],
+      ['R-F-05', `${title}等等...`],
+      ['R-F-06', `${title} 段首空格`],
+      ['R-F-07', `${title}甲\n\n\n乙`],
+      ['R-F-08', '没有标题'],
+      ['R-F-09', `${title}好！！`],
+      ['R-F-10', `${title}（未闭合`],
+      ['R-F-11', `${title}１０个字`],
+      ['R-F-12', `${title}零宽\u200b字符`],
+    ]
+    for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
+  })
+
+  it('R-L 语言组 14 条', () => {
+    const cases: Array<[string, string]> = [
+      ['R-L-01', `${title}作为 AI 我不能`],
+      ['R-L-02', `${title}故事结束。总而言之`],
+      ['R-L-03', `${title}首先甲，其次乙，最后丙。`],
+      ['R-L-04', `${title}美丽的花朵的香味的颜色。`],
+      ['R-L-05', `${title}非常非常非常非常。`],
+      ['R-L-06', `${title}他亲自一个人来了。`],
+      ['R-L-07', `${title}心中一紧，心中一紧，心中一紧。`],
+      ['R-L-08', `${title}他走了。他停了。他笑了。他哭了。他睡了。`],
+      ['R-L-09', `${title}${'长'.repeat(300)}`],
+      ['R-L-10', `${title}a\n\nb\n\nc\n\nd\n\ne\n\nf`],
+      ['R-L-11', `${title}我说他走了，她又来了。`],
+      ['R-L-12', `${title}的地得`],
+      ['R-L-13', `${title}使得他进行了一个动作。`],
+      ['R-L-14', `${title}然后然后然后然后然后然后。`],
+    ]
+    for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
+  })
+
+  it('R-P 情节组 12 条', () => {
+    const cases: Array<[string, DetectionContext, string]> = [
+      ['R-P-01', {}, `${title}他走了。`],
+      ['R-P-02', {}, `${title}只有一段。`],
+      ['R-P-03', {}, `${title}风景很好。`],
+      ['R-P-04', {}, `${title}风景很好。`],
+      [
+        'R-P-05',
+        { plan: { beats: [{ goal: '甲目标', obstacle: '乙阻碍', turn: '丙转折' }] } },
+        `${title}无关内容。`,
+      ],
+      ['R-P-06', {}, `${title}${'设定'.repeat(160)}`],
+      ['R-P-07', {}, `${title}恰好他来了，问题解决了。`],
+      ['R-P-08', {}, `${title}风景很好。`],
+      ['R-P-09', { prevChapterText: '他走进雾里。' }, `${title}他走进雾里。`],
+      ['R-P-10', {}, `${title}甲。乙。丙。`],
+      ['R-P-11', { plan: { pov: '沈砚' } }, `${title}阿棠来了。`],
+      [
+        'R-P-12',
+        {
+          chapterNo: 100,
+          ledger: {
+            foreshadows: [{ code: 'FS-1', state: 'planted', plantedChapter: 1, plannedPayoff: 30 }],
+          },
+        },
+        `${title}正文。`,
+      ],
+    ]
+    for (const [code, context, text] of cases)
+      expect(codes(text, context).has(code), code).toBe(true)
+  })
+
+  it('R-C 连续性组 12 条', () => {
+    const entities = [
+      { name: '沈砚', aliases: ['阿砚'], status: 'dead', locked: { eye: '左眼有疤' } },
+    ]
+    const cases: Array<[string, DetectionContext, string]> = [
+      ['R-C-01', { ledger: { entities } }, `${title}别称。`],
+      ['R-C-02', { ledger: { entities } }, `${title}沈砚来了。`],
+      ['R-C-03', { ledger: { entities } }, `${title}沈砚右眼有一道疤。`],
+      [
+        'R-C-04',
+        { ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '大宗师巅峰' }] } },
+        `${title}天雷诀。`,
+      ],
+      [
+        'R-C-05',
+        {
+          ledger: {
+            timeline: [
+              { chapterNo: 1, storyTime: '1', location: '东区', cast: ['沈砚'] },
+              { chapterNo: 1, storyTime: '2', location: '西区', cast: ['沈砚'] },
+            ],
+          },
+        },
+        `${title}正文。`,
+      ],
+      [
+        'R-C-06',
+        {
+          ledger: {
+            timeline: [
+              { chapterNo: 1, storyTime: '2' },
+              { chapterNo: 2, storyTime: '1' },
+            ],
+          },
+        },
+        `${title}正文。`,
+      ],
+      ['R-C-07', { ledger: { items: [{ name: '霜行', state: 'destroyed' }] } }, `${title}霜行。`],
+      [
+        'R-C-08',
+        { ledger: { factions: [{ a: '甲', b: '乙', relation: 'hostile', since: 1 }] } },
+        `${title}甲与乙是盟友。`,
+      ],
+      [
+        'R-C-09',
+        { ledger: { addresses: [{ from: '甲', to: '乙', term: '师父' }] } },
+        `${title}师父。`,
+      ],
+      ['R-C-10', { ledger: { taboos: [{ rule: '雾中不可点灯' }] } }, `${title}雾中不可点灯。`],
+      ['R-C-11', { ledger: { entities: [] } }, `${title}张三说道。`],
+      ['R-C-12', {}, `${title}三里外，五里外。`],
+    ]
+    for (const [code, context, text] of cases)
+      expect(codes(text, context).has(code), code).toBe(true)
+  })
+
+  it('R-X 合规组 9 条', () => {
+    const cases: Array<[string, string]> = [
+      ['R-X-01', `${title}政治`],
+      ['R-X-02', `${title}色情`],
+      ['R-X-03', `${title}苹果`],
+      ['R-X-04', `${title}微信：123456`],
+      ['R-X-05', `${title}北京`],
+      ['R-X-06', `${title}未成年`],
+      ['R-X-07', `${title}服用灵药可治愈`],
+      ['R-X-08', `${title}AI 生成`],
+      ['R-X-09', `${title}https://example.com`],
+    ]
+    for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
+  })
+
+  it('R-S 风格组 8 条', () => {
+    const text = `${title}${'长'.repeat(150)}。雅俗。`
+    const context: DetectionContext = { stylePack: 'cold-suspense' }
+    const found = codes(text, context)
+    for (const code of [
+      'R-S-01',
+      'R-S-02',
+      'R-S-03',
+      'R-S-04',
+      'R-S-05',
+      'R-S-06',
+      'R-S-07',
+      'R-S-08',
+    ]) {
+      expect(found.has(code), code).toBe(true)
+    }
+  })
+
+  it('干净文本不产生 blocking', () => {
+    const text =
+      '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'
+    const findings = detectAll(text, { chapterNo: 1, plan: { pov: '沈砚' } })
+    expect(findings.filter((finding) => finding.severity === 'blocking')).toEqual([])
+  })
+})

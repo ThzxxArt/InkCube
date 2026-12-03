@@ -1,0 +1,506 @@
+import { describe, expect, it } from 'vitest'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import { evaluateGate, evaluateGates } from '@inkcube/engine'
+import type { GateContext } from '@inkcube/engine'
+
+const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
+
+function baseContext(stage: GateContext['stage'] = 'P3'): GateContext {
+  const body = [
+    QUOTE,
+    '沈砚想要找到账本，却听见身后有人喊他。',
+    '目标一：混入码头。目标二：找到账本。',
+    '目标三：与管事对峙。目标四：拿到账本。',
+    '目标五：离开雾港。',
+    '阿棠从雾里走出来。',
+    '***',
+    '管事老刁拦住了路。',
+    '沈砚必须做出选择。',
+    '他向前一步。',
+    '雾更浓了。',
+    '账本最后一页写着他自己的名字，竟然是他自己。',
+  ].join('\n\n')
+  const maxScores = Object.fromEntries(
+    SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+  )
+  return {
+    stage,
+    chapterNo: 1,
+    text: `# 第1章 雾\n\n${body}`,
+    project: {
+      genre: '悬疑',
+      platform: 'fanqie',
+      stylePack: 'none',
+      wordsMin: 10,
+      wordsMax: 2000,
+      totalChapters: 120,
+      minScore: 120,
+      budgetCents: 3000,
+      rootPath: '/tmp/book',
+      schemaVersion: 1,
+    },
+    plan: {
+      title: '雾',
+      pov: '沈砚',
+      goal: '找到账本',
+      obstacle: '管事阻拦',
+      beats: [
+        { goal: '目标一', obstacle: '盘查', turn: '用鱼筐掩护' },
+        { goal: '目标二', obstacle: '管事', turn: '阿棠引开' },
+        { goal: '目标三', obstacle: '对峙', turn: '断电' },
+        { goal: '目标四', obstacle: '账本', turn: '拿到' },
+        { goal: '目标五', obstacle: '雾', turn: '离开' },
+      ],
+      hook: '账本最后',
+      wordTarget: { min: 10, max: 2000 },
+    },
+    review: {
+      subjectHash: 'h1',
+      scores: maxScores,
+      issues: [],
+      proofs: [
+        { kind: 'strength', quote: QUOTE },
+        { kind: 'weakness', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+        { kind: 'risk', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+      ],
+    },
+    check: {
+      subjectHash: 'h1',
+      machine: { hits: [] },
+      semantic: [
+        { id: 'SEM-01', pass: true },
+        { id: 'SEM-02', pass: true },
+        { id: 'SEM-03', pass: true },
+        { id: 'SEM-04', pass: true },
+        { id: 'SEM-05', pass: true },
+      ],
+    },
+    summaryCard: {
+      主线推进: '拿到账本',
+      场景: '第七码头',
+      cast: ['沈砚', '阿棠'],
+      道具变动: '账本转手',
+      时间跨度: '一夜',
+      伏笔动作: 'FS-004 advance',
+      情绪曲线: '紧张上升',
+      钩子: '名字',
+      风险: '无',
+      下章接口: '离开码头',
+    },
+    handoff: { next: '离开码头' },
+    artifacts: {
+      project: { schema: 'inkcube/project@1', hash: 'h1' },
+      world_plan: { schema: 'inkcube/world-plan@1', hash: 'h1' },
+      chapter_plan: { schema: 'inkcube/chapter-plan@1', hash: 'h1' },
+      draft: { schema: 'inkcube/draft@1', hash: 'h1' },
+      review: { schema: 'inkcube/review@1', hash: 'h1' },
+      check: { schema: 'inkcube/check@1', hash: 'h1' },
+      ledger: { schema: 'inkcube/ledger@1', hash: 'h1' },
+      final: { schema: 'inkcube/final@1', hash: 'h1' },
+      summary: { schema: 'inkcube/summary@1', hash: 'h1' },
+      handoff: { schema: 'inkcube/handoff@1', hash: 'h1' },
+    },
+    ledger: {
+      entities: [
+        { name: '沈砚', aliases: ['阿砚'], status: 'alive' },
+        { name: '阿棠', aliases: [], status: 'alive' },
+      ],
+      timeline: [{ chapterNo: 1, storyTime: '1', location: '第七码头', cast: ['沈砚'] }],
+      foreshadows: [],
+      items: [],
+      powers: [],
+      factions: [],
+      addresses: [],
+      taboos: [],
+    },
+    rounds: 1,
+    maxReviseRounds: 3,
+    stylePack: 'none',
+    styleStrict: false,
+    subjectHash: 'h1',
+    journal: [{ txid: 'tx1', state: 'pending' }],
+    runEvents: [{ seq: 1 }, { seq: 2 }, { seq: 3 }],
+  }
+}
+
+type Expected = 'pass' | 'blocking' | 'advisory'
+
+interface Fixture {
+  gate: string
+  name: string
+  expected: Expected
+  mutate: (context: GateContext) => void
+}
+
+function fixture(
+  gate: string,
+  name: string,
+  expected: Expected,
+  mutate: (context: GateContext) => void = () => {},
+): Fixture {
+  return { gate, name, expected, mutate }
+}
+
+const fixtures: Fixture[] = [
+  fixture('PG-01', '通过', 'pass'),
+  fixture('PG-01', '缺少产物', 'blocking', (c) => {
+    c.artifacts = {}
+  }),
+  fixture('PG-01', 'hash 缺失', 'blocking', (c) => {
+    if (c.artifacts) c.artifacts.draft = { schema: 'x' }
+  }),
+  fixture('PG-01', 'subjectHash 不一致', 'blocking', (c) => {
+    c.subjectHash = 'h2'
+  }),
+
+  fixture('PG-02', '通过', 'pass'),
+  fixture('PG-02', '字数区间非法', 'blocking', (c) => {
+    if (c.project) c.project.wordsMin = 5000
+  }),
+  fixture('PG-02', 'minScore 越界', 'blocking', (c) => {
+    if (c.project) c.project.minScore = 89
+  }),
+  fixture('PG-02', 'schema 过新', 'blocking', (c) => {
+    if (c.project) c.project.schemaVersion = 2
+  }),
+
+  fixture('PG-03', '通过', 'pass'),
+  fixture('PG-03', '字数越界', 'blocking', (c) => {
+    if (c.project) c.project.wordsMin = 9000
+  }),
+  fixture('PG-03', '段落数边界', 'blocking', (c) => {
+    c.text = `# 第1章 雾\n\n${QUOTE}`
+  }),
+  fixture('PG-03', '场景不足', 'blocking', (c) => {
+    c.text = c.text.replace('***', '')
+  }),
+
+  fixture('PG-04', '通过', 'pass'),
+  fixture('PG-04', 'Markdown 残留', 'blocking', (c) => {
+    c.text += '\n\n**粗体**'
+  }),
+  fixture('PG-04', '错误省略号', 'blocking', (c) => {
+    c.text += '\n\n等等...'
+  }),
+  fixture('PG-04', '括号不配对', 'blocking', (c) => {
+    c.text += '\n\n（未闭合'
+  }),
+
+  fixture('PG-05', '通过', 'pass'),
+  fixture('PG-05', '节拍不足', 'blocking', (c) => {
+    if (c.plan) c.plan.beats = c.plan.beats?.slice(0, 4)
+  }),
+  fixture('PG-05', '节拍字段缺失', 'blocking', (c) => {
+    if (c.plan?.beats?.[0]) c.plan.beats[0].goal = ''
+  }),
+  fixture('PG-05', '钩子未体现', 'blocking', (c) => {
+    if (c.plan) c.plan.hook = '完全不存在的钩子'
+  }),
+
+  fixture('PG-06', '通过', 'pass'),
+  fixture('PG-06', '锁定字段漂移', 'blocking', (c) => {
+    c.text += '\n\n沈砚右眼有一道疤。'
+    if (c.ledger?.entities?.[0]) c.ledger.entities[0].locked = { eye: '左眼有疤' }
+  }),
+  fixture('PG-06', '死亡人物出场', 'blocking', (c) => {
+    if (c.ledger?.entities?.[0]) c.ledger.entities[0].status = 'dead'
+  }),
+  fixture('PG-06', '语义检查失败', 'blocking', (c) => {
+    if (c.check?.semantic?.[0]) c.check.semantic[0].pass = false
+  }),
+
+  fixture('PG-07', '通过', 'pass'),
+  fixture('PG-07', '总分不足', 'blocking', (c) => {
+    if (c.review) c.review.scores = Object.fromEntries(SCORE_DIMENSIONS.map((d) => [d.id, 1]))
+  }),
+  fixture('PG-07', 'A 组不足', 'blocking', (c) => {
+    if (c.review)
+      c.review.scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((d) => [d.id, d.group === 'A' ? 5 : d.max]),
+      )
+  }),
+  fixture('PG-07', '维度为 0', 'blocking', (c) => {
+    if (c.review?.scores) c.review.scores['R-W-01'] = 0
+  }),
+
+  fixture('PG-08', '通过', 'pass'),
+  fixture('PG-08', '修订轮次超限', 'blocking', (c) => {
+    c.rounds = 4
+  }),
+  fixture('PG-08', '分数倒退', 'blocking', (c) => {
+    c.previousScore = 200
+  }),
+  fixture('PG-08', '新 blocker', 'blocking', (c) => {
+    c.previousScore = 120
+    if (c.review)
+      c.review.issues = [{ code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } }]
+  }),
+
+  fixture('PG-09', '通过', 'pass'),
+  fixture('PG-09', '证明缺失', 'blocking', (c) => {
+    if (c.review) c.review.proofs = []
+  }),
+  fixture('PG-09', '引文过短', 'blocking', (c) => {
+    if (c.review) c.review.proofs = [{ kind: 'strength', quote: '短' }]
+  }),
+  fixture('PG-09', 'issue 锚点失效', 'blocking', (c) => {
+    if (c.review)
+      c.review.issues = [
+        { code: 'R-P-01', severity: 'advisory', anchor: { quote: '不存在的句子' } },
+      ]
+  }),
+
+  fixture('PG-10', '通过', 'pass'),
+  fixture('PG-10', '未知实体', 'blocking', (c) => {
+    c.text += '\n\n张三说道：“来了。”'
+    if (c.ledger) c.ledger.entities = []
+  }),
+  fixture('PG-10', '已知实体', 'pass', (c) => {
+    c.text += '\n\n沈砚说道：“来了。”'
+  }),
+  fixture('PG-10', '空正文', 'pass', (c) => {
+    c.text = '# 第1章 空'
+  }),
+
+  fixture('PG-11', '通过', 'pass'),
+  fixture('PG-11', '平台禁词', 'blocking', (c) => {
+    c.text += '\n\n政治。'
+  }),
+  fixture('PG-11', '侵权品牌', 'blocking', (c) => {
+    c.text += '\n\n苹果。'
+  }),
+  fixture('PG-11', '未成年人保护', 'blocking', (c) => {
+    c.text += '\n\n未成年。'
+  }),
+
+  fixture('PG-12', '通过', 'pass'),
+  fixture('PG-12', 'hash 不一致', 'blocking', (c) => {
+    if (c.review) c.review.subjectHash = 'h2'
+  }),
+  fixture('PG-12', 'journal 状态非法', 'blocking', (c) => {
+    c.journal = [{ txid: 'tx', state: 'bad' }]
+  }),
+  fixture('PG-12', 'seq 断洞', 'blocking', (c) => {
+    c.runEvents = [{ seq: 1 }, { seq: 3 }]
+  }),
+
+  fixture('PG-13', '通过', 'pass', () => {}),
+  fixture('PG-13', '章卡缺钩子', 'blocking', (c) => {
+    c.stage = 'P2'
+    if (c.plan) c.plan.hook = ''
+  }),
+  fixture('PG-13', '摘要卡缺字段', 'blocking', (c) => {
+    c.stage = 'P8'
+    c.summaryCard = { 主线推进: 'x' }
+  }),
+  fixture('PG-13', 'handoff 为空', 'blocking', (c) => {
+    c.stage = 'P9'
+    c.handoff = {}
+  }),
+
+  fixture('PG-14', 'none 通过', 'pass'),
+  fixture('PG-14', '风格偏离 advisory', 'advisory', (c) => {
+    c.stylePack = 'cold-suspense'
+    c.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
+  }),
+  fixture('PG-14', 'strict 升 blocking', 'blocking', (c) => {
+    c.stylePack = 'cold-suspense'
+    c.styleStrict = true
+    c.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
+  }),
+  fixture('PG-14', '第二风格偏离', 'advisory', (c) => {
+    c.stylePack = 'sci-fi-hard'
+    c.text = `# 第1章 雾\n\n短。短。短。`
+  }),
+
+  fixture('PG-15', '通过', 'pass'),
+  fixture('PG-15', '格式 blocker', 'blocking', (c) => {
+    c.text += '\n\n**粗体**'
+  }),
+  fixture('PG-15', '连续性 blocker', 'blocking', (c) => {
+    if (c.ledger?.entities?.[0]) c.ledger.entities[0].status = 'dead'
+  }),
+  fixture('PG-15', '机检 hit', 'blocking', (c) => {
+    if (c.check) c.check.machine = { hits: [{ code: 'R-F-01', severity: 'blocking', count: 1 }] }
+  }),
+]
+
+describe('15 门控 × 4 夹具', () => {
+  it('夹具总数 60', () => {
+    expect(fixtures).toHaveLength(60)
+  })
+
+  for (const item of fixtures) {
+    it(`${item.gate} · ${item.name}`, () => {
+      const context = baseContext(
+        item.gate === 'PG-13' && item.name === '章卡缺钩子'
+          ? 'P2'
+          : item.gate === 'PG-13' && item.name !== '通过'
+            ? 'P8'
+            : 'P3',
+      )
+      if (item.gate === 'PG-13')
+        context.stage =
+          item.name === '章卡缺钩子' ? 'P2' : item.name === '摘要卡缺字段' ? 'P8' : 'P9'
+      item.mutate(context)
+      const findings = evaluateGate(item.gate as never, context)
+      const blocking = findings.filter((finding) => finding.severity === 'blocking')
+      const advisory = findings.filter((finding) => finding.severity === 'advisory')
+      if (item.expected === 'pass') expect(blocking, item.name).toHaveLength(0)
+      if (item.expected === 'blocking') expect(blocking.length, item.name).toBeGreaterThan(0)
+      if (item.expected === 'advisory') {
+        expect(blocking, item.name).toHaveLength(0)
+        expect(advisory.length, item.name).toBeGreaterThan(0)
+      }
+    })
+  }
+
+  it('evaluateGates 聚合全部门控并返回 rulepackVersion', () => {
+    const report = evaluateGates(baseContext())
+    expect(report.rulepackVersion).toBeTruthy()
+    expect(Array.isArray(report.blocking)).toBe(true)
+    expect(Array.isArray(report.advisory)).toBe(true)
+  })
+
+  it('未知门控抛错', () => {
+    expect(() => evaluateGate('PG-99' as never, baseContext())).toThrow('未知门控')
+  })
+
+  it('门控边界分支', () => {
+    const cases: Array<[string, (context: GateContext) => void, boolean]> = [
+      [
+        'PG-01',
+        (c) => {
+          c.artifacts = { draft: { hash: 'h1' } }
+        },
+        true,
+      ],
+      [
+        'PG-01',
+        (c) => {
+          c.artifacts = { draft: { schema: 'x' } }
+        },
+        true,
+      ],
+      [
+        'PG-02',
+        (c) => {
+          c.project = undefined
+        },
+        true,
+      ],
+      [
+        'PG-02',
+        (c) => {
+          if (c.project) c.project.genre = ''
+        },
+        true,
+      ],
+      [
+        'PG-02',
+        (c) => {
+          if (c.project) c.project.totalChapters = 0
+        },
+        true,
+      ],
+      [
+        'PG-02',
+        (c) => {
+          if (c.project) c.project.budgetCents = 0
+        },
+        true,
+      ],
+      [
+        'PG-03',
+        (c) => {
+          c.project = undefined
+          c.plan = { wordTarget: { min: 9000, max: 10000 } }
+        },
+        true,
+      ],
+      [
+        'PG-03',
+        (c) => {
+          c.text += `\n\n${'长'.repeat(300)}`
+        },
+        true,
+      ],
+      [
+        'PG-05',
+        (c) => {
+          c.plan = {}
+        },
+        true,
+      ],
+      [
+        'PG-06',
+        (c) => {
+          if (c.check) c.check.semantic = [{ id: 'SEM-01', pass: false, note: '矛盾' }]
+        },
+        true,
+      ],
+      [
+        'PG-07',
+        (c) => {
+          c.review = undefined
+        },
+        true,
+      ],
+      [
+        'PG-08',
+        (c) => {
+          c.previousScore = 120
+          if (c.review) c.review.issues = [{ code: 'R-P-01', severity: 'blocking' }]
+        },
+        true,
+      ],
+      [
+        'PG-09',
+        (c) => {
+          c.review = undefined
+        },
+        true,
+      ],
+      [
+        'PG-09',
+        (c) => {
+          if (c.review?.scores) delete c.review.scores['R-W-01']
+        },
+        true,
+      ],
+      [
+        'PG-12',
+        (c) => {
+          delete c.review?.subjectHash
+          delete c.check?.subjectHash
+          c.subjectHash = undefined
+        },
+        false,
+      ],
+      [
+        'PG-13',
+        (c) => {
+          c.stage = 'P2'
+          c.plan = { title: 'x' }
+        },
+        true,
+      ],
+      [
+        'PG-15',
+        (c) => {
+          if (c.check)
+            c.check.machine = { hits: [{ code: 'R-F-01', severity: 'advisory', count: 0 }] }
+        },
+        false,
+      ],
+    ]
+    for (const [gate, mutate, expectBlocking] of cases) {
+      const context = baseContext()
+      mutate(context)
+      const findings = evaluateGate(gate as never, context)
+      const blocking = findings.filter((item) => item.severity === 'blocking')
+      if (expectBlocking) expect(blocking.length, gate).toBeGreaterThan(0)
+      else expect(blocking, gate).toHaveLength(0)
+    }
+  })
+})

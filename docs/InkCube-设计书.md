@@ -7,7 +7,7 @@
 | 文档版本 | v1.0.0（设计基线） |
 | 文档状态 | 可评审（Review-ready） |
 | 适用读者 | 产品、交互/视觉、前端、Agent 工程、插件开发者、测试 |
-| 技术栈 | TypeScript 7 + Vue 3.5 + Electron 45 + Cordis 4 + YAML 2 + SQLite（better-sqlite3） |
+| 技术栈 | TypeScript 6 + Vue 3.5 + Electron 45 + Cordis 4 + YAML 2 + SQLite（better-sqlite3） |
 | 参考基线 | DeepSeek Harness「一切皆插件」架构；GitHub `ThzxxArt/dsh-novel-write-engine`（网文工坊）的确定性引擎范式；InkOS / NovelForge / NovelClaw / Openwrite 等开源创作系统 |
 | 版本核对日 | 2026-11-27（所有依赖版本以 npm `latest` 实测值为准，详见架构书 §2） |
 

@@ -37,7 +37,7 @@ describe('project service (FR-PRJ-01/02)', () => {
       }
       expect(row.root_path).toBe(root)
       expect(row.schema_version).toBe(1)
-      expect(handle.database.stats().tables).toBe(25)
+      expect(handle.database.stats().tables).toBe(26)
     } finally {
       handle.close()
     }

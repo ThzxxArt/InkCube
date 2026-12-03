@@ -203,3 +203,9 @@ CREATE TABLE pipeline_state (          -- `status` 物化投影（NFR-PERF-03：
   updated_at INTEGER NOT NULL, PRIMARY KEY (project_id, chapter_no)
 );
 CREATE INDEX ix_pstate_stage ON pipeline_state(project_id, stage);
+
+CREATE TABLE archive_digest (          -- 归档幂等（架构书 §8.4）
+  project_id TEXT NOT NULL, chapter_no INTEGER NOT NULL,
+  content_hash TEXT NOT NULL, txid TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, chapter_no, content_hash)
+);

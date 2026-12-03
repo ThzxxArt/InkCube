@@ -1,0 +1,269 @@
+import type { ChapterScore, GateSeverity } from '@inkcube/contract'
+import { computeScore, countChars, countParagraphs, SCORE_DIMENSIONS } from '@inkcube/domain'
+import { detectAll, type DetectionContext, type DetectionFinding } from '@inkcube/rules'
+
+export interface MachineScoringContext extends DetectionContext {
+  entityNames?: string[]
+  genre?: string
+  semantic?: Array<{ id: string; pass: boolean }>
+}
+
+export interface MachineScoreHit {
+  dimension: string
+  code: string
+  deduction: number
+  evidence: string
+}
+
+export interface MachineScoreResult {
+  dimensions: {
+    'R-W-08': number
+    'R-W-10': number
+    'R-W-13': number
+    'R-W-14': number
+    'R-W-15': number
+  }
+  hits: MachineScoreHit[]
+  findings: DetectionFinding[]
+}
+
+const EVENT_VERBS = [
+  '走',
+  '杀',
+  '签',
+  '换',
+  '逃',
+  '失',
+  '夺',
+  '拿',
+  '找',
+  '救',
+  '拦',
+  '推',
+  '冲',
+  '追',
+  '问',
+  '答',
+]
+
+export function scoreMachine(
+  text: string,
+  context: MachineScoringContext = {},
+): MachineScoreResult {
+  const findings = detectAll(text, context)
+  const hits: MachineScoreHit[] = []
+  const dimensions = {
+    'R-W-08': scoreInfoDensity(text, context, hits),
+    'R-W-10': scoreLanguage(text, findings, hits),
+    'R-W-13': scoreFormat(findings, hits),
+    'R-W-14': scoreStructure(text, context, hits),
+    'R-W-15': scoreContinuity(findings, context.semantic ?? [], hits),
+  }
+  return { dimensions, hits, findings }
+}
+
+export function scoreChapter(
+  chapterNo: number,
+  modelScores: Readonly<Record<string, number | undefined>>,
+  machine: MachineScoreResult,
+): ChapterScore & { machine: MachineScoreResult } {
+  const values = { ...modelScores, ...machine.dimensions }
+  return { ...computeScore(chapterNo, values), machine }
+}
+
+function scoreInfoDensity(
+  text: string,
+  context: MachineScoringContext,
+  hits: MachineScoreHit[],
+): number {
+  const chars = countChars(text)
+  const entities = new Set((context.entityNames ?? []).filter((name) => text.includes(name))).size
+  const events = sentencesOf(text).filter((sentence) =>
+    EVENT_VERBS.some((verb) => sentence.includes(verb)),
+  ).length
+  const density = chars === 0 ? 0 : (entities + events * 0.6) / (chars / 100)
+  const [min, max] = targetDensity(context.genre)
+  const deviation =
+    density < min
+      ? (min - density) / Math.max(min, 0.0001)
+      : density > max
+        ? (density - max) / max
+        : 0
+  let score = 8
+  if (deviation > 0) {
+    if (deviation <= 0.15) score = 6
+    else if (deviation <= 0.3) score = 4
+    else if (deviation <= 0.5) score = 2
+    else score = 0
+    hits.push({
+      dimension: 'R-W-08',
+      code: 'R-W-08',
+      deduction: 8 - score,
+      evidence: `density=${density.toFixed(2)}, target=[${min},${max}]`,
+    })
+  }
+  return score
+}
+
+function targetDensity(genre?: string): [number, number] {
+  if (genre === '玄幻') return [2.4, 7.2]
+  if (genre === '悬疑') return [2.2, 6.6]
+  if (genre === '言情') return [1.8, 5.4]
+  return [2, 6]
+}
+
+function scoreLanguage(
+  text: string,
+  findings: DetectionFinding[],
+  hits: MachineScoreHit[],
+): number {
+  const sentences = sentencesOf(text)
+  const avg = sentences.length === 0 ? 0 : countChars(text) / sentences.length
+  const s1 = avg >= 18 && avg <= 34
+  const s2 = ngramRepeatRate(text) <= 0.06
+  const s3 = sentences.filter((sentence) => occurrences(sentence, '的') >= 3).length <= 2
+  const s4 = !findings.some((finding) => finding.code === 'R-F-09' || finding.code === 'R-F-10')
+  let score = 0
+  const items = [s1, s2, s3, s4]
+  for (const [index, pass] of items.entries()) {
+    if (pass) score += 1.5
+    else {
+      score += 0
+      hits.push({
+        dimension: 'R-W-10',
+        code: 'R-W-10',
+        deduction: 1.5,
+        evidence: `s${index + 1} 不满足`,
+      })
+    }
+  }
+  return score
+}
+
+function ngramRepeatRate(text: string): number {
+  const chars = [...text.replace(/\s/gu, '')]
+  const grams = chars.slice(0, -1).map((char, index) => `${char}${chars[index + 1]}`)
+  if (grams.length === 0) return 0
+  const counts = new Map<string, number>()
+  for (const gram of grams) counts.set(gram, (counts.get(gram) ?? 0) + 1)
+  const repeated = [...counts.values()]
+    .filter((count) => count > 1)
+    .reduce((sum, count) => sum + count, 0)
+  return repeated / grams.length
+}
+
+function scoreFormat(findings: DetectionFinding[], hits: MachineScoreHit[]): number {
+  let score = 6
+  const byCode = new Map<string, GateSeverity>()
+  for (const finding of findings.filter((item) => item.code.startsWith('R-F-'))) {
+    byCode.set(finding.code, finding.severity)
+  }
+  for (const [code, severity] of byCode) {
+    if (severity === 'blocking') {
+      score -= 1
+      hits.push({ dimension: 'R-W-13', code, deduction: 1, evidence: '格式 blocker' })
+    } else if (severity === 'advisory') {
+      score -= 0.25
+      hits.push({ dimension: 'R-W-13', code, deduction: 0.25, evidence: '格式 advisory' })
+    }
+  }
+  return Math.max(0, score)
+}
+
+function scoreStructure(
+  text: string,
+  context: MachineScoringContext,
+  hits: MachineScoreHit[],
+): number {
+  let score = 5
+  const chars = countChars(text)
+  const min = context.wordsMin ?? 0
+  const max = context.wordsMax ?? Number.MAX_SAFE_INTEGER
+  if (min > 0 && max > 0) {
+    if (chars < min || chars > max) {
+      score -= 2
+      hits.push({
+        dimension: 'R-W-14',
+        code: 'R-W-14',
+        deduction: 2,
+        evidence: `字数 ${chars} 越界`,
+      })
+    }
+  }
+  const paragraphs = countParagraphs(text)
+  if (paragraphs < 12 || paragraphs > 80) {
+    score -= 1
+    hits.push({ dimension: 'R-W-14', code: 'R-W-14', deduction: 1, evidence: `段落 ${paragraphs}` })
+  }
+  const longParagraphs = text
+    .split(/\n\s*\n/)
+    .filter((paragraph) => countChars(paragraph) > 260).length
+  if (longParagraphs > 0) {
+    const deduction = Math.min(1, longParagraphs * 0.5)
+    score -= deduction
+    hits.push({
+      dimension: 'R-W-14',
+      code: 'R-W-14',
+      deduction,
+      evidence: `长段落 ${longParagraphs}`,
+    })
+  }
+  if (text.split(/\n\s*\*\*\*\s*\n/).length < 2) {
+    score -= 1
+    hits.push({ dimension: 'R-W-14', code: 'R-W-14', deduction: 1, evidence: '场景 < 2' })
+  }
+  return Math.max(0, score)
+}
+
+function scoreContinuity(
+  findings: DetectionFinding[],
+  semantic: Array<{ id: string; pass: boolean }>,
+  hits: MachineScoreHit[],
+): number {
+  let score = 4
+  for (const finding of findings.filter((item) => item.code.startsWith('R-C-'))) {
+    if (finding.severity === 'blocking') {
+      score -= 2
+      hits.push({
+        dimension: 'R-W-15',
+        code: finding.code,
+        deduction: 2,
+        evidence: finding.message,
+      })
+    } else if (finding.severity === 'advisory') {
+      score -= 0.5
+      hits.push({
+        dimension: 'R-W-15',
+        code: finding.code,
+        deduction: 0.5,
+        evidence: finding.message,
+      })
+    }
+  }
+  for (const item of semantic) {
+    if (!item.pass) {
+      const deduction = item.id === 'SEM-01' || item.id === 'SEM-03' ? 2 : 1
+      score -= deduction
+      hits.push({ dimension: 'R-W-15', code: item.id, deduction, evidence: '语义检查失败' })
+    }
+  }
+  return Math.max(0, score)
+}
+
+function sentencesOf(text: string): string[] {
+  return text
+    .split('\n')
+    .filter((line) => !line.startsWith('# '))
+    .join('\n')
+    .split(/[。！？!?]/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+}
+
+function occurrences(text: string, word: string): number {
+  return text.split(word).length - 1
+}
+
+export const MACHINE_DIMENSION_IDS = SCORE_DIMENSIONS.filter(
+  (dimension) => dimension.source === 'machine',
+).map((dimension) => dimension.id)

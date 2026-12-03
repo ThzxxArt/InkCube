@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-03
+
+### Added
+
+- **67 条机检码检测器**：R-F / R-L / R-P / R-C / R-X / R-S 全组实现，逐码夹具 67 条。
+- **15 条门控求值器**：PG-01…PG-15，D5 一次返回全部失败项；**15 × 4 = 60 条门控夹具**。
+- **15 维评分**：5 个机检维度 R-W-08/10/13/14/15 完整算法，与模型分合成总分/A/B/C。
+- **七步归档事务**：staging → validate → backup → pending(journal.jsonl fsync) → rename+DB → readback → committed；`archive_digest` 幂等；complete/untouched/partial 崩溃恢复。
+- **轨迹服务**：append-only `run_event`、INV-TRACE 请求重建、INV-SEQ 序列校验、replay/fork。
+- **工具链统一**：TypeScript 6.0.3，移除 TS6 兼容-wrapper 与 `@typescript/typescript6`。
+- **数据层**：新增 `plugin_audit`、`archive_digest`，共 **26 张表 / 5 个显式索引**。
+
 ## [0.2.0] - 2026-12-03
 
 ### Added
@@ -38,6 +50,7 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.3.0
 [0.2.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0

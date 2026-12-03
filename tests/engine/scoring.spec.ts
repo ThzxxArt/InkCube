@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import { MACHINE_DIMENSION_IDS, scoreChapter, scoreMachine } from '@inkcube/engine'
+import type { MachineScoringContext } from '@inkcube/engine'
+
+const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
+const body = [
+  QUOTE,
+  '沈砚想要找到账本，却听见身后有人喊他。',
+  '目标一：混入码头。目标二：找到账本。',
+  '目标三：与管事对峙。目标四：拿到账本。',
+  '目标五：离开雾港。',
+  '阿棠从雾里走出来。',
+  '***',
+  '管事老刁拦住了路。',
+  '沈砚必须做出选择。',
+  '他向前一步。',
+  '雾更浓了。',
+  '账本最后一页写着他自己的名字，竟然是他自己。',
+].join('\n\n')
+const text = `# 第1章 雾\n\n${body}`
+const context: MachineScoringContext = {
+  wordsMin: 10,
+  wordsMax: 2000,
+  entityNames: ['沈砚', '阿棠'],
+  ledger: {
+    entities: [
+      { name: '沈砚', status: 'alive' },
+      { name: '阿棠', status: 'alive' },
+    ],
+  },
+}
+
+describe('machine scoring (R-W-08/10/13/14/15)', () => {
+  it('五个机检维度都在合法区间', () => {
+    const result = scoreMachine(text, context)
+    expect(Object.keys(result.dimensions).sort()).toEqual(MACHINE_DIMENSION_IDS.sort())
+    for (const dimension of SCORE_DIMENSIONS.filter((item) => item.source === 'machine')) {
+      const value = result.dimensions[dimension.id as keyof typeof result.dimensions]
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThanOrEqual(dimension.max)
+    }
+  })
+
+  it('格式 / 结构 / 连续性扣分', () => {
+    const format = scoreMachine(`${text}\n\n**粗体**`, context)
+    expect(format.dimensions['R-W-13']).toBeLessThan(6)
+    const structure = scoreMachine(text, { ...context, wordsMin: 9000 })
+    expect(structure.dimensions['R-W-14']).toBeLessThan(5)
+    const continuity = scoreMachine(text, {
+      ...context,
+      ledger: { entities: [{ name: '沈砚', status: 'dead' }] },
+    })
+    expect(continuity.dimensions['R-W-15']).toBeLessThan(4)
+    const semantic = scoreMachine(text, {
+      ...context,
+      semantic: [{ id: 'SEM-01', pass: false }],
+    })
+    expect(semantic.dimensions['R-W-15']).toBeLessThan(4)
+  })
+
+  it('语言流畅度与信息密度可扣分', () => {
+    const language = scoreMachine(`${text}\n\n${'的'.repeat(50)}`, context)
+    expect(language.dimensions['R-W-10']).toBeLessThan(6)
+    const sparse = scoreMachine('# 第1章 空\n\n只是一段。', { ...context, entityNames: [] })
+    expect(sparse.dimensions['R-W-08']).toBeLessThan(8)
+  })
+
+  it('scoreChapter 用机检覆盖 5 维并合成总分', () => {
+    const machine = scoreMachine(text, context)
+    const model = Object.fromEntries(
+      SCORE_DIMENSIONS.filter((dimension) => dimension.source !== 'machine').map((dimension) => [
+        dimension.id,
+        dimension.max,
+      ]),
+    )
+    const score = scoreChapter(1, model, machine)
+    expect(score.total).toBeGreaterThan(0)
+    expect(score.machineTotal).toBeGreaterThan(0)
+    expect(score.dimensions['R-W-08']).toBe(machine.dimensions['R-W-08'])
+  })
+
+  it('题材密度、格式 advisory、结构三段与连续性 advisory 分支', () => {
+    for (const genre of ['玄幻', '悬疑', '言情', '其他']) {
+      expect(scoreMachine(text, { ...context, genre }).dimensions['R-W-08']).toBeGreaterThanOrEqual(
+        0,
+      )
+    }
+    const advisory = scoreMachine(`${text}\n\n中文,中文`, context)
+    expect(advisory.dimensions['R-W-13']).toBeLessThan(6)
+    const structure = scoreMachine(text, { ...context, wordsMin: 9000 })
+    expect(structure.hits.some((hit) => hit.dimension === 'R-W-14')).toBe(true)
+    const continuity = scoreMachine(text, {
+      ...context,
+      ledger: { entities: [{ name: '沈砚', aliases: ['阿砚'] }] },
+    })
+    expect(continuity.dimensions['R-W-15']).toBeLessThanOrEqual(4)
+  })
+
+  it('语言四项失败与语义 SEM-03 扣分', () => {
+    const broken = `${text}\n\n${'的'.repeat(20)}的。`
+    const language = scoreMachine(broken, context)
+    expect(language.dimensions['R-W-10']).toBeLessThan(6)
+    const semantic = scoreMachine(text, {
+      ...context,
+      semantic: [
+        { id: 'SEM-01', pass: false },
+        { id: 'SEM-03', pass: false },
+        { id: 'SEM-04', pass: false },
+      ],
+    })
+    expect(semantic.dimensions['R-W-15']).toBe(0)
+  })
+
+  it('信息密度偏离档位与空文本', () => {
+    const names = Array.from({ length: 18 }, (_, index) => `e${index}`)
+    const dense = scoreMachine(`${names.join('')}${'x'.repeat(1000)}`, { entityNames: names })
+    expect(dense.dimensions['R-W-08']).toBeGreaterThanOrEqual(6)
+    expect(scoreMachine('', {}).dimensions['R-W-08']).toBe(0)
+    for (const count of [15, 12, 5]) {
+      const sample = scoreMachine(`${names.slice(0, count).join('')}${'x'.repeat(1000)}`, {
+        entityNames: names.slice(0, count),
+      })
+      expect(sample.dimensions['R-W-08']).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('格式 advisory / 结构长段落 / 连续性 advisory 分支', () => {
+    const advisory = scoreMachine(`${text}\n\n中文,中文`, context)
+    expect(advisory.dimensions['R-W-13']).toBeLessThan(6)
+    const longParagraph = scoreMachine(`# 第1章\n\n${'字'.repeat(300)}`, context)
+    expect(longParagraph.dimensions['R-W-14']).toBeLessThan(5)
+    const continuity = scoreMachine(`${text}\n\n别称`, {
+      ...context,
+      ledger: { entities: [{ name: '沈砚', aliases: ['阿砚'] }] },
+    })
+    expect(continuity.dimensions['R-W-15']).toBeLessThanOrEqual(4)
+  })
+})
