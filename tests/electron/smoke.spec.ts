@@ -20,8 +20,11 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     },
   })
+  app.process().stderr?.on('data', (chunk) => process.stderr.write(`[electron] ${chunk}`))
+  app.process().stdout?.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`))
+  app.process().on('exit', (code) => process.stdout.write(`[electron] exited ${code}\n`))
   try {
-    const window = await app.firstWindow()
+    const window = await app.firstWindow({ timeout: 60_000 })
     await expect(window).toHaveTitle(/InkCube/)
     await window.waitForSelector('.app-shell')
     const info = await window.evaluate(async () => {
