@@ -52,7 +52,7 @@ pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 �
 | `pnpm test:e2e` | Playwright E2E + 视觉回归（19 个测试 / 11 张基线） |
 | `pnpm test:e2e:update` | 更新视觉基线（需 WenQuanYi Zen Hei 字体） |
 | `pnpm test:electron` | 真实 Electron 启动冒烟（需 Electron 二进制与图形环境） |
-| `pnpm package` | electron-builder 打包；CI 另行启动 `linux-unpacked` 做安装包冒烟 |
+| `pnpm package` | electron-builder 打包；CI 启动 `linux-unpacked`、AppImage 与 deb 做安装级冒烟 |
 | `pnpm coverage` | 覆盖率报告 |
 | `pnpm lint` / `pnpm format:check` | 代码规范 |
 | `pnpm cli --help` | headless CLI（lint / count / schema / export） |

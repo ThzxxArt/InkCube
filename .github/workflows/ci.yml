@@ -216,6 +216,96 @@ jobs:
           path: test-results/packaged-smoke.png
           if-no-files-found: ignore
 
+  installer-smoke:
+    name: AppImage / deb install smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Build desktop
+        run: pnpm build
+
+      - name: Rebuild native modules for Electron
+        run: pnpm rebuild:electron
+
+      - name: Install build and display deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 \
+            fonts-wqy-zenhei libfuse2t64 fakeroot
+
+      - name: Build AppImage and deb
+        run: pnpm --filter @inkcube/desktop exec electron-builder --linux AppImage deb
+
+      - name: AppImage launch smoke
+        run: |
+          APPIMAGE=$(find apps/desktop/release -maxdepth 1 -name '*.AppImage' | head -n 1)
+          echo "appimage=$APPIMAGE"
+          test -n "$APPIMAGE"
+          chmod +x "$APPIMAGE"
+          mkdir -p test-results
+          USER_DATA=$(mktemp -d)
+          timeout 90s xvfb-run -a env \
+            INKCUBE_USER_DATA="$USER_DATA" \
+            INKCUBE_DISABLE_SAFE_STORAGE=1 \
+            INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/appimage-smoke.png" \
+            "$APPIMAGE" --appimage-extract-and-run --no-sandbox --disable-gpu
+          test -s test-results/appimage-smoke.png
+
+      - name: deb install, launch and uninstall
+        run: |
+          DEB=$(find apps/desktop/release -maxdepth 1 -name '*.deb' | head -n 1)
+          echo "deb=$DEB"
+          test -n "$DEB"
+          PKG=$(dpkg-deb -f "$DEB" Package)
+          echo "package=$PKG"
+          sudo apt-get install -y "./$DEB"
+          BIN=$(dpkg -L "$PKG" | grep -E '/(inkcube|InkCube)$' | head -n 1)
+          if [ -z "$BIN" ]; then
+            BIN=$(dpkg -L "$PKG" | grep -E '/opt/.*/inkcube$' | head -n 1)
+          fi
+          echo "installed_bin=$BIN"
+          test -n "$BIN"
+          test -x "$BIN"
+          USER_DATA=$(mktemp -d)
+          timeout 90s xvfb-run -a env \
+            INKCUBE_USER_DATA="$USER_DATA" \
+            INKCUBE_DISABLE_SAFE_STORAGE=1 \
+            INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/deb-smoke.png" \
+            "$BIN" --no-sandbox --disable-gpu
+          test -s test-results/deb-smoke.png
+          sudo dpkg -r "$PKG"
+          if dpkg -s "$PKG" >/dev/null 2>&1; then
+            echo "deb package still installed after removal" >&2
+            exit 1
+          fi
+
+      - name: Upload installer screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-smoke
+          path: |
+            test-results/appimage-smoke.png
+            test-results/deb-smoke.png
+          if-no-files-found: ignore
+
   visual:
     name: E2E visual (Chromium)
     runs-on: ubuntu-latest
