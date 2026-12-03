@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import { NButton, NConfigProvider, NMessageProvider, NTag, darkTheme } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import CommandPalette from './components/CommandPalette.vue'
 import GateStrip from './components/GateStrip.vue'
 import NextStepCard from './components/NextStepCard.vue'
 import StageRail from './components/StageRail.vue'
@@ -30,6 +31,16 @@ const navItems = computed(() => [
 onMounted(() => {
   void projectStore.load()
 })
+
+function onKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    ui.commandOpen = !ui.commandOpen
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
@@ -135,6 +146,7 @@ onMounted(() => {
             @action="$router.push(`/p/${projectId}/manuscript/4`)"
           />
         </footer>
+        <command-palette />
       </div>
     </n-message-provider>
   </n-config-provider>

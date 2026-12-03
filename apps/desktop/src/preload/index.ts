@@ -74,6 +74,10 @@ const api: InkBridge = {
     openDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.dataOpenDirectory),
     diagnostic: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticCreate, projectId),
   },
+  search: {
+    query: (projectId, query, limit) =>
+      ipcRenderer.invoke(IPC_CHANNELS.searchQuery, projectId, query, limit),
+  },
 }
 
 if (process.contextIsolated) {

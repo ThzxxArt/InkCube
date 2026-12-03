@@ -272,6 +272,14 @@ export interface SecretStatus {
   tail: string | null
 }
 
+export interface SearchHit {
+  source: string
+  title: string
+  path: string
+  snippet: string
+  score: number
+}
+
 export type RunEventKind =
   'system' | 'user' | 'assistant' | 'reasoning' | 'tool' | 'inject' | 'gate' | 'tx' | 'error'
 
@@ -537,6 +545,7 @@ export const IPC_CHANNELS = {
   dataExportAll: 'ink:data:export-all',
   dataOpenDirectory: 'ink:data:open-directory',
   diagnosticCreate: 'ink:diagnostic:create',
+  searchQuery: 'ink:search:query',
 } as const
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 
@@ -603,5 +612,8 @@ export interface InkBridge {
     exportAll(): Promise<string>
     openDirectory(): Promise<void>
     diagnostic(projectId?: string): Promise<string>
+  }
+  search: {
+    query(projectId: string, query: string, limit?: number): Promise<SearchHit[]>
   }
 }

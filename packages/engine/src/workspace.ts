@@ -8,6 +8,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
 import type { RawChapter } from './import.js'
+import { searchProject, type SearchHit } from './search.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
 
@@ -270,6 +271,11 @@ export class WorkspaceService {
   costService(rootPathInput: string, budgets: CostBudgets): CostService {
     const { handle } = this.handleFor(rootPathInput)
     return new CostService(handle.database, budgets)
+  }
+
+  search(rootPathInput: string, query: string, limit = 30): SearchHit[] {
+    const { root } = this.handleFor(rootPathInput)
+    return searchProject(root, query, { limit })
   }
 
   /**

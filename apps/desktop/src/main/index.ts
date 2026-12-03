@@ -599,6 +599,11 @@ function registerIpc(): void {
       return target
     },
   )
+  ipcMain.handle(
+    IPC_CHANNELS.searchQuery,
+    (_event, projectId: string, query: string, limit?: number) =>
+      workspace.search(rootFor(projectId), query, limit),
+  )
   ipcMain.handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],

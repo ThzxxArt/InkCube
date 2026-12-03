@@ -1145,6 +1145,87 @@ kbd {
   margin-bottom: 12px;
 }
 
+.command-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgb(0 0 0 / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.command-panel {
+  width: min(680px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: 70vh;
+  overflow: hidden;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background: var(--ink-bg-1);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 45%);
+}
+
+.command-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.command-results {
+  max-height: calc(70vh - 62px);
+  overflow: auto;
+  padding: 8px;
+}
+
+.command-result {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-result:hover {
+  background: var(--ink-bg-2);
+}
+
+.command-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.command-result p {
+  margin: 4px 0;
+  color: var(--ink-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.command-path {
+  color: var(--ink-text-3);
+  font-size: 10px;
+}
+
+.command-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 10px;
+  color: var(--ink-text-3);
+  font-size: 12px;
+}
+
 .wizard-steps {
   display: flex;
   gap: 6px;

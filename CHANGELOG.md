@@ -21,6 +21,7 @@
 - **M4 投稿包**：13 项 SC-01..13 自查（machine 硬门槛 + 加权 19 分 / 通过线 16），平台章节命名、简介、标签、更新节奏、AI 声明、自查 Markdown；CLI `inkcube submission`。
 - **M4 插件安装**：本地目录 / `.inkpkg` zip、入口 checksum 校验、敏感权限确认、安装目录隔离；启用状态持久化到 `plugins.json`。
 - **M4 既有稿导入**：`.txt/.md` 按“第N章 / 楔子 / 序章 / 尾声 / 后记 / 番外”切分预览；`--commit` 落盘为 P3，`revision.actor = human:import`，写 `state/import.json` 与 `ledger/import-pending.yaml` 待复核。
+- **M4 统一检索**：正文 / 设定 / 账本 / 摘要跨目录检索，中文 bigram 近似、片段高亮、来源与路径；Ctrl+K 命令面板实时搜索并跳转章节。
 
 ## [0.3.0] - 2026-12-03
 
