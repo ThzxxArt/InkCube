@@ -320,4 +320,51 @@ describe('workspace service', () => {
       service.closeAll()
     }
   })
+
+  it('设定实体新增 / 更新 / 非法输入', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const created = service.saveEntity(root, {
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚'],
+        summary: '主角',
+        locked: '左眼有疤',
+        firstChapter: 1,
+      })
+      expect(created).toMatchObject({
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚'],
+        locked: '左眼有疤',
+        status: 'active',
+      })
+      const updated = service.saveEntity(root, {
+        id: created.id,
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚', '小沈'],
+        summary: '主角，前巡夜人。',
+        status: 'alive',
+      })
+      expect(updated.id).toBe(created.id)
+      expect(updated.summary).toContain('巡夜人')
+      expect(updated.aliases).toContain('小沈')
+      expect(updated.locked).toBeNull()
+      const byKey = service.saveEntity(root, {
+        kind: '人物',
+        name: '沈砚',
+        aliases: [],
+        summary: '按 kind + name 更新',
+      })
+      expect(byKey.id).toBe(created.id)
+      expect(byKey.summary).toBe('按 kind + name 更新')
+      expect(() =>
+        service.saveEntity(root, { kind: ' ', name: 'x', aliases: [], summary: '' }),
+      ).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
 })

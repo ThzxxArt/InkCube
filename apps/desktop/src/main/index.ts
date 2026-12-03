@@ -29,6 +29,7 @@ import {
   type ProjectSummary,
   type RunEvent,
   type SecretStatus,
+  type WorldEntityInput,
 } from '@inkcube/contract'
 import {
   NightChapterPipeline,
@@ -520,6 +521,9 @@ function registerIpc(): void {
   )
   ipcMain.handle(IPC_CHANNELS.worldbookEntities, (_event, projectId: string) =>
     workspace.entities(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.worldbookSave, (_event, projectId: string, input: WorldEntityInput) =>
+    workspace.saveEntity(rootFor(projectId), input),
   )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>

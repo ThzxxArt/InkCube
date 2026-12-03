@@ -28,6 +28,7 @@ const api: InkBridge = {
   },
   worldbook: {
     entities: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookEntities, projectId),
+    save: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.worldbookSave, projectId, input),
   },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),

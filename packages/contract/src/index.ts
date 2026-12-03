@@ -300,6 +300,17 @@ export interface WorldEntity {
   status: string
 }
 
+export interface WorldEntityInput {
+  id?: string
+  kind: string
+  name: string
+  aliases: string[]
+  summary: string
+  locked?: string | null
+  firstChapter?: number | null
+  status?: string
+}
+
 export interface MarketPlugin {
   id: string
   name: string
@@ -558,6 +569,7 @@ export const IPC_CHANNELS = {
   qualityReport: 'ink:quality:report',
   outlineList: 'ink:outline:list',
   worldbookEntities: 'ink:worldbook:entities',
+  worldbookSave: 'ink:worldbook:save',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -611,6 +623,7 @@ export interface InkBridge {
   }
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>
+    save(projectId: string, input: WorldEntityInput): Promise<WorldEntity>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>

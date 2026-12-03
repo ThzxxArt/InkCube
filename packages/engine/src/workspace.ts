@@ -8,6 +8,7 @@ import type {
   ProjectSummary,
   ReviewDetail,
   WorldEntity,
+  WorldEntityInput,
 } from '@inkcube/contract'
 import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -254,6 +255,69 @@ export class WorkspaceService {
         status: row.status ?? 'active',
       }
     })
+  }
+
+  saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {
+    const { handle } = this.handleFor(rootPathInput)
+    const kind = input.kind.trim()
+    const name = input.name.trim()
+    if (!kind || !name) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '实体 kind/name 不能为空')
+    }
+    const existing = (
+      input.id
+        ? handle.database.db
+            .prepare('SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND id = ?')
+            .get(handle.id, input.id)
+        : handle.database.db
+            .prepare(
+              'SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
+            )
+            .get(handle.id, kind, name)
+    ) as { id: string; fields_json: string } | undefined
+    const id = existing?.id ?? input.id ?? randomUUID()
+    const fields = { ...parseJsonObject(existing?.fields_json ?? '{}'), summary: input.summary }
+    const locked = input.locked?.trim() ? JSON.stringify(input.locked.trim()) : null
+    if (existing) {
+      handle.database.db
+        .prepare(
+          `UPDATE ledger_entity SET kind = ?, name = ?, aliases_json = ?, fields_json = ?,
+             locked_json = ?, first_chapter = ?, status = ?, version = version + 1
+           WHERE project_id = ? AND id = ?`,
+        )
+        .run(
+          kind,
+          name,
+          JSON.stringify(input.aliases.filter(Boolean)),
+          JSON.stringify(fields),
+          locked,
+          input.firstChapter ?? null,
+          input.status ?? 'active',
+          handle.id,
+          id,
+        )
+    } else {
+      handle.database.db
+        .prepare(
+          `INSERT INTO ledger_entity
+           (id, project_id, kind, name, aliases_json, fields_json, locked_json, first_chapter, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          handle.id,
+          kind,
+          name,
+          JSON.stringify(input.aliases.filter(Boolean)),
+          JSON.stringify(fields),
+          locked,
+          input.firstChapter ?? null,
+          input.status ?? 'active',
+        )
+    }
+    const entity = this.entities(rootPathInput).find((item) => item.id === id)
+    if (!entity) throw new InkError('INK_PROJECT_NOT_FOUND', `实体写入失败：${id}`)
+    return entity
   }
 
   reviewDetail(rootPathInput: string, chapterNo: number): ReviewDetail | null {
