@@ -212,7 +212,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(existsSync(join(root, 'handoff/ch001.yaml'))).toBe(true)
       expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(true)
       expect(service.readChapter(root, 1).status).toBe('done')
-      expect(service.pipelineStatus(root, 1).stage).toBe('P9')
+      expect(service.pipelineStatus(root, 1).stage).toBe('done')
     } finally {
       service.closeAll()
     }
@@ -396,6 +396,32 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           fakeModel({ ledger: '{bad}' }),
         ),
       ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P6 门控读取账本快照并阻断连续性冲突', async () => {
+    const { service, root } = setup()
+    try {
+      service.applyLedgerDelta(root, 1, [
+        { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'destroyed' },
+        { op: 'entity.upsert', kind: '人物', name: '沈砚', status: 'dead' },
+      ])
+      service.saveDraft(root, 2, DRAFT)
+      const snapshot = service.ledgerSnapshot(root)
+      expect(snapshot.items?.[0]).toMatchObject({ name: '账本', state: 'destroyed' })
+      expect(snapshot.entities?.[0]).toMatchObject({ name: '沈砚', status: 'dead' })
+
+      const conflicts = service.reconcileLedger(root, 2)
+      expect(conflicts.map((item) => item.code)).toEqual(
+        expect.arrayContaining(['R-C-02', 'R-C-07']),
+      )
+      expect(service.reconcileLedger(root, 3)).toEqual([])
+
+      const report = new ChapterStageService(service).check(root, 2)
+      expect(report.pass).toBe(false)
+      expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)
     } finally {
       service.closeAll()
     }

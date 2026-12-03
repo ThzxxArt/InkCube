@@ -24,7 +24,7 @@ export interface LedgerSnapshot {
     location?: string
     cast?: string[]
   }>
-  items?: Array<{ name: string; owner?: string; state: string }>
+  items?: Array<{ name: string; owner?: string; state: string; chapterNo?: number }>
   powers?: Array<{ owner: string; name: string; level?: string }>
   factions?: Array<{ a: string; b: string; relation: string; since: number }>
   addresses?: Array<{ from: string; to: string; term: string }>
@@ -462,7 +462,8 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     }
   }
   for (const item of context.ledger?.items ?? []) {
-    if (['destroyed', 'transferred'].includes(item.state) && text.includes(item.name)) {
+    const earlier = !item.chapterNo || !context.chapterNo || item.chapterNo < context.chapterNo
+    if (['destroyed', 'transferred'].includes(item.state) && text.includes(item.name) && earlier) {
       out.push(finding('R-C-07', `物品状态冲突：${item.name}`))
     }
   }

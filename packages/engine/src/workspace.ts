@@ -6,6 +6,7 @@ import type {
   ChapterPlanInput,
   CreateProjectInput,
   GateReport,
+  LedgerConflict,
   OutlineRow,
   PipelineStage,
   ProjectSummary,
@@ -21,6 +22,7 @@ import {
   extractChapterTitle,
   STAGE_INDEX,
 } from '@inkcube/domain'
+import { detectAll, type LedgerSnapshot } from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
@@ -361,6 +363,7 @@ export class WorkspaceService {
       },
       summaryCard: summaryCard ?? undefined,
       handoff: handoff ?? undefined,
+      ledger: this.ledgerSnapshot(root),
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       rounds: 0,
       maxReviseRounds: 3,
@@ -501,6 +504,140 @@ export class WorkspaceService {
     })
   }
 
+  ledgerSnapshot(rootPathInput: string): LedgerSnapshot {
+    const { handle } = this.handleFor(rootPathInput)
+    const db = handle.database.db
+    const entities = (
+      db
+        .prepare(
+          `SELECT name, aliases_json, locked_json, status
+           FROM ledger_entity WHERE project_id = ? ORDER BY kind, name`,
+        )
+        .all(handle.id) as Array<{
+        name: string
+        aliases_json: string | null
+        locked_json: string | null
+        status: string | null
+      }>
+    ).map((row) => ({
+      name: row.name,
+      aliases: parseStringArray(row.aliases_json),
+      locked: parseLockedRecord(row.locked_json),
+      status: row.status ?? 'active',
+    }))
+    const foreshadows = (
+      db
+        .prepare(
+          `SELECT code, title, state, planted_chapter, planned_payoff
+           FROM ledger_foreshadow WHERE project_id = ? ORDER BY code`,
+        )
+        .all(handle.id) as Array<{
+        code: string
+        title: string
+        state: string
+        planted_chapter: number
+        planned_payoff: number | null
+      }>
+    ).map((row) => ({
+      code: row.code,
+      title: row.title,
+      state: row.state,
+      plantedChapter: row.planted_chapter,
+      plannedPayoff: row.planned_payoff ?? undefined,
+    }))
+    const timeline = (
+      db
+        .prepare(
+          `SELECT chapter_no, story_time, location, cast_json
+           FROM ledger_timeline WHERE project_id = ? ORDER BY seq`,
+        )
+        .all(handle.id) as Array<{
+        chapter_no: number
+        story_time: string
+        location: string | null
+        cast_json: string | null
+      }>
+    ).map((row) => ({
+      chapterNo: row.chapter_no,
+      storyTime: row.story_time,
+      location: row.location ?? undefined,
+      cast: parseStringArray(row.cast_json),
+    }))
+    const items = (
+      db
+        .prepare(
+          'SELECT name, owner, state, chapter_no FROM ledger_item WHERE project_id = ? ORDER BY name',
+        )
+        .all(handle.id) as Array<{
+        name: string
+        owner: string | null
+        state: string
+        chapter_no: number
+      }>
+    ).map((row) => ({
+      name: row.name,
+      owner: row.owner ?? undefined,
+      state: row.state,
+      chapterNo: row.chapter_no,
+    }))
+    const powers = (
+      db
+        .prepare(
+          'SELECT owner, name, level FROM ledger_power WHERE project_id = ? ORDER BY owner, name',
+        )
+        .all(handle.id) as Array<{ owner: string; name: string; level: string | null }>
+    ).map((row) => ({ owner: row.owner, name: row.name, level: row.level ?? undefined }))
+    const factions = (
+      db
+        .prepare(
+          'SELECT a, b, relation, since FROM ledger_faction WHERE project_id = ? ORDER BY a, b',
+        )
+        .all(handle.id) as Array<{ a: string; b: string; relation: string; since: number }>
+    ).map((row) => ({ a: row.a, b: row.b, relation: row.relation, since: row.since }))
+    const addresses = (
+      db
+        .prepare(
+          'SELECT from_entity, to_entity, term FROM ledger_address WHERE project_id = ? ORDER BY from_entity, to_entity, term',
+        )
+        .all(handle.id) as Array<{ from_entity: string; to_entity: string; term: string }>
+    ).map((row) => ({ from: row.from_entity, to: row.to_entity, term: row.term }))
+    const taboos = (
+      db
+        .prepare('SELECT rule FROM ledger_taboo WHERE project_id = ? ORDER BY rule')
+        .all(handle.id) as Array<{ rule: string }>
+    ).map((row) => ({ rule: row.rule }))
+    return {
+      entities,
+      foreshadows,
+      timeline,
+      items,
+      powers,
+      factions,
+      addresses,
+      taboos,
+    }
+  }
+
+  reconcileLedger(rootPathInput: string, chapterNo: number): LedgerConflict[] {
+    const { root } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) return []
+    const plan = this.readChapterPlan(root, chapterNo)
+    return detectAll(chapter.text, {
+      chapterNo,
+      ledger: this.ledgerSnapshot(root),
+      plan: plan ?? undefined,
+    })
+      .filter((finding) => finding.code.startsWith('R-C-'))
+      .map((finding) => ({
+        chapterNo,
+        code: finding.code,
+        severity: finding.severity,
+        message: finding.message,
+        quote: finding.quote,
+      }))
+  }
+
   saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {
     const { handle } = this.handleFor(rootPathInput)
     const kind = input.kind.trim()
@@ -629,7 +766,15 @@ export class WorkspaceService {
         report,
       )
     }
-    return this.archive(root, chapterNo, chapter.title, chapter.text, chapter.score ?? undefined)
+    const receipt = await this.archive(
+      root,
+      chapterNo,
+      chapter.title,
+      chapter.text,
+      chapter.score ?? undefined,
+    )
+    this.markStage(root, chapterNo, 'done')
+    return receipt
   }
 
   runs(rootPathInput: string): TraceRun[] {
@@ -1366,6 +1511,21 @@ function describeLocked(value: unknown): string | null {
   if (Array.isArray(value)) return value.map(String).join('、')
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
+}
+
+function parseLockedRecord(raw: string | null): Record<string, string> | undefined {
+  const value = parseJsonValue(raw)
+  if (value === null || value === undefined) return undefined
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        typeof item === 'string' ? item : String(item),
+      ]),
+    )
+  }
+  if (typeof value === 'string') return { detail: value }
+  return { detail: String(value) }
 }
 
 function readYamlObject(path: string): Record<string, unknown> | null {

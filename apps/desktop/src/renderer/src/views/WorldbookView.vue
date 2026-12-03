@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NModal, NSelect, NTag, useMessage } from 'naive-ui'
-import type { WorldEntity } from '@inkcube/contract'
+import type { LedgerConflict, WorldEntity } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 
 const message = useMessage()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const entities = ref<WorldEntity[]>([])
+const conflicts = ref<LedgerConflict[]>([])
+const chapterNo = ref(1)
+const reconciling = ref(false)
+const reconciled = ref(false)
 const show = ref(false)
 const saving = ref(false)
 const form = reactive({
@@ -34,6 +38,32 @@ async function load(): Promise<void> {
   if (window.ink && projectId.value) {
     entities.value = await window.ink.worldbook.entities(projectId.value)
   }
+}
+
+async function reconcile(): Promise<void> {
+  if (!window.ink || !projectId.value || reconciling.value) return
+  reconciling.value = true
+  try {
+    conflicts.value = await window.ink.worldbook.reconcile(projectId.value, chapterNo.value)
+    reconciled.value = true
+    message[conflicts.value.length > 0 ? 'warning' : 'success'](
+      conflicts.value.length > 0
+        ? `第 ${chapterNo.value} 章发现 ${conflicts.value.length} 处连续性冲突`
+        : `第 ${chapterNo.value} 章未发现连续性冲突`,
+    )
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    reconciling.value = false
+  }
+}
+
+function conflictCount(entity: WorldEntity): number {
+  return conflicts.value.filter(
+    (conflict) =>
+      conflict.message.includes(entity.name) ||
+      entity.aliases.some((alias) => alias && conflict.message.includes(alias)),
+  ).length
 }
 
 function openNew(): void {
@@ -102,6 +132,7 @@ function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
 }
 
 onMounted(() => {
+  chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)
   void load()
 })
 </script>
@@ -124,9 +155,14 @@ onMounted(() => {
       <article v-for="entity in entities" :key="entity.id" class="panel entity-card">
         <div class="panel-head">
           <h2>{{ entity.name }}</h2>
-          <n-tag size="small" :bordered="false" :type="kindType(entity.kind)">
-            {{ entity.kind }}
-          </n-tag>
+          <div class="entity-tags">
+            <n-tag size="small" :bordered="false" :type="kindType(entity.kind)">
+              {{ entity.kind }}
+            </n-tag>
+            <n-tag v-if="conflictCount(entity)" size="small" :bordered="false" type="error">
+              冲突 ×{{ conflictCount(entity) }}
+            </n-tag>
+          </div>
         </div>
         <p class="ink-muted">{{ entity.summary || '尚无摘要；等待账本抽取或人工补录。' }}</p>
         <div class="entity-flags">
@@ -146,6 +182,35 @@ onMounted(() => {
         暂无实体；导入既有稿或夜航归档后会生成待复核账本。
       </div>
     </div>
+
+    <section class="panel reconcile-panel">
+      <div class="panel-head">
+        <div>
+          <h2>账本对账</h2>
+          <span class="ink-muted">扫描正文与八类账本的连续性冲突，不自动改稿</span>
+        </div>
+        <div class="page-actions">
+          <n-input-number v-model:value="chapterNo" :min="1" size="small" />
+          <n-button size="small" :loading="reconciling" @click="reconcile">扫描冲突</n-button>
+        </div>
+      </div>
+      <div v-if="conflicts.length" class="reconcile-list">
+        <article
+          v-for="conflict in conflicts"
+          :key="`${conflict.chapterNo}-${conflict.code}-${conflict.message}`"
+          class="issue-card"
+          :class="conflict.severity"
+        >
+          <div class="issue-code">{{ conflict.code }}</div>
+          <p>{{ conflict.message }}</p>
+          <p v-if="conflict.quote" class="ink-muted">“{{ conflict.quote }}”</p>
+        </article>
+      </div>
+      <p v-else-if="reconciled" class="panel-note">第 {{ chapterNo }} 章未发现连续性冲突。</p>
+      <p v-else class="panel-note">
+        选择章节后扫描：人物状态、锁定字段、时间线、物品、能力、势力、称谓与禁忌。
+      </p>
+    </section>
 
     <n-modal
       v-model:show="show"

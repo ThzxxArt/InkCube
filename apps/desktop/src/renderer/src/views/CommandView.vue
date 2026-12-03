@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { NButton, NTag, useMessage } from 'naive-ui'
+import { NButton, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
-import StageRail from '@/components/StageRail.vue'
+import PipelineBoard from '@/components/PipelineBoard.vue'
 import { useProjectStore } from '@/stores/project'
 
 const message = useMessage()
@@ -84,14 +84,11 @@ async function generateBlueprint(): Promise<void> {
     </div>
 
     <div class="panel-grid">
-      <section class="panel">
-        <div class="panel-head">
-          <h2>阶段轨</h2>
-          <n-tag size="small" :bordered="false" type="warning">当前 P4 评审</n-tag>
-        </div>
-        <stage-rail current="P4" />
-        <div class="panel-note">P6 结构性问题可直接回 P3；已归档章重开需 G-D 与原因。</div>
-      </section>
+      <pipeline-board
+        :project-id="projectId"
+        :archived-chapters="store.activeProject?.archivedChapters ?? 0"
+        :total-chapters="store.activeProject?.totalChapters ?? 120"
+      />
 
       <section class="panel">
         <div class="panel-head">
@@ -121,9 +118,9 @@ async function generateBlueprint(): Promise<void> {
     <section class="panel next-panel">
       <div>
         <span class="eyebrow">Next</span>
-        <h2>领取 P3 任务书并生成初稿</h2>
+        <h2>下一章从 P0 立项走到 P9 归档</h2>
         <p class="ink-muted">
-          章卡已就绪：6 个节拍，目标 2600–3400 字。生成后进入 P4 评审，最多 3 轮修订。
+          上方流水线可逐阶段提交门控、迁移、回退与归档；也可在稿件台直接生成整章。
         </p>
         <p v-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
         <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>

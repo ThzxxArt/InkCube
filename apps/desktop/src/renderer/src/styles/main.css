@@ -403,6 +403,29 @@ kbd {
   color: var(--ink-accent);
 }
 
+.pipeline-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pipeline-board .panel-head {
+  margin-bottom: 0;
+}
+
+.pipeline-meta,
+.pipeline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pipeline-meta .ink-muted {
+  font-family: var(--ink-font-mono);
+  font-size: 10px;
+}
+
 .gate-strip {
   display: flex;
   flex-wrap: wrap;
@@ -930,6 +953,22 @@ kbd {
   margin: 0;
   font-family: var(--ink-font-serif);
   font-size: 16px;
+}
+
+.entity-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.reconcile-panel {
+  margin-top: 12px;
+}
+
+.reconcile-list {
+  display: grid;
+  gap: 8px;
 }
 
 .entity-card p {

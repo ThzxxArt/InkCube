@@ -20,9 +20,9 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 | --- | --- |
 | 文档基线 | **v1.0.0**（需求 / 设计 / 架构 / 规则四册，2026-12-03 修订） |
 | 工程版本 | **0.3.0**（M2 工作台 + M3 多智能体核心开发中） |
-| 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件 + 3 个官方插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、P0–P2 蓝图/实体/章卡生成、单章生成（复用章卡 → P3–P9）、P5 修订 / P6 一致性 / P7 七类账本同步 / P8 摘要定稿、章卡表 / 设定集真实数据与编辑、真实 P4 提交 / idempotent / pipeline_state / 阶段迁移 / P9 归档硬闸、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复、Markdown / TXT / DOCX / EPUB 3 导出、headless CLI、夜航单章流水线、项目备份 / `.inkproject` 打包还原 / 诊断包、平台投稿包、本地与市场插件安装、既有稿切分导入、Ctrl+K 统一检索、审稿报告 / run 报告、Agent 工具白名单与参数校验 |
-| 测试门槛 | **85% per-file** + Playwright 视觉回归（11 张基线），当前语句 98.1% / 分支 91.3% |
-| 尚未实现 | P0–P9 全阶段人工编排、章卡/设定冲突检测等（按 M4+ 推进） |
+| 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件 + 3 个官方插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、P0–P2 蓝图/实体/章卡生成、单章生成（复用章卡 → P3–P9）、P0–P9 人工编排板（动态阶段 / 门控 / 迁移 / 回退 / 归档）、P5 修订 / P6 一致性 / P7 七类账本同步 / P8 摘要定稿、账本对账与连续性冲突标记、章卡表 / 设定集真实数据与编辑、真实 P4 提交 / idempotent / pipeline_state / 阶段迁移 / P9 归档硬闸、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复、Markdown / TXT / DOCX / EPUB 3 导出、headless CLI、夜航单章流水线、项目备份 / `.inkproject` 打包还原 / 诊断包、平台投稿包、本地与市场插件安装、既有稿切分导入、Ctrl+K 统一检索、审稿报告 / run 报告、Agent 工具白名单与参数校验 |
+| 测试门槛 | **85% per-file** + Playwright 视觉回归（11 张基线），当前语句 98.0% / 分支 91.3% |
+| 尚未实现 | G-C 每 10 章人工抽查、P5 建议模式逐段接受、revision 快照、P1/P4 独立模型动作等（按 M4+ 推进） |
 
 > 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
 
@@ -49,7 +49,7 @@ pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 �
 | `pnpm package` | electron-builder 打包（需先构建） |
 | `pnpm rebuild:electron` | 重建 better-sqlite3 的 Electron ABI |
 | `pnpm test` | Vitest 单测 / 集成测试 |
-| `pnpm test:e2e` | Playwright E2E + 视觉回归（19 个测试 / 11 张基线） |
+| `pnpm test:e2e` | Playwright E2E + 视觉回归（21 个测试 / 11 张基线） |
 | `pnpm test:e2e:update` | 更新视觉基线（需 WenQuanYi Zen Hei 字体） |
 | `pnpm test:electron` | 真实 Electron 启动冒烟（需 Electron 二进制与图形环境） |
 | `pnpm package` | electron-builder 打包；CI 启动 `linux-unpacked`、AppImage、deb、DMG 与 NSIS 做安装级冒烟 |

@@ -34,6 +34,24 @@ test('章卡编辑弹窗保存节拍', async ({ page }) => {
   await expect(page.locator('.entity-modal')).toBeHidden()
 })
 
+test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await expect(page.locator('.pipeline-board')).toContainText('阶段 P4')
+  await page.getByRole('button', { name: '提交 P4 门控' }).click()
+  await expect(page.locator('.pipeline-board')).toContainText('P4 门控通过')
+  await page.getByRole('button', { name: '转到 P6' }).click()
+  await expect(page.locator('.pipeline-board')).toContainText('阶段 P6')
+})
+
+test('设定集对账并标记实体冲突', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/world')
+  await page.waitForSelector('.entity-card')
+  await page.getByRole('button', { name: '扫描冲突' }).click()
+  await expect(page.locator('.reconcile-panel')).toContainText('R-C-03')
+  await expect(page.locator('.entity-card').first()).toContainText('冲突 ×1')
+})
+
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.page-header')

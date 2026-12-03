@@ -48,6 +48,8 @@ const api: InkBridge = {
   worldbook: {
     entities: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookEntities, projectId),
     save: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.worldbookSave, projectId, input),
+    reconcile: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.worldbookReconcile, projectId, chapterNo),
   },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),
@@ -69,8 +71,8 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.pipelineArchive, projectId, chapterNo),
     transition: (projectId, chapterNo, to, reason) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineTransition, projectId, chapterNo, to, reason),
-    rollback: (projectId, to, reason) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pipelineRollback, projectId, to, reason),
+    rollback: (projectId, chapterNo, to, reason) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pipelineRollback, projectId, chapterNo, to, reason),
   },
   run: {
     cancel: (runId) => ipcRenderer.invoke(IPC_CHANNELS.runCancel, runId),

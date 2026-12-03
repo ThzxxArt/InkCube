@@ -366,6 +366,14 @@ export interface WorldEntityInput {
   status?: string
 }
 
+export interface LedgerConflict {
+  chapterNo: number
+  code: string
+  severity: GateSeverity
+  message: string
+  quote?: string
+}
+
 export interface ChapterPlanInput {
   title: string
   pov?: string
@@ -660,6 +668,7 @@ export const IPC_CHANNELS = {
   blueprintProgress: 'ink:blueprint:progress',
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
+  worldbookReconcile: 'ink:worldbook:reconcile',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -744,6 +753,7 @@ export interface InkBridge {
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>
     save(projectId: string, input: WorldEntityInput): Promise<WorldEntity>
+    reconcile(projectId: string, chapterNo: number): Promise<LedgerConflict[]>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>
@@ -770,7 +780,7 @@ export interface InkBridge {
       to: Stage,
       reason?: string,
     ): Promise<{ stage: Stage; updatedAt: string }>
-    rollback(projectId: string, to: PipelineStage, reason: string): Promise<void>
+    rollback(projectId: string, chapterNo: number, to: PipelineStage, reason: string): Promise<void>
   }
   run: {
     cancel(runId: string): Promise<void>

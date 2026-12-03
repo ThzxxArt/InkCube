@@ -843,6 +843,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.worldbookSave, (_event, projectId: string, input: WorldEntityInput) =>
     workspace.saveEntity(rootFor(projectId), input),
   )
+  ipcMain.handle(IPC_CHANNELS.worldbookReconcile, (_event, projectId: string, chapterNo: number) =>
+    workspace.reconcileLedger(rootFor(projectId), chapterNo),
+  )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
     workspace.runs(rootFor(projectId)),
@@ -904,7 +907,12 @@ function registerIpc(): void {
       workspace.transitionStage(rootFor(projectId), chapterNo, to, reason),
   )
 
-  ipcMain.handle(IPC_CHANNELS.pipelineRollback, () => undefined)
+  ipcMain.handle(
+    IPC_CHANNELS.pipelineRollback,
+    (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
+      workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+    },
+  )
   ipcMain.handle(IPC_CHANNELS.runCancel, () => undefined)
   ipcMain.handle(IPC_CHANNELS.runReplay, (_event, runId: string) => runId)
   ipcMain.handle(IPC_CHANNELS.eventsSubscribe, (): { events: RunEvent[] } => ({ events: [] }))

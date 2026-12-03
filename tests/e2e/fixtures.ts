@@ -53,6 +53,7 @@ export const test = base.extend({
         'R-W-14': 4,
         'R-W-15': 3,
       }
+      let pipelineStage = 'P4'
       const plugins = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -277,6 +278,15 @@ export const test = base.extend({
             ...entity,
             id: entity.id ?? 'new',
           }),
+          reconcile: async (_projectId: string, chapter: number) => [
+            {
+              chapterNo: chapter,
+              code: 'R-C-03',
+              severity: 'blocking',
+              message: '锁定字段漂移：沈砚.detail',
+              quote: '左眼',
+            },
+          ],
         },
         trace: {
           runs: async () => [
@@ -341,20 +351,26 @@ export const test = base.extend({
           status: async () => ({
             projectId: project.id,
             chapterNo: 4,
-            stage: 'P4',
+            stage: pipelineStage,
             score: 118,
-            blockingCount: 1,
+            blockingCount: 0,
             updatedAt: now,
           }),
           submit: async () => ({
-            pass: false,
+            pass: true,
             blocking: [],
             advisory: [],
             evaluatedAt: now,
             rulepackVersion: '1.0.0',
           }),
-          archive: async () => ({ txid: 'tx', idempotent: false, committedAt: now }),
-          transition: async () => ({ stage: 'P4', updatedAt: now }),
+          archive: async () => {
+            pipelineStage = 'done'
+            return { txid: 'tx', idempotent: false, committedAt: now }
+          },
+          transition: async (_projectId: string, _chapterNo: number, to: string) => {
+            pipelineStage = to
+            return { stage: to, updatedAt: now }
+          },
           rollback: async () => undefined,
         },
         run: { cancel: async () => undefined, replay: async () => 'run' },
