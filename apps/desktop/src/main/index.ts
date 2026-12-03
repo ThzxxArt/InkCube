@@ -22,7 +22,11 @@ import {
   type BlueprintRequest,
   type ChapterGenerateReport,
   type ChapterGenerateRequest,
+  type ChapterLedgerReport,
+  type ChapterLedgerRequest,
   type ChapterPlanInput,
+  type ChapterReviseReport,
+  type ChapterReviseRequest,
   type CreateProjectInput,
   type GateReport,
   type MarketPlugin,
@@ -39,6 +43,7 @@ import {
 } from '@inkcube/contract'
 import {
   BlueprintPipeline,
+  ChapterStageService,
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
@@ -49,6 +54,7 @@ import {
   verifyMarketArtifact,
   type BlueprintModel,
   type NightModel,
+  type StageModel,
 } from '@inkcube/engine'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
 import { loadPluginManifest, verifyEntryChecksum } from '@inkcube/kernel'
@@ -61,6 +67,7 @@ let mainWindow: BrowserWindow | null = null
 let nightRunActive = false
 let blueprintActive = false
 let chapterGenerationActive = false
+let chapterStageActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
@@ -591,6 +598,89 @@ async function generateChapter(
   }
 }
 
+function createStageModel(apiKey: string, drafterModel?: string): StageModel {
+  const nightModel = createNightModel(apiKey, {
+    chapters: 1,
+    budgetCents: 800,
+    minScore: 120,
+    autoRevise: false,
+    onError: 'pause',
+    drafterModel,
+  })
+  return {
+    async complete(prompt) {
+      const response = await nightModel.complete({
+        purpose: prompt.purpose === 'revise' ? 'draft' : 'plan',
+        chapterNo: 1,
+        modelRole: 'drafter',
+        system: prompt.system,
+        prompt: prompt.prompt,
+        maxTokens: prompt.maxTokens,
+        temperature: prompt.temperature,
+      })
+      return { text: response.text, costCents: response.costCents }
+    },
+  }
+}
+
+async function reviseChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterReviseRequest,
+): Promise<ChapterReviseReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).revise(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.drafterModel),
+    )
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+function checkChapter(projectId: string, chapterNo: number): GateReport {
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    return new ChapterStageService(workspace).check(rootFor(projectId), chapterNo)
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+async function syncChapterLedger(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterLedgerRequest,
+): Promise<ChapterLedgerReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    const result = await new ChapterStageService(workspace).syncLedger(
+      root,
+      project,
+      workspace.projectSettings(root),
+      chapterNo,
+      createStageModel(apiKey, request.drafterModel),
+    )
+    return result
+  } finally {
+    chapterStageActive = false
+  }
+}
+
 async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
@@ -682,6 +772,19 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterGenerate,
     (_event, projectId: string, chapterNo: number, request: ChapterGenerateRequest) =>
       generateChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterRevise,
+    (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
+      reviseChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(IPC_CHANNELS.chapterCheck, (_event, projectId: string, chapterNo: number) =>
+    checkChapter(projectId, chapterNo),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterSyncLedger,
+    (_event, projectId: string, chapterNo: number, request: ChapterLedgerRequest) =>
+      syncChapterLedger(projectId, chapterNo, request),
   )
   ipcMain.handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
     workspace.quality(rootFor(projectId)),

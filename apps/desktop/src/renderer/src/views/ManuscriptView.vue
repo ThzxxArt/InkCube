@@ -27,6 +27,8 @@ const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
 const generationProgress = ref('')
+const stageBusy = ref<'revise' | 'check' | 'ledger' | ''>('')
+const stageMessage = ref('')
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 let autosave: ReturnType<typeof setTimeout> | undefined
 const beats = [
@@ -79,6 +81,57 @@ async function submit(): Promise<void> {
     crypto.randomUUID(),
   )
   gateStore.applyReport(report)
+}
+
+async function revise(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'revise'
+  stageMessage.value = 'P5 修订中…'
+  try {
+    const result = await window.ink.chapter.revise(projectId.value, chapterNo.value, {})
+    text.value = result.text
+    stageMessage.value = `P5 修订完成 · 处理 ${result.issues} 条 issue`
+    message.success('修订已写入草稿')
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
+}
+
+async function check(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'check'
+  stageMessage.value = 'P6 一致性校验中…'
+  try {
+    const report = await window.ink.chapter.check(projectId.value, chapterNo.value)
+    gateStore.applyReport(report)
+    stageMessage.value = report.pass ? 'P6 通过' : `P6 阻断 ${report.blocking.length} 项`
+    message[report.pass ? 'success' : 'warning'](stageMessage.value)
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
+}
+
+async function syncLedger(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'ledger'
+  stageMessage.value = 'P7 账本同步中…'
+  try {
+    const result = await window.ink.chapter.syncLedger(projectId.value, chapterNo.value, {})
+    gateStore.applyReport(result.report)
+    stageMessage.value = `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline}`
+    message.success('账本已同步')
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
 }
 
 async function generate(): Promise<void> {
@@ -154,6 +207,14 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <p v-if="generationProgress" class="panel-note generation-progress">{{ generationProgress }}</p>
+    <div class="stage-toolbar panel">
+      <n-button size="small" :loading="stageBusy === 'revise'" @click="revise">修订 P5</n-button>
+      <n-button size="small" :loading="stageBusy === 'check'" @click="check">一致性 P6</n-button>
+      <n-button size="small" :loading="stageBusy === 'ledger'" @click="syncLedger"
+        >同步账本 P7</n-button
+      >
+      <span v-if="stageMessage" class="ink-muted">{{ stageMessage }}</span>
+    </div>
 
     <div class="manuscript-grid">
       <aside class="panel manuscript-left">

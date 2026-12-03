@@ -221,6 +221,30 @@ export interface ChapterGenerateReport {
   status: 'done' | 'skipped' | 'paused'
 }
 
+export interface ChapterReviseRequest {
+  drafterModel?: string
+}
+
+export interface ChapterReviseReport {
+  text: string
+  costCents: number
+  issues: number
+}
+
+export interface ChapterLedgerRequest {
+  drafterModel?: string
+}
+
+export interface ChapterLedgerReport {
+  entities: number
+  items: number
+  foreshadows: number
+  timeline: number
+  deltaPath: string
+  costCents: number
+  report: GateReport
+}
+
 export interface QualityRow {
   chapterNo: number
   title: string
@@ -609,6 +633,9 @@ export const IPC_CHANNELS = {
   chapterSaveDraft: 'ink:chapter:save-draft',
   chapterGenerate: 'ink:chapter:generate',
   chapterGenerateProgress: 'ink:chapter:generate-progress',
+  chapterRevise: 'ink:chapter:revise',
+  chapterCheck: 'ink:chapter:check',
+  chapterSyncLedger: 'ink:chapter:sync-ledger',
   qualityList: 'ink:quality:list',
   qualityDetail: 'ink:quality:detail',
   qualityReport: 'ink:quality:report',
@@ -669,6 +696,17 @@ export interface InkBridge {
       request: ChapterGenerateRequest,
     ): Promise<ChapterGenerateReport>
     onGenerateProgress(listener: (message: string) => void): () => void
+    revise(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterReviseRequest,
+    ): Promise<ChapterReviseReport>
+    check(projectId: string, chapterNo: number): Promise<GateReport>
+    syncLedger(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterLedgerRequest,
+    ): Promise<ChapterLedgerReport>
   }
   quality: {
     list(projectId: string): Promise<QualityRow[]>

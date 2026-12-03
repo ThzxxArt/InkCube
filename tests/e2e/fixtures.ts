@@ -138,6 +138,33 @@ export const test = base.extend({
             status: 'done',
           }),
           onGenerateProgress: () => () => undefined,
+          revise: async (_projectId: string, no: number) => ({
+            text: chapter(no).text,
+            costCents: 5,
+            issues: 1,
+          }),
+          check: async () => ({
+            pass: true,
+            blocking: [],
+            advisory: [],
+            evaluatedAt: now,
+            rulepackVersion: '1.0.0',
+          }),
+          syncLedger: async () => ({
+            entities: 1,
+            items: 1,
+            foreshadows: 1,
+            timeline: 1,
+            deltaPath: '/tmp/inkcube-demo/ledger/ch004.delta.yaml',
+            costCents: 5,
+            report: {
+              pass: true,
+              blocking: [],
+              advisory: [],
+              evaluatedAt: now,
+              rulepackVersion: '1.0.0',
+            },
+          }),
         },
         quality: {
           list: async () =>

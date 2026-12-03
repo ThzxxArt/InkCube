@@ -23,6 +23,12 @@ const api: InkBridge = {
       ipcRenderer.on(IPC_CHANNELS.chapterGenerateProgress, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chapterGenerateProgress, handler)
     },
+    revise: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRevise, projectId, chapterNo, request),
+    check: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterCheck, projectId, chapterNo),
+    syncLedger: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterSyncLedger, projectId, chapterNo, request),
   },
   quality: {
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityList, projectId),

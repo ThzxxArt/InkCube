@@ -1,0 +1,156 @@
+import { InkError, type GateReport, type ProjectSummary } from '@inkcube/contract'
+import { formatChapterHeading } from '@inkcube/domain'
+import type {
+  LedgerDeltaOperation,
+  LedgerDeltaResult,
+  ProjectSettings,
+  WorkspaceService,
+} from './workspace.js'
+
+export interface StageModelRequest {
+  purpose: 'revise' | 'ledger'
+  system: string
+  prompt: string
+  maxTokens: number
+  temperature: number
+}
+
+export interface StageModelResponse {
+  text: string
+  costCents: number
+}
+
+export interface StageModel {
+  complete(request: StageModelRequest): Promise<StageModelResponse>
+}
+
+export interface ReviseReport {
+  text: string
+  costCents: number
+  issues: number
+}
+
+export interface LedgerSyncReport extends LedgerDeltaResult {
+  report: GateReport
+  costCents: number
+}
+
+/**
+ * P5/P6/P7 人工阶段能力：
+ * - revise：按最新 review issues 修订正文；
+ * - check：跑 P6 门控并写 pipeline_state；
+ * - syncLedger：模型抽取账本 delta，事务写入 8 类账本并跑 P7 门控。
+ */
+export class ChapterStageService {
+  constructor(private readonly workspace: WorkspaceService) {}
+
+  async revise(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<ReviseReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
+    const review = this.workspace.readReview(root, chapterNo)
+    if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
+    const issues = Array.isArray(review.issues) ? review.issues : []
+    const response = await model.complete({
+      purpose: 'revise',
+      system: '你是 InkCube 的修订执笔。只输出修订后的 Markdown 正文，不要解释。',
+      prompt: `修订《${project.title}》第 ${chapterNo} 章，保持标题与字数区间。
+必须逐条修复以下评审问题：
+${JSON.stringify(issues)}
+保留已达标段落，不要新增解释性文字。
+当前正文：
+${chapter.text}`,
+      maxTokens: 12000,
+      temperature: 1.1,
+    })
+    const text = normalizeRevision(response.text, chapterNo, chapter.title)
+    this.workspace.saveDraft(root, chapterNo, text)
+    this.workspace.markStage(root, chapterNo, 'P5')
+    return { text, costCents: response.costCents, issues: issues.length }
+  }
+
+  check(root: string, chapterNo: number): GateReport {
+    const report = this.workspace.submitStage(root, chapterNo, 'P6')
+    this.workspace.markStage(root, chapterNo, 'P6')
+    return report
+  }
+
+  async syncLedger(
+    root: string,
+    project: ProjectSummary,
+    settings: ProjectSettings,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<LedgerSyncReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法同步账本')
+    const response = await model.complete({
+      purpose: 'ledger',
+      system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: `从《${project.title}》第 ${chapterNo} 章抽取状态变化。
+只输出 JSON：
+{"delta":[
+{"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
+{"op":"item.upsert","name":"","owner":"","state":"holding|destroyed|transferred","evidence":""},
+{"op":"foreshadow.upsert","code":"FS-001","title":"","state":"planted|advanced|paid|abandoned","plannedPayoff":10},
+{"op":"timeline.add","storyTime":"","summary":"","location":"","cast":[]}
+]}
+没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
+正文：
+${chapter.text}`,
+      maxTokens: 4000,
+      temperature: 0.2,
+    })
+    const delta = parseDelta(response.text)
+    const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta)
+    const report = this.workspace.submitStage(root, chapterNo, 'P7')
+    this.workspace.markStage(root, chapterNo, 'P7')
+    return { ...applied, report, costCents: response.costCents }
+  }
+}
+
+function normalizeRevision(raw: string, chapterNo: number, title: string): string {
+  let value = raw.trim()
+  if (value.startsWith('```')) {
+    value = value
+      .replace(/^```[a-zA-Z]*\s*/u, '')
+      .replace(/```$/u, '')
+      .trim()
+  }
+  if (!value.startsWith('# ')) {
+    value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
+  }
+  return `${value}\n`
+}
+
+function parseDelta(text: string): LedgerDeltaOperation[] {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '账本 delta 缺少 JSON 对象')
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.slice(start, end + 1)) as unknown
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '账本 delta JSON 解析失败', error)
+  }
+  const delta = (raw as { delta?: unknown }).delta
+  if (!Array.isArray(delta) || delta.length > 100) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
+  }
+  return delta.map((item) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 项必须是对象')
+    }
+    const operation = item as Record<string, unknown>
+    if (typeof operation.op !== 'string') {
+      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 缺 op')
+    }
+    return operation as LedgerDeltaOperation
+  })
+}

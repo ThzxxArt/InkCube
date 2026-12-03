@@ -60,6 +60,19 @@ export interface ProjectSettings {
   budgetCents: number
 }
 
+export interface LedgerDeltaOperation {
+  op: 'entity.upsert' | 'item.upsert' | 'foreshadow.upsert' | 'timeline.add'
+  [key: string]: unknown
+}
+
+export interface LedgerDeltaResult {
+  entities: number
+  items: number
+  foreshadows: number
+  timeline: number
+  deltaPath: string
+}
+
 export class WorkspaceService {
   private readonly handles = new Map<string, ProjectHandle>()
   private readonly projects = new ProjectService()
@@ -815,6 +828,220 @@ export class WorkspaceService {
         )
         .run(handle.id, chapterNo, now)
     })
+  }
+
+  markStage(rootPathInput: string, chapterNo: number, stage: string): void {
+    const { handle } = this.handleFor(rootPathInput)
+    const now = Date.now()
+    handle.database.transaction(() => {
+      handle.database.db
+        .prepare(
+          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, ?, NULL, 0, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = excluded.stage, updated_at = excluded.updated_at`,
+        )
+        .run(handle.id, chapterNo, stage, now)
+      handle.database.db
+        .prepare('UPDATE chapter SET status = ? WHERE project_id = ? AND no = ?')
+        .run(stage, handle.id, chapterNo)
+    })
+  }
+
+  applyLedgerDelta(
+    rootPathInput: string,
+    chapterNo: number,
+    operations: readonly LedgerDeltaOperation[],
+  ): LedgerDeltaResult {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const result = { entities: 0, items: 0, foreshadows: 0, timeline: 0 }
+    const now = new Date().toISOString()
+    handle.database.transaction(() => {
+      for (const operation of operations) {
+        switch (operation.op) {
+          case 'entity.upsert': {
+            const kind = String(operation.kind ?? '').trim()
+            const name = String(operation.name ?? '').trim()
+            if (!kind || !name) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'entity.upsert 缺 kind/name')
+            }
+            const existing = handle.database.db
+              .prepare(
+                'SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
+              )
+              .get(handle.id, kind, name) as { id: string; fields_json: string } | undefined
+            const fields = {
+              ...parseJsonObject(existing?.fields_json ?? '{}'),
+              summary: String(operation.summary ?? ''),
+            }
+            const locked =
+              typeof operation.locked === 'string' && operation.locked.trim()
+                ? JSON.stringify(operation.locked.trim())
+                : null
+            if (existing) {
+              handle.database.db
+                .prepare(
+                  `UPDATE ledger_entity SET fields_json = ?, locked_json = COALESCE(?, locked_json),
+                     status = ?, version = version + 1 WHERE id = ?`,
+                )
+                .run(
+                  JSON.stringify(fields),
+                  locked,
+                  String(operation.status ?? 'active'),
+                  existing.id,
+                )
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_entity
+                   (id, project_id, kind, name, aliases_json, fields_json, locked_json, first_chapter, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  kind,
+                  name,
+                  JSON.stringify(
+                    Array.isArray(operation.aliases) ? operation.aliases.map(String) : [],
+                  ),
+                  JSON.stringify(fields),
+                  locked,
+                  chapterNo,
+                  String(operation.status ?? 'active'),
+                )
+            }
+            result.entities += 1
+            break
+          }
+          case 'item.upsert': {
+            const name = String(operation.name ?? '').trim()
+            const state = String(operation.state ?? 'holding')
+            if (!name || !['holding', 'destroyed', 'transferred'].includes(state)) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'item.upsert 参数非法')
+            }
+            const existing = handle.database.db
+              .prepare('SELECT id FROM ledger_item WHERE project_id = ? AND name = ?')
+              .get(handle.id, name) as { id: string } | undefined
+            if (existing) {
+              handle.database.db
+                .prepare('UPDATE ledger_item SET owner = ?, state = ?, evidence = ? WHERE id = ?')
+                .run(
+                  String(operation.owner ?? ''),
+                  state,
+                  String(operation.evidence ?? ''),
+                  existing.id,
+                )
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_item (id, project_id, chapter_no, name, owner, state, evidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  chapterNo,
+                  name,
+                  String(operation.owner ?? ''),
+                  state,
+                  String(operation.evidence ?? ''),
+                )
+            }
+            result.items += 1
+            break
+          }
+          case 'foreshadow.upsert': {
+            const code = String(operation.code ?? '').trim()
+            const title = String(operation.title ?? '').trim()
+            if (!code || !title) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow.upsert 缺 code/title')
+            }
+            const state = String(operation.state ?? 'advanced')
+            if (!['planted', 'advanced', 'paid', 'abandoned'].includes(state)) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow state 非法')
+            }
+            const existing = handle.database.db
+              .prepare('SELECT id FROM ledger_foreshadow WHERE project_id = ? AND code = ?')
+              .get(handle.id, code) as { id: string } | undefined
+            if (existing) {
+              handle.database.db
+                .prepare(
+                  'UPDATE ledger_foreshadow SET title = ?, state = ?, paid_chapter = ? WHERE id = ?',
+                )
+                .run(title, state, state === 'paid' ? chapterNo : null, existing.id)
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_foreshadow
+                   (id, project_id, code, title, planted_chapter, planned_payoff, paid_chapter, state, weight)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  code,
+                  title,
+                  Number(operation.plantedChapter ?? chapterNo),
+                  Number(operation.plannedPayoff ?? 0) || null,
+                  state === 'paid' ? chapterNo : null,
+                  state,
+                  Number(operation.weight ?? 1),
+                )
+            }
+            result.foreshadows += 1
+            break
+          }
+          case 'timeline.add': {
+            const summary = String(operation.summary ?? '').trim()
+            const storyTime = String(operation.storyTime ?? '').trim()
+            if (!summary || !storyTime) {
+              throw new InkError(
+                'INK_DELTA_LEDGER_INCONSISTENT',
+                'timeline.add 缺 summary/storyTime',
+              )
+            }
+            const seq = (
+              handle.database.db
+                .prepare(
+                  'SELECT COALESCE(MAX(seq), 0) AS seq FROM ledger_timeline WHERE project_id = ?',
+                )
+                .get(handle.id) as { seq: number }
+            ).seq
+            handle.database.db
+              .prepare(
+                `INSERT INTO ledger_timeline
+                 (id, project_id, seq, story_time, chapter_no, summary, location, cast_json)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              )
+              .run(
+                randomUUID(),
+                handle.id,
+                seq + 1,
+                storyTime,
+                chapterNo,
+                summary,
+                String(operation.location ?? ''),
+                JSON.stringify(Array.isArray(operation.cast) ? operation.cast.map(String) : []),
+              )
+            result.timeline += 1
+            break
+          }
+          default:
+            throw new InkError(
+              'INK_DELTA_LEDGER_INCONSISTENT',
+              `未知账本操作：${String(operation.op)}`,
+            )
+        }
+      }
+    })
+    const deltaPath = this.writeYaml(root, 'ledger', `ch${padded(chapterNo)}.delta.yaml`, {
+      schema: 'inkcube/ledger-delta@1',
+      chapter: chapterNo,
+      appliedAt: now,
+      delta: operations,
+    })
+    return { ...result, deltaPath }
   }
 
   /**
