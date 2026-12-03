@@ -18,6 +18,8 @@
 - **导出与 CLI**：Markdown / TXT / DOCX / EPUB 3（含 nav、NCX、spine、XML 转义）；`inkcube export <项目目录>` 读取 SQLite + `chapters/*.md` 真实导出；章节标题自动去重。
 - **M3 夜航闭环**：`NightChapterPipeline` 章卡 → 初稿 → 评审 → 摘要/交接 → P9 门控 → 归档；不通过不归档；`NightRunService` 章数/预算/质量下限/自动修订/异常挂起；夜航控制台、进度、日报；DeepSeek 密钥写入系统钥匙串。
 - **M4 数据管理**：项目级 `VACUUM INTO` 备份（保留 5 份）；`.inkproject` 整项目打包/原子还原（文件 + DB 快照 + manifest）；全部数据 zip；诊断包（版本/插件/完整性/事件元数据，脱敏无正文）；CLI `bundle` / `restore`。
+- **M4 投稿包**：13 项 SC-01..13 自查（machine 硬门槛 + 加权 19 分 / 通过线 16），平台章节命名、简介、标签、更新节奏、AI 声明、自查 Markdown；CLI `inkcube submission`。
+- **M4 插件安装**：本地目录 / `.inkpkg` zip、入口 checksum 校验、敏感权限确认、安装目录隔离；启用状态持久化到 `plugins.json`。
 
 ## [0.3.0] - 2026-12-03
 

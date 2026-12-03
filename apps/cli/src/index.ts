@@ -6,6 +6,7 @@ import { RULEPACK_VERSION } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { readProjectExport } from '@inkcube/engine'
 import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
+import { createSubmissionPackage } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
@@ -17,6 +18,7 @@ const HELP = `InkCube CLI (headless)
   inkcube lint <file>            对章节 Markdown 跑确定性机检
   inkcube count <file>           按规则书 §11.1 统计字数
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
+  inkcube submission <root>      生成平台投稿包（13 项自查）
   inkcube bundle <projectRoot>   打包 .inkproject（文件 + DB 快照 + manifest）
   inkcube restore <bundle>       还原 .inkproject 到新目录
   inkcube rules                  输出规则包概览
@@ -26,6 +28,20 @@ export 选项:
   -o, --out <file>               输出文件；目录则按书名生成
   -f, --format <format>           md | txt | docx | epub（默认按扩展名）
   --no-toc                       不生成目录（md）
+
+submission 选项:
+  -o, --out <file>               输出 zip
+  --synopsis <file>              简介文本文件
+  --tags <a,b,c>                 3–5 个标签
+  --update-plan <text>           更新节奏声明
+  --copyright <text>             版权声明
+  --notes <text>                 AI 参与说明与备注
+  --hook-score <0-15>            第 1 章开篇钩子分
+  --min-score <n>                黄金三章门槛（默认 120）
+  --cover-ok                     封面素材已确认
+  --hooks-ok                     完读钩子已抽检
+  --forbidden <a,b>              平台禁词
+  --no-ai                        未使用 AI
 
 全局选项:
   --json                         以 JSON 输出
@@ -100,6 +116,17 @@ async function main(): Promise<number> {
       out: { type: 'string', short: 'o' },
       format: { type: 'string', short: 'f' },
       'no-toc': { type: 'boolean', default: false },
+      synopsis: { type: 'string' },
+      tags: { type: 'string' },
+      'update-plan': { type: 'string' },
+      copyright: { type: 'string' },
+      notes: { type: 'string' },
+      'hook-score': { type: 'string' },
+      'min-score': { type: 'string' },
+      'cover-ok': { type: 'boolean', default: false },
+      'hooks-ok': { type: 'boolean', default: false },
+      forbidden: { type: 'string' },
+      'no-ai': { type: 'boolean', default: false },
     },
     allowPositionals: true,
   })
@@ -181,6 +208,47 @@ async function main(): Promise<number> {
         )
       else process.stdout.write(`${values.out}\n`)
       return 0
+    }
+    case 'submission': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      if (!values.out) throw new Error('缺少 --out')
+      if (!values.synopsis) throw new Error('缺少 --synopsis <file>')
+      const data = readProjectExport(root)
+      const { buffer, report } = await createSubmissionPackage({
+        project: data.project,
+        chapters: data.chapters,
+        synopsis: readFileSync(values.synopsis, 'utf8'),
+        tags: (values.tags ?? '')
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+        updatePlan: values['update-plan'] ?? '每周更新 3 章',
+        copyright: values.copyright ?? '作者保留全部版权',
+        aiAssisted: !values['no-ai'],
+        notes: values.notes ?? '本书使用 AI 辅助，最终由作者审核。',
+        wordsMin: data.settings.wordsMin,
+        wordsMax: data.settings.wordsMax,
+        minScore: Number(values['min-score'] ?? data.settings.minScore),
+        hookScore: Number(values['hook-score'] ?? 0),
+        hooksVerified: values['hooks-ok'],
+        coverCompliant: values['cover-ok'],
+        forbiddenWords: (values.forbidden ?? '')
+          .split(',')
+          .map((word) => word.trim())
+          .filter(Boolean),
+      })
+      writeFileSync(values.out, buffer)
+      if (values.json) {
+        process.stdout.write(
+          `${JSON.stringify({ output: values.out, passed: report.passed, score: report.weightedScore, missing: report.missing }, null, 2)}\n`,
+        )
+      } else {
+        process.stdout.write(
+          `投稿包 ${values.out}：${report.weightedScore}/${report.maxScore}，${report.passed ? '可投稿' : `待修复 ${report.missing.join(', ')}`}\n`,
+        )
+      }
+      return report.passed ? 0 : 1
     }
     case 'restore': {
       const bundle = args[0]

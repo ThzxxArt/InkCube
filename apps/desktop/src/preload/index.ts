@@ -52,6 +52,7 @@ const api: InkBridge = {
   plugins: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsList),
     toggle: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsToggle, id),
+    install: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsInstall),
   },
   nightRun: {
     start: (projectId, request) =>

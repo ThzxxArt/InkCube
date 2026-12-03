@@ -387,6 +387,7 @@ export interface PluginSummary {
   enabled: boolean
   status: 'active' | 'disabled' | 'failed'
   permissions: Record<string, unknown>
+  source?: 'builtin' | 'installed' | 'example'
   lastError?: string
 }
 
@@ -526,6 +527,7 @@ export const IPC_CHANNELS = {
   eventsSubscribe: 'ink:events:subscribe',
   pluginsList: 'ink:plugins:list',
   pluginsToggle: 'ink:plugins:toggle',
+  pluginsInstall: 'ink:plugins:install',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   secretsStatus: 'ink:secrets:status',
@@ -585,6 +587,7 @@ export interface InkBridge {
   plugins: {
     list(): Promise<PluginSummary[]>
     toggle(id: string): Promise<void>
+    install(): Promise<PluginSummary[]>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>

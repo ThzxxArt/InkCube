@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { NButton, NSwitch, NTag } from 'naive-ui'
+import { NButton, NSwitch, NTag, useMessage } from 'naive-ui'
 import type { PluginSummary } from '@inkcube/contract'
+
+const message = useMessage()
 
 const fallback: PluginSummary[] = [
   {
@@ -46,8 +48,20 @@ async function load(): Promise<void> {
 async function toggle(plugin: PluginSummary): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     await window.ink.plugins.toggle(plugin.id)
+    await load()
+  } else {
+    plugin.enabled = !plugin.enabled
   }
-  plugin.enabled = !plugin.enabled
+}
+
+async function install(): Promise<void> {
+  if (!window.ink) return
+  try {
+    plugins.value = await window.ink.plugins.install()
+    message.success('插件已安装')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 function permissionsText(plugin: PluginSummary): string {
@@ -68,7 +82,7 @@ onMounted(() => {
         <h1>插件台</h1>
         <p class="ink-muted">8 类贡献点 / 10 个 kind；禁用即移除 UI 贡献点，不刷新整页。</p>
       </div>
-      <div class="page-actions"><n-button type="primary">安装插件</n-button></div>
+      <div class="page-actions"><n-button type="primary" @click="install">安装插件</n-button></div>
     </header>
 
     <div class="plugin-grid">
@@ -94,6 +108,7 @@ onMounted(() => {
         </div>
         <div class="entity-chip-row">
           <span v-for="kind in plugin.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
+          <span v-if="plugin.source" class="ink-chip">{{ plugin.source }}</span>
         </div>
         <p class="mono permission-line">{{ permissionsText(plugin) }}</p>
         <div class="plugin-actions">

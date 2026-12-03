@@ -122,7 +122,11 @@ export async function restoreProjectBundle(
     if (existsSync(target)) rmSync(target, { recursive: true, force: true })
     renameSync(staging, target)
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true })
+    try {
+      rmSync(staging, { recursive: true, force: true })
+    } catch {
+      // Windows 下文件句柄释放可能滞后；清理失败不应覆盖原始错误
+    }
     throw error
   }
   return new ProjectService().summary(target)

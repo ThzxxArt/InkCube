@@ -1,5 +1,14 @@
-import { join } from 'node:path'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { join, relative, resolve } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import JSZip from 'jszip'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
@@ -31,7 +40,7 @@ import {
   type NightModel,
 } from '@inkcube/engine'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
-import { loadPluginManifest } from '@inkcube/kernel'
+import { loadPluginManifest, verifyEntryChecksum } from '@inkcube/kernel'
 import { createDeepSeekProvider } from '@inkcube/providers'
 import { createSafeStorageKeychain } from './secrets'
 
@@ -41,6 +50,30 @@ let mainWindow: BrowserWindow | null = null
 let nightRunActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
+
+function installedPluginsDirectory(): string {
+  return join(app.getPath('userData'), 'plugins')
+}
+
+function disabledPluginsPath(): string {
+  return join(app.getPath('userData'), 'plugins.json')
+}
+
+function loadDisabledPlugins(): void {
+  if (!existsSync(disabledPluginsPath())) return
+  try {
+    const value = JSON.parse(readFileSync(disabledPluginsPath(), 'utf8')) as unknown
+    if (Array.isArray(value)) {
+      for (const id of value) if (typeof id === 'string') disabledPlugins.add(id)
+    }
+  } catch {
+    // 配置损坏时按全部启用处理
+  }
+}
+
+function persistDisabledPlugins(): void {
+  writeFileSync(disabledPluginsPath(), JSON.stringify([...disabledPlugins].sort(), null, 2), 'utf8')
+}
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -90,6 +123,7 @@ function requireProject(projectId: string): ProjectSummary {
 
 function pluginDirectories(): string[] {
   const candidates = [
+    installedPluginsDirectory(),
     join(process.cwd(), 'examples/plugins'),
     join(app.getAppPath(), '../../examples/plugins'),
   ]
@@ -109,14 +143,17 @@ function pluginDirectories(): string[] {
 
 function listPlugins(): PluginSummary[] {
   const result: PluginSummary[] = []
+  const seen = new Set<string>()
+  const installedRoot = installedPluginsDirectory()
   for (const root of pluginDirectories()) {
     for (const dir of readdirSync(root, { withFileTypes: true })) {
       if (!dir.isDirectory() || dir.name === 'shared') continue
       try {
         const parsed = loadPluginManifest(join(root, dir.name, 'plugin.yaml'), {
-          hostVersion: '0.3.0',
+          hostVersion: app.getVersion(),
           nodeVersion: process.versions.node,
         })
+        if (seen.has(parsed.manifest.id)) continue
         const enabled = !disabledPlugins.has(parsed.manifest.id)
         result.push({
           id: parsed.manifest.id,
@@ -126,13 +163,97 @@ function listPlugins(): PluginSummary[] {
           enabled,
           status: enabled ? 'active' : 'disabled',
           permissions: parsed.manifest.permissions as Record<string, unknown>,
+          source: resolve(root) === resolve(installedRoot) ? 'installed' : 'example',
         })
+        seen.add(parsed.manifest.id)
       } catch {
         // 无效清单由契约检查单独报告，这里不阻塞书架
       }
     }
   }
   return result
+}
+
+async function installPlugin(): Promise<PluginSummary[]> {
+  const result = await dialog.showOpenDialog({
+    title: '安装插件',
+    properties: ['openFile', 'openDirectory'],
+    filters: [{ name: 'InkCube 插件包', extensions: ['inkpkg', 'zip'] }],
+  })
+  if (result.canceled || !result.filePaths[0]) return listPlugins()
+  const selected = result.filePaths[0]
+  let source = selected
+  let temporary: string | undefined
+  try {
+    if (selected.toLowerCase().endsWith('.inkpkg') || selected.toLowerCase().endsWith('.zip')) {
+      temporary = join(app.getPath('userData'), '.plugin-install', randomUUID())
+      mkdirSync(temporary, { recursive: true })
+      const zip = await JSZip.loadAsync(readFileSync(selected))
+      for (const [name, entry] of Object.entries(zip.files)) {
+        const normalized = name.replaceAll('\\', '/')
+        if (entry.dir) continue
+        if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
+          throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件包路径越界：${name}`)
+        }
+        const target = join(temporary, normalized)
+        mkdirSync(join(target, '..'), { recursive: true })
+        writeFileSync(target, await entry.async('nodebuffer'))
+      }
+      source = temporary
+    }
+    let manifestPath = join(source, 'plugin.yaml')
+    if (!existsSync(manifestPath)) {
+      const directory = readdirSync(source, { withFileTypes: true }).find((entry) =>
+        entry.isDirectory(),
+      )
+      if (!directory) throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包缺少 plugin.yaml')
+      source = join(source, directory.name)
+      manifestPath = join(source, 'plugin.yaml')
+    }
+    const parsed = loadPluginManifest(manifestPath, {
+      hostVersion: app.getVersion(),
+      nodeVersion: process.versions.node,
+      baseDir: source,
+    })
+    if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
+      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
+    }
+    const relativeEntry = relative(source, parsed.entryPath)
+    if (
+      relativeEntry.startsWith('..') ||
+      resolve(source, relativeEntry) !== resolve(parsed.entryPath)
+    ) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
+    }
+    const sensitive =
+      (parsed.manifest.permissions.net?.length ?? 0) > 0 ||
+      (parsed.manifest.permissions.fs?.write?.length ?? 0) > 0 ||
+      (parsed.manifest.permissions.secrets?.length ?? 0) > 0
+    if (sensitive) {
+      const confirm = await dialog.showMessageBox({
+        type: 'warning',
+        title: '插件权限确认',
+        message: `插件「${parsed.manifest.name}」请求敏感权限`,
+        detail: JSON.stringify(parsed.manifest.permissions, null, 2),
+        buttons: ['取消', '允许'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户拒绝插件权限')
+    }
+    const target = join(
+      installedPluginsDirectory(),
+      `${parsed.manifest.id}@${parsed.manifest.version}`,
+    )
+    rmSync(target, { recursive: true, force: true })
+    mkdirSync(installedPluginsDirectory(), { recursive: true })
+    cpSync(source, target, { recursive: true })
+    disabledPlugins.delete(parsed.manifest.id)
+    persistDisabledPlugins()
+    return listPlugins()
+  } finally {
+    if (temporary) rmSync(temporary, { recursive: true, force: true })
+  }
 }
 
 interface ModelPrice {
@@ -395,7 +516,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.pluginsToggle, (_event, id: string) => {
     if (disabledPlugins.has(id)) disabledPlugins.delete(id)
     else disabledPlugins.add(id)
+    persistDisabledPlugins()
   })
+  ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
   ipcMain.handle(
     IPC_CHANNELS.nightRunStart,
     (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),
@@ -489,6 +612,7 @@ app.whenReady().then(() => {
   workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
   const keychain = createSafeStorageKeychain()
   secrets = new SecretService(keychain ?? new MemoryKeychain())
+  loadDisabledPlugins()
 
   app.on('browser-window-created', (_event, window) => {
     optimizer.watchWindowShortcuts(window)

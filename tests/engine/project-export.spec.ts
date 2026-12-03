@@ -28,6 +28,7 @@ describe('project export snapshot', () => {
       service.saveDraft(root, 1, '# 第1章 雾\n\n第一段。')
       const data = readProjectExport(root)
       expect(data.project.title).toBe('导出样书')
+      expect(data.settings).toMatchObject({ wordsMin: 10, wordsMax: 2000, minScore: 120 })
       expect(data.chapters.map((chapter) => chapter.no)).toEqual([1, 2])
       expect(data.chapters[0]?.content).toContain('第一段')
       expect(data.chapters[1]?.title).toBe('回声')
