@@ -155,6 +155,9 @@ export const test = base.extend({
             items: 1,
             foreshadows: 1,
             timeline: 1,
+            factions: 1,
+            powers: 1,
+            addresses: 1,
             deltaPath: '/tmp/inkcube-demo/ledger/ch004.delta.yaml',
             costCents: 5,
             report: {
@@ -164,6 +167,14 @@ export const test = base.extend({
               evaluatedAt: now,
               rulepackVersion: '1.0.0',
             },
+          }),
+          finalize: async () => ({
+            receipt: {
+              txid: 'tx-demo',
+              idempotent: false,
+              committedAt: now,
+            },
+            costCents: 5,
           }),
         },
         quality: {

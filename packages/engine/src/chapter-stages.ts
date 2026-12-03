@@ -1,4 +1,9 @@
-import { InkError, type GateReport, type ProjectSummary } from '@inkcube/contract'
+import {
+  InkError,
+  type ArchiveReceipt,
+  type GateReport,
+  type ProjectSummary,
+} from '@inkcube/contract'
 import { formatChapterHeading } from '@inkcube/domain'
 import type {
   LedgerDeltaOperation,
@@ -8,7 +13,7 @@ import type {
 } from './workspace.js'
 
 export interface StageModelRequest {
-  purpose: 'revise' | 'ledger'
+  purpose: 'revise' | 'ledger' | 'summary'
   system: string
   prompt: string
   maxTokens: number
@@ -35,11 +40,30 @@ export interface LedgerSyncReport extends LedgerDeltaResult {
   costCents: number
 }
 
+export interface FinalizeReport {
+  receipt: ArchiveReceipt
+  costCents: number
+}
+
+const SUMMARY_FIELDS = [
+  '主线推进',
+  '场景',
+  'cast',
+  '道具变动',
+  '时间跨度',
+  '伏笔动作',
+  '情绪曲线',
+  '钩子',
+  '风险',
+  '下章接口',
+] as const
+
 /**
- * P5/P6/P7 人工阶段能力：
+ * P5/P6/P7/P8 人工阶段能力：
  * - revise：按最新 review issues 修订正文；
  * - check：跑 P6 门控并写 pipeline_state；
- * - syncLedger：模型抽取账本 delta，事务写入 8 类账本并跑 P7 门控。
+ * - syncLedger：模型抽取账本 delta，事务写入七类账本（禁忌账本由人工/P1 维护）并跑 P7 门控；
+ * - finalize：模型生成摘要卡与交接，写 P8 产物并跑 P9 门控归档。
  */
 export class ChapterStageService {
   constructor(private readonly workspace: WorkspaceService) {}
@@ -79,6 +103,32 @@ ${chapter.text}`,
     return report
   }
 
+  async finalize(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<FinalizeReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法定稿')
+    const response = await model.complete({
+      purpose: 'summary',
+      system: '你是 InkCube 的归档整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: `为《${project.title}》第 ${chapterNo} 章生成 P8 摘要卡与交接。
+只输出 JSON：
+{"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":${chapterNo + 1},"openThreads":[],"notes":""}}
+十个字段都必须非空。正文：
+${chapter.text}`,
+      maxTokens: 2600,
+      temperature: 0.4,
+    })
+    const parsed = parseSummary(response.text)
+    this.workspace.saveSummary(root, chapterNo, parsed.summary, parsed.handoff)
+    this.workspace.markStage(root, chapterNo, 'P8')
+    const receipt = await this.workspace.archiveChapter(root, chapterNo)
+    return { receipt, costCents: response.costCents }
+  }
+
   async syncLedger(
     root: string,
     project: ProjectSummary,
@@ -97,7 +147,10 @@ ${chapter.text}`,
 {"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
 {"op":"item.upsert","name":"","owner":"","state":"holding|destroyed|transferred","evidence":""},
 {"op":"foreshadow.upsert","code":"FS-001","title":"","state":"planted|advanced|paid|abandoned","plannedPayoff":10},
-{"op":"timeline.add","storyTime":"","summary":"","location":"","cast":[]}
+{"op":"timeline.add","storyTime":"","summary":"","location":"","cast":[]},
+{"op":"faction.upsert","a":"","b":"","relation":"","since":1,"evidence":""},
+{"op":"power.upsert","owner":"","name":"","level":"","cost":"","limits":"","evidence":""},
+{"op":"address.upsert","from":"","to":"","term":"","context":"","evidence":""}
 ]}
 没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
 正文：
@@ -125,6 +178,42 @@ function normalizeRevision(raw: string, chapterNo: number, title: string): strin
     value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
   }
   return `${value}\n`
+}
+
+function parseSummary(text: string): {
+  summary: Record<string, unknown>
+  handoff: Record<string, unknown>
+} {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '摘要卡缺少 JSON 对象')
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.slice(start, end + 1)) as unknown
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '摘要卡 JSON 解析失败', error)
+  }
+  const summary = (raw as { summary?: unknown }).summary
+  const handoff = (raw as { handoff?: unknown }).handoff
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 summary')
+  }
+  if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 handoff')
+  }
+  const card = summary as Record<string, unknown>
+  for (const field of SUMMARY_FIELDS) {
+    const value = card[field]
+    const valid = Array.isArray(value)
+      ? value.length > 0
+      : typeof value === 'string' && value.trim().length > 0
+    if (!valid) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `摘要卡缺字段：${field}`)
+    }
+  }
+  return { summary: card, handoff: handoff as Record<string, unknown> }
 }
 
 function parseDelta(text: string): LedgerDeltaOperation[] {

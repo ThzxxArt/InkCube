@@ -27,7 +27,7 @@ const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
 const generationProgress = ref('')
-const stageBusy = ref<'revise' | 'check' | 'ledger' | ''>('')
+const stageBusy = ref<'revise' | 'check' | 'ledger' | 'finalize' | ''>('')
 const stageMessage = ref('')
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 let autosave: ReturnType<typeof setTimeout> | undefined
@@ -124,8 +124,26 @@ async function syncLedger(): Promise<void> {
   try {
     const result = await window.ink.chapter.syncLedger(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
-    stageMessage.value = `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline}`
+    stageMessage.value = `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
     message.success('账本已同步')
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
+}
+
+async function finalize(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'finalize'
+  stageMessage.value = 'P8 摘要与定稿中…'
+  try {
+    const result = await window.ink.chapter.finalize(projectId.value, chapterNo.value, {})
+    await chapterStore.load(projectId.value, chapterNo.value)
+    if (chapterStore.current?.text) text.value = chapterStore.current.text
+    stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`
+    message.success('本章已定稿归档')
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -212,6 +230,9 @@ onBeforeUnmount(() => {
       <n-button size="small" :loading="stageBusy === 'check'" @click="check">一致性 P6</n-button>
       <n-button size="small" :loading="stageBusy === 'ledger'" @click="syncLedger"
         >同步账本 P7</n-button
+      >
+      <n-button size="small" :loading="stageBusy === 'finalize'" @click="finalize"
+        >定稿 P8</n-button
       >
       <span v-if="stageMessage" class="ink-muted">{{ stageMessage }}</span>
     </div>

@@ -240,9 +240,21 @@ export interface ChapterLedgerReport {
   items: number
   foreshadows: number
   timeline: number
+  factions: number
+  powers: number
+  addresses: number
   deltaPath: string
   costCents: number
   report: GateReport
+}
+
+export interface ChapterFinalizeRequest {
+  drafterModel?: string
+}
+
+export interface ChapterFinalizeReport {
+  receipt: ArchiveReceipt
+  costCents: number
 }
 
 export interface QualityRow {
@@ -636,6 +648,7 @@ export const IPC_CHANNELS = {
   chapterRevise: 'ink:chapter:revise',
   chapterCheck: 'ink:chapter:check',
   chapterSyncLedger: 'ink:chapter:sync-ledger',
+  chapterFinalize: 'ink:chapter:finalize',
   qualityList: 'ink:quality:list',
   qualityDetail: 'ink:quality:detail',
   qualityReport: 'ink:quality:report',
@@ -707,6 +720,11 @@ export interface InkBridge {
       chapterNo: number,
       request: ChapterLedgerRequest,
     ): Promise<ChapterLedgerReport>
+    finalize(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterFinalizeRequest,
+    ): Promise<ChapterFinalizeReport>
   }
   quality: {
     list(projectId: string): Promise<QualityRow[]>

@@ -29,6 +29,8 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterCheck, projectId, chapterNo),
     syncLedger: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSyncLedger, projectId, chapterNo, request),
+    finalize: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterFinalize, projectId, chapterNo, request),
   },
   quality: {
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityList, projectId),

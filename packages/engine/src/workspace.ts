@@ -61,7 +61,14 @@ export interface ProjectSettings {
 }
 
 export interface LedgerDeltaOperation {
-  op: 'entity.upsert' | 'item.upsert' | 'foreshadow.upsert' | 'timeline.add'
+  op:
+    | 'entity.upsert'
+    | 'item.upsert'
+    | 'foreshadow.upsert'
+    | 'timeline.add'
+    | 'faction.upsert'
+    | 'power.upsert'
+    | 'address.upsert'
   [key: string]: unknown
 }
 
@@ -70,6 +77,9 @@ export interface LedgerDeltaResult {
   items: number
   foreshadows: number
   timeline: number
+  factions: number
+  powers: number
+  addresses: number
   deltaPath: string
 }
 
@@ -854,7 +864,15 @@ export class WorkspaceService {
     operations: readonly LedgerDeltaOperation[],
   ): LedgerDeltaResult {
     const { root, handle } = this.handleFor(rootPathInput)
-    const result = { entities: 0, items: 0, foreshadows: 0, timeline: 0 }
+    const result = {
+      entities: 0,
+      items: 0,
+      foreshadows: 0,
+      timeline: 0,
+      factions: 0,
+      powers: 0,
+      addresses: 0,
+    }
     const now = new Date().toISOString()
     handle.database.transaction(() => {
       for (const operation of operations) {
@@ -1025,6 +1043,130 @@ export class WorkspaceService {
                 JSON.stringify(Array.isArray(operation.cast) ? operation.cast.map(String) : []),
               )
             result.timeline += 1
+            break
+          }
+          case 'faction.upsert': {
+            const a = String(operation.a ?? '').trim()
+            const b = String(operation.b ?? '').trim()
+            const relation = String(operation.relation ?? '').trim()
+            if (!a || !b || !relation) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'faction.upsert 缺 a/b/relation')
+            }
+            const existing = handle.database.db
+              .prepare('SELECT id FROM ledger_faction WHERE project_id = ? AND a = ? AND b = ?')
+              .get(handle.id, a, b) as { id: string } | undefined
+            if (existing) {
+              handle.database.db
+                .prepare(
+                  'UPDATE ledger_faction SET relation = ?, since = ?, evidence = ? WHERE id = ?',
+                )
+                .run(
+                  relation,
+                  Number(operation.since ?? chapterNo),
+                  String(operation.evidence ?? ''),
+                  existing.id,
+                )
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_faction
+                   (id, project_id, chapter_no, a, b, relation, since, evidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  chapterNo,
+                  a,
+                  b,
+                  relation,
+                  Number(operation.since ?? chapterNo),
+                  String(operation.evidence ?? ''),
+                )
+            }
+            result.factions += 1
+            break
+          }
+          case 'power.upsert': {
+            const owner = String(operation.owner ?? '').trim()
+            const name = String(operation.name ?? '').trim()
+            if (!owner || !name) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'power.upsert 缺 owner/name')
+            }
+            const existing = handle.database.db
+              .prepare(
+                'SELECT id FROM ledger_power WHERE project_id = ? AND owner = ? AND name = ?',
+              )
+              .get(handle.id, owner, name) as { id: string } | undefined
+            if (existing) {
+              handle.database.db
+                .prepare(
+                  'UPDATE ledger_power SET level = ?, cost = ?, limits = ?, evidence = ? WHERE id = ?',
+                )
+                .run(
+                  String(operation.level ?? ''),
+                  String(operation.cost ?? ''),
+                  String(operation.limits ?? ''),
+                  String(operation.evidence ?? ''),
+                  existing.id,
+                )
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_power
+                   (id, project_id, chapter_no, owner, name, level, cost, limits, evidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  chapterNo,
+                  owner,
+                  name,
+                  String(operation.level ?? ''),
+                  String(operation.cost ?? ''),
+                  String(operation.limits ?? ''),
+                  String(operation.evidence ?? ''),
+                )
+            }
+            result.powers += 1
+            break
+          }
+          case 'address.upsert': {
+            const fromEntity = String(operation.from ?? '').trim()
+            const toEntity = String(operation.to ?? '').trim()
+            const term = String(operation.term ?? '').trim()
+            if (!fromEntity || !toEntity || !term) {
+              throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'address.upsert 缺 from/to/term')
+            }
+            const existing = handle.database.db
+              .prepare(
+                'SELECT id FROM ledger_address WHERE project_id = ? AND from_entity = ? AND to_entity = ? AND term = ?',
+              )
+              .get(handle.id, fromEntity, toEntity, term) as { id: string } | undefined
+            if (existing) {
+              handle.database.db
+                .prepare('UPDATE ledger_address SET context = ?, evidence = ? WHERE id = ?')
+                .run(String(operation.context ?? ''), String(operation.evidence ?? ''), existing.id)
+            } else {
+              handle.database.db
+                .prepare(
+                  `INSERT INTO ledger_address
+                   (id, project_id, chapter_no, from_entity, to_entity, term, context, evidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .run(
+                  randomUUID(),
+                  handle.id,
+                  chapterNo,
+                  fromEntity,
+                  toEntity,
+                  term,
+                  String(operation.context ?? ''),
+                  String(operation.evidence ?? ''),
+                )
+            }
+            result.addresses += 1
             break
           }
           default:

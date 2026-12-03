@@ -22,6 +22,8 @@ import {
   type BlueprintRequest,
   type ChapterGenerateReport,
   type ChapterGenerateRequest,
+  type ChapterFinalizeReport,
+  type ChapterFinalizeRequest,
   type ChapterLedgerReport,
   type ChapterLedgerRequest,
   type ChapterPlanInput,
@@ -610,7 +612,8 @@ function createStageModel(apiKey: string, drafterModel?: string): StageModel {
   return {
     async complete(prompt) {
       const response = await nightModel.complete({
-        purpose: prompt.purpose === 'revise' ? 'draft' : 'plan',
+        purpose:
+          prompt.purpose === 'revise' ? 'draft' : prompt.purpose === 'ledger' ? 'plan' : 'summary',
         chapterNo: 1,
         modelRole: 'drafter',
         system: prompt.system,
@@ -676,6 +679,29 @@ async function syncChapterLedger(
       createStageModel(apiKey, request.drafterModel),
     )
     return result
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+async function finalizeChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterFinalizeRequest,
+): Promise<ChapterFinalizeReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).finalize(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.drafterModel),
+    )
   } finally {
     chapterStageActive = false
   }
@@ -785,6 +811,11 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterSyncLedger,
     (_event, projectId: string, chapterNo: number, request: ChapterLedgerRequest) =>
       syncChapterLedger(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterFinalize,
+    (_event, projectId: string, chapterNo: number, request: ChapterFinalizeRequest) =>
+      finalizeChapter(projectId, chapterNo, request),
   )
   ipcMain.handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
     workspace.quality(rootFor(projectId)),

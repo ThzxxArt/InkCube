@@ -49,7 +49,7 @@ test('稿件台生成这一章并更新状态', async ({ page }) => {
   await expect(page.locator('.generation-progress')).toContainText('已归档')
 })
 
-test('稿件台阶段按钮：修订 / P6 / P7', async ({ page }) => {
+test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/manuscript/4')
   await page.waitForSelector('.ink-editor-content')
   await page.getByRole('button', { name: '修订 P5' }).click()
@@ -57,7 +57,9 @@ test('稿件台阶段按钮：修订 / P6 / P7', async ({ page }) => {
   await page.getByRole('button', { name: '一致性 P6' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P6 通过')
   await page.getByRole('button', { name: '同步账本 P7' }).click()
-  await expect(page.locator('.stage-toolbar')).toContainText('P7 同步')
+  await expect(page.locator('.stage-toolbar')).toContainText('势力 1')
+  await page.getByRole('button', { name: '定稿 P8' }).click()
+  await expect(page.locator('.stage-toolbar')).toContainText('P8 定稿完成')
 })
 
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {

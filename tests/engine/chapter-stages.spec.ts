@@ -49,7 +49,48 @@ const delta = {
       location: '第七码头',
       cast: ['沈砚'],
     },
+    {
+      op: 'faction.upsert',
+      a: '沈砚',
+      b: '老刁',
+      relation: '敌对',
+      since: 1,
+      evidence: '码头对峙',
+    },
+    {
+      op: 'power.upsert',
+      owner: '沈砚',
+      name: '心眼',
+      level: '一阶',
+      cost: '记忆',
+      limits: '每日一次',
+      evidence: '看穿谎话',
+    },
+    {
+      op: 'address.upsert',
+      from: '阿棠',
+      to: '沈砚',
+      term: '砚哥',
+      context: '私下',
+      evidence: '雾里相认',
+    },
   ],
+}
+
+const summaryPayload = {
+  summary: {
+    主线推进: '沈砚拿到账本',
+    场景: '第七码头',
+    cast: ['沈砚', '阿棠'],
+    道具变动: '账本转入沈砚手中',
+    时间跨度: '一夜',
+    伏笔动作: '账本名字推进',
+    情绪曲线: '紧张到震动',
+    钩子: '最后一页写着自己的名字',
+    风险: '老刁可能追来',
+    下章接口: '沈砚离开码头',
+  },
+  handoff: { nextChapter: 2, openThreads: ['账本名字'], notes: '继续追踪账本' },
 }
 
 function fakeModel(overrides: Record<string, unknown> = {}): StageModel {
@@ -109,7 +150,7 @@ function setup() {
   return { service, root, project }
 }
 
-describe('P5/P6/P7 chapter stages', () => {
+describe('P5/P6/P7/P8 chapter stages', () => {
   it('P5 修订按 review issues 更新正文并推进状态', async () => {
     const { service, root, project } = setup()
     try {
@@ -127,7 +168,7 @@ describe('P5/P6/P7 chapter stages', () => {
     }
   })
 
-  it('P7 账本 delta 事务写入四类表并落盘', async () => {
+  it('P7 账本 delta 事务写入七类表并落盘', async () => {
     const { service, root, project } = setup()
     try {
       const result = await new ChapterStageService(service).syncLedger(
@@ -137,11 +178,39 @@ describe('P5/P6/P7 chapter stages', () => {
         1,
         fakeModel(),
       )
-      expect(result).toMatchObject({ entities: 1, items: 1, foreshadows: 1, timeline: 1 })
+      expect(result).toMatchObject({
+        entities: 1,
+        items: 1,
+        foreshadows: 1,
+        timeline: 1,
+        factions: 1,
+        powers: 1,
+        addresses: 1,
+      })
       expect(result.report.pass).toBe(true)
       expect(service.entities(root).find((item) => item.name === '沈砚')?.locked).toBe('左眼有疤')
       expect(service.readChapter(root, 1).status).toBe('P7')
       expect(existsSync(join(root, 'ledger/ch001.delta.yaml'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 摘要卡与交接写入并归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const result = await new ChapterStageService(service).finalize(
+        root,
+        project,
+        1,
+        fakeModel({ summary: summaryPayload }),
+      )
+      expect(result.costCents).toBe(5)
+      expect(result.receipt.idempotent).toBe(false)
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(true)
+      expect(existsSync(join(root, 'handoff/ch001.yaml'))).toBe(true)
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P9')
     } finally {
       service.closeAll()
     }
@@ -199,8 +268,34 @@ describe('P5/P6/P7 chapter stages', () => {
         { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'holding' },
         { op: 'foreshadow.upsert', code: 'FS-001', title: '账本名字' },
         { op: 'timeline.add', storyTime: '夜', summary: '第一夜' },
+        { op: 'faction.upsert', a: '沈砚', b: '老刁', relation: '敌对', since: 1 },
+        {
+          op: 'power.upsert',
+          owner: '沈砚',
+          name: '心眼',
+          level: '一阶',
+          cost: '记忆',
+          limits: '每日一次',
+          evidence: '看穿谎话',
+        },
+        {
+          op: 'address.upsert',
+          from: '阿棠',
+          to: '沈砚',
+          term: '砚哥',
+          context: '私下',
+          evidence: '雾里相认',
+        },
       ])
-      expect(first).toMatchObject({ entities: 1, items: 1, foreshadows: 1, timeline: 1 })
+      expect(first).toMatchObject({
+        entities: 1,
+        items: 1,
+        foreshadows: 1,
+        timeline: 1,
+        factions: 1,
+        powers: 1,
+        addresses: 1,
+      })
 
       const second = service.applyLedgerDelta(root, 2, [
         {
@@ -212,9 +307,49 @@ describe('P5/P6/P7 chapter stages', () => {
         { op: 'item.upsert', name: '账本', state: 'destroyed' },
         { op: 'foreshadow.upsert', code: 'FS-001', title: '账本名字', state: 'paid' },
         { op: 'timeline.add', storyTime: '夜二', summary: '第二夜', cast: ['沈砚'] },
+        {
+          op: 'faction.upsert',
+          a: '沈砚',
+          b: '老刁',
+          relation: '暂时合作',
+          since: 2,
+          evidence: '共同敌人',
+        },
+        { op: 'power.upsert', owner: '沈砚', name: '心眼', level: '二阶' },
+        { op: 'address.upsert', from: '阿棠', to: '沈砚', term: '砚哥', context: '公开' },
       ])
-      expect(second).toMatchObject({ entities: 1, items: 1, foreshadows: 1, timeline: 1 })
+      expect(second).toMatchObject({
+        entities: 1,
+        items: 1,
+        foreshadows: 1,
+        timeline: 1,
+        factions: 1,
+        powers: 1,
+        addresses: 1,
+      })
       expect(service.entities(root).find((item) => item.name === '沈砚')?.summary).toBe('主角更新')
+
+      const third = service.applyLedgerDelta(root, 3, [
+        { op: 'faction.upsert', a: '阿棠', b: '沈砚', relation: '师徒' },
+        { op: 'power.upsert', owner: '阿棠', name: '听雾' },
+        { op: 'address.upsert', from: '沈砚', to: '老刁', term: '刁管事' },
+      ])
+      expect(third).toMatchObject({ factions: 1, powers: 1, addresses: 1 })
+
+      const fourth = service.applyLedgerDelta(root, 4, [
+        { op: 'faction.upsert', a: '沈砚', b: '老刁', relation: '决裂' },
+        {
+          op: 'power.upsert',
+          owner: '沈砚',
+          name: '心眼',
+          cost: '寿命',
+          limits: '三次',
+          evidence: '代价',
+        },
+        { op: 'address.upsert', from: '阿棠', to: '沈砚', term: '砚哥', evidence: '当众' },
+      ])
+      expect(fourth).toMatchObject({ factions: 1, powers: 1, addresses: 1 })
+
       expect(() =>
         service.applyLedgerDelta(root, 1, [{ op: 'entity.upsert', kind: '', name: '' }]),
       ).toThrow(InkError)
@@ -227,6 +362,18 @@ describe('P5/P6/P7 chapter stages', () => {
       expect(() =>
         service.applyLedgerDelta(root, 1, [{ op: 'timeline.add', summary: '', storyTime: '' }]),
       ).toThrow(InkError)
+      expect(() =>
+        service.applyLedgerDelta(root, 1, [{ op: 'faction.upsert', a: '', b: '', relation: '' }]),
+      ).toThrow(InkError)
+      expect(() =>
+        service.applyLedgerDelta(root, 1, [{ op: 'power.upsert', owner: '', name: '' }]),
+      ).toThrow(InkError)
+      expect(() =>
+        service.applyLedgerDelta(root, 1, [{ op: 'address.upsert', from: '', to: '', term: '' }]),
+      ).toThrow(InkError)
+      expect(() => service.applyLedgerDelta(root, 1, [{ op: 'faction.upsert' }])).toThrow(InkError)
+      expect(() => service.applyLedgerDelta(root, 1, [{ op: 'power.upsert' }])).toThrow(InkError)
+      expect(() => service.applyLedgerDelta(root, 1, [{ op: 'address.upsert' }])).toThrow(InkError)
 
       const stages = new ChapterStageService(service)
       await expect(
@@ -247,6 +394,33 @@ describe('P5/P6/P7 chapter stages', () => {
           fakeModel({ ledger: '{bad}' }),
         ),
       ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 空章与摘要卡非法输出全部拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      await expect(
+        stages.finalize(root, project, 2, fakeModel({ summary: summaryPayload })),
+      ).rejects.toThrow(InkError)
+
+      const invalid: unknown[] = [
+        '没有 JSON 对象',
+        '{bad}',
+        { summary: {}, handoff: {} },
+        { summary: [], handoff: {} },
+        { summary: summaryPayload.summary },
+        { summary: { ...summaryPayload.summary, cast: [] }, handoff: summaryPayload.handoff },
+        { summary: { ...summaryPayload.summary, 风险: '   ' }, handoff: summaryPayload.handoff },
+      ]
+      for (const payload of invalid) {
+        await expect(
+          stages.finalize(root, project, 1, fakeModel({ summary: payload })),
+        ).rejects.toThrow(InkError)
+      }
     } finally {
       service.closeAll()
     }
