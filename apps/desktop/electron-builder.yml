@@ -1,5 +1,6 @@
 appId: app.inkcube.desktop
 productName: InkCube
+executableName: inkcube
 copyright: Copyright © 2026 ThzxxArt
 directories:
   output: release

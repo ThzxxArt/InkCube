@@ -290,7 +290,7 @@ jobs:
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/deb-smoke.png" \
             "$BIN" --no-sandbox --disable-gpu
           test -s test-results/deb-smoke.png
-          sudo dpkg -r "$PKG"
+          sudo dpkg --purge "$PKG"
           if dpkg -s "$PKG" >/dev/null 2>&1; then
             echo "deb package still installed after removal" >&2
             exit 1
