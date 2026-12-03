@@ -217,6 +217,36 @@ export class TraceService {
     }
   }
 
+  report(runId: string): string {
+    const run = this.getRun(runId)
+    if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
+    const events = this.events(runId)
+    const lines = [
+      `# InkCube Run 报告`,
+      '',
+      `- runId：${run.id}`,
+      `- traceId：${run.traceId}`,
+      `- agent：${run.agentId}`,
+      `- stage：${run.stage ?? '—'}`,
+      `- model：${run.model}`,
+      `- status：${run.status}`,
+      `- startedAt：${run.startedAt}`,
+      `- endedAt：${run.endedAt ?? '—'}`,
+      `- events：${events.length}`,
+      '',
+      '## 事件流',
+      '',
+      '| seq | at | kind | payload |',
+      '| --- | --- | --- | --- |',
+    ]
+    for (const event of events) {
+      const payload = JSON.stringify(event.payload).replaceAll('|', '\\|').slice(0, 600)
+      lines.push(`| ${event.seq} | ${event.at} | ${event.kind} | ${payload} |`)
+    }
+    lines.push('')
+    return lines.join('\n')
+  }
+
   assertInvariant(runId: string): void {
     const request = this.rebuildRequest(runId)
     const events = this.eventsFor(runId)

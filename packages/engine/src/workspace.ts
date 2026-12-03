@@ -629,6 +629,11 @@ export class WorkspaceService {
     return new TraceService(handle.database).fork(runId, atSeq)
   }
 
+  traceReport(rootPathInput: string, runId: string): string {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).report(runId)
+  }
+
   projectSettings(rootPathInput: string): ProjectSettings {
     const { handle } = this.handleFor(rootPathInput)
     const row = handle.database.db

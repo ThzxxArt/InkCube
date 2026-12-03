@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { NButton, NTag } from 'naive-ui'
+import { NButton, NTag, useMessage } from 'naive-ui'
 import { useProjectStore } from '@/stores/project'
 import { useTraceStore } from '@/stores/trace'
 
+const message = useMessage()
 const projectStore = useProjectStore()
 const traceStore = useTraceStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
@@ -13,6 +14,23 @@ function eventText(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return String(payload)
   const record = payload as Record<string, unknown>
   return String(record.message ?? record.content ?? record.kind ?? JSON.stringify(payload))
+}
+
+async function exportReport(): Promise<void> {
+  if (!window.ink || !projectId.value || !traceStore.selectedRun) return
+  try {
+    const markdown = await window.ink.trace.report(projectId.value, traceStore.selectedRun)
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${traceStore.selectedRun}-run-report.md`
+    anchor.click()
+    URL.revokeObjectURL(url)
+    message.success('run 报告已生成')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 onMounted(() => {
@@ -31,6 +49,9 @@ onMounted(() => {
       <div class="page-actions">
         <n-tag :bordered="false" type="info">{{ traceStore.runs.length }} runs</n-tag>
         <n-button secondary @click="projectId && traceStore.load(projectId)">刷新</n-button>
+        <n-button secondary :disabled="!traceStore.selectedRun" @click="exportReport"
+          >导出 run 报告</n-button
+        >
       </div>
     </header>
 

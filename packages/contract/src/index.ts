@@ -587,6 +587,7 @@ export const IPC_CHANNELS = {
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
   traceFork: 'ink:trace:fork',
+  traceReport: 'ink:trace:report',
   fsPickDirectory: 'ink:fs:pick-directory',
   pipelineStatus: 'ink:pipeline:status',
   pipelineSubmit: 'ink:pipeline:submit',
@@ -646,6 +647,7 @@ export interface InkBridge {
     events(projectId: string, runId: string): Promise<RunEvent[]>
     replay(projectId: string, runId: string): Promise<string>
     fork(projectId: string, runId: string, atSeq: number): Promise<string>
+    report(projectId: string, runId: string): Promise<string>
   }
   fs: {
     pickDirectory(): Promise<string | null>

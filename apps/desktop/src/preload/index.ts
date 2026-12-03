@@ -40,6 +40,7 @@ const api: InkBridge = {
     replay: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceReplay, projectId, runId),
     fork: (projectId, runId, atSeq) =>
       ipcRenderer.invoke(IPC_CHANNELS.traceFork, projectId, runId, atSeq),
+    report: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceReport, projectId, runId),
   },
   fs: {
     pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.fsPickDirectory),

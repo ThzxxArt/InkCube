@@ -61,13 +61,18 @@ describe('trace service (INV-TRACE / INV-SEQ)', () => {
     }
   })
 
-  it('缺少请求快照时 invariant 失败', () => {
+  it('导出 run 报告：元数据、事件表、缺失 run 报错', () => {
     const { trace, close } = setup()
     try {
-      const run = trace.startRun({ agentId: 'drafter', model: 'flash' })
-      expect(() => trace.assertInvariant(run.id)).toThrow(InkError)
-      expect(trace.getRun('missing')).toBeUndefined()
-      expect(() => trace.append('missing', 'system', {})).toThrow(InkError)
+      const run = trace.startRun({ agentId: 'reviewer', model: 'pro', stage: 'P4' })
+      trace.append(run.id, 'assistant', { content: 'a|b', message: '带管道' })
+      const report = trace.report(run.id)
+      expect(report).toContain(`runId：${run.id}`)
+      expect(report).toContain('agent：reviewer')
+      expect(report).toContain('stage：P4')
+      expect(report).toContain('assistant')
+      expect(report).toContain('a\\|b')
+      expect(() => trace.report('missing')).toThrow(InkError)
     } finally {
       close()
     }

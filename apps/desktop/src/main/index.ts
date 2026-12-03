@@ -547,6 +547,9 @@ function registerIpc(): void {
     (_event, projectId: string, runId: string, atSeq: number) =>
       workspace.fork(rootFor(projectId), runId, atSeq),
   )
+  ipcMain.handle(IPC_CHANNELS.traceReport, (_event, projectId: string, runId: string) =>
+    workspace.traceReport(rootFor(projectId), runId),
+  )
 
   ipcMain.handle(
     IPC_CHANNELS.pipelineStatus,
