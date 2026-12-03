@@ -427,6 +427,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.qualityDetail, (_event, projectId: string, chapterNo: number) =>
     workspace.reviewDetail(rootFor(projectId), chapterNo),
   )
+  ipcMain.handle(IPC_CHANNELS.qualityReport, (_event, projectId: string) =>
+    workspace.qualityReport(rootFor(projectId)),
+  )
 
   ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
     workspace.runs(rootFor(projectId)),

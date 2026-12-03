@@ -22,6 +22,7 @@ const HELP = `InkCube CLI (headless)
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
   inkcube import <file>          预览既有稿切分（--commit 落盘）
   inkcube submission <root>      生成平台投稿包（13 项自查）
+  inkcube report <projectRoot>   导出审稿报告（Markdown）
   inkcube bundle <projectRoot>   打包 .inkproject（文件 + DB 快照 + manifest）
   inkcube restore <bundle>       还原 .inkproject 到新目录
   inkcube rules                  输出规则包概览
@@ -294,6 +295,29 @@ async function main(): Promise<number> {
         const snapshots = service.importChapters(values.project, chapters, basename(file))
         if (!values.json) {
           process.stdout.write(`已导入 ${snapshots.length} 章 → ${values.project}\n`)
+        }
+      } finally {
+        service.closeAll()
+      }
+      return 0
+    }
+    case 'report': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      if (!values.out) throw new Error('缺少 --out')
+      const service = new WorkspaceService(
+        join(tmpdir(), `inkcube-report-${process.pid}-${Date.now()}.json`),
+      )
+      try {
+        service.open(root)
+        const markdown = service.qualityReport(root)
+        writeFileSync(values.out, markdown, 'utf8')
+        if (values.json) {
+          process.stdout.write(
+            `${JSON.stringify({ project: root, output: values.out, bytes: Buffer.byteLength(markdown) })}\n`,
+          )
+        } else {
+          process.stdout.write(`${values.out}\n`)
         }
       } finally {
         service.closeAll()

@@ -22,6 +22,7 @@
 - **M4 插件安装**：本地目录 / `.inkpkg` zip、入口 checksum 校验、敏感权限确认、安装目录隔离；启用状态持久化到 `plugins.json`。
 - **M4 既有稿导入**：`.txt/.md` 按“第N章 / 楔子 / 序章 / 尾声 / 后记 / 番外”切分预览；`--commit` 落盘为 P3，`revision.actor = human:import`，写 `state/import.json` 与 `ledger/import-pending.yaml` 待复核。
 - **M4 统一检索**：正文 / 设定 / 账本 / 摘要跨目录检索，中文 bigram 近似、片段高亮、来源与路径；Ctrl+K 命令面板实时搜索并跳转章节。
+- **QA-04 审稿报告**：逐章得分 / A-B-C / 阻断项、未解决 issue、伏笔逾期、结论；`inkcube report` 与质量台“导出审稿报告”。
 
 ## [0.3.0] - 2026-12-03
 

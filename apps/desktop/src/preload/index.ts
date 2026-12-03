@@ -21,6 +21,7 @@ const api: InkBridge = {
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityList, projectId),
     detail: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.qualityDetail, projectId, chapterNo),
+    report: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.qualityReport, projectId),
   },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),

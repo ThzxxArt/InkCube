@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { NButton, NTag } from 'naive-ui'
+import { NButton, NTag, useMessage } from 'naive-ui'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
 import ScoreRadar from '@/components/ScoreRadar.vue'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
 
+const message = useMessage()
 const projectStore = useProjectStore()
 const qualityStore = useQualityStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
@@ -39,6 +40,23 @@ function groupTag(group: 'A' | 'B' | 'C'): 'info' | 'warning' | 'default' {
   return 'default'
 }
 
+async function exportReport(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  try {
+    const markdown = await window.ink.quality.report(projectId.value)
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${projectStore.activeProject?.title ?? 'inkcube'}-审稿报告.md`
+    anchor.click()
+    URL.revokeObjectURL(url)
+    message.success('审稿报告已生成')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
 onMounted(() => {
   if (projectId.value) void qualityStore.load(projectId.value)
 })
@@ -57,6 +75,7 @@ onMounted(() => {
           >已归档 {{ rows.filter((row) => row.status === 'done').length }} 章</n-tag
         >
         <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
+        <n-button secondary @click="exportReport">导出审稿报告</n-button>
       </div>
     </header>
 

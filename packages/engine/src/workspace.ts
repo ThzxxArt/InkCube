@@ -8,6 +8,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
 import type { RawChapter } from './import.js'
+import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
 import { searchProject, type SearchHit } from './search.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
@@ -276,6 +277,37 @@ export class WorkspaceService {
   search(rootPathInput: string, query: string, limit = 30): SearchHit[] {
     const { root } = this.handleFor(rootPathInput)
     return searchProject(root, query, { limit })
+  }
+
+  qualityReport(rootPathInput: string): string {
+    const { root } = this.handleFor(rootPathInput)
+    const project = this.projects.summary(root)
+    const rows = this.quality(root)
+    const details = Object.fromEntries(
+      rows.map((row) => [row.chapterNo, this.reviewDetail(root, row.chapterNo)]),
+    )
+    const issues: QualityReportIssue[] = []
+    for (const row of rows) {
+      const review = this.readReview(root, row.chapterNo)
+      const items = Array.isArray(review?.issues) ? review.issues : []
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue
+        const issue = item as { code?: unknown; severity?: unknown; message?: unknown }
+        issues.push({
+          chapterNo: row.chapterNo,
+          code: String(issue.code ?? 'R-X-00'),
+          severity: String(issue.severity ?? 'advisory'),
+          message: String(issue.message ?? ''),
+        })
+      }
+    }
+    return buildQualityReport({
+      project,
+      rows,
+      details,
+      issues,
+      minScore: this.projectSettings(root).minScore,
+    })
   }
 
   /**

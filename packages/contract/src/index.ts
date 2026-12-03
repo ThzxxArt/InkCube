@@ -521,6 +521,7 @@ export const IPC_CHANNELS = {
   chapterSaveDraft: 'ink:chapter:save-draft',
   qualityList: 'ink:quality:list',
   qualityDetail: 'ink:quality:detail',
+  qualityReport: 'ink:quality:report',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
@@ -565,6 +566,7 @@ export interface InkBridge {
   quality: {
     list(projectId: string): Promise<QualityRow[]>
     detail(projectId: string, chapterNo: number): Promise<ReviewDetail | null>
+    report(projectId: string): Promise<string>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>
