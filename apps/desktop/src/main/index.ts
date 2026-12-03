@@ -1,25 +1,43 @@
 import { join } from 'node:path'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
   IPC_CHANNELS,
+  InkError,
   RULEPACK_VERSION,
   type AppInfo,
   type ArchiveReceipt,
   type CreateProjectInput,
   type GateReport,
+  type NightRunReport,
+  type NightRunRequest,
   type PipelineStage,
   type PipelineStatus,
   type PluginSummary,
   type ProjectSummary,
   type RunEvent,
+  type SecretStatus,
 } from '@inkcube/contract'
-import { WorkspaceService, evaluateGates, sha256 } from '@inkcube/engine'
+import {
+  NightChapterPipeline,
+  NightRunService,
+  WorkspaceService,
+  evaluateGates,
+  sha256,
+  type NightModel,
+} from '@inkcube/engine'
+import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
 import { loadPluginManifest } from '@inkcube/kernel'
+import { createDeepSeekProvider } from '@inkcube/providers'
+import { createSafeStorageKeychain } from './secrets'
 
 let workspace: WorkspaceService
+let secrets: SecretService
+let mainWindow: BrowserWindow | null = null
+let nightRunActive = false
 const disabledPlugins = new Set<string>()
+const SECRET_REF = 'keychain://inkcube/deepseek'
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -40,6 +58,10 @@ function createWindow(): void {
   })
 
   window.on('ready-to-show', () => window.show())
+  window.on('closed', () => {
+    if (mainWindow === window) mainWindow = null
+  })
+  mainWindow = window
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
@@ -108,6 +130,145 @@ function listPlugins(): PluginSummary[] {
     }
   }
   return result
+}
+
+interface ModelPrice {
+  inputPerMTok: number
+  outputPerMTok: number
+}
+
+const FALLBACK_PRICE: ModelPrice = { inputPerMTok: 1, outputPerMTok: 3 }
+
+function modelPrices(): Map<string, ModelPrice> {
+  const candidates = [
+    join(process.cwd(), 'config/models.example.yaml'),
+    join(app.getAppPath(), '../../config/models.example.yaml'),
+    join(process.resourcesPath, 'config/models.example.yaml'),
+  ]
+  const prices = new Map<string, ModelPrice>()
+  for (const path of candidates) {
+    if (!existsSync(path)) continue
+    try {
+      const config = loadModelsConfig(path)
+      for (const model of config.models) {
+        prices.set(model.id, {
+          inputPerMTok: model.price.inputPerMTok,
+          outputPerMTok: model.price.outputPerMTok,
+        })
+      }
+      break
+    } catch {
+      // 配置损坏时回退到通用价格，夜航仍受预算硬闸保护
+    }
+  }
+  return prices
+}
+
+function getApiKey(): string | undefined {
+  const fromEnv = process.env['DEEPSEEK_API_KEY']?.trim()
+  if (fromEnv) return fromEnv
+  try {
+    return secrets.getValue(SECRET_REF)
+  } catch {
+    return undefined
+  }
+}
+
+function secretStatus(): SecretStatus {
+  const key = getApiKey()
+  return { configured: Boolean(key), tail: key ? key.slice(-4) : null }
+}
+
+function createNightModel(apiKey: string, request: NightRunRequest): NightModel {
+  const provider = createDeepSeekProvider({ apiKey })
+  const prices = modelPrices()
+  const drafter = request.drafterModel ?? 'deepseek-v4-flash'
+  const reviewer = request.reviewerModel ?? 'deepseek-v4-pro'
+  return {
+    async complete(prompt) {
+      const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
+      const response = await provider.complete({
+        model,
+        messages: [
+          { role: 'system', content: prompt.system },
+          { role: 'user', content: prompt.prompt },
+        ],
+        temperature: prompt.temperature,
+        maxTokens: prompt.maxTokens,
+      })
+      const price = prices.get(model) ?? FALLBACK_PRICE
+      const input = response.usage?.promptTokens ?? 0
+      const output = response.usage?.completionTokens ?? 0
+      const costCents = Math.ceil(
+        ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
+      )
+      return {
+        text: response.text,
+        costCents,
+        tokensIn: input,
+        tokensOut: output,
+      }
+    },
+  }
+}
+
+async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (request.chapters < 1) throw new InkError('INK_PROJECT_INVALID_FIELD', '夜航章数必须 ≥ 1')
+  if (request.budgetCents <= 0) {
+    throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
+  }
+  if (nightRunActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有夜航在运行')
+
+  nightRunActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    const settings = {
+      ...workspace.projectSettings(root),
+      minScore: request.minScore,
+      budgetCents: request.budgetCents,
+    }
+    const estimate = Math.max(1, Math.ceil(request.budgetCents / request.chapters))
+    const cost = workspace.costService(root, {
+      projectCents: Math.max(request.budgetCents, settings.budgetCents),
+      chapterCents: estimate,
+      dayCents: request.budgetCents,
+      nightCents: request.budgetCents,
+    })
+    const night = new NightRunService(cost)
+    const pipeline = new NightChapterPipeline(workspace)
+    const model = createNightModel(apiKey, request)
+
+    return await night.run(
+      {
+        chapters: request.chapters,
+        budgetCents: request.budgetCents,
+        minScore: request.minScore,
+        autoRevise: request.autoRevise,
+        onError: request.onError,
+      },
+      async (chapterNo, attempt) => {
+        const outcome = await pipeline.run(
+          root,
+          {
+            project,
+            chapterNo,
+            attempt,
+            model,
+            onProgress: (message) => {
+              mainWindow?.webContents.send(IPC_CHANNELS.nightRunProgress, message)
+            },
+          },
+          settings,
+        )
+        return outcome
+      },
+    )
+  } finally {
+    nightRunActive = false
+  }
 }
 
 function registerIpc(): void {
@@ -232,6 +393,22 @@ function registerIpc(): void {
     if (disabledPlugins.has(id)) disabledPlugins.delete(id)
     else disabledPlugins.add(id)
   })
+  ipcMain.handle(
+    IPC_CHANNELS.nightRunStart,
+    (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),
+  )
+  ipcMain.handle(IPC_CHANNELS.secretsStatus, (): SecretStatus => secretStatus())
+  ipcMain.handle(IPC_CHANNELS.secretsSave, (_event, value: string): SecretStatus => {
+    const trimmed = value.trim()
+    if (trimmed.length < 8) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
+    }
+    secrets.set(SECRET_REF, trimmed)
+    return secretStatus()
+  })
+  ipcMain.handle(IPC_CHANNELS.secretsClear, () => {
+    secrets.delete(SECRET_REF)
+  })
   ipcMain.handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
@@ -243,6 +420,8 @@ function registerIpc(): void {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('app.inkcube.desktop')
   workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
+  const keychain = createSafeStorageKeychain()
+  secrets = new SecretService(keychain ?? new MemoryKeychain())
 
   app.on('browser-window-created', (_event, window) => {
     optimizer.watchWindowShortcuts(window)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
@@ -7,16 +7,42 @@ import { useSettingsStore } from '@/stores/settings'
 const message = useMessage()
 const ui = useUiStore()
 const settings = useSettingsStore()
-const apiKey = ref('sk-****4f2a')
+const apiKey = ref('')
+const keyConfigured = ref(false)
+const keyTail = ref<string | null>(null)
 
 const modelOptions = [
   { label: 'deepseek-v4-flash（低延迟）', value: 'deepseek-v4-flash' },
   { label: 'deepseek-v4-pro（高质量）', value: 'deepseek-v4-pro' },
 ]
 
-function save(): void {
-  message.success('设置已保存到用户 patch 层')
+async function refreshKey(): Promise<void> {
+  if (!window.ink) return
+  const status = await window.ink.secrets.status()
+  keyConfigured.value = status.configured
+  keyTail.value = status.tail
 }
+
+async function save(): Promise<void> {
+  if (window.ink && apiKey.value.trim()) {
+    try {
+      const status = await window.ink.secrets.save(apiKey.value)
+      keyConfigured.value = status.configured
+      keyTail.value = status.tail
+      apiKey.value = ''
+      message.success('设置已保存，密钥写入系统钥匙串')
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error))
+      return
+    }
+  } else {
+    message.success('设置已保存到用户 patch 层')
+  }
+}
+
+onMounted(() => {
+  void refreshKey()
+})
 </script>
 
 <template>
@@ -54,7 +80,11 @@ function save(): void {
         </div>
         <label class="field"
           ><span>DeepSeek API Key</span
-          ><n-input v-model:value="apiKey" type="password" show-password-on="click"
+          ><n-input
+            v-model:value="apiKey"
+            type="password"
+            show-password-on="click"
+            :placeholder="keyConfigured ? `已配置 · 尾号 ${keyTail}` : 'sk-...'"
         /></label>
         <p class="panel-note">存系统钥匙串；不落明文到项目目录、日志或轨迹。</p>
       </section>

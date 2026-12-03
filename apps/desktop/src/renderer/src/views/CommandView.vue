@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { NButton, NTag } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import GateStrip from '@/components/GateStrip.vue'
+import NightRunPanel from '@/components/NightRunPanel.vue'
 import StageRail from '@/components/StageRail.vue'
 import { useProjectStore } from '@/stores/project'
 
 const store = useProjectStore()
 const router = useRouter()
+const nightOpen = ref(false)
 const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
 const bars = [118, 124, 121, 130, 127, 132, 129, 135, 131, 128]
 const maxBar = Math.max(...bars)
@@ -23,7 +25,7 @@ const maxBar = Math.max(...bars)
       </div>
       <div class="page-actions">
         <n-button secondary @click="router.push(`/p/${projectId}/trace`)">查看轨迹</n-button>
-        <n-button type="primary">开始夜航</n-button>
+        <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>
     </header>
 
@@ -97,5 +99,6 @@ const maxBar = Math.max(...bars)
         打开稿件台
       </n-button>
     </section>
+    <night-run-panel v-model:show="nightOpen" :project-id="projectId" />
   </section>
 </template>

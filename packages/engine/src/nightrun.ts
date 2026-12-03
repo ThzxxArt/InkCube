@@ -14,6 +14,7 @@ export interface NightRunChapterResult {
   words: number
   rejected: number
   costCents: number
+  gatePass?: boolean
 }
 
 export interface NightRunChapterRecord {
@@ -74,13 +75,18 @@ export class NightRunService {
       try {
         let result = await runChapter(chapterNo, 1)
         let attempts = 1
-        if (options.autoRevise && result.score < options.minScore && attempts < 2) {
+        if (
+          options.autoRevise &&
+          (result.score < options.minScore || result.gatePass === false) &&
+          attempts < 2
+        ) {
           attempts += 1
           result = await runChapter(chapterNo, attempts)
         }
         this.cost.settle(reservation, result.costCents, { agentId: 'nightrun' })
         report.costCents += result.costCents
-        if (result.score < options.minScore) {
+        const passed = result.gatePass !== false && result.score >= options.minScore
+        if (!passed) {
           if (options.onError === 'pause') {
             report.records.push({
               chapterNo,

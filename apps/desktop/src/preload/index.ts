@@ -53,6 +53,20 @@ const api: InkBridge = {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsList),
     toggle: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsToggle, id),
   },
+  nightRun: {
+    start: (projectId, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.nightRunStart, projectId, request),
+    onProgress: (listener) => {
+      const handler = (_event: unknown, message: string): void => listener(message)
+      ipcRenderer.on(IPC_CHANNELS.nightRunProgress, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.nightRunProgress, handler)
+    },
+  },
+  secrets: {
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.secretsStatus),
+    save: (value) => ipcRenderer.invoke(IPC_CHANNELS.secretsSave, value),
+    clear: () => ipcRenderer.invoke(IPC_CHANNELS.secretsClear),
+  },
 }
 
 if (process.contextIsolated) {

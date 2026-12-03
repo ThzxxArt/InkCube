@@ -4,8 +4,9 @@ import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type { CreateProjectInput, ProjectSummary, ReviewDetail } from '@inkcube/contract'
 import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
+import { CostService, type CostBudgets } from './cost.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
 
@@ -27,6 +28,13 @@ export interface QualityRow {
   wordCount: number
   score: number | null
   blockingCount: number
+}
+
+export interface ProjectSettings {
+  wordsMin: number
+  wordsMax: number
+  minScore: number
+  budgetCents: number
 }
 
 export class WorkspaceService {
@@ -238,6 +246,73 @@ export class WorkspaceService {
     return new TraceService(handle.database).fork(runId, atSeq)
   }
 
+  projectSettings(rootPathInput: string): ProjectSettings {
+    const { handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare('SELECT words_min, words_max, min_score, budget_cents FROM project WHERE id = ?')
+      .get(handle.id) as
+      { words_min: number; words_max: number; min_score: number; budget_cents: number } | undefined
+    if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${handle.id}`)
+    return {
+      wordsMin: row.words_min,
+      wordsMax: row.words_max,
+      minScore: row.min_score,
+      budgetCents: row.budget_cents,
+    }
+  }
+
+  costService(rootPathInput: string, budgets: CostBudgets): CostService {
+    const { handle } = this.handleFor(rootPathInput)
+    return new CostService(handle.database, budgets)
+  }
+
+  savePlan(rootPathInput: string, chapterNo: number, plan: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`, plan)
+  }
+
+  saveReview(rootPathInput: string, chapterNo: number, review: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`, review)
+  }
+
+  saveSummary(
+    rootPathInput: string,
+    chapterNo: number,
+    summary: Record<string, unknown>,
+    handoff: Record<string, unknown>,
+  ): { summaryPath: string; handoffPath: string } {
+    const { root } = this.handleFor(rootPathInput)
+    return {
+      summaryPath: this.writeYaml(root, 'summary', `ch${padded(chapterNo)}.card.yaml`, summary),
+      handoffPath: this.writeYaml(root, 'handoff', `ch${padded(chapterNo)}.yaml`, handoff),
+    }
+  }
+
+  readReview(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
+    const { root } = this.handleFor(rootPathInput)
+    const path = join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`)
+    if (!existsSync(path)) return null
+    try {
+      const value = parseYaml(readFileSync(path, 'utf8')) as unknown
+      return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+
+  private writeYaml(
+    root: string,
+    directory: string,
+    filename: string,
+    value: Record<string, unknown>,
+  ): string {
+    const path = join(root, directory, filename)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, stringifyYaml(value), 'utf8')
+    return path
+  }
+
   private handleFor(rootPathInput: string): { root: string; handle: ProjectHandle } {
     const root = resolve(rootPathInput)
     let handle = this.handles.get(root)
@@ -272,4 +347,8 @@ export class WorkspaceService {
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function padded(chapterNo: number): string {
+  return String(chapterNo).padStart(3, '0')
 }

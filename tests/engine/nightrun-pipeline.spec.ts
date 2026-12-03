@@ -1,0 +1,345 @@
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import { NightChapterPipeline, WorkspaceService, type NightModel } from '@inkcube/engine'
+import { tempProject } from '../kernel/helpers.js'
+
+const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
+const DRAFT = `# 第1章 雾
+
+${[
+  QUOTE,
+  '沈砚想要找到账本，却听见身后有人喊他。',
+  '目标一：混入码头。目标二：找到账本。',
+  '目标三：与管事对峙。目标四：拿到账本。',
+  '目标五：离开雾港。',
+  '阿棠从雾里走出来。',
+  '***',
+  '管事老刁拦住了路。',
+  '沈砚必须做出选择。',
+  '他向前一步。',
+  '雾更浓了。',
+  '账本最后一页写着他自己的名字，竟然是他自己。',
+].join('\n\n')}`
+
+const plan = {
+  title: '雾',
+  pov: '沈砚',
+  goal: '找到账本',
+  obstacle: '管事阻拦',
+  beats: [
+    { goal: '目标一', obstacle: '盘查', turn: '用鱼筐掩护' },
+    { goal: '目标二', obstacle: '管事', turn: '阿棠引开' },
+    { goal: '目标三', obstacle: '对峙', turn: '断电' },
+    { goal: '目标四', obstacle: '账本', turn: '拿到' },
+    { goal: '目标五', obstacle: '雾', turn: '离开' },
+  ],
+  hook: '账本最后',
+  wordTarget: { min: 10, max: 2000 },
+}
+
+const review = {
+  scores: Object.fromEntries(SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max])),
+  issues: [],
+  proofs: [
+    { kind: 'opening', quote: QUOTE },
+    { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+    { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+  ],
+}
+
+const summary = {
+  summary: {
+    主线推进: '拿到账本',
+    场景: '第七码头',
+    cast: ['沈砚', '阿棠'],
+    道具变动: '账本转手',
+    时间跨度: '一夜',
+    伏笔动作: 'FS-004 advance',
+    情绪曲线: '紧张上升',
+    钩子: '名字',
+    风险: '无',
+    下章接口: '离开码头',
+  },
+  handoff: { nextChapter: 2, openThreads: [], notes: '继续追踪账本' },
+}
+
+function fakeModel(overrides: Record<string, unknown> = {}): NightModel {
+  return {
+    async complete(request) {
+      const payload =
+        overrides[request.purpose] ??
+        {
+          plan,
+          draft: DRAFT,
+          review,
+          summary,
+        }[request.purpose]
+      return {
+        text: typeof payload === 'string' ? payload : JSON.stringify(payload),
+        costCents: 7,
+        tokensIn: 100,
+        tokensOut: 50,
+      }
+    },
+  }
+}
+
+function setup() {
+  const base = tempProject()
+  const root = join(base, 'book')
+  const service = new WorkspaceService(join(base, 'shelf.json'))
+  const project = service.create({
+    title: '雾港档案',
+    genre: '悬疑',
+    platform: 'fanqie',
+    stylePack: 'cold-suspense',
+    totalChapters: 10,
+    wordsMin: 10,
+    wordsMax: 2000,
+    budgetCents: 3000,
+    rootPath: root,
+  })
+  return { service, root, project }
+}
+
+describe('night chapter pipeline', () => {
+  it('章卡 → 初稿 → 评审 → 摘要 → 门控 → 归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const progress: string[] = []
+      const outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel(),
+          onProgress: (message) => progress.push(message),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.gatePass).toBe(true)
+      expect(outcome.archived).toBe(true)
+      expect(outcome.score).toBeGreaterThanOrEqual(120)
+      expect(outcome.rejected).toBe(0)
+      expect(outcome.costCents).toBe(28)
+      expect(progress).toHaveLength(5)
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(service.readReview(root, 1)).not.toBeNull()
+      expect(service.quality(root)[0]?.score).toBe(outcome.score)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('评价证明失配时门控阻断，保留草稿不归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            review: {
+              ...review,
+              proofs: [{ kind: 'opening', quote: '这句不在正文里因此无法定位' }],
+            },
+          }),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.gatePass).toBe(false)
+      expect(outcome.archived).toBe(false)
+      expect(outcome.rejected).toBeGreaterThan(0)
+      expect(service.readChapter(root, 1).status).toBe('P3')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('非法模型输出与缺字段会抛错', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model: fakeModel({ plan: 'not-json' }),
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 2,
+            attempt: 1,
+            model: fakeModel({
+              summary: { summary: { 主线推进: '只有一项' }, handoff: {} },
+            }),
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('第二次尝试带上次评审反馈，并把分数写回 review', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const first = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(first.archived).toBe(true)
+      const second = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 2, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(second.gatePass).toBe(true)
+      expect(service.readReview(root, 1)?.total).toBeTypeOf('number')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('上次 review 无 total 时不做回归比较', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveReview(root, 1, { schema: 'inkcube/review@1', scores: {}, issues: [] })
+      const pipeline = new NightChapterPipeline(service)
+      const outcome = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 2, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(outcome.gatePass).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章卡缺字段、beat 不足、review 缺分数时拒绝继续', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const settings = service.projectSettings(root)
+      const cases: Array<Record<string, unknown>> = [
+        { plan: { beats: plan.beats } },
+        { plan: { title: '  ', beats: plan.beats } },
+        { plan: { title: '雾', beats: [] } },
+        { plan: { title: '雾', beats: plan.beats.map(() => ({ goal: '目标' })) } },
+        { review: '{}' },
+        {
+          review: {
+            ...review,
+            scores: { ...review.scores, 'R-W-01': 'bad' },
+          },
+        },
+        { summary: { summary: null, handoff: {} } },
+        { summary: { summary: {}, handoff: null } },
+      ]
+      for (const override of cases) {
+        await expect(
+          pipeline.run(
+            root,
+            { project, chapterNo: 1, attempt: 1, model: fakeModel(override) },
+            settings,
+          ),
+        ).rejects.toThrow(InkError)
+      }
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('可选章卡字段、issue 默认值和 fenced 正文都可处理', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const minimalPlan = { title: '雾', beats: plan.beats }
+      const outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            plan: minimalPlan,
+            draft: `\`\`\`markdown\n${DRAFT}\n\`\`\``,
+            review: {
+              scores: review.scores,
+              issues: [
+                { code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } },
+                { code: 'R-L-09', message: '普通问题' },
+                { code: 'R-C-01', severity: 'report', anchor: { note: 'no quote' } },
+              ],
+              proofs: [
+                { quote: QUOTE },
+                { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+                { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+              ],
+            },
+          }),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.gatePass).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('无标题正文自动补标题，空 JSON 与非法 JSON 抛错', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({ draft: '```markdown\n没有标题的正文。\n```' }),
+        },
+        service.projectSettings(root),
+      )
+      expect(service.readChapter(root, 1).text).toContain('# 第1章 雾')
+      expect(outcome.archived).toBe(false)
+
+      await expect(
+        pipeline.run(
+          root,
+          { project, chapterNo: 2, attempt: 1, model: fakeModel({ plan: 'no json' }) },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        pipeline.run(
+          root,
+          { project, chapterNo: 3, attempt: 1, model: fakeModel({ plan: '{bad}' }) },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+})

@@ -16,6 +16,7 @@
 - **稿件锚点**：issue 引文实时解析，正文变更后显示“锚点失效”。
 - **M3 核心**：`CostService` reserve/settle + cost_ledger 预算硬闸；Agent 工具调用循环、缺失/异常回灌、子代理 dispatch；`NightRunService` 章数/预算/质量下限/自动修订/异常暂停。
 - **导出与 CLI**：Markdown / TXT / DOCX / EPUB 3（含 nav、NCX、spine、XML 转义）；`inkcube export <项目目录>` 读取 SQLite + `chapters/*.md` 真实导出；章节标题自动去重。
+- **M3 夜航闭环**：`NightChapterPipeline` 章卡 → 初稿 → 评审 → 摘要/交接 → P9 门控 → 归档；不通过不归档；`NightRunService` 章数/预算/质量下限/自动修订/异常挂起；夜航控制台、进度、日报；DeepSeek 密钥写入系统钥匙串。
 
 ## [0.3.0] - 2026-12-03
 

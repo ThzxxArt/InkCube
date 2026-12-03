@@ -239,6 +239,39 @@ export interface ArchiveReceipt {
   committedAt: string
 }
 
+export interface NightRunRequest {
+  chapters: number
+  budgetCents: number
+  minScore: number
+  autoRevise: boolean
+  onError: 'pause' | 'skip'
+  drafterModel?: string
+  reviewerModel?: string
+}
+
+export interface NightRunChapterRecord {
+  chapterNo: number
+  score: number
+  words: number
+  rejected: number
+  costCents: number
+  status: 'done' | 'skipped' | 'paused'
+}
+
+export interface NightRunReport {
+  chapters: number
+  completed: number
+  skipped: number
+  paused: boolean
+  costCents: number
+  records: NightRunChapterRecord[]
+}
+
+export interface SecretStatus {
+  configured: boolean
+  tail: string | null
+}
+
 export type RunEventKind =
   'system' | 'user' | 'assistant' | 'reasoning' | 'tool' | 'inject' | 'gate' | 'tx' | 'error'
 
@@ -493,6 +526,11 @@ export const IPC_CHANNELS = {
   eventsSubscribe: 'ink:events:subscribe',
   pluginsList: 'ink:plugins:list',
   pluginsToggle: 'ink:plugins:toggle',
+  nightRunStart: 'ink:nightrun:start',
+  nightRunProgress: 'ink:nightrun:progress',
+  secretsStatus: 'ink:secrets:status',
+  secretsSave: 'ink:secrets:save',
+  secretsClear: 'ink:secrets:clear',
 } as const
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 
@@ -543,5 +581,14 @@ export interface InkBridge {
   plugins: {
     list(): Promise<PluginSummary[]>
     toggle(id: string): Promise<void>
+  }
+  nightRun: {
+    start(projectId: string, request: NightRunRequest): Promise<NightRunReport>
+    onProgress(listener: (message: string) => void): () => void
+  }
+  secrets: {
+    status(): Promise<SecretStatus>
+    save(value: string): Promise<SecretStatus>
+    clear(): Promise<void>
   }
 }
