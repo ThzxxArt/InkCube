@@ -194,6 +194,9 @@ importers:
       '@inkcube/rules':
         specifier: workspace:*
         version: link:../rules
+      '@inkcube/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/export:
     dependencies:
@@ -215,15 +218,31 @@ importers:
       '@inkcube/contract':
         specifier: workspace:*
         version: link:../contract
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      picomatch:
+        specifier: 4.0.7
+        version: 4.0.7
       pino:
         specifier: 10.4.0
         version: 10.4.0
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
       yaml:
         specifier: 2.9.1
         version: 2.9.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    devDependencies:
+      '@types/picomatch':
+        specifier: 4.0.3
+        version: 4.0.3
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
 
   packages/providers:
     dependencies:
@@ -1393,8 +1412,14 @@ packages:
   '@types/node@24.19.4':
     resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
 
+  '@types/picomatch@4.0.3':
+    resolution: {integrity: sha512-iG0T6+nYJ9FAPmx9SsUlnwcq1ZVRuCXcVEvWnntoPlrOpwtSTKNDC9uVAxTsC3PUvJ+99n4RpAcNgBbHX3JSnQ==}
+
   '@types/responselike@1.0.3':
     resolution: {integrity: sha512-H/+L+UkTV33uf49PH5pCAUBVPNj2nDBXTN+qS1dOwyyg24l3CcicicCA7ca+HMvJBZcFgl5r8e+RR6elsb4Lyw==}
+
+  '@types/semver@7.8.0':
+    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
 
   '@types/web-bluetooth@0.0.22':
     resolution: {integrity: sha512-4O7kU0Ut0irZvFyk3EvgDrzFYBQI80Puhkb65I7eV6WTZX4iOo5zoDrEfjDBRB7x5Stz31csoHO4hAjSiRTALw==}
@@ -4690,9 +4715,13 @@ snapshots:
     dependencies:
       undici-types: 7.24.6
 
+  '@types/picomatch@4.0.3': {}
+
   '@types/responselike@1.0.3':
     dependencies:
       '@types/node': 24.19.4
+
+  '@types/semver@7.8.0': {}
 
   '@types/web-bluetooth@0.0.22': {}
 

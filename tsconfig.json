@@ -20,6 +20,7 @@
   "include": [
     "packages/**/src/**/*.ts",
     "apps/cli/src/**/*.ts",
+    "examples/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts"
   ],

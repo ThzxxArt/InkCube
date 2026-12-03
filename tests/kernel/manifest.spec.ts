@@ -1,0 +1,102 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import { loadPluginManifest, parsePluginManifest, verifyEntryChecksum } from '@inkcube/kernel'
+import { manifest, tempProject, writeProjectFile } from './helpers.js'
+
+describe('plugin manifest', () => {
+  it('解析合法清单并归一化权限', () => {
+    const parsed = parsePluginManifest(
+      {
+        ...manifest('ink-plugin-demo-01', {
+          fs: { read: ['$project/**'], write: ['$plugin/**'] },
+          net: ['api.deepseek.com'],
+          db: { read: ['chapters'], write: ['plugin_state'] },
+          llm: { budget: { maxCallsPerChapter: 1 } },
+          ui: { slots: ['drawer.cards'] },
+          secrets: ['keychain://inkcube/demo'],
+        }),
+      },
+      { hostVersion: '0.1.0', nodeVersion: '24.9.0', baseDir: '/tmp' },
+    )
+    expect(parsed.manifest.id).toBe('ink-plugin-demo-01')
+    expect(parsed.manifest.permissions.fs?.read).toEqual(['$project/**'])
+    expect(parsed.manifest.permissions.net).toEqual(['api.deepseek.com'])
+  })
+
+  it('拒绝非法 id / 版本 / kind', () => {
+    expect(() => parsePluginManifest({ ...manifest(), id: 'bad' })).toThrow(InkError)
+    expect(() => parsePluginManifest({ ...manifest(), version: 'not-semver' })).toThrow(InkError)
+    expect(() => parsePluginManifest({ ...manifest(), kind: [] })).toThrow(InkError)
+  })
+
+  it('拒绝不兼容的宿主 / Node 版本', () => {
+    expect(() =>
+      parsePluginManifest(manifest(), { hostVersion: '9.0.0', nodeVersion: '24.9.0' }),
+    ).toThrow(InkError)
+    expect(() =>
+      parsePluginManifest(manifest(), { hostVersion: '0.1.0', nodeVersion: '18.0.0' }),
+    ).toThrow(InkError)
+  })
+
+  it('从 YAML 文件加载', () => {
+    const root = tempProject()
+    const file = writeProjectFile(
+      root,
+      'plugin.yaml',
+      `apiVersion: inkcube/v1
+id: ink-plugin-yaml-01
+name: YAML 插件
+version: 0.1.0
+kind: [tool]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ./index.mjs }
+permissions: {}
+`,
+    )
+    const parsed = loadPluginManifest(file, { hostVersion: '0.1.0', nodeVersion: '24.9.0' })
+    expect(parsed.manifest.id).toBe('ink-plugin-yaml-01')
+    expect(parsed.entryPath.endsWith('index.mjs')).toBe(true)
+  })
+
+  it('缺失清单文件返回可行动错误', () => {
+    expect(() => loadPluginManifest('/nonexistent/plugin.yaml')).toThrow(InkError)
+  })
+
+  it('校验入口 checksum（dev placeholder 放行）', () => {
+    const root = tempProject()
+    const entry = writeProjectFile(root, 'index.mjs', 'export default {}')
+    const sum = createHash('sha256').update('export default {}').digest('hex')
+    const withChecksum = {
+      ...manifest('ink-plugin-check-01'),
+      trust: { checksum: `sha256:${sum}` },
+    }
+    expect(verifyEntryChecksum(withChecksum, entry)).toBe(true)
+    expect(verifyEntryChecksum({ ...withChecksum, trust: { checksum: 'sha256:bad' } }, entry)).toBe(
+      false,
+    )
+    expect(
+      verifyEntryChecksum(
+        { ...withChecksum, trust: { checksum: 'sha256:dev-placeholder' } },
+        entry,
+      ),
+    ).toBe(true)
+    expect(verifyEntryChecksum({ ...withChecksum, trust: { checksum: 'md5:abc' } }, entry)).toBe(
+      false,
+    )
+  })
+
+  it('entry.ui 相对/绝对路径与默认版本', () => {
+    const relative = parsePluginManifest({
+      ...manifest('ink-plugin-ui-01'),
+      entry: { host: './index.mjs', ui: './ui.mjs' },
+    })
+    expect(relative.uiEntryPath).toBeDefined()
+    const absolute = parsePluginManifest({
+      ...manifest('ink-plugin-ui-02'),
+      entry: { host: '/tmp/index.mjs', ui: '/tmp/ui.mjs' },
+    })
+    expect(absolute.uiEntryPath).toBe('/tmp/ui.mjs')
+    expect(absolute.entryPath).toBe('/tmp/index.mjs')
+  })
+})

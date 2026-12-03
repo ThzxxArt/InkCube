@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-07
+name: 示例 Agent 连续性
+version: 0.1.0
+kind: [agent]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  llm: { budget: { maxCallsPerChapter: 1 } }
+config:
+  defaults: { agentId: example-continuity }
+trust: { checksum: 'sha256:dev-placeholder' }

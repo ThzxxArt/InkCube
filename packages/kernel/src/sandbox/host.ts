@@ -1,0 +1,274 @@
+import { fork, type ChildProcess } from 'node:child_process'
+import { extname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { InkError } from '@inkcube/contract'
+import type { PluginManifest, PluginRuntimeInfo } from '@inkcube/contract'
+import type { Logger } from 'pino'
+import type { SandboxContributions, SandboxToChild, SandboxToParent } from './protocol.js'
+import type { ContributionRegistry } from '../registry.js'
+import type { AuditSink, SecretStore } from '../permissions.js'
+import { PermissionBroker } from '../permissions.js'
+import type { ToolContext, ToolResult } from '@inkcube/sdk'
+
+export interface SandboxRuntimeOptions {
+  projectRoot: string
+  pluginRoot?: string
+  audit?: AuditSink
+  secrets?: SecretStore
+  logger: Logger
+  registry: ContributionRegistry
+  timeoutMs?: number
+  invokeTimeoutMs?: number
+}
+
+interface PendingInvoke {
+  resolve(value: ToolResult): void
+  reject(error: Error): void
+  timer: NodeJS.Timeout
+}
+
+export class SandboxRuntime {
+  readonly info: PluginRuntimeInfo
+  private readonly child: ChildProcess
+  private readonly disposers: Array<() => void> = []
+  private readonly pendingInvokes = new Map<string, PendingInvoke>()
+  private readonly broker: PermissionBroker
+  private invokeSeq = 0
+  private disposed = false
+
+  private constructor(
+    private readonly manifest: PluginManifest,
+    private readonly entryPath: string,
+    config: unknown,
+    private readonly projectRoot: string,
+    child: ChildProcess,
+    broker: PermissionBroker,
+    logger: Logger,
+    private readonly invokeTimeoutMs = 5000,
+  ) {
+    this.config = config
+    this.child = child
+    this.broker = broker
+    this.logger = logger
+    this.info = {
+      id: manifest.id,
+      version: manifest.version,
+      status: 'active',
+      kinds: manifest.kind,
+      loadedAt: new Date().toISOString(),
+    }
+    this.child.on('message', (raw: unknown) => this.handleMessage(raw))
+    this.child.on('exit', (code) => {
+      if (!this.disposed) {
+        this.info.status = 'failed'
+        this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
+      }
+    })
+  }
+
+  private readonly logger: Logger
+
+  static async load(
+    manifest: PluginManifest,
+    entryPath: string,
+    config: unknown,
+    options: SandboxRuntimeOptions,
+  ): Promise<SandboxRuntime> {
+    const hostFile = fileURLToPath(import.meta.url)
+    const extension = extname(hostFile)
+    const runnerPath = hostFile.replace(/host\.(ts|js)$/, `runner${extension}`)
+    const child = fork(runnerPath, [], {
+      cwd: process.cwd(),
+      execArgv: extension === '.ts' ? ['--import', 'tsx'] : [],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: { ...process.env, INKCUBE_SANDBOX: '1' },
+    })
+
+    const broker = new PermissionBroker({
+      manifest,
+      projectRoot: options.projectRoot,
+      pluginRoot: options.pluginRoot,
+      audit: options.audit,
+      secrets: options.secrets,
+    })
+    const runtime = new SandboxRuntime(
+      manifest,
+      entryPath,
+      config,
+      options.projectRoot,
+      child,
+      broker,
+      options.logger,
+      options.invokeTimeoutMs ?? 5000,
+    )
+    child.stderr?.on('data', (chunk: Buffer) => {
+      options.logger.error({ plugin: manifest.id }, chunk.toString().trim())
+    })
+    const ready = await runtime.waitForReady(options.timeoutMs ?? 10_000)
+    runtime.registerContributions(ready, options)
+    return runtime
+  }
+
+  private waitForReady(timeoutMs: number): Promise<SandboxContributions> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.child.kill()
+        reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱启动超时：${this.info.id}`))
+      }, timeoutMs)
+
+      const onMessage = (raw: unknown): void => {
+        const message = raw as SandboxToParent
+        if (message.type === 'ready') {
+          clearTimeout(timer)
+          this.child.off('message', onMessage)
+          resolve(message.contributions)
+        } else if (message.type === 'fatal') {
+          clearTimeout(timer)
+          this.child.off('message', onMessage)
+          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱失败：${message.message}`))
+        }
+      }
+
+      this.child.on('message', onMessage)
+      this.child.on('exit', (code) => {
+        if (!this.disposed && code !== 0) {
+          clearTimeout(timer)
+          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱退出：${code}`))
+        }
+      })
+      this.send({
+        type: 'init',
+        manifest: this.manifest,
+        entryPath: this.entryPath,
+        config: this.config,
+        projectRoot: this.projectRoot,
+        scopes: [...this.broker.permissions.scopes],
+      })
+    })
+  }
+
+  private config: unknown
+
+  private send(message: SandboxToChild): void {
+    this.child.send(message)
+  }
+
+  private registerContributions(
+    contributions: SandboxContributions,
+    options: SandboxRuntimeOptions,
+  ): void {
+    for (const tool of contributions.tools) {
+      const disposer = options.registry.registerTool({
+        name: tool.name,
+        title: tool.title,
+        description: tool.description,
+        scopes: tool.scopes,
+        idempotent: tool.idempotent,
+        handler: async (args: unknown, ctx: ToolContext) => this.invoke(tool.name, args, ctx),
+      })
+      this.disposers.push(disposer)
+    }
+    for (const agent of contributions.agents) {
+      this.disposers.push(options.registry.registerAgent(agent))
+    }
+    for (const gate of contributions.gates) {
+      this.disposers.push(options.registry.registerGate(gate))
+    }
+    for (const stage of contributions.stages) {
+      this.disposers.push(options.registry.registerStage(stage))
+    }
+    for (const ui of contributions.ui) {
+      this.disposers.push(
+        options.registry.registerUi(ui.slot, {
+          id: ui.id,
+          title: ui.title,
+          component: undefined,
+        }),
+      )
+    }
+  }
+
+  private handleMessage(raw: unknown): void {
+    const message = raw as SandboxToParent
+    switch (message.type) {
+      case 'ready':
+        break
+      case 'invoked': {
+        const pending = this.pendingInvokes.get(message.id)
+        if (pending) {
+          clearTimeout(pending.timer)
+          this.pendingInvokes.delete(message.id)
+          pending.resolve(message.result as ToolResult)
+        }
+        break
+      }
+      case 'permission': {
+        void this.handlePermission(message.id, message.method, message.args)
+        break
+      }
+      case 'log':
+        this.logger.info({ plugin: this.info.id, ...(message.fields as object) }, message.message)
+        break
+      case 'fatal':
+        this.info.status = 'failed'
+        this.info.error = message.message
+        break
+    }
+  }
+
+  private async handlePermission(id: string, method: string, args: unknown[]): Promise<void> {
+    try {
+      let value: unknown
+      if (method === 'readFile') value = this.broker.readFile(String(args[0]))
+      else if (method === 'writeFile') {
+        this.broker.writeFile(String(args[0]), String(args[1]))
+        value = true
+      } else if (method === 'fetchText') value = await this.broker.fetchText(String(args[0]))
+      else if (method === 'getSecret') value = this.broker.getSecret(String(args[0]))
+      else throw new InkError('INK_PERMISSION_DENIED', `未知权限请求：${method}`)
+      this.send({ type: 'permission-result', id, ok: true, value })
+    } catch (error) {
+      this.send({
+        type: 'permission-result',
+        id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  invoke(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+    const id = String(++this.invokeSeq)
+    return new Promise<ToolResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingInvokes.delete(id)
+        reject(new InkError('INK_PLUGIN_CRASHED', `插件工具调用超时：${name}`))
+      }, this.invokeTimeoutMs)
+      this.pendingInvokes.set(id, { resolve, reject, timer })
+      this.send({ type: 'invoke', id, tool: name, args, ctx })
+    })
+  }
+
+  async dispose(timeoutMs = 5000): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    this.send({ type: 'dispose' })
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.child.kill()
+        resolve()
+      }, timeoutMs)
+      this.child.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    for (const disposer of [...this.disposers].reverse()) disposer()
+    this.disposers.length = 0
+    for (const pending of this.pendingInvokes.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new InkError('INK_PLUGIN_CRASHED', '插件已卸载'))
+    }
+    this.pendingInvokes.clear()
+  }
+}

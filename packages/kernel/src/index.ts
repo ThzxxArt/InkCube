@@ -1,54 +1,63 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Fiber } from '@deepseek-ai/cordis'
 import pino from 'pino'
 import type { Logger } from 'pino'
+import { PluginLoader } from './loader.js'
+import { ContributionRegistry } from './registry.js'
+import type { AuditSink, SecretStore } from './permissions.js'
 
-export interface KernelPlugin {
-  name: string
-  apply(ctx: Context): void | Promise<void>
-}
+export * from './manifest.js'
+export * from './permissions.js'
+export * from './config.js'
+export * from './models.js'
+export * from './secrets.js'
+export * from './registry.js'
+export * from './runtime.js'
+export * from './loader.js'
+export * from './sandbox/host.js'
+export * from './sandbox/context.js'
+export type * from './sandbox/protocol.js'
+
+export { Context } from '@deepseek-ai/cordis'
+export type { PluginContext } from '@inkcube/sdk'
 
 export interface InkKernelOptions {
+  projectRoot: string
+  pluginRoot?: string
+  hostVersion?: string
   logLevel?: string
+  audit?: AuditSink
+  secrets?: SecretStore
 }
 
-/**
- * Cordis 根 Context 的最小宿主。
- *
- * 真正的 YAML loader / 权限仲裁 / 沙箱进程在 M0 接入；
- * 这里先固定「所有注册都是 effect、卸载逆序回滚」的生命周期契约。
- */
 export class InkKernel {
   readonly ctx: Context
   readonly logger: Logger
-  private readonly fibers: Fiber[] = []
+  readonly registry: ContributionRegistry
+  readonly loader: PluginLoader
 
-  constructor(options: InkKernelOptions = {}) {
+  constructor(options: InkKernelOptions) {
     this.ctx = new Context()
-    this.logger = pino({
-      level: options.logLevel ?? 'info',
-      base: { app: 'inkcube' },
+    this.logger = pino({ level: options.logLevel ?? 'info', base: { app: 'inkcube' } })
+    this.registry = new ContributionRegistry()
+    this.loader = new PluginLoader({
+      cordis: this.ctx,
+      projectRoot: options.projectRoot,
+      pluginRoot: options.pluginRoot,
+      hostVersion: options.hostVersion ?? '0.1.0',
+      logger: this.logger,
+      audit: options.audit,
+      secrets: options.secrets,
+      registry: this.registry,
     })
-  }
-
-  async load(plugin: KernelPlugin): Promise<void> {
-    this.logger.info({ plugin: plugin.name }, 'loading plugin')
-    const fiber = await this.ctx.plugin({
-      name: plugin.name,
-      apply: plugin.apply,
-    })
-    this.fibers.push(fiber)
   }
 
   async dispose(): Promise<void> {
-    for (const fiber of [...this.fibers].reverse()) {
-      await fiber.dispose()
-    }
-    this.fibers.length = 0
+    await this.loader.disposeAll()
+    this.registry.disposeAll()
   }
 }
 
-export function createKernel(options: InkKernelOptions = {}): InkKernel {
+export function createKernel(options: InkKernelOptions): InkKernel {
   return new InkKernel(options)
 }
 

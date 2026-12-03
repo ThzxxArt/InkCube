@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import { AgentRuntime, createAgentRuntime } from '@inkcube/agent'
+import type { AgentDefinition, AgentModel } from '@inkcube/agent'
+
+const agent: AgentDefinition = {
+  id: 'drafter',
+  title: '执笔',
+  modelRole: 'drafter',
+  allowedTools: [],
+  temperature: 1.2,
+  maxOutputTokens: 100,
+  budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 100 },
+}
+
+function model(
+  responses: Array<{ text: string; usage?: { inputTokens: number; outputTokens: number } }>,
+): AgentModel & { calls: number } {
+  let index = 0
+  const fake = {
+    calls: 0,
+    async complete() {
+      fake.calls += 1
+      return responses[Math.min(index++, responses.length - 1)] ?? { text: '' }
+    },
+  }
+  return fake
+}
+
+describe('agent runtime', () => {
+  it('首个非空产物即完成', async () => {
+    const fake = model([{ text: '正文', usage: { inputTokens: 10, outputTokens: 5 } }])
+    const result = await new AgentRuntime(fake).run(agent, [{ role: 'user', content: '写' }])
+    expect(result).toMatchObject({ text: '正文', steps: 1, usedTokens: 15, stoppedBy: 'completed' })
+  })
+
+  it('空输出达到 maxSteps 终止', async () => {
+    const fake = model([{ text: '' }])
+    const result = await new AgentRuntime(fake).run(agent, [], { maxSteps: 3 })
+    expect(result.stoppedBy).toBe('max-steps')
+    expect(result.steps).toBe(3)
+    expect(fake.calls).toBe(3)
+  })
+
+  it('预算耗尽终止', async () => {
+    const fake = model([{ text: '', usage: { inputTokens: 80, outputTokens: 30 } }])
+    const result = await new AgentRuntime(fake).run(agent, [], { budgetTokens: 50 })
+    expect(result.stoppedBy).toBe('budget')
+    expect(result.steps).toBe(1)
+  })
+
+  it('中止信号终止', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const result = await new AgentRuntime(model([{ text: 'x' }])).run(agent, [], {
+      signal: controller.signal,
+    })
+    expect(result.stoppedBy).toBe('aborted')
+    expect(result.steps).toBe(0)
+  })
+
+  it('默认预算取 agent 配置', async () => {
+    const result = await createAgentRuntime(model([{ text: 'ok' }])).run(agent, [])
+    expect(result.stoppedBy).toBe('completed')
+  })
+})

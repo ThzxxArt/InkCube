@@ -1,0 +1,369 @@
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import picomatch from 'picomatch'
+import { InkError } from '@inkcube/contract'
+import type {
+  PermissionScope,
+  PluginAuditEntry,
+  PluginAuditResult,
+  PluginManifest,
+  PluginPermissions,
+} from '@inkcube/contract'
+
+export interface AuditSink {
+  record(entry: PluginAuditEntry): void
+}
+
+export class MemoryAuditSink implements AuditSink {
+  readonly entries: PluginAuditEntry[] = []
+
+  record(entry: PluginAuditEntry): void {
+    this.entries.push(entry)
+  }
+}
+
+export interface SecretHandle {
+  readonly ref: string
+  readonly redacted: true
+}
+
+export interface SecretStore {
+  getHandle(ref: string): SecretHandle
+  getValue(ref: string): string
+}
+
+export class InMemorySecretStore implements SecretStore {
+  private readonly values = new Map<string, string>()
+
+  set(ref: string, value: string): void {
+    this.values.set(ref, value)
+  }
+
+  getHandle(ref: string): SecretHandle {
+    if (!this.values.has(ref)) throw new InkError('INK_PERMISSION_DENIED', `密钥不存在：${ref}`)
+    return { ref, redacted: true }
+  }
+
+  getValue(ref: string): string {
+    const value = this.values.get(ref)
+    if (value === undefined) throw new InkError('INK_PERMISSION_DENIED', `密钥不存在：${ref}`)
+    return value
+  }
+}
+
+export class PermissionSet {
+  readonly scopes: readonly PermissionScope[]
+  readonly permissions: PluginPermissions
+
+  constructor(permissions: PluginPermissions) {
+    this.permissions = permissions
+    this.scopes = compileScopes(permissions)
+  }
+
+  has(scope: PermissionScope): boolean {
+    return this.scopes.includes(scope)
+  }
+
+  assert(scope: PermissionScope): void {
+    if (!this.has(scope)) {
+      throw new InkError('INK_PERMISSION_DENIED', `未授权能力：${scope}`)
+    }
+  }
+}
+
+function compileScopes(permissions: PluginPermissions): PermissionScope[] {
+  const scopes = new Set<PermissionScope>()
+  for (const pattern of permissions.fs?.read ?? []) {
+    assertSafePattern(pattern, 'fs.read')
+    scopes.add(`fs:read:${pattern}`)
+  }
+  for (const pattern of permissions.fs?.write ?? []) {
+    assertSafePattern(pattern, 'fs.write')
+    if (/^(chapters|ledger)/.test(pattern.replace(/^\$project\//, ''))) {
+      throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
+    }
+    scopes.add(`fs:write:${pattern}`)
+  }
+  for (const host of permissions.net ?? []) {
+    if (!/^(\*\.)?[a-z0-9.-]+$/i.test(host)) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `非法 net 域名：${host}`)
+    }
+    scopes.add(`net:${host}`)
+  }
+  for (const table of permissions.db?.read ?? []) {
+    assertTableName(table)
+    scopes.add(`db:read:${table}`)
+  }
+  for (const table of permissions.db?.write ?? []) {
+    assertTableName(table)
+    if (table !== 'plugin_state' && !table.startsWith('plugin_')) {
+      throw new InkError('INK_PERMISSION_DENIED', `db.write 仅允许 plugin_state/plugin_*：${table}`)
+    }
+    scopes.add(`db:write:${table}`)
+  }
+  if (permissions.llm) {
+    scopes.add('llm:invoke')
+    const maxCalls = permissions.llm.budget?.maxCallsPerChapter
+    if (maxCalls !== undefined) scopes.add(`llm:budget:${maxCalls}`)
+  }
+  for (const slot of permissions.ui?.slots ?? []) {
+    scopes.add(`ui:inject:${slot}`)
+  }
+  for (const ref of permissions.secrets ?? []) {
+    scopes.add(`secrets:read:${ref}`)
+  }
+  return [...scopes]
+}
+
+function assertSafePattern(pattern: string, field: string): void {
+  if (pattern.includes('..') || isAbsolute(pattern)) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${field} 不得包含 .. 或绝对路径：${pattern}`)
+  }
+}
+
+function assertTableName(table: string): void {
+  if (!/^[a-z][a-z0-9_]*$/.test(table)) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `非法表名：${table}`)
+  }
+}
+
+export interface PathGuardOptions {
+  projectRoot: string
+  pluginRoot?: string
+}
+
+export class PathGuard {
+  private readonly projectRoot: string
+  private readonly pluginRoot: string
+
+  constructor(
+    private readonly permissions: PermissionSet,
+    options: PathGuardOptions,
+  ) {
+    this.projectRoot = realpathIfExists(options.projectRoot)
+    this.pluginRoot = realpathIfExists(options.pluginRoot ?? options.projectRoot)
+  }
+
+  resolve(userPath: string, mode: 'read' | 'write'): string {
+    if (isAbsolute(userPath)) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', `不允许绝对路径：${userPath}`)
+    }
+    const { root, relativePath } = this.splitRoot(userPath)
+    const candidate = resolve(root, relativePath)
+    this.assertInside(root, candidate)
+    this.assertPattern(relativePath, mode)
+
+    const realRoot = realpathIfExists(root)
+    const existingAncestor = nearestExisting(candidate)
+    if (existingAncestor) {
+      const realAncestor = realpathSync.native(existingAncestor)
+      this.assertInside(realRoot, realAncestor)
+    }
+    if (existsSync(candidate)) {
+      this.assertInside(realRoot, realpathSync.native(candidate))
+    }
+    return candidate
+  }
+
+  private splitRoot(userPath: string): { root: string; relativePath: string } {
+    if (userPath.startsWith('$plugin/')) {
+      return { root: this.pluginRoot, relativePath: userPath.slice('$plugin/'.length) }
+    }
+    if (userPath.startsWith('$project/')) {
+      return { root: this.projectRoot, relativePath: userPath.slice('$project/'.length) }
+    }
+    return { root: this.projectRoot, relativePath: userPath }
+  }
+
+  private assertInside(root: string, candidate: string): void {
+    const rel = relative(root, candidate)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', `路径越界：${candidate}`)
+    }
+  }
+
+  private assertPattern(relativePath: string, mode: 'read' | 'write'): void {
+    const patterns =
+      mode === 'read'
+        ? this.permissions.permissions.fs?.read
+        : this.permissions.permissions.fs?.write
+    const normalized = relativePath.split(sep).join('/')
+    const allowed = (patterns ?? []).some((pattern) => {
+      const normalizedPattern = pattern.replace(/^\$(project|plugin)\//, '')
+      return picomatch(normalizedPattern, { dot: true })(normalized)
+    })
+    if (!allowed) {
+      throw new InkError('INK_PERMISSION_DENIED', `未授权 ${mode} 路径：${relativePath}`)
+    }
+  }
+}
+
+export class NetGuard {
+  constructor(private readonly permissions: PermissionSet) {}
+
+  assertUrl(url: string): URL {
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw new InkError('INK_PERMISSION_DENIED', `非法 URL：${url}`)
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new InkError('INK_PERMISSION_DENIED', `仅允许 http(s)：${url}`)
+    }
+    const host = parsed.hostname.toLowerCase()
+    const allowed = (this.permissions.permissions.net ?? []).some((pattern) => {
+      const normalized = pattern.toLowerCase()
+      if (normalized.startsWith('*.')) return host.endsWith(normalized.slice(1))
+      return host === normalized
+    })
+    if (!allowed) throw new InkError('INK_PERMISSION_DENIED', `未授权域名：${host}`)
+    return parsed
+  }
+}
+
+export class DbGuard {
+  constructor(private readonly permissions: PermissionSet) {}
+
+  assertRead(table: string): void {
+    if (!(this.permissions.permissions.db?.read ?? []).includes(table)) {
+      throw new InkError('INK_PERMISSION_DENIED', `未授权读取表：${table}`)
+    }
+  }
+
+  assertWrite(table: string): void {
+    const allowed = (this.permissions.permissions.db?.write ?? []).includes(table)
+    if (!allowed || (table !== 'plugin_state' && !table.startsWith('plugin_'))) {
+      throw new InkError('INK_PERMISSION_DENIED', `未授权写入表：${table}`)
+    }
+  }
+}
+
+export interface PermissionBrokerOptions {
+  manifest: PluginManifest
+  projectRoot: string
+  pluginRoot?: string
+  audit?: AuditSink
+  secrets?: SecretStore
+  fetchImpl?: typeof fetch
+}
+
+export class PermissionBroker {
+  readonly permissions: PermissionSet
+  readonly pathGuard: PathGuard
+  readonly netGuard: NetGuard
+  readonly dbGuard: DbGuard
+  private readonly audit: AuditSink
+  private readonly secrets: SecretStore
+  private readonly fetchImpl: typeof fetch
+
+  constructor(private readonly options: PermissionBrokerOptions) {
+    this.permissions = new PermissionSet(options.manifest.permissions)
+    this.pathGuard = new PathGuard(this.permissions, options)
+    this.netGuard = new NetGuard(this.permissions)
+    this.dbGuard = new DbGuard(this.permissions)
+    this.audit = options.audit ?? new MemoryAuditSink()
+    this.secrets = options.secrets ?? new InMemorySecretStore()
+    this.fetchImpl = options.fetchImpl ?? fetch
+  }
+
+  readFile(path: string): string {
+    return this.track('fs:read', path, () => {
+      const resolved = this.pathGuard.resolve(path, 'read')
+      return readFileSync(resolved, 'utf8')
+    })
+  }
+
+  writeFile(path: string, content: string): void {
+    this.track('fs:write', path, () => {
+      const resolved = this.pathGuard.resolve(path, 'write')
+      mkdirSync(dirname(resolved), { recursive: true })
+      const temporary = `${resolved}.${randomUUID()}.tmp`
+      writeFileSync(temporary, content, 'utf8')
+      renameSync(temporary, resolved)
+    })
+  }
+
+  async fetchText(url: string): Promise<string> {
+    return this.trackAsync('net', url, async () => {
+      this.netGuard.assertUrl(url)
+      const response = await this.fetchImpl(url)
+      if (!response.ok) throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
+      return response.text()
+    })
+  }
+
+  getSecret(ref: string): SecretHandle {
+    return this.track('secrets:read', ref, () => {
+      this.permissions.assert(`secrets:read:${ref}`)
+      return this.secrets.getHandle(ref)
+    })
+  }
+
+  private track<T>(scope: PermissionScope, target: string, work: () => T): T {
+    try {
+      const result = work()
+      this.record(scope, target, 'allowed')
+      return result
+    } catch (error) {
+      this.record(
+        scope,
+        target,
+        error instanceof InkError && error.code === 'INK_PERMISSION_DENIED' ? 'denied' : 'error',
+      )
+      throw error
+    }
+  }
+
+  private async trackAsync<T>(
+    scope: PermissionScope,
+    target: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await work()
+      this.record(scope, target, 'allowed')
+      return result
+    } catch (error) {
+      this.record(
+        scope,
+        target,
+        error instanceof InkError && error.code === 'INK_PERMISSION_DENIED' ? 'denied' : 'error',
+      )
+      throw error
+    }
+  }
+
+  private record(scope: PermissionScope, target: string, result: PluginAuditResult): void {
+    this.audit.record({
+      id: randomUUID(),
+      pluginId: this.options.manifest.id,
+      scope,
+      target,
+      result,
+      at: new Date().toISOString(),
+    })
+  }
+}
+
+function realpathIfExists(path: string): string {
+  return existsSync(path) ? realpathSync.native(path) : resolve(path)
+}
+
+function nearestExisting(path: string): string | null {
+  let current = path
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
+  return current
+}

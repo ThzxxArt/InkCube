@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-18
+name: 示例导出器 Markdown
+version: 0.1.0
+kind: [exporter]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  fs: { read: ['$project/**'], write: ['$project/**'] }
+config:
+  defaults: {}
+trust: { checksum: 'sha256:dev-placeholder' }

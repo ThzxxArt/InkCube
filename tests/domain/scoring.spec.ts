@@ -47,4 +47,12 @@ describe('15 维 / 150 分（规则书 §5）', () => {
   it('越界分数被拒绝', () => {
     expect(() => assertScoreRange({ 'R-W-01': 16 })).toThrow()
   })
+
+  it('缺失维度按 0 计，低分与缺维度都不过门槛', () => {
+    const partial = computeScore(2, { 'R-W-01': 10 })
+    expect(partial.dimensions['R-W-02']).toBe(0)
+    expect(isPassingScore(partial)).toBe(false)
+    expect(() => assertScoreRange({ 'R-W-01': 10 })).not.toThrow()
+    expect(() => assertScoreRange({ 'R-W-01': -1 })).toThrow()
+  })
 })

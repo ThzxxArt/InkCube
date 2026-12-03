@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import { ContributionRegistry } from '@inkcube/kernel'
+import type { ToolDefinition } from '@inkcube/sdk'
+
+const tool: ToolDefinition = {
+  name: 'demo.tool',
+  title: 'Demo',
+  description: 'demo',
+  scopes: [],
+  async handler() {
+    return { ok: true }
+  },
+}
+
+describe('contribution registry', () => {
+  it('注册、查询、快照与清空', () => {
+    const registry = new ContributionRegistry()
+    registry.registerTool(tool)
+    registry.registerAgent({
+      id: 'agent-1',
+      title: 'Agent',
+      modelRole: 'drafter',
+      allowedTools: [],
+      temperature: 1,
+      maxOutputTokens: 100,
+      budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 100 },
+    })
+    registry.registerGate({
+      id: 'XG-demo',
+      title: 'Demo',
+      severity: 'advisory',
+      order: 1,
+      appliesTo: ['P3'],
+    })
+    registry.registerStage({ id: 'P2.5', title: 'Demo', after: 'P2', produces: [] })
+    registry.registerUi('drawer.cards', { id: 'card', title: 'Card', component: {} })
+    expect(registry.getTool('demo.tool')).toBe(tool)
+    expect(registry.getAgent('agent-1')?.title).toBe('Agent')
+    expect(registry.getGate('XG-demo')?.title).toBe('Demo')
+    expect(registry.getStage('P2.5')?.title).toBe('Demo')
+    expect(registry.listUi('drawer.cards')).toHaveLength(1)
+    expect(registry.snapshot()).toEqual({ tools: 1, agents: 1, gates: 1, stages: 1, ui: 1 })
+    registry.disposeAll()
+    registry.assertEmpty()
+  })
+
+  it('重复注册被拒绝', () => {
+    const registry = new ContributionRegistry()
+    registry.registerTool(tool)
+    expect(() => registry.registerTool(tool)).toThrow()
+    registry.disposeAll()
+  })
+
+  it('assertEmpty 在残留时抛错', () => {
+    const registry = new ContributionRegistry()
+    registry.registerTool(tool)
+    expect(() => registry.assertEmpty()).toThrow()
+    registry.disposeAll()
+  })
+
+  it('重复 UI 贡献点被拒绝', () => {
+    const registry = new ContributionRegistry()
+    const contribution = { id: 'card', title: 'Card', component: {} }
+    registry.registerUi('drawer.cards', contribution)
+    expect(() => registry.registerUi('drawer.cards', contribution)).toThrow()
+    registry.disposeAll()
+  })
+})

@@ -720,6 +720,14 @@ CREATE TABLE plugin (
   last_error TEXT, PRIMARY KEY (id, version)
 );
 
+CREATE TABLE plugin_audit (            -- 跨权限调用审计（保留 30 天）
+  id TEXT PRIMARY KEY, plugin_id TEXT NOT NULL,
+  scope TEXT NOT NULL, target TEXT,
+  result TEXT NOT NULL,                 -- allowed|denied|error
+  at TEXT NOT NULL
+);
+CREATE INDEX ix_audit_plugin_at ON plugin_audit(plugin_id, at);
+
 CREATE TABLE cost_ledger (
   id TEXT PRIMARY KEY, project_id TEXT, day TEXT NOT NULL,
   agent_id TEXT, model TEXT,
@@ -790,7 +798,7 @@ CREATE TABLE pipeline_state (          -- `status` 物化投影（NFR-PERF-03：
 CREATE INDEX ix_pstate_stage ON pipeline_state(project_id, stage);
 ```
 
-> **表集合闭合（24 张）**：上列 DDL 既覆盖《规则书》§14 的全部 **8 张账本表**（`ledger_entity` / `_foreshadow` / `_timeline` / `_faction` / `_power` / `_item` / `_address` / `_taboo`），也补全了正文引用但原先遗漏 DDL 的 4 张运行表（`plugin_state` / `ui_registry` / `idem_key` / `pipeline_state`）。校验方式：本文 SQL 块在 SQLite 内存库 `executescript` 通过，共 **24 张表 + 4 个显式索引**（`ux_entity`、`ix_event_run`、`ix_idem_created`、`ix_pstate_stage`）。与 §14 表逐名对应；`ledger_taboo` 由**人工/P1** 维护，其余 7 张由 **P7** 写入。
+> **表集合闭合（25 张）**：上列 DDL 既覆盖《规则书》§14 的全部 **8 张账本表**（`ledger_entity` / `_foreshadow` / `_timeline` / `_faction` / `_power` / `_item` / `_address` / `_taboo`），也补全了正文引用但原先遗漏 DDL 的 5 张运行表（`plugin_state` / `ui_registry` / `idem_key` / `pipeline_state` / `plugin_audit`）。校验方式：本文 SQL 块在 SQLite 内存库 `executescript` 通过，共 **25 张表 + 5 个显式索引**（`ux_entity`、`ix_event_run`、`ix_idem_created`、`ix_pstate_stage`、`ix_audit_plugin_at`）。与 §14 表逐名对应；`ledger_taboo` 由**人工/P1** 维护，其余 7 张由 **P7** 写入。
 
 > **journal 双载体**：`journal.jsonl` 是崩溃恢复的 fsync 顺序日志（append-only 事务真相）；`journal` 表是其事务审计投影（查询/报表用，可从文件重建）。启动恢复以文件为准；恢复完成后与表对账，不一致时以文件为准并追加 `error` 审计事件。
 

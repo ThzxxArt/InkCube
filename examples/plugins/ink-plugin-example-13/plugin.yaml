@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-13
+name: 示例规则包 平台
+version: 0.1.0
+kind: [rulepack]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  fs: { read: ['$plugin/**'], write: [] }
+config:
+  defaults: {}
+trust: { checksum: 'sha256:dev-placeholder' }

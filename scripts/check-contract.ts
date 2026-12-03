@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { PLUGIN_KINDS, STYLE_PACKS } from '@inkcube/contract'
+import { loadPluginManifest } from '@inkcube/kernel'
 
 const root = resolve(import.meta.dirname, '..')
 const errors: string[] = []
@@ -21,6 +22,26 @@ function requireFields(value: Record<string, unknown>, fields: string[], label: 
 const pluginDirs = readdirSync(resolve(root, 'plugins'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
+
+const exampleRoot = resolve(root, 'examples/plugins')
+const exampleDirs = readdirSync(exampleRoot, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && entry.name !== 'shared')
+  .map((entry) => entry.name)
+if (exampleDirs.length !== 20)
+  errors.push(`examples/plugins 应为 20 个，实际 ${exampleDirs.length}`)
+for (const dir of exampleDirs) {
+  try {
+    const parsed = loadPluginManifest(resolve(exampleRoot, dir, 'plugin.yaml'), {
+      hostVersion: '0.1.0',
+      nodeVersion: process.versions.node,
+    })
+    if (parsed.manifest.id !== dir) errors.push(`示例插件目录与 id 不一致：${dir}`)
+  } catch (error) {
+    errors.push(
+      `示例插件 ${dir} 校验失败：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
 
 for (const dir of pluginDirs) {
   const manifestPath = resolve(root, 'plugins', dir, 'plugin.yaml')
@@ -123,5 +144,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `contract OK: ${pluginDirs.length} plugins / ${agentFiles.length} agents / ${briefFiles.length} briefs / ${styleFiles.length} styles / 67 rule codes`,
+  `contract OK: ${pluginDirs.length} plugins + ${exampleDirs.length} examples / ${agentFiles.length} agents / ${briefFiles.length} briefs / ${styleFiles.length} styles / 67 rule codes`,
 )

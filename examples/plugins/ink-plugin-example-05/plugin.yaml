@@ -1,0 +1,11 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-05
+name: 示例工具 检索
+version: 0.1.0
+kind: [tool]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions: {}
+config:
+  defaults: { toolName: example.search }
+trust: { checksum: 'sha256:dev-placeholder' }

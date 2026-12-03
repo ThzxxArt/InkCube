@@ -1,0 +1,227 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context, PluginLoader, createLogger } from '@inkcube/kernel'
+import { manifest, tempProject } from './helpers.js'
+
+function sandboxLoader(root: string): PluginLoader {
+  return new PluginLoader({
+    cordis: new Context(),
+    projectRoot: root,
+    logger: createLogger('error'),
+  })
+}
+
+describe('sandbox plugin host', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('独立进程装载、权限 RPC、工具调用与卸载', async () => {
+    const root = tempProject()
+    mkdirSync(join(root, 'outline'), { recursive: true })
+    writeFileSync(join(root, 'outline/data.txt'), 'sandbox-data', 'utf8')
+    const entry = join(root, 'plugin.ts')
+    writeFileSync(
+      entry,
+      `export default {
+        async apply(ctx) {
+          const value = await ctx.fs.readFile('$project/outline/data.txt')
+          ctx.registerTool({
+            name: 'sandbox.tool',
+            title: 'Sandbox',
+            description: 'sandbox tool',
+            scopes: [],
+            async handler() { return { ok: true, value } },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-01', { fs: { read: ['$project/outline/**'] } }),
+      entry,
+    )
+    expect(info.status).toBe('active')
+    const tool = loader.getRegistry().getTool('sandbox.tool')
+    expect(tool).toBeDefined()
+    const result = await tool?.handler({}, { projectId: 'p1', traceId: 't1' })
+    expect(result).toEqual({ ok: true, value: 'sandbox-data' })
+    await loader.unload('ink-plugin-sandbox-01')
+    loader.assertNoResidue()
+  })
+
+  it('沙箱崩溃不影响宿主，并标记 failed', async () => {
+    const root = tempProject()
+    const entry = join(root, 'crash.ts')
+    writeFileSync(entry, 'export default { apply() { process.exit(1) } }', 'utf8')
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(manifest('ink-plugin-sandbox-02'), entry)
+    expect(info.status).toBe('failed')
+    await loader.unload('ink-plugin-sandbox-02')
+    loader.assertNoResidue()
+  })
+
+  it('注册全部贡献点，写入与网络权限走 RPC', async () => {
+    const root = tempProject()
+    mkdirSync(join(root, 'outline'), { recursive: true })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('net-ok')),
+    )
+    const entry = join(root, 'all.ts')
+    writeFileSync(
+      entry,
+      `export default {
+        async apply(ctx) {
+          ctx.log('all-plugin', { phase: 'apply' })
+          ctx.registerTool({ name: 'sandbox.all.tool', title: 'All', description: 'all', scopes: [], async handler() { return { ok: true } } })
+          ctx.registerTool({ name: 'sandbox.net.tool', title: 'Net', description: 'net', scopes: [], async handler() { return { ok: true, value: await ctx.net.fetchText('https://api.deepseek.com') } } })
+          ctx.registerAgent({ id: 'sandbox-agent', title: 'A', modelRole: 'drafter', allowedTools: [], temperature: 1, maxOutputTokens: 1, budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 1 } })
+          ctx.registerGate({ id: 'XG-sandbox-host', title: 'G', severity: 'advisory', order: 1, appliesTo: ['P3'] })
+          ctx.registerStage({ id: 'P2.5', title: 'S', after: 'P2', produces: [] })
+          ctx.registerUi('drawer.cards', { id: 'sandbox-card', title: 'C', component: {} })
+          await ctx.fs.writeFile('$project/outline/out.txt', 'written')
+          await ctx.fs.readFile('$project/outline/out.txt')
+        },
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-03', {
+        fs: { read: ['$project/outline/**'], write: ['$project/outline/**'] },
+        net: ['api.deepseek.com'],
+        ui: { slots: ['drawer.cards'] },
+      }),
+      entry,
+    )
+    expect(info.status).toBe('active')
+    const snapshot = loader.getRegistry().snapshot()
+    expect(snapshot).toEqual({ tools: 2, agents: 1, gates: 1, stages: 1, ui: 1 })
+    expect(readFileSync(join(root, 'outline/out.txt'), 'utf8')).toBe('written')
+    const netTool = loader.getRegistry().getTool('sandbox.net.tool')
+    expect(await netTool?.handler({}, { projectId: 'p', traceId: 't' })).toEqual({
+      ok: true,
+      value: 'net-ok',
+    })
+    await loader.unload('ink-plugin-sandbox-03')
+    loader.assertNoResidue()
+  })
+
+  it('权限拒绝与启动超时都标记 failed', async () => {
+    const root = tempProject()
+    const denied = join(root, 'denied.ts')
+    writeFileSync(
+      denied,
+      `export default { async apply(ctx) { await ctx.fs.readFile('$project/secret.txt') } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    expect((await loader.installSandboxed(manifest('ink-plugin-sandbox-04'), denied)).status).toBe(
+      'failed',
+    )
+    await loader.unload('ink-plugin-sandbox-04')
+
+    const hanging = join(root, 'hanging.ts')
+    writeFileSync(hanging, 'export default { apply() { return new Promise(() => {}) } }', 'utf8')
+    const timeoutLoader = sandboxLoader(root)
+    expect(
+      (
+        await timeoutLoader.installSandboxed(
+          manifest('ink-plugin-sandbox-05'),
+          hanging,
+          undefined,
+          {
+            timeoutMs: 50,
+          },
+        )
+      ).status,
+    ).toBe('failed')
+    await timeoutLoader.unload('ink-plugin-sandbox-05')
+  })
+
+  it('工具调用超时被拒绝', async () => {
+    const root = tempProject()
+    const entry = join(root, 'slow.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) { ctx.registerTool({ name: 'sandbox.slow', title: 'Slow', description: 'slow', scopes: [], async handler() { return new Promise(() => {}) } }) } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-06'), entry, undefined, {
+      invokeTimeoutMs: 20,
+    })
+    const tool = loader.getRegistry().getTool('sandbox.slow')
+    await expect(tool?.handler({}, { projectId: 'p', traceId: 't' })).rejects.toThrow('超时')
+    await loader.unload('ink-plugin-sandbox-06')
+  })
+
+  it('卸载时拒绝未完成的工具调用', async () => {
+    const root = tempProject()
+    const entry = join(root, 'pending.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) { ctx.registerTool({ name: 'sandbox.pending', title: 'Pending', description: 'pending', scopes: [], async handler() { return new Promise(() => {}) } }) } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-07'), entry, undefined, {
+      invokeTimeoutMs: 5000,
+    })
+    const tool = loader.getRegistry().getTool('sandbox.pending')
+    const pending = tool?.handler({}, { projectId: 'p', traceId: 't' })
+    await loader.unload('ink-plugin-sandbox-07')
+    await expect(pending).rejects.toThrow('已卸载')
+  })
+
+  it('dispose 超时强杀子进程', async () => {
+    const root = tempProject()
+    const entry = join(root, 'interval.ts')
+    writeFileSync(entry, 'export default { apply() { setInterval(() => {}, 1000) } }', 'utf8')
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-09'), entry)
+    const internals = loader as unknown as {
+      plugins: Map<
+        string,
+        {
+          runtime?: {
+            handlePermission(id: string, method: string, args: unknown[]): Promise<void>
+            dispose(timeout?: number): Promise<void>
+          }
+        }
+      >
+    }
+    const runtime = internals.plugins.get('ink-plugin-sandbox-09')?.runtime
+    await runtime?.dispose(10)
+    await loader.unload('ink-plugin-sandbox-09')
+    loader.assertNoResidue()
+  })
+
+  it('getSecret / 未知权限请求分支', async () => {
+    const root = tempProject()
+    const entry = join(root, 'secret.ts')
+    writeFileSync(entry, 'export default { apply() {} }', 'utf8')
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-08'), entry)
+    const internals = loader as unknown as {
+      plugins: Map<
+        string,
+        {
+          runtime?: {
+            handlePermission(id: string, method: string, args: unknown[]): Promise<void>
+            dispose(timeout?: number): Promise<void>
+          }
+        }
+      >
+    }
+    const runtime = internals.plugins.get('ink-plugin-sandbox-08')?.runtime
+    await runtime?.handlePermission('1', 'getSecret', ['keychain://missing'])
+    await runtime?.handlePermission('2', 'unknown', [])
+    await runtime?.dispose(10)
+    await loader.unload('ink-plugin-sandbox-08')
+    expect(loader.list()).toHaveLength(0)
+  })
+})

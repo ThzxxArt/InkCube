@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-17
+name: 示例 UI 面板
+version: 0.1.0
+kind: [ui]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  ui: { slots: [drawer.cards] }
+config:
+  defaults: { uiId: example-card-b }
+trust: { checksum: 'sha256:dev-placeholder' }

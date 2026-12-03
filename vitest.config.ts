@@ -27,7 +27,15 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['packages/**/src/**/*.ts'],
-      exclude: ['**/*.d.ts'],
+      // runner.ts 是子进程入口，父进程 V8 无法采集；其核心 SandboxContext 已单测。
+      exclude: ['**/*.d.ts', '**/sandbox/runner.ts'],
+      thresholds: {
+        perFile: true,
+        statements: 85,
+        branches: 85,
+        functions: 85,
+        lines: 85,
+      },
     },
   },
 })

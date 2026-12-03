@@ -31,6 +31,12 @@ describe('导出器', () => {
     expect(toPlainText(chapters)).toContain('第2章 西区的空船')
   })
 
+  it('可关闭目录', () => {
+    const markdown = toMarkdown(project, chapters, { includeToc: false })
+    expect(markdown).not.toContain('## 目录')
+    expect(markdown).toContain('## 第1章 雾港来信')
+  })
+
   it('项目清单带版本', () => {
     const manifest = JSON.parse(toInkProjectManifest(project)) as { format: string }
     expect(manifest.format).toBe('inkcube/inkproject@1')

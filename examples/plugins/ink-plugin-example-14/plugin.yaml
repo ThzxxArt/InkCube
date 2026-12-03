@@ -1,0 +1,11 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-14
+name: 示例阶段 考据
+version: 0.1.0
+kind: [stage]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions: {}
+config:
+  defaults: { stageId: P2.5 }
+trust: { checksum: 'sha256:dev-placeholder' }

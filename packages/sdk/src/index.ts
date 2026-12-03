@@ -1,13 +1,36 @@
-import type { AgentId, GateId, PluginKind, Stage, UiSlot } from '@inkcube/contract'
+import type {
+  AgentId,
+  GateId,
+  PermissionScope,
+  PluginKind,
+  PluginManifest,
+  Stage,
+  UiSlot,
+} from '@inkcube/contract'
 
 export interface PluginContext {
   readonly pluginId: string
+  readonly manifest: PluginManifest
+  readonly permissions: readonly PermissionScope[]
+  readonly fs: {
+    readFile(path: string): Promise<string>
+    writeFile(path: string, content: string): Promise<void>
+  }
+  readonly net: {
+    fetchText(url: string): Promise<string>
+  }
+  readonly secrets: {
+    get(ref: string): { readonly ref: string; readonly redacted: true }
+  }
+  readonly pluginConfig: unknown
+  effect(execute: () => void | (() => void)): void
   log(message: string, fields?: Record<string, unknown>): void
   registerTool(tool: ToolDefinition): void
   registerAgent(agent: AgentDefinitionLike): void
   registerGate(gate: GateDefinitionLike): void
   registerStage(stage: StageDefinitionLike): void
   registerUi(slot: UiSlot, contribution: UiContribution): void
+  invokeTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult>
 }
 
 export interface PluginDefinition {

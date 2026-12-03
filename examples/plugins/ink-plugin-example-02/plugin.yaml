@@ -1,0 +1,13 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-02
+name: 示例 LLM Provider B
+version: 0.1.0
+kind: [provider:llm]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  net: [api.example.com]
+  llm: { budget: { maxCallsPerChapter: 1 } }
+config:
+  defaults: {}
+trust: { checksum: 'sha256:dev-placeholder' }

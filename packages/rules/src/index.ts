@@ -451,8 +451,9 @@ export function inspectRulepackIntegrity(): RulepackIntegrity {
   }
 }
 
-export function assertRulepackIntegrity(): void {
-  const report = inspectRulepackIntegrity()
+export function assertRulepackIntegrity(
+  report: RulepackIntegrity = inspectRulepackIntegrity(),
+): void {
   const errors: string[] = []
 
   if (report.dimensions !== 15) errors.push(`维度数应为 15，实际 ${report.dimensions}`)

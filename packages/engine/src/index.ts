@@ -39,7 +39,11 @@ export class PipelineEngine {
     const current = this.status(projectId, chapterNo)
     assertLegalTransition(current.stage, to)
 
-    const needsReason = to === 'idle' || to === 'P3' || isRollback(current.stage, to)
+    const needsReason =
+      to === 'idle' ||
+      (current.stage === 'done' && to === 'P3') ||
+      (current.stage === 'P6' && to === 'P3') ||
+      isRollback(current.stage, to)
     if (needsReason && !reason?.trim()) {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', '该迁移必须填写 reason', {
         from: current.stage,
@@ -113,3 +117,4 @@ export function createPipelineEngine(
 }
 
 export { isLegalTransition }
+export * from './project.js'

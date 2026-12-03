@@ -217,6 +217,93 @@ export interface AppInfo {
   platform: string
 }
 
+export interface ModelCapability {
+  id: string
+  context: number
+  maxOutput: number
+  supportsTools: boolean
+  supportsJson: boolean
+  supportsThinking: boolean
+  price: {
+    inputPerMTok: number
+    outputPerMTok: number
+    cacheHitPerMTok: number
+  }
+}
+
+export interface ModelsConfig {
+  schema: 'inkcube/models@1'
+  defaults: Record<string, string>
+  models: ModelCapability[]
+}
+
+export interface PluginPermissions {
+  fs?: {
+    read?: string[]
+    write?: string[]
+  }
+  net?: string[]
+  db?: {
+    read?: string[]
+    write?: string[]
+  }
+  llm?: {
+    budget?: {
+      maxCallsPerChapter?: number
+    }
+  }
+  ui?: {
+    slots?: UiSlot[]
+  }
+  secrets?: string[]
+}
+
+export interface PluginManifest {
+  apiVersion: 'inkcube/v1'
+  id: string
+  name: string
+  version: string
+  kind: PluginKind[]
+  engines: {
+    inkcube: string
+    node: string
+  }
+  entry: {
+    host: string
+    ui?: string
+  }
+  permissions: PluginPermissions
+  config?: {
+    schema?: string
+    defaults?: Record<string, unknown>
+  }
+  trust?: {
+    signature?: string
+    checksum?: string
+  }
+}
+
+export type PermissionScope = string
+export type PluginAuditResult = 'allowed' | 'denied' | 'error'
+
+export interface PluginAuditEntry {
+  id: string
+  pluginId: string
+  scope: PermissionScope
+  target: string | null
+  result: PluginAuditResult
+  at: string
+}
+
+export interface PluginRuntimeInfo {
+  id: string
+  version: string
+  status: 'active' | 'disabled' | 'failed'
+  kinds: PluginKind[]
+  loadedAt?: string
+  error?: string
+}
+
 export interface PluginSummary {
   id: string
   name: string

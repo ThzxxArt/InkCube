@@ -1,6 +1,6 @@
 {
   "name": "inkcube",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "InkCube（墨方）— 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用",
   "private": true,
   "type": "module",
@@ -30,6 +30,7 @@
     "typecheck:web": "node scripts/vue-tsc.mjs --noEmit -p apps/desktop/tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "coverage": "vitest run --coverage",
     "lint": "node scripts/lint.mjs",
     "format": "prettier --write .",

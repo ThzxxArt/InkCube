@@ -43,7 +43,10 @@ export class InkDatabase {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     this.db.pragma('synchronous = NORMAL')
-    this.migrate(options.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
+    const version = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (version < SCHEMA_VERSION) {
+      this.migrate(options.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
+    }
   }
 
   private migrate(migrationsDir: string): void {
@@ -76,11 +79,11 @@ export class InkDatabase {
 
   assertSchema(): SchemaStats {
     const stats = this.stats()
-    if (stats.tables !== 24) {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应为 24 张表，实际 ${stats.tables}`)
+    if (stats.tables !== 25) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应为 25 张表，实际 ${stats.tables}`)
     }
-    if (stats.indexes !== 4) {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应有 4 个显式索引，实际 ${stats.indexes}`)
+    if (stats.indexes !== 5) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `应有 5 个显式索引，实际 ${stats.indexes}`)
     }
     if (stats.ledgerTables !== 8) {
       throw new InkError('INK_SCHEMA_PARSE_FAILED', `应有 8 张账本表，实际 ${stats.ledgerTables}`)

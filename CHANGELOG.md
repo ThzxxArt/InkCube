@@ -2,11 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.2.0] - 2026-12-03
+
+### Added
+
+- **M0 插件内核**：`plugin.yaml` 全字段校验、10 种 kind、semver engines、权限编译、路径/网络/DB/密钥守卫、`plugin_audit` 审计、`inkcube.yml` + patch + profiles 配置层、Cordis 生命周期。
+- **独立沙箱进程**：`child_process` 沙箱、权限 RPC、工具调用代理、崩溃隔离、5s 卸载超时、连续 3 次失败禁用。
+- **20 个示例插件**：覆盖 10 个 kind，20 × 3 轮装卸零残留。
+- **项目服务**：FR-PRJ-01/02 创建 8 个根条目、SQLite 落库、单实例锁。
+- **模型与密钥**：`models.yaml` 能力表/角色映射、`SecretService` + keychain 适配接口。
+- **质量门**：覆盖率 85% per-file；CI 增加 Linux/macOS/Windows 测试矩阵、三平台构建、覆盖率门禁与报告上传。
 
 ### Planned
 
-- M0：Cordis 4 引导、YAML 配置层、插件装载与权限仲裁、20 个示例插件契约测试。
 - M1：10 阶段状态机、15 门控、15 维评分、七步归档事务、轨迹不变量。
 - M2：五区工作台完整交互、稿件台锚点与 diff、质量台、轨迹台。
 - M3：8 角色 Agent Runtime、子代理、夜航、预算守卫。
@@ -30,5 +38,6 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0

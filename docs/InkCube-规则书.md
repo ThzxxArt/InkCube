@@ -1250,6 +1250,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 | R22 | `done→P3` 重开取消「仅紧邻上一章」限制（与设计书 S4 对齐），补充后续章已归档时的摘要/账本失效提示；`artifact.kind` 补 **`final`/`handoff`** | 契约/状态机修正 | 架构书 §8.2、§9.2；设计书 §3.2 S4；本文 §15.3 |
 | R23 | 明确 **`journal.jsonl`（fsync 事务真相）** 与 **`journal` 表（审计投影）** 的双载体关系；七步事务步骤改指 `journal.jsonl` | 数据契约澄清 | 架构书 §8.3、§9.2；本文 §15.1 |
 | R24 | 路径修正：`packages/shared/text` → **`packages/domain/src/text.ts`**；`packages/plugins/*` → **`plugins/*`**；`docs/fixtures/` → **`tests/fixtures/`**；DR-04 补 **`handoff/`** | 路径/契约修正 | 规则书 §11.1；需求书 NFR-MAINT-01、§8.2、DR-04 |
+| R25 | 补 §12.2 要求的 **`plugin_audit`** 审计表与索引，表集合 **24→25**、显式索引 **4→5**，闭合插件跨权限审计契约 | 契约补齐 | 架构书 §9.2、§12.2；迁移 `0001_init.sql` |
 
 
 ### C.1 与参考引擎的差异说明

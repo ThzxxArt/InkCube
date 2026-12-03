@@ -1,0 +1,11 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-10
+name: 示例门控 平台
+version: 0.1.0
+kind: [gate]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions: {}
+config:
+  defaults: { gateId: XG-example-platform }
+trust: { checksum: 'sha256:dev-placeholder' }

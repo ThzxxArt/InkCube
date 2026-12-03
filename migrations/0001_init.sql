@@ -119,13 +119,21 @@ CREATE TABLE journal (                -- 事务审计投影（真相见 journal.
   manifest_json TEXT NOT NULL, at TEXT NOT NULL, note TEXT
 );
 
-CREATE TABLE plugin (
+CREATE TABLE plugin (                -- 插件安装记录
   id TEXT NOT NULL, version TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1, kind_json TEXT,
   permissions_json TEXT, installed_at TEXT, source TEXT,
   status TEXT NOT NULL DEFAULT 'active',  -- active|disabled|failed
   last_error TEXT, PRIMARY KEY (id, version)
 );
+
+CREATE TABLE plugin_audit (          -- 跨权限调用审计（保留 30 天）
+  id TEXT PRIMARY KEY, plugin_id TEXT NOT NULL,
+  scope TEXT NOT NULL, target TEXT,
+  result TEXT NOT NULL,                 -- allowed|denied|error
+  at TEXT NOT NULL
+);
+CREATE INDEX ix_audit_plugin_at ON plugin_audit(plugin_id, at);
 
 CREATE TABLE cost_ledger (
   id TEXT PRIMARY KEY, project_id TEXT, day TEXT NOT NULL,

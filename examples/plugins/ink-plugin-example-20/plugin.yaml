@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-example-20
+name: 示例主题 纸墨
+version: 0.1.0
+kind: [theme]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ../shared/entry.ts }
+permissions:
+  ui: { slots: [theme.tokens] }
+config:
+  defaults: {}
+trust: { checksum: 'sha256:dev-placeholder' }
