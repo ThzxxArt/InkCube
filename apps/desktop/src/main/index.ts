@@ -18,6 +18,8 @@ import {
   InkError,
   type AppInfo,
   type ArchiveReceipt,
+  type BlueprintReport,
+  type BlueprintRequest,
   type ChapterPlanInput,
   type CreateProjectInput,
   type GateReport,
@@ -34,6 +36,7 @@ import {
   type WorldEntityInput,
 } from '@inkcube/contract'
 import {
+  BlueprintPipeline,
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
@@ -42,6 +45,7 @@ import {
   fetchMarketIndex,
   parseMarketIndex,
   verifyMarketArtifact,
+  type BlueprintModel,
   type NightModel,
 } from '@inkcube/engine'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
@@ -53,6 +57,7 @@ let workspace: WorkspaceService
 let secrets: SecretService
 let mainWindow: BrowserWindow | null = null
 let nightRunActive = false
+let blueprintActive = false
 const disabledPlugins = new Set<string>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
@@ -444,6 +449,52 @@ function createNightModel(apiKey: string, request: NightRunRequest): NightModel 
   }
 }
 
+async function runBlueprint(
+  projectId: string,
+  request: BlueprintRequest,
+): Promise<BlueprintReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (blueprintActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有蓝图任务在运行')
+  blueprintActive = true
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    const settings = workspace.projectSettings(root)
+    const nightModel = createNightModel(apiKey, {
+      chapters: 1,
+      budgetCents: 800,
+      minScore: settings.minScore,
+      autoRevise: false,
+      onError: 'pause',
+      drafterModel: request.drafterModel,
+    })
+    const model: BlueprintModel = {
+      async complete(prompt) {
+        const response = await nightModel.complete({
+          purpose: prompt.purpose === 'blueprint' ? 'plan' : 'draft',
+          chapterNo: 1,
+          modelRole: 'drafter',
+          system: prompt.system,
+          prompt: prompt.prompt,
+          maxTokens: prompt.maxTokens,
+          temperature: prompt.temperature,
+        })
+        return { text: response.text, costCents: response.costCents }
+      },
+    }
+    return await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
+      chapterCount: request.chapterCount,
+      premise: request.premise,
+      onProgress: (message) => {
+        mainWindow?.webContents.send(IPC_CHANNELS.blueprintProgress, message)
+      },
+    })
+  } finally {
+    blueprintActive = false
+  }
+}
+
 async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
@@ -632,6 +683,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
   ipcMain.handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
   ipcMain.handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
+  ipcMain.handle(
+    IPC_CHANNELS.blueprintGenerate,
+    (_event, projectId: string, request: BlueprintRequest) => runBlueprint(projectId, request),
+  )
   ipcMain.handle(
     IPC_CHANNELS.nightRunStart,
     (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),

@@ -1,0 +1,251 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import {
+  BlueprintPipeline,
+  WorkspaceService,
+  readBlueprint,
+  type BlueprintModel,
+} from '@inkcube/engine'
+import { tempProject } from '../kernel/helpers.js'
+
+const blueprint = {
+  logline: '一个巡夜人在账本最后一页看见自己的名字。',
+  themes: ['记忆', '身份'],
+  worldRules: [{ title: '雾港潮汐', detail: '雾中视觉半径不超过 5 米。' }],
+  factions: [{ name: '码头帮', goal: '控制账本交易。' }],
+  characters: [{ name: '沈砚', role: '主角', motivation: '查清妹妹失踪。', locked: '左眼有疤' }],
+  volumes: [{ title: '第一卷 雾港', chapters: 3, arc: '从查账到被账本追猎。' }],
+  foreshadows: [{ code: 'FS-001', title: '账本名字', payoffChapter: 3 }],
+}
+
+const plan = (no: number) => ({
+  no,
+  title: `第${no}章 雾`,
+  pov: '沈砚',
+  goal: '找到账本',
+  obstacle: '管事阻拦',
+  hook: '账本最后一页',
+  beats: Array.from({ length: 6 }, (_, index) => ({
+    goal: `目标${index + 1}`,
+    obstacle: '阻力',
+    turn: '转折',
+  })),
+  wordTarget: { min: 10, max: 2000 },
+})
+
+const plans = { plans: [plan(1), plan(2), plan(3)] }
+
+function fakeModel(overrides: Record<string, unknown> = {}): BlueprintModel {
+  return {
+    async complete(request) {
+      const payload =
+        overrides[request.purpose] ?? (request.purpose === 'blueprint' ? blueprint : plans)
+      return {
+        text: typeof payload === 'string' ? payload : JSON.stringify(payload),
+        costCents: 7,
+      }
+    },
+  }
+}
+
+function setup() {
+  const base = tempProject()
+  const root = join(base, 'book')
+  const service = new WorkspaceService(join(base, 'shelf.json'))
+  const project = service.create({
+    title: '雾港档案',
+    genre: '悬疑',
+    platform: 'fanqie',
+    stylePack: 'cold-suspense',
+    totalChapters: 10,
+    wordsMin: 10,
+    wordsMax: 2000,
+    budgetCents: 3000,
+    rootPath: root,
+  })
+  return { service, root, project }
+}
+
+describe('P0–P2 blueprint pipeline', () => {
+  it('生成蓝图、实体与前三章章卡并推进到 P2', async () => {
+    const { service, root, project } = setup()
+    try {
+      const progress: string[] = []
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel(),
+        { chapterCount: 3, premise: '雾港账本', onProgress: (message) => progress.push(message) },
+      )
+      expect(report).toMatchObject({ chapters: 3, entities: 3, volumes: 1, costCents: 14 })
+      expect(report.logline).toContain('巡夜人')
+      expect(progress).toHaveLength(2)
+      expect(readBlueprint(root)?.logline).toContain('巡夜人')
+      expect(service.outline(root)).toHaveLength(3)
+      expect(service.outline(root).every((row) => row.beats === 6)).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P2')
+      expect(service.readChapter(root, 1).status).toBe('P2')
+      expect(service.entities(root)).toHaveLength(3)
+      expect(service.entities(root).map((entity) => entity.name)).toEqual(
+        expect.arrayContaining(['沈砚', '码头帮', '雾港潮汐']),
+      )
+      expect(service.readChapterPlan(root, 1)?.title).toBe('第1章 雾')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('可选字段缺省时仍可使用', async () => {
+    const { service, root, project } = setup()
+    try {
+      const minimal = {
+        logline: '极简蓝图',
+        themes: [null, '主题'],
+        worldRules: [
+          { title: '规则', detail: '细节' },
+          { title: '无细节' },
+          null,
+          { title: '', detail: '' },
+        ],
+        factions: [null, { name: '帮派' }, { name: '' }],
+        characters: [{ name: '主角' }, { name: '', role: '空' }, null],
+        locked: null,
+        volumes: [{ title: '第一卷' }, null],
+        foreshadows: [null, { code: 'FS-001', title: '伏笔' }, { code: '', title: '空' }],
+      }
+      const minimalPlans = {
+        plans: [
+          {
+            title: '开篇',
+            beats: Array.from({ length: 5 }, () => ({
+              goal: '目标',
+              obstacle: '阻力',
+              turn: '转折',
+            })),
+            wordTarget: {},
+          },
+        ],
+      }
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel({ blueprint: minimal, plans: minimalPlans }),
+        { chapterCount: 1 },
+      )
+      expect(report).toMatchObject({ chapters: 1, entities: 3, volumes: 1 })
+      expect(readBlueprint(root)?.themes).toEqual(['null', '主题'])
+      expect(service.readChapterPlan(root, 1)?.wordTarget).toEqual({ min: 2600, max: 3400 })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('蓝图与章卡非法时拒绝落盘', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new BlueprintPipeline(service)
+      const settings = service.projectSettings(root)
+      const cases: Array<{ override: Record<string, unknown>; count: number }> = [
+        { override: { blueprint: 'not-json' }, count: 3 },
+        { override: { blueprint: '{bad}' }, count: 3 },
+        {
+          override: {
+            blueprint: {
+              logline: '',
+              worldRules: [{ title: 'a', detail: 'b' }],
+              characters: [{ name: 'x' }],
+              volumes: [{}],
+            },
+          },
+          count: 3,
+        },
+        {
+          override: {
+            blueprint: {
+              logline: 'x',
+              worldRules: [],
+              characters: [{ name: 'x' }],
+              volumes: [{}],
+            },
+          },
+          count: 3,
+        },
+        {
+          override: {
+            blueprint: {
+              logline: 'x',
+              worldRules: [{ title: 'a', detail: 'b' }],
+              characters: [],
+              volumes: [{}],
+            },
+          },
+          count: 3,
+        },
+        {
+          override: {
+            blueprint: {
+              logline: 'x',
+              worldRules: [{ title: 'a', detail: 'b' }],
+              characters: [{ name: 'x' }],
+              volumes: [],
+            },
+          },
+          count: 3,
+        },
+        { override: { plans: { plans: [plan(2)] } }, count: 3 },
+        { override: { plans: { plans: [] } }, count: 3 },
+        { override: { plans: { plans: [null] } }, count: 1 },
+        { override: { plans: { plans: [{ ...plan(1), title: '' }] } }, count: 1 },
+        { override: { plans: { plans: [{ ...plan(1), beats: [] }] } }, count: 1 },
+        {
+          override: {
+            plans: {
+              plans: [
+                {
+                  ...plan(1),
+                  beats: Array.from({ length: 6 }, () => ({
+                    goal: '',
+                    obstacle: '阻力',
+                    turn: '转折',
+                  })),
+                },
+              ],
+            },
+          },
+          count: 1,
+        },
+        { override: { plans: { plans: [{ ...plan(1), no: 2 }] } }, count: 1 },
+      ]
+      for (const item of cases) {
+        await expect(
+          pipeline.generate(root, project, settings, fakeModel(item.override), {
+            chapterCount: item.count,
+          }),
+        ).rejects.toThrow(InkError)
+      }
+      expect(service.outline(root)).toHaveLength(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('readBlueprint 容忍缺失与损坏 YAML', async () => {
+    const { service, root } = setup()
+    try {
+      expect(readBlueprint(root)).toBeNull()
+      service.saveBlueprint(root, { logline: 'ok' })
+      expect(readBlueprint(root)?.logline).toBe('ok')
+      const path = join(root, 'outline/blueprint.yaml')
+      writeFileSync(path, '42', 'utf8')
+      expect(readBlueprint(root)).toBeNull()
+      writeFileSync(path, 'bad: [', 'utf8')
+      expect(readBlueprint(root)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+})

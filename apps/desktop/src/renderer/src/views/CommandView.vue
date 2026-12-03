@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NButton, NTag } from 'naive-ui'
+import { NButton, NTag, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import GateStrip from '@/components/GateStrip.vue'
@@ -7,12 +7,40 @@ import NightRunPanel from '@/components/NightRunPanel.vue'
 import StageRail from '@/components/StageRail.vue'
 import { useProjectStore } from '@/stores/project'
 
+const message = useMessage()
 const store = useProjectStore()
 const router = useRouter()
 const nightOpen = ref(false)
+const blueprintLoading = ref(false)
+const blueprintProgress = ref('')
+const blueprintResult = ref('')
 const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
 const bars = [118, 124, 121, 130, 127, 132, 129, 135, 131, 128]
 const maxBar = Math.max(...bars)
+
+async function generateBlueprint(): Promise<void> {
+  if (!window.ink || !projectId.value || blueprintLoading.value) return
+  blueprintLoading.value = true
+  blueprintProgress.value = '准备生成蓝图…'
+  const unsubscribe = window.ink.blueprint.onProgress((text) => {
+    blueprintProgress.value = text
+  })
+  try {
+    const report = await window.ink.blueprint.generate(projectId.value, {
+      chapterCount: 10,
+    })
+    blueprintResult.value = `${report.volumes} 卷 · ${report.chapters} 张章卡 · ${report.entities} 个实体 · ${report.logline}`
+    blueprintProgress.value = '蓝图与章卡已生成'
+    message.success('蓝图与章卡已生成，可在章卡表查看')
+    await store.load()
+  } catch (error) {
+    blueprintProgress.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    unsubscribe()
+    blueprintLoading.value = false
+  }
+}
 </script>
 
 <template>
@@ -25,6 +53,9 @@ const maxBar = Math.max(...bars)
       </div>
       <div class="page-actions">
         <n-button secondary @click="router.push(`/p/${projectId}/trace`)">查看轨迹</n-button>
+        <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
+          >生成蓝图</n-button
+        >
         <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>
     </header>
@@ -94,6 +125,8 @@ const maxBar = Math.max(...bars)
         <p class="ink-muted">
           章卡已就绪：6 个节拍，目标 2600–3400 字。生成后进入 P4 评审，最多 3 轮修订。
         </p>
+        <p v-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
+        <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>
       </div>
       <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/4`)">
         打开稿件台

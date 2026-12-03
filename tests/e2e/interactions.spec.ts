@@ -34,6 +34,14 @@ test('章卡编辑弹窗保存节拍', async ({ page }) => {
   await expect(page.locator('.entity-modal')).toBeHidden()
 })
 
+test('指挥台生成蓝图并显示结果', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.page-header')
+  await page.getByRole('button', { name: '生成蓝图' }).click()
+  await expect(page.locator('.next-panel')).toContainText('3 卷')
+  await expect(page.locator('.next-panel')).toContainText('10 张章卡')
+})
+
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')

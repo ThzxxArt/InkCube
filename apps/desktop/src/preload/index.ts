@@ -80,6 +80,15 @@ const api: InkBridge = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.nightRunProgress, handler)
     },
   },
+  blueprint: {
+    generate: (projectId, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.blueprintGenerate, projectId, request),
+    onProgress: (listener) => {
+      const handler = (_event: unknown, message: string): void => listener(message)
+      ipcRenderer.on(IPC_CHANNELS.blueprintProgress, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.blueprintProgress, handler)
+    },
+  },
   secrets: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.secretsStatus),
     save: (value) => ipcRenderer.invoke(IPC_CHANNELS.secretsSave, value),

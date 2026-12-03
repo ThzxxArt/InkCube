@@ -322,6 +322,21 @@ export interface ChapterPlanInput {
   wordTarget?: { min: number; max: number }
 }
 
+export interface BlueprintRequest {
+  chapterCount: number
+  premise?: string
+  drafterModel?: string
+}
+
+export interface BlueprintReport {
+  chapters: number
+  entities: number
+  volumes: number
+  costCents: number
+  blueprintPath: string
+  logline: string
+}
+
 export interface MarketPlugin {
   id: string
   name: string
@@ -581,6 +596,8 @@ export const IPC_CHANNELS = {
   outlineList: 'ink:outline:list',
   outlinePlan: 'ink:outline:plan',
   outlineSavePlan: 'ink:outline:save-plan',
+  blueprintGenerate: 'ink:blueprint:generate',
+  blueprintProgress: 'ink:blueprint:progress',
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
   traceRuns: 'ink:trace:runs',
@@ -637,6 +654,10 @@ export interface InkBridge {
     list(projectId: string): Promise<OutlineRow[]>
     plan(projectId: string, chapterNo: number): Promise<ChapterPlanInput | null>
     savePlan(projectId: string, chapterNo: number, plan: ChapterPlanInput): Promise<void>
+  }
+  blueprint: {
+    generate(projectId: string, request: BlueprintRequest): Promise<BlueprintReport>
+    onProgress(listener: (message: string) => void): () => void
   }
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>

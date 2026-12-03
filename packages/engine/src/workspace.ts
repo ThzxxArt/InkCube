@@ -787,6 +787,36 @@ export class WorkspaceService {
     return path
   }
 
+  saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'outline', 'blueprint.yaml', blueprint)
+  }
+
+  savePlannedChapter(rootPathInput: string, chapterNo: number, title: string): void {
+    const { handle } = this.handleFor(rootPathInput)
+    const now = Date.now()
+    handle.database.transaction(() => {
+      handle.database.db
+        .prepare(
+          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, ?, ?, 'P2', 0, NULL, NULL, NULL)
+           ON CONFLICT(project_id, no) DO UPDATE SET
+             title = excluded.title,
+             status = CASE WHEN chapter.status = 'idle' THEN 'P2' ELSE chapter.status END`,
+        )
+        .run(handle.id, chapterNo, title)
+      handle.database.db
+        .prepare(
+          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, 'P2', NULL, 0, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = CASE WHEN pipeline_state.stage = 'idle' THEN 'P2' ELSE pipeline_state.stage END,
+             updated_at = excluded.updated_at`,
+        )
+        .run(handle.id, chapterNo, now)
+    })
+  }
+
   /**
    * 导入既有稿：逐章落盘为 P3 草稿，revision actor 标记 human:import，
    * 并写 state/import.json + ledger 待复核文件，提醒后续模型辅助对账。

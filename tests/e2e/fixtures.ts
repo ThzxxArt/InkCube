@@ -318,6 +318,17 @@ export const test = base.extend({
           }),
           onProgress: () => () => undefined,
         },
+        blueprint: {
+          generate: async () => ({
+            chapters: 10,
+            entities: 8,
+            volumes: 3,
+            costCents: 21,
+            blueprintPath: '/tmp/inkcube-demo/outline/blueprint.yaml',
+            logline: '一个巡夜人在账本最后一页看见自己的名字。',
+          }),
+          onProgress: () => () => undefined,
+        },
         secrets: {
           status: async () => ({ configured: true, tail: '4f2a' }),
           save: async () => ({ configured: true, tail: '4f2a' }),

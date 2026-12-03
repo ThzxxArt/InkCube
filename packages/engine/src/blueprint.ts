@@ -1,0 +1,336 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
+import { InkError } from '@inkcube/contract'
+import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import type { ProjectSettings, WorkspaceService } from './workspace.js'
+
+export interface BlueprintModelRequest {
+  purpose: 'blueprint' | 'plans'
+  system: string
+  prompt: string
+  maxTokens: number
+  temperature: number
+}
+
+export interface BlueprintModelResponse {
+  text: string
+  costCents: number
+}
+
+export interface BlueprintModel {
+  complete(request: BlueprintModelRequest): Promise<BlueprintModelResponse>
+}
+
+export interface BlueprintGenerateOptions {
+  chapterCount: number
+  premise?: string
+  onProgress?: (message: string) => void
+}
+
+interface Character {
+  name: string
+  role: string
+  motivation: string
+  locked?: string
+}
+
+interface WorldRule {
+  title: string
+  detail: string
+}
+
+interface Faction {
+  name: string
+  goal: string
+}
+
+interface Volume {
+  title: string
+  chapters: number
+  arc: string
+}
+
+interface BlueprintPayload {
+  logline: string
+  themes: string[]
+  worldRules: WorldRule[]
+  factions: Faction[]
+  characters: Character[]
+  volumes: Volume[]
+  foreshadows: Array<{ code: string; title: string; payoffChapter?: number }>
+}
+
+interface PlannedChapter extends ChapterPlanInput {
+  no: number
+}
+
+/**
+ * P0–P2：项目/世界观/章卡生成。
+ * 一次生成蓝图 + 前 N 张章卡，落盘 outline/blueprint.yaml、plans/、
+ * ledger_entity，并把章节状态推进到 P2。模型失败或产物不合规时整批不落盘。
+ */
+export class BlueprintPipeline {
+  constructor(private readonly workspace: WorkspaceService) {}
+
+  async generate(
+    root: string,
+    project: ProjectSummary,
+    settings: ProjectSettings,
+    model: BlueprintModel,
+    options: BlueprintGenerateOptions,
+  ): Promise<BlueprintReport> {
+    const chapterCount = Math.max(1, Math.min(50, Math.round(options.chapterCount)))
+    const progress = options.onProgress ?? (() => undefined)
+    let costCents = 0
+
+    progress('P1：生成全书蓝图')
+    const blueprintResponse = await model.complete({
+      purpose: 'blueprint',
+      system: '你是 InkCube 的总编。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: blueprintPrompt(project, settings, chapterCount, options.premise),
+      maxTokens: 6000,
+      temperature: 0.8,
+    })
+    costCents += blueprintResponse.costCents
+    const blueprint = parseBlueprint(blueprintResponse.text)
+    const blueprintPath = this.workspace.saveBlueprint(root, {
+      schema: 'inkcube/blueprint@1',
+      generatedAt: new Date().toISOString(),
+      projectId: project.id,
+      ...blueprint,
+    })
+
+    progress('P2：生成章卡')
+    const plansResponse = await model.complete({
+      purpose: 'plans',
+      system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: plansPrompt(project, settings, chapterCount, blueprint),
+      maxTokens: Math.min(16000, chapterCount * 900),
+      temperature: 0.9,
+    })
+    costCents += plansResponse.costCents
+    const plans = parsePlans(plansResponse.text, chapterCount)
+    for (const plan of plans) {
+      const { no, ...chapterPlan } = plan
+      this.workspace.saveChapterPlan(root, no, chapterPlan)
+      this.workspace.savePlannedChapter(root, no, plan.title)
+    }
+
+    for (const character of blueprint.characters) {
+      this.workspace.saveEntity(root, {
+        kind: '人物',
+        name: character.name,
+        aliases: [],
+        summary: `${character.role}。动机：${character.motivation}`,
+        locked: character.locked ?? null,
+        firstChapter: 1,
+      })
+    }
+    for (const faction of blueprint.factions) {
+      this.workspace.saveEntity(root, {
+        kind: '势力',
+        name: faction.name,
+        aliases: [],
+        summary: faction.goal,
+        firstChapter: 1,
+      })
+    }
+    for (const rule of blueprint.worldRules) {
+      this.workspace.saveEntity(root, {
+        kind: '设定规则',
+        name: rule.title,
+        aliases: [],
+        summary: rule.detail,
+        locked: rule.detail,
+        firstChapter: 1,
+      })
+    }
+
+    return {
+      chapters: plans.length,
+      entities:
+        blueprint.characters.length + blueprint.factions.length + blueprint.worldRules.length,
+      volumes: blueprint.volumes.length,
+      costCents,
+      blueprintPath,
+      logline: blueprint.logline,
+    }
+  }
+}
+
+function blueprintPrompt(
+  project: ProjectSummary,
+  settings: ProjectSettings,
+  chapterCount: number,
+  premise?: string,
+): string {
+  return `为《${project.title}》（${project.genre}，平台 ${project.platform}，风格 ${project.stylePack}）设计全书蓝图。
+目标 ${project.totalChapters} 章，单章 ${settings.wordsMin}–${settings.wordsMax} 字；先生成前 ${chapterCount} 章所需的世界观与卷结构。
+${premise ? `作者前提：${premise}` : ''}
+只输出 JSON：
+{"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":"不可漂移细节"}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
+硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。`
+}
+
+function plansPrompt(
+  project: ProjectSummary,
+  settings: ProjectSettings,
+  chapterCount: number,
+  blueprint: BlueprintPayload,
+): string {
+  return `为《${project.title}》生成前 ${chapterCount} 章章卡。
+蓝图：${JSON.stringify(blueprint)}
+单章目标 ${settings.wordsMin}–${settings.wordsMax} 字。
+只输出 JSON：
+{"plans":[{"no":1,"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
+硬约束：plans 恰好 ${chapterCount} 个且 no 从 1 连续；每章 beats 恰好 6 个；字段不能为空。`
+}
+
+function parseBlueprint(text: string): BlueprintPayload {
+  const raw = extractJson(text) as Partial<BlueprintPayload>
+  if (typeof raw.logline !== 'string' || !raw.logline.trim()) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图缺 logline')
+  }
+  const characters = Array.isArray(raw.characters)
+    ? raw.characters
+        .filter((item): item is Character => Boolean(item) && typeof item === 'object')
+        .map((item) => ({
+          name: String(item.name ?? '').trim(),
+          role: String(item.role ?? '').trim(),
+          motivation: String(item.motivation ?? '').trim(),
+          locked: typeof item.locked === 'string' ? item.locked.trim() : undefined,
+        }))
+        .filter((item) => item.name)
+    : []
+  if (characters.length < 1 || characters.length > 12) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图 characters 必须 1–12 个')
+  }
+  const worldRules = Array.isArray(raw.worldRules)
+    ? raw.worldRules
+        .filter((item): item is WorldRule => Boolean(item) && typeof item === 'object')
+        .map((item) => ({
+          title: String(item.title ?? '').trim(),
+          detail: String(item.detail ?? '').trim(),
+        }))
+        .filter((item) => item.title && item.detail)
+    : []
+  if (worldRules.length < 1 || worldRules.length > 20) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图 worldRules 必须 1–20 个')
+  }
+  const volumes = Array.isArray(raw.volumes)
+    ? raw.volumes
+        .filter((item): item is Volume => Boolean(item) && typeof item === 'object')
+        .map((item) => ({
+          title: String(item.title ?? '').trim(),
+          chapters: Number(item.chapters ?? 0),
+          arc: String(item.arc ?? '').trim(),
+        }))
+        .filter((item) => item.title)
+    : []
+  if (volumes.length < 1) throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图至少 1 卷')
+  return {
+    logline: raw.logline.trim(),
+    themes: Array.isArray(raw.themes) ? raw.themes.map(String).filter(Boolean) : [],
+    worldRules,
+    factions: Array.isArray(raw.factions)
+      ? raw.factions
+          .filter((item): item is Faction => Boolean(item) && typeof item === 'object')
+          .map((item) => ({
+            name: String(item.name ?? '').trim(),
+            goal: String(item.goal ?? '').trim(),
+          }))
+          .filter((item) => item.name)
+      : [],
+    characters,
+    volumes,
+    foreshadows: Array.isArray(raw.foreshadows)
+      ? raw.foreshadows
+          .filter(
+            (item): item is BlueprintPayload['foreshadows'][number] =>
+              Boolean(item) && typeof item === 'object',
+          )
+          .map((item) => ({
+            code: String(item.code ?? '').trim(),
+            title: String(item.title ?? '').trim(),
+            payoffChapter: typeof item.payoffChapter === 'number' ? item.payoffChapter : undefined,
+          }))
+          .filter((item) => item.code && item.title)
+      : [],
+  }
+}
+
+function parsePlans(text: string, chapterCount: number): PlannedChapter[] {
+  const raw = extractJson(text) as { plans?: unknown }
+  if (!Array.isArray(raw.plans) || raw.plans.length !== chapterCount) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', `章卡必须恰好 ${chapterCount} 个`)
+  }
+  return raw.plans.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${index + 1} 个章卡不是对象`)
+    }
+    const plan = item as Record<string, unknown>
+    const no = Number(plan.no ?? index + 1)
+    if (no !== index + 1) throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 no 必须连续')
+    if (typeof plan.title !== 'string' || !plan.title.trim()) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章缺 title`)
+    }
+    const beats = Array.isArray(plan.beats)
+      ? plan.beats.map((beat) => {
+          const value = beat as Record<string, unknown>
+          return {
+            goal: String(value.goal ?? '').trim(),
+            obstacle: String(value.obstacle ?? '').trim(),
+            turn: String(value.turn ?? '').trim(),
+          }
+        })
+      : []
+    if (
+      beats.length < 5 ||
+      beats.length > 8 ||
+      beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)
+    ) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章节拍必须 5–8 个且字段完整`)
+    }
+    return {
+      no,
+      title: plan.title.trim(),
+      pov: String(plan.pov ?? '').trim(),
+      goal: String(plan.goal ?? '').trim(),
+      obstacle: String(plan.obstacle ?? '').trim(),
+      hook: String(plan.hook ?? '').trim(),
+      beats,
+      wordTarget:
+        plan.wordTarget && typeof plan.wordTarget === 'object'
+          ? {
+              min: Number((plan.wordTarget as { min?: unknown }).min ?? 2600),
+              max: Number((plan.wordTarget as { max?: unknown }).max ?? 3400),
+            }
+          : undefined,
+    }
+  })
+}
+
+function extractJson(text: string): unknown {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出缺少 JSON 对象')
+  }
+  try {
+    return JSON.parse(text.slice(start, end + 1)) as unknown
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出 JSON 解析失败', error)
+  }
+}
+
+export function readBlueprint(root: string): Record<string, unknown> | null {
+  const path = join(root, 'outline', 'blueprint.yaml')
+  if (!existsSync(path)) return null
+  try {
+    const value = parseYaml(readFileSync(path, 'utf8')) as unknown
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
