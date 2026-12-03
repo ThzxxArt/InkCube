@@ -1,0 +1,122 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import { WorkspaceService, splitManuscript } from '@inkcube/engine'
+import type { InkDatabase } from '@inkcube/store'
+import { tempProject } from '../kernel/helpers.js'
+
+const input = (root: string) => ({
+  title: '导入样书',
+  genre: '悬疑' as const,
+  platform: 'fanqie' as const,
+  stylePack: 'cold-suspense' as const,
+  totalChapters: 10,
+  wordsMin: 10,
+  wordsMax: 2000,
+  budgetCents: 3000,
+  rootPath: root,
+})
+
+describe('existing manuscript import', () => {
+  it('混合章标题切分并保留前言', () => {
+    const text = [
+      '这是一段前言。',
+      '',
+      '第一章 雾',
+      '第一章正文。',
+      '',
+      '第2章 船',
+      '第二章正文。',
+      '',
+      '楔子',
+      '楔子正文。',
+      '',
+      '番外 后日谈',
+      '番外正文。',
+    ].join('\n')
+    const chapters = splitManuscript(text)
+    expect(chapters.map((chapter) => chapter.title)).toEqual([
+      '前言',
+      '第一章 雾',
+      '第2章 船',
+      '楔子',
+      '番外 后日谈',
+    ])
+    expect(chapters[1]?.content).toBe('第一章正文。')
+    expect(chapters[2]?.startLine).toBe(6)
+    expect(chapters[1]?.chars).toBeGreaterThan(0)
+  })
+
+  it('无标题、空稿、关闭前言与自定义正则', () => {
+    expect(splitManuscript('   ')).toEqual([])
+    expect(splitManuscript('只有正文').map((chapter) => chapter.title)).toEqual(['正文'])
+    expect(
+      splitManuscript('序言\n\n第一章 雾\n正文', { includePreamble: false }).map(
+        (chapter) => chapter.title,
+      ),
+    ).toEqual(['第一章 雾'])
+    expect(
+      splitManuscript('Chapter 1\nA\n\nChapter 2\nB', {
+        headingPattern: /^Chapter\s+\d+$/u,
+      }).map((chapter) => chapter.title),
+    ).toEqual(['Chapter 1', 'Chapter 2'])
+  })
+
+  it('CRLF 归一化', () => {
+    const chapters = splitManuscript('第一章 雾\r\n甲\r\n\r\n第二章 船\r\n乙')
+    expect(chapters).toHaveLength(2)
+    expect(chapters[0]?.content).toBe('甲')
+  })
+
+  it('导入落盘为 P3、human:import，并写待复核账本', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      service.create(input(root))
+      const snapshots = service.importChapters(
+        root,
+        [
+          { title: '第一章 雾', content: '导入正文一。', startLine: 1, chars: 5 },
+          { title: '第2章 船', content: '导入正文二。', startLine: 3, chars: 5 },
+        ],
+        'legacy.txt',
+      )
+      expect(snapshots).toHaveLength(2)
+      expect(snapshots[0]?.status).toBe('P3')
+      expect(service.readChapter(root, 1).title).toBe('雾')
+      expect(service.readChapter(root, 2).text).toContain('导入正文二')
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const actors = handle?.database.db
+        .prepare('SELECT actor FROM revision ORDER BY rowid')
+        .all() as Array<{ actor: string }>
+      expect(actors.every((row) => row.actor === 'human:import')).toBe(true)
+      const state = JSON.parse(readFileSync(join(root, 'state/import.json'), 'utf8')) as {
+        needsReview: boolean
+        source: string
+      }
+      expect(state.needsReview).toBe(true)
+      expect(state.source).toBe('legacy.txt')
+      expect(readFileSync(join(root, 'ledger/import-pending.yaml'), 'utf8')).toContain(
+        'needsReview: true',
+      )
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('空章节列表拒绝导入', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      service.create(input(root))
+      expect(() => service.importChapters(root, [])).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+})

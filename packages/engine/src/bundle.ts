@@ -108,12 +108,25 @@ export async function restoreProjectBundle(
   try {
     for (const [name, entry] of Object.entries(zip.files)) {
       if (entry.dir || name === 'manifest.json') continue
+      normalizeEntry(name)
+    }
+    for (const [name, entry] of Object.entries(zip.files)) {
+      if (entry.dir || name === 'manifest.json') continue
       const safe = normalizeEntry(name)
       const path = join(staging, safe)
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, await entry.async('nodebuffer'))
     }
-    const database = openDatabase({ path: join(staging, 'inkcube.db') })
+    const database = (() => {
+      try {
+        return openDatabase({ path: join(staging, 'inkcube.db') })
+      } catch (error) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', '包内数据库损坏', error)
+      }
+    })()
+    for (const directory of ['chapters', 'outline', 'ledger', 'state', '.staging', 'backups']) {
+      mkdirSync(join(staging, directory), { recursive: true })
+    }
     try {
       database.db.prepare('UPDATE project SET root_path = ?').run(target)
     } finally {

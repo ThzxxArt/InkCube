@@ -7,6 +7,7 @@ import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
+import type { RawChapter } from './import.js'
 import { ProjectService, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
 
@@ -126,7 +127,12 @@ export class WorkspaceService {
     }
   }
 
-  saveDraft(rootPathInput: string, chapterNo: number, text: string): ChapterSnapshot {
+  saveDraft(
+    rootPathInput: string,
+    chapterNo: number,
+    text: string,
+    actor = 'human:editor',
+  ): ChapterSnapshot {
     const { root, handle } = this.handleFor(rootPathInput)
     const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
     mkdirSync(dirname(path), { recursive: true })
@@ -146,9 +152,9 @@ export class WorkspaceService {
       handle.database.db
         .prepare(
           `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
-           VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, 'human:editor')`,
+           VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
         )
-        .run(randomUUID(), handle.id, chapterNo, text, hash, new Date().toISOString())
+        .run(randomUUID(), handle.id, chapterNo, text, hash, new Date().toISOString(), actor)
     })
     return this.readChapter(root, chapterNo)
   }
@@ -293,6 +299,62 @@ export class WorkspaceService {
     return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`, plan)
   }
 
+  /**
+   * 导入既有稿：逐章落盘为 P3 草稿，revision actor 标记 human:import，
+   * 并写 state/import.json + ledger 待复核文件，提醒后续模型辅助对账。
+   */
+  importChapters(
+    rootPathInput: string,
+    chapters: readonly RawChapter[],
+    source = 'import',
+  ): ChapterSnapshot[] {
+    if (chapters.length === 0) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '没有可导入的章节')
+    }
+    const { root } = this.handleFor(rootPathInput)
+    const snapshots = chapters.map((chapter, index) => {
+      const title = importHeading(chapter.title, index + 1)
+      return this.saveDraft(
+        root,
+        index + 1,
+        `# ${title}\n\n${chapter.content}`.trimEnd(),
+        'human:import',
+      )
+    })
+    mkdirSync(join(root, 'state'), { recursive: true })
+    mkdirSync(join(root, 'ledger'), { recursive: true })
+    writeFileSync(
+      join(root, 'state', 'import.json'),
+      JSON.stringify(
+        {
+          schema: 'inkcube/import@1',
+          source,
+          importedAt: new Date().toISOString(),
+          needsReview: true,
+          chapters: snapshots.map((chapter) => ({
+            no: chapter.chapterNo,
+            title: chapter.title,
+            words: chapter.wordCount,
+          })),
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    writeFileSync(
+      join(root, 'ledger', 'import-pending.yaml'),
+      stringifyYaml({
+        schema: 'inkcube/ledger-import@1',
+        needsReview: true,
+        entities: [],
+        note: '导入稿实体/时间线待模型辅助抽取与人工复核',
+      }),
+      'utf8',
+    )
+    return snapshots
+  }
+
   saveReview(rootPathInput: string, chapterNo: number, review: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`, review)
@@ -373,4 +435,12 @@ function sha256(value: string): string {
 
 function padded(chapterNo: number): string {
   return String(chapterNo).padStart(3, '0')
+}
+
+function importHeading(title: string, chapterNo: number): string {
+  const trimmed = title.trim() || `第${chapterNo}章`
+  if (/^(?:第[0-9一二三四五六七八九十百千零两]+章|楔子|序章|尾声|后记|番外|前言)/u.test(trimmed)) {
+    return trimmed
+  }
+  return `第${chapterNo}章 ${trimmed}`
 }

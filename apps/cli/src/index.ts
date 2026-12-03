@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { RULEPACK_VERSION } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { readProjectExport } from '@inkcube/engine'
 import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
 import { createSubmissionPackage } from '@inkcube/engine'
+import { splitManuscript, WorkspaceService } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
@@ -18,6 +20,7 @@ const HELP = `InkCube CLI (headless)
   inkcube lint <file>            对章节 Markdown 跑确定性机检
   inkcube count <file>           按规则书 §11.1 统计字数
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
+  inkcube import <file>          预览既有稿切分（--commit 落盘）
   inkcube submission <root>      生成平台投稿包（13 项自查）
   inkcube bundle <projectRoot>   打包 .inkproject（文件 + DB 快照 + manifest）
   inkcube restore <bundle>       还原 .inkproject 到新目录
@@ -42,6 +45,12 @@ submission 选项:
   --hooks-ok                     完读钩子已抽检
   --forbidden <a,b>              平台禁词
   --no-ai                        未使用 AI
+
+import 选项:
+  --project <root>               目标项目目录
+  --commit                       确认切分并落盘
+  --chapter-regex <regex>        自定义章节标题正则
+  --no-preamble                  不把卷首内容作为前言
 
 全局选项:
   --json                         以 JSON 输出
@@ -127,6 +136,10 @@ async function main(): Promise<number> {
       'hooks-ok': { type: 'boolean', default: false },
       forbidden: { type: 'string' },
       'no-ai': { type: 'boolean', default: false },
+      project: { type: 'string' },
+      commit: { type: 'boolean', default: false },
+      'chapter-regex': { type: 'string' },
+      'no-preamble': { type: 'boolean', default: false },
     },
     allowPositionals: true,
   })
@@ -249,6 +262,43 @@ async function main(): Promise<number> {
         )
       }
       return report.passed ? 0 : 1
+    }
+    case 'import': {
+      const file = args[0]
+      if (!file) throw new Error('缺少文件路径')
+      const pattern = values['chapter-regex'] ? new RegExp(values['chapter-regex'], 'u') : undefined
+      const chapters = splitManuscript(readFileSync(file, 'utf8'), {
+        headingPattern: pattern,
+        includePreamble: !values['no-preamble'],
+      })
+      if (chapters.length === 0) throw new Error('没有识别到可导入的章节')
+      if (values.json) {
+        process.stdout.write(`${JSON.stringify({ source: file, chapters }, null, 2)}\n`)
+      } else {
+        for (const chapter of chapters) {
+          process.stdout.write(
+            `${String(chapter.startLine).padStart(5)}  ${String(chapter.chars).padStart(6)} 字  ${chapter.title}\n`,
+          )
+        }
+      }
+      if (!values.commit) {
+        if (!values.json) process.stdout.write('\n预览完成；确认边界后加 --commit 落盘。\n')
+        return 0
+      }
+      if (!values.project) throw new Error('--commit 需要 --project <root>')
+      const service = new WorkspaceService(
+        join(tmpdir(), `inkcube-import-${process.pid}-${Date.now()}.json`),
+      )
+      try {
+        service.open(values.project)
+        const snapshots = service.importChapters(values.project, chapters, basename(file))
+        if (!values.json) {
+          process.stdout.write(`已导入 ${snapshots.length} 章 → ${values.project}\n`)
+        }
+      } finally {
+        service.closeAll()
+      }
+      return 0
     }
     case 'restore': {
       const bundle = args[0]
