@@ -29,6 +29,7 @@ import {
   type ProjectSummary,
   type RunEvent,
   type SecretStatus,
+  type Stage,
   type WorldEntityInput,
 } from '@inkcube/contract'
 import {
@@ -590,6 +591,12 @@ function registerIpc(): void {
         chapter.score ?? undefined,
       )
     },
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.pipelineTransition,
+    (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) =>
+      workspace.transitionStage(rootFor(projectId), chapterNo, to, reason),
   )
 
   ipcMain.handle(IPC_CHANNELS.pipelineRollback, () => undefined)

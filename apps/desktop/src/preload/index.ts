@@ -51,6 +51,8 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.pipelineSubmit, projectId, stage, payload, idemKey),
     archive: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineArchive, projectId, chapterNo),
+    transition: (projectId, chapterNo, to, reason) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pipelineTransition, projectId, chapterNo, to, reason),
     rollback: (projectId, to, reason) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineRollback, projectId, to, reason),
   },

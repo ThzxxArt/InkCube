@@ -10,10 +10,17 @@ import type {
   PipelineStage,
   ProjectSummary,
   ReviewDetail,
+  Stage,
   WorldEntity,
   WorldEntityInput,
 } from '@inkcube/contract'
-import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
+import {
+  assertLegalTransition,
+  countChars,
+  computeScore,
+  extractChapterTitle,
+  STAGE_INDEX,
+} from '@inkcube/domain'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
@@ -210,6 +217,47 @@ export class WorkspaceService {
       blockingCount: 0,
       updatedAt: new Date().toISOString(),
     }
+  }
+
+  transitionStage(
+    rootPathInput: string,
+    chapterNo: number,
+    to: Stage,
+    reason?: string,
+  ): {
+    stage: Stage
+    updatedAt: string
+  } {
+    const { handle } = this.handleFor(rootPathInput)
+    const current = this.pipelineStatus(rootPathInput, chapterNo).stage as Stage
+    assertLegalTransition(current, to)
+    const crossRollback = STAGE_INDEX[current] - STAGE_INDEX[to] > 1
+    if (
+      (to === 'idle' || (current === 'done' && to === 'P3') || crossRollback) &&
+      !reason?.trim()
+    ) {
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', '该阶段迁移必须填写 reason', {
+        from: current,
+        to,
+      })
+    }
+    const now = Date.now()
+    handle.database.transaction(() => {
+      handle.database.db
+        .prepare(
+          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, ?, NULL, 0, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = excluded.stage, updated_at = excluded.updated_at`,
+        )
+        .run(handle.id, chapterNo, to, now)
+      if (to !== 'idle') {
+        handle.database.db
+          .prepare('UPDATE chapter SET status = ? WHERE project_id = ? AND no = ?')
+          .run(to, handle.id, chapterNo)
+      }
+    })
+    return { stage: to, updatedAt: new Date(now).toISOString() }
   }
 
   submitStage(

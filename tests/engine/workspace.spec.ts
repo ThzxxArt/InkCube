@@ -432,6 +432,42 @@ describe('workspace service', () => {
     }
   })
 
+  it('阶段迁移校验合法边、必填 reason 与章节状态同步', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const text = '# 第1章 雾\n\n正文。'
+      service.saveDraft(root, 1, text)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P3')
+      service.transitionStage(root, 1, 'P4')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
+      expect(service.readChapter(root, 1).status).toBe('P4')
+      expect(() => service.transitionStage(root, 1, 'P7')).toThrow(InkError)
+      expect(service.transitionStage(root, 1, 'P3').stage).toBe('P3')
+      expect(() => service.transitionStage(root, 1, 'P5')).toThrow(InkError)
+
+      service.saveDraft(root, 2, text)
+      service.transitionStage(root, 2, 'P4')
+      service.transitionStage(root, 2, 'P6')
+      expect(() => service.transitionStage(root, 2, 'P3')).toThrow(InkError)
+      expect(service.transitionStage(root, 2, 'P3', '结构重写').stage).toBe('P3')
+
+      service.saveDraft(root, 3, text)
+      service.transitionStage(root, 3, 'P4')
+      service.transitionStage(root, 3, 'P6')
+      service.transitionStage(root, 3, 'P7')
+      service.transitionStage(root, 3, 'P8')
+      service.transitionStage(root, 3, 'P9')
+      service.transitionStage(root, 3, 'done')
+      expect(() => service.transitionStage(root, 3, 'P3')).toThrow(InkError)
+      expect(service.transitionStage(root, 3, 'P3', '重开').stage).toBe('P3')
+      expect(() => service.transitionStage(root, 3, 'idle')).toThrow(InkError)
+      expect(service.transitionStage(root, 3, 'idle', '放弃').stage).toBe('idle')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 提交走真实门控、idempotent 去重与 pipeline_state', () => {
     const { service, root } = workspace()
     try {

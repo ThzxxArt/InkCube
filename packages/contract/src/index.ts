@@ -591,6 +591,7 @@ export const IPC_CHANNELS = {
   pipelineStatus: 'ink:pipeline:status',
   pipelineSubmit: 'ink:pipeline:submit',
   pipelineArchive: 'ink:pipeline:archive',
+  pipelineTransition: 'ink:pipeline:transition',
   pipelineRollback: 'ink:pipeline:rollback',
   runCancel: 'ink:run:cancel',
   runReplay: 'ink:run:replay',
@@ -658,6 +659,12 @@ export interface InkBridge {
       idemKey: string,
     ): Promise<GateReport>
     archive(projectId: string, chapterNo: number): Promise<ArchiveReceipt>
+    transition(
+      projectId: string,
+      chapterNo: number,
+      to: Stage,
+      reason?: string,
+    ): Promise<{ stage: Stage; updatedAt: string }>
     rollback(projectId: string, to: PipelineStage, reason: string): Promise<void>
   }
   run: {
