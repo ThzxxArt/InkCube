@@ -193,9 +193,10 @@ jobs:
 
       - name: Launch packaged app and screenshot
         run: |
-          APP=$(find apps/desktop/release/linux-unpacked -maxdepth 1 -type f -executable -iname 'inkcube*' | head -n 1)
+          ls -la apps/desktop/release/linux-unpacked | head -30
+          APP=$(find apps/desktop/release/linux-unpacked -maxdepth 1 -iname 'inkcube*' | head -n 1)
           if [ -z "$APP" ]; then
-            APP=$(find apps/desktop/release/linux-unpacked -maxdepth 1 -type f -executable | grep -vE 'chrome|sandbox|crashpad' | head -n 1)
+            APP=$(find apps/desktop/release/linux-unpacked -maxdepth 1 -type f -executable ! -name '*.so*' | grep -vE 'chrome|sandbox|crashpad' | head -n 1)
           fi
           echo "app=$APP"
           mkdir -p test-results
