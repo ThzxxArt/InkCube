@@ -7,6 +7,21 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const rendererRoot = resolve(root, 'src/renderer')
 
+const workspacePackages = [
+  '@inkcube/agent',
+  '@inkcube/contract',
+  '@inkcube/domain',
+  '@inkcube/engine',
+  '@inkcube/export',
+  '@inkcube/kernel',
+  '@inkcube/providers',
+  '@inkcube/rules',
+  '@inkcube/sdk',
+  '@inkcube/store',
+  '@inkcube/tools',
+  '@inkcube/ui',
+]
+
 const alias = {
   '@': resolve(rendererRoot, 'src'),
   '@inkcube/contract': resolve(root, '../../packages/contract/src/index.ts'),
@@ -27,7 +42,7 @@ const alias = {
 export default defineConfig({
   main: {
     resolve: { alias },
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: workspacePackages })],
     build: {
       rollupOptions: {
         input: { index: resolve(root, 'src/main/index.ts') },
@@ -36,7 +51,7 @@ export default defineConfig({
   },
   preload: {
     resolve: { alias },
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: workspacePackages })],
     build: {
       rollupOptions: {
         input: { index: resolve(root, 'src/preload/index.ts') },
