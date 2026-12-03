@@ -355,6 +355,7 @@ jobs:
           BIN=/Applications/InkCube.app/Contents/MacOS/InkCube
           echo "installed_bin=$BIN"
           test -x "$BIN"
+          sudo chown -R "$USER" /Applications/InkCube.app
           xattr -dr com.apple.quarantine /Applications/InkCube.app || true
           codesign --force --deep --sign - /Applications/InkCube.app
           mkdir -p test-results
