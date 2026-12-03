@@ -133,7 +133,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Install Electron binary
-        run: node apps/desktop/node_modules/electron/install.js
+        run: node node_modules/electron/install.js
 
       - name: Build desktop
         run: pnpm build
