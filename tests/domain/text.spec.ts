@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { countChars, countParagraphs, stripMarkdown } from '@inkcube/domain'
+import {
+  countChars,
+  countParagraphs,
+  extractChapterTitle,
+  formatChapterHeading,
+  stripChapterHeading,
+  stripMarkdown,
+} from '@inkcube/domain'
 
 describe('countChars（规则书 §11.1）', () => {
   it('去掉 Markdown 标记但保留正文', () => {
@@ -23,5 +30,21 @@ describe('countChars（规则书 §11.1）', () => {
 
   it('统计段落数', () => {
     expect(countParagraphs('a\n\nb\n\n\nc')).toBe(3)
+  })
+
+  it('提取并规范化章节标题', () => {
+    expect(extractChapterTitle('# 第1章 雾\n\n正文', '第1章')).toBe('雾')
+    expect(extractChapterTitle('# 雾\n\n正文', '第1章')).toBe('雾')
+    expect(extractChapterTitle('正文', '第2章')).toBe('第2章')
+    expect(extractChapterTitle('# 第1章', '第1章')).toBe('第1章')
+    expect(extractChapterTitle('#', '第1章')).toBe('第1章')
+  })
+
+  it('去重章节标题并生成导出标题', () => {
+    expect(stripChapterHeading('# 第1章 雾\n\n正文')).toBe('正文')
+    expect(stripChapterHeading('\n\n# 雾\n正文')).toBe('正文')
+    expect(stripChapterHeading('正文')).toBe('正文')
+    expect(formatChapterHeading(1, '雾')).toBe('第1章 雾')
+    expect(formatChapterHeading(1, '第1章 雾')).toBe('第1章 雾')
   })
 })

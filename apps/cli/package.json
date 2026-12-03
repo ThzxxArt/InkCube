@@ -13,6 +13,7 @@
     "@inkcube/contract": "workspace:*",
     "@inkcube/domain": "workspace:*",
     "@inkcube/engine": "workspace:*",
+    "@inkcube/export": "workspace:*",
     "@inkcube/rules": "workspace:*",
     "@inkcube/store": "workspace:*"
   }

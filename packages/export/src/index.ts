@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx'
+import JSZip from 'jszip'
+import { formatChapterHeading } from '@inkcube/domain'
 import type { ProjectSummary } from '@inkcube/contract'
 
 export interface ChapterExport {
@@ -20,20 +24,28 @@ export function toMarkdown(
   if (options.includeToc ?? true) {
     lines.push('## 目录', '')
     for (const chapter of chapters) {
-      lines.push(`- 第${chapter.no}章 ${chapter.title}`)
+      lines.push(`- ${formatChapterHeading(chapter.no, chapter.title)}`)
     }
     lines.push('')
   }
 
   for (const chapter of chapters) {
-    lines.push(`## 第${chapter.no}章 ${chapter.title}`, '', chapter.content.trim(), '')
+    lines.push(
+      `## ${formatChapterHeading(chapter.no, chapter.title)}`,
+      '',
+      chapter.content.trim(),
+      '',
+    )
   }
   return lines.join('\n').trimEnd() + '\n'
 }
 
 export function toPlainText(chapters: readonly ChapterExport[]): string {
   return chapters
-    .map((chapter) => `第${chapter.no}章 ${chapter.title}\n\n${chapter.content.trim()}`)
+    .map(
+      (chapter) =>
+        `${formatChapterHeading(chapter.no, chapter.title)}\n\n${chapter.content.trim()}`,
+    )
     .join('\n\n')
     .trimEnd()
     .concat('\n')
@@ -57,4 +69,130 @@ export function toInkProjectManifest(project: ProjectSummary): string {
     null,
     2,
   )
+}
+
+export async function exportDocx(
+  project: Pick<ProjectSummary, 'title'>,
+  chapters: readonly ChapterExport[],
+): Promise<Buffer> {
+  const children: Paragraph[] = [
+    new Paragraph({ text: project.title, heading: HeadingLevel.TITLE }),
+  ]
+  for (const chapter of chapters) {
+    children.push(
+      new Paragraph({
+        text: formatChapterHeading(chapter.no, chapter.title),
+        heading: HeadingLevel.HEADING_1,
+      }),
+    )
+    for (const paragraph of chapter.content.split(/\n\s*\n/)) {
+      const text = paragraph.trim()
+      if (text) children.push(new Paragraph({ children: [new TextRun(text)] }))
+    }
+  }
+  return Packer.toBuffer(new Document({ sections: [{ children }] }))
+}
+
+export async function exportEpub(
+  project: Pick<ProjectSummary, 'title' | 'id'>,
+  chapters: readonly ChapterExport[],
+): Promise<Buffer> {
+  const zip = new JSZip()
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`,
+  )
+  zip.file('OEBPS/nav.xhtml', epubNav(project, chapters))
+  zip.file('OEBPS/toc.ncx', epubNcx(project, chapters))
+  const manifest: string[] = []
+  const spine: string[] = []
+  for (const chapter of chapters) {
+    const id = `ch${String(chapter.no).padStart(3, '0')}`
+    zip.file(`OEBPS/${id}.xhtml`, chapterXhtml(project, chapter))
+    manifest.push(`<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`)
+    spine.push(`<itemref idref="${id}"/>`)
+  }
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="book-id">urn:uuid:${escapeXml(project.id || randomUUID())}</dc:identifier>
+    <dc:title>${escapeXml(project.title)}</dc:title>
+    <dc:language>zh-CN</dc:language>
+    <meta property="dcterms:modified">${new Date().toISOString()}</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    ${manifest.join('\n    ')}
+  </manifest>
+  <spine toc="ncx">
+    ${spine.join('\n    ')}
+  </spine>
+</package>`,
+  )
+  return zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    mimeType: 'application/epub+zip',
+  })
+}
+
+function chapterXhtml(project: Pick<ProjectSummary, 'title'>, chapter: ChapterExport): string {
+  const heading = formatChapterHeading(chapter.no, chapter.title)
+  const paragraphs = chapter.content
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+    .map((paragraph) => `    <p>${escapeXml(paragraph)}</p>`)
+    .join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+<head><title>${escapeXml(heading)}</title><meta charset="UTF-8"/></head>
+<body>
+  <h1>${escapeXml(heading)}</h1>
+${paragraphs}
+</body>
+</html>`
+}
+
+function epubNav(
+  project: Pick<ProjectSummary, 'title'>,
+  chapters: readonly ChapterExport[],
+): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="zh-CN">
+<head><title>${escapeXml(project.title)}</title></head>
+<body><nav epub:type="toc"><h1>${escapeXml(project.title)}</h1><ol>
+${chapters.map((chapter) => `<li><a href="ch${String(chapter.no).padStart(3, '0')}.xhtml">${escapeXml(formatChapterHeading(chapter.no, chapter.title))}</a></li>`).join('\n')}
+</ol></nav></body></html>`
+}
+
+function epubNcx(
+  project: Pick<ProjectSummary, 'title'>,
+  chapters: readonly ChapterExport[],
+): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+<head><meta name="dtb:uid" content="urn:uuid:${escapeXml(project.title)}"/></head>
+<docTitle><text>${escapeXml(project.title)}</text></docTitle>
+<navMap>
+${chapters.map((chapter, index) => `<navPoint id="nav-${index + 1}" playOrder="${index + 1}"><navLabel><text>${escapeXml(formatChapterHeading(chapter.no, chapter.title))}</text></navLabel><content src="ch${String(chapter.no).padStart(3, '0')}.xhtml"/></navPoint>`).join('\n')}
+</navMap></ncx>`
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
 }

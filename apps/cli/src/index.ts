@@ -1,30 +1,102 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { RULEPACK_VERSION } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
+import { readProjectExport } from '@inkcube/engine'
+import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
 
 const HELP = `InkCube CLI (headless)
 
 用法:
-  inkcube schema                 校验 SQLite 迁移（24 表 / 4 索引 / 8 账本）
+  inkcube schema                 校验 SQLite 迁移（26 表 / 5 索引 / 8 账本）
   inkcube lint <file>            对章节 Markdown 跑确定性机检
   inkcube count <file>           按规则书 §11.1 统计字数
+  inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
   inkcube rules                  输出规则包概览
   inkcube version                输出版本
 
-选项:
+export 选项:
+  -o, --out <file>               输出文件；目录则按书名生成
+  -f, --format <format>           md | txt | docx | epub（默认按扩展名）
+  --no-toc                       不生成目录（md）
+
+全局选项:
   --json                         以 JSON 输出
   -h, --help                     显示帮助
 `
 
-function main(): number {
+type ExportFormat = 'md' | 'txt' | 'docx' | 'epub'
+
+function formatFromPath(path: string): ExportFormat {
+  const extension = extname(path).toLowerCase()
+  if (extension === '.md') return 'md'
+  if (extension === '.txt') return 'txt'
+  if (extension === '.docx') return 'docx'
+  if (extension === '.epub') return 'epub'
+  throw new Error(`无法从扩展名判断导出格式：${path}；请显式指定 --format`)
+}
+
+function resolveOutPath(out: string, format: ExportFormat, title: string): string {
+  if (!out) return `${title}.${format}`
+  try {
+    if (statSync(out).isDirectory()) return join(out, `${title}.${format}`)
+  } catch {
+    // 输出路径尚不存在：按文件处理
+  }
+  return out
+}
+
+async function exportProject(
+  root: string,
+  out: string | undefined,
+  formatInput: string | undefined,
+  includeToc: boolean,
+): Promise<string> {
+  const data = readProjectExport(root)
+  const knownExtension = ['.md', '.txt', '.docx', '.epub'].includes(
+    extname(out ?? '').toLowerCase(),
+  )
+  const format =
+    (formatInput as ExportFormat | undefined) ??
+    (out && knownExtension ? formatFromPath(out) : 'md')
+  if (!['md', 'txt', 'docx', 'epub'].includes(format)) {
+    throw new Error(`未知导出格式：${format}`)
+  }
+  const target = resolveOutPath(
+    out ?? `${data.project.title}.${format}`,
+    format,
+    data.project.title,
+  )
+  mkdirSync(dirname(target), { recursive: true })
+  switch (format) {
+    case 'md':
+      writeFileSync(target, toMarkdown(data.project, data.chapters, { includeToc }), 'utf8')
+      break
+    case 'txt':
+      writeFileSync(target, toPlainText(data.chapters), 'utf8')
+      break
+    case 'docx':
+      writeFileSync(target, await exportDocx(data.project, data.chapters))
+      break
+    case 'epub':
+      writeFileSync(target, await exportEpub(data.project, data.chapters))
+      break
+  }
+  return target
+}
+
+async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     options: {
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      out: { type: 'string', short: 'o' },
+      format: { type: 'string', short: 'f' },
+      'no-toc': { type: 'boolean', default: false },
     },
     allowPositionals: true,
   })
@@ -37,7 +109,7 @@ function main(): number {
   const [command, ...args] = positionals
   switch (command) {
     case 'version':
-      process.stdout.write(`inkcube 0.1.0 (rulepack ${RULEPACK_VERSION})\n`)
+      process.stdout.write(`inkcube 0.4.0 (rulepack ${RULEPACK_VERSION})\n`)
       return 0
     case 'rules': {
       assertRulepackIntegrity()
@@ -84,6 +156,17 @@ function main(): number {
       }
       return findings.some((item) => item.severity === 'blocking') ? 1 : 0
     }
+    case 'export': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      const target = await exportProject(root, values.out, values.format, !values['no-toc'])
+      if (values.json)
+        process.stdout.write(
+          `${JSON.stringify({ project: root, output: target, bytes: statSync(target).size })}\n`,
+        )
+      else process.stdout.write(`${target}\n`)
+      return 0
+    }
     default:
       process.stderr.write(`未知命令：${command}\n\n${HELP}`)
       return 2
@@ -91,7 +174,7 @@ function main(): number {
 }
 
 try {
-  process.exitCode = main()
+  process.exitCode = await main()
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   process.stderr.write(`inkcube: ${message}\n`)

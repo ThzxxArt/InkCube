@@ -38,3 +38,43 @@ export function countParagraphs(text: string): number {
     .map((paragraph) => paragraph.trim())
     .filter(Boolean).length
 }
+
+const CHAPTER_PREFIX = /^第[0-9一二三四五六七八九十百千零两]+章[\s:：、.．·-]*/u
+
+/**
+ * 从 Markdown 首个一级标题提取章节名。
+ * `# 第1章 雾` → `雾`；`# 雾` → `雾`；无标题时用 fallback。
+ */
+export function extractChapterTitle(text: string, fallback: string): string {
+  const heading = text
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.startsWith('# '))
+  if (!heading) return fallback
+  const raw = heading.replace(/^#\s*/, '').trim()
+  const cleaned = raw.replace(CHAPTER_PREFIX, '').trim()
+  return cleaned || raw || fallback
+}
+
+/**
+ * 去掉正文开头的一级标题，避免导出时标题重复。
+ * 只处理第一个非空行，正文中的其它标题保留。
+ */
+export function stripChapterHeading(text: string): string {
+  const lines = text.split('\n')
+  const index = lines.findIndex((line) => line.trim().length > 0)
+  if (index < 0 || !lines[index]?.trim().startsWith('# ')) return text
+  lines.splice(index, 1)
+  while (lines.length > 0 && lines[0]?.trim() === '') {
+    lines.shift()
+  }
+  return lines.join('\n')
+}
+
+/**
+ * 生成导出用章节标题，容忍标题本身已含“第 N 章”前缀。
+ */
+export function formatChapterHeading(chapterNo: number, title: string): string {
+  const prefix = `第${chapterNo}章`
+  return title.startsWith(prefix) ? title : `${prefix} ${title}`
+}

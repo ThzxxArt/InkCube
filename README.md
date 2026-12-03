@@ -20,9 +20,9 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 | --- | --- |
 | 文档基线 | **v1.0.0**（需求 / 设计 / 架构 / 规则四册，2026-12-03 修订） |
 | 工程版本 | **0.3.0**（M2 工作台 + M3 多智能体核心开发中） |
-| 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复 |
-| 测试门槛 | **85% per-file**（statements / branches / functions / lines），当前语句 97.8% / 分支 91.2% |
-| 尚未实现 | 完整 P0–P9 模型编排、夜航、EPUB/DOCX 导出、插件市场等（按 M3–M4 推进） |
+| 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复、Markdown / TXT / DOCX / EPUB 3 导出、headless CLI 导出 |
+| 测试门槛 | **85% per-file**（statements / branches / functions / lines），当前语句 97.9% / 分支 91.4% |
+| 尚未实现 | 完整 P0–P9 模型编排、夜航 UI 接线、插件市场、平台投稿包等（按 M3–M4 推进） |
 
 > 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
 
@@ -51,7 +51,8 @@ pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 �
 | `pnpm test` | Vitest 单测 |
 | `pnpm coverage` | 覆盖率报告 |
 | `pnpm lint` / `pnpm format:check` | 代码规范 |
-| `pnpm cli --help` | headless CLI |
+| `pnpm cli --help` | headless CLI（lint / count / schema / export） |
+| `pnpm cli export <项目目录> --out book.epub` | 批量导出 Markdown / TXT / DOCX / EPUB 3 |
 | `pnpm check:contract` | 插件清单 / 资源契约校验 |
 | `pnpm check:scale` | 600 章夹具性能基准入口 |
 

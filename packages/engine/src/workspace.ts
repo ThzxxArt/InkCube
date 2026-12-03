@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type { CreateProjectInput, ProjectSummary, ReviewDetail } from '@inkcube/contract'
-import { countChars, computeScore } from '@inkcube/domain'
+import { countChars, computeScore, extractChapterTitle } from '@inkcube/domain'
 import { parse as parseYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { ProjectService, type ProjectHandle } from './project.js'
@@ -124,11 +124,7 @@ export class WorkspaceService {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text, 'utf8')
     const hash = sha256(text)
-    const title =
-      text
-        .split('\n')
-        .find((line) => line.startsWith('# '))
-        ?.replace(/^#\s*/, '') ?? `第${chapterNo}章`
+    const title = extractChapterTitle(text, `第${chapterNo}章`)
     handle.database.transaction(() => {
       handle.database.db
         .prepare(

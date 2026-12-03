@@ -145,7 +145,11 @@ export class ProjectService {
   }
 
   summary(rootPath: string): ProjectSummary {
-    const database = openDatabase({ path: join(rootPath, 'inkcube.db') })
+    const databasePath = join(rootPath, 'inkcube.db')
+    if (!existsSync(databasePath)) {
+      throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${resolve(rootPath)}`)
+    }
+    const database = openDatabase({ path: databasePath })
     try {
       const row = database.db
         .prepare(
