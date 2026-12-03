@@ -14,6 +14,7 @@
 - **门控灯带**：提交评审后按 GateReport 实时更新 15 条门控状态。
 - **设置页**：模型/预算/自动保存/夜航开关 localStorage 持久化。
 - **稿件锚点**：issue 引文实时解析，正文变更后显示“锚点失效”。
+- **M3 核心**：`CostService` reserve/settle + cost_ledger 预算硬闸；Agent 工具调用循环、缺失/异常回灌、子代理 dispatch；`NightRunService` 章数/预算/质量下限/自动修订/异常暂停。
 
 ## [0.3.0] - 2026-12-03
 

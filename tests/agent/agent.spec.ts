@@ -62,4 +62,75 @@ describe('agent runtime', () => {
     const result = await createAgentRuntime(model([{ text: 'ok' }])).run(agent, [])
     expect(result.stoppedBy).toBe('completed')
   })
+
+  it('工具调用后继续，缺失工具与抛错都回灌', async () => {
+    let calls = 0
+    const fake: AgentModel = {
+      async complete() {
+        calls += 1
+        if (calls === 1) {
+          return {
+            text: '',
+            toolCalls: [
+              { id: '1', name: 'echo', args: { value: 'x' } },
+              { id: '2', name: 'missing', args: {} },
+            ],
+          }
+        }
+        return { text: 'done' }
+      },
+    }
+    const tool = {
+      name: 'echo',
+      title: 'Echo',
+      description: 'echo',
+      scopes: [],
+      async handler(args: unknown) {
+        return { ok: true, value: args }
+      },
+    }
+    const result = await new AgentRuntime(fake).run(agent, [], {
+      tools: { echo: tool },
+      toolContext: { projectId: 'p', traceId: 't' },
+    })
+    expect(result.text).toBe('done')
+    expect(result.toolCalls).toBe(2)
+    expect(result.steps).toBe(2)
+  })
+
+  it('工具 handler 抛错也不中断', async () => {
+    let calls = 0
+    const fake: AgentModel = {
+      async complete() {
+        calls += 1
+        return calls === 1
+          ? { text: '', toolCalls: [{ id: '1', name: 'boom', args: {} }] }
+          : { text: 'ok' }
+      },
+    }
+    const result = await new AgentRuntime(fake).run(agent, [], {
+      tools: {
+        boom: {
+          name: 'boom',
+          title: 'Boom',
+          description: 'boom',
+          scopes: [],
+          async handler() {
+            throw new Error('tool boom')
+          },
+        },
+      },
+    })
+    expect(result.stoppedBy).toBe('completed')
+    expect(result.toolCalls).toBe(1)
+  })
+
+  it('dispatch 并行子代理', async () => {
+    const results = await new AgentRuntime(model([{ text: 'child' }])).dispatch(
+      [agent, { ...agent, id: 'reviewer' }],
+      [],
+    )
+    expect(results).toHaveLength(2)
+    expect(results.every((result) => result.text === 'child')).toBe(true)
+  })
 })

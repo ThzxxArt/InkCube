@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@inkcube/contract": "workspace:*",
-    "@inkcube/domain": "workspace:*"
+    "@inkcube/domain": "workspace:*",
+    "@inkcube/sdk": "workspace:*"
   }
 }

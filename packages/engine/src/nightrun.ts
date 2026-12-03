@@ -1,0 +1,135 @@
+import { InkError } from '@inkcube/contract'
+import type { CostService } from './cost.js'
+
+export interface NightRunOptions {
+  chapters: number
+  budgetCents: number
+  minScore: number
+  autoRevise: boolean
+  onError: 'pause' | 'skip'
+}
+
+export interface NightRunChapterResult {
+  score: number
+  words: number
+  rejected: number
+  costCents: number
+}
+
+export interface NightRunChapterRecord {
+  chapterNo: number
+  score: number
+  words: number
+  rejected: number
+  costCents: number
+  status: 'done' | 'skipped' | 'paused'
+}
+
+export interface NightRunReport {
+  chapters: number
+  completed: number
+  skipped: number
+  paused: boolean
+  costCents: number
+  records: NightRunChapterRecord[]
+}
+
+export type NightRunChapterRunner = (
+  chapterNo: number,
+  attempt: number,
+) => Promise<NightRunChapterResult>
+
+/**
+ * 夜航调度：章数上限 + 预算上限 + 质量下限 + 自动修订 + 异常策略。
+ * 任何预算越界立即挂起，不降级质量继续跑。
+ */
+export class NightRunService {
+  constructor(private readonly cost: CostService) {}
+
+  async run(options: NightRunOptions, runChapter: NightRunChapterRunner): Promise<NightRunReport> {
+    if (options.chapters < 1) throw new InkError('INK_PROJECT_INVALID_FIELD', '夜航章数必须 ≥ 1')
+    if (options.budgetCents <= 0) throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
+    const estimate = Math.ceil(options.budgetCents / options.chapters)
+    const report: NightRunReport = {
+      chapters: options.chapters,
+      completed: 0,
+      skipped: 0,
+      paused: false,
+      costCents: 0,
+      records: [],
+    }
+
+    for (let chapterNo = 1; chapterNo <= options.chapters; chapterNo += 1) {
+      let reservation: string
+      try {
+        reservation = this.cost.reserve(estimate, { agentId: 'nightrun' })
+      } catch (error) {
+        if (error instanceof InkError) {
+          report.paused = true
+          break
+        }
+        throw error
+      }
+
+      try {
+        let result = await runChapter(chapterNo, 1)
+        let attempts = 1
+        if (options.autoRevise && result.score < options.minScore && attempts < 2) {
+          attempts += 1
+          result = await runChapter(chapterNo, attempts)
+        }
+        this.cost.settle(reservation, result.costCents, { agentId: 'nightrun' })
+        report.costCents += result.costCents
+        if (result.score < options.minScore) {
+          if (options.onError === 'pause') {
+            report.records.push({
+              chapterNo,
+              score: result.score,
+              words: result.words,
+              rejected: result.rejected,
+              costCents: result.costCents,
+              status: 'paused',
+            })
+            report.paused = true
+            break
+          }
+          report.skipped += 1
+          report.records.push({
+            chapterNo,
+            score: result.score,
+            words: result.words,
+            rejected: result.rejected,
+            costCents: result.costCents,
+            status: 'skipped',
+          })
+          continue
+        }
+        report.completed += 1
+        report.records.push({
+          chapterNo,
+          score: result.score,
+          words: result.words,
+          rejected: result.rejected,
+          costCents: result.costCents,
+          status: 'done',
+        })
+      } catch {
+        this.cost.settle(reservation, 0, { agentId: 'nightrun' })
+        if (options.onError === 'pause') {
+          report.paused = true
+          break
+        }
+        report.skipped += 1
+        report.records.push({
+          chapterNo,
+          score: 0,
+          words: 0,
+          rejected: 0,
+          costCents: 0,
+          status: 'skipped',
+        })
+      }
+    }
+    return report
+  }
+}
