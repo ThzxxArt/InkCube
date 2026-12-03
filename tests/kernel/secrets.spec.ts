@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { MemoryKeychain, SecretService } from '@inkcube/kernel'
+import { EncryptedFileKeychain, MemoryKeychain, SecretService } from '@inkcube/kernel'
+import { tempProject } from './helpers.js'
 
 describe('secret service (SET-02)', () => {
   it('存储、句柄、脱敏与删除', () => {
@@ -30,5 +31,20 @@ describe('secret service (SET-02)', () => {
     expect(keychain.list()).toEqual(['a', 'b'])
     keychain.delete('a')
     expect(keychain.get('a')).toBeUndefined()
+  })
+
+  it('EncryptedFileKeychain 加密落盘、重载与删除', () => {
+    const path = `${tempProject()}/secrets.json`
+    const cipher = {
+      encrypt: (value: string) => Buffer.from(value).toString('base64'),
+      decrypt: (value: string) => Buffer.from(value, 'base64').toString('utf8'),
+    }
+    const keychain = new EncryptedFileKeychain(path, cipher)
+    keychain.set('keychain://a', 'secret-a')
+    expect(keychain.get('keychain://a')).toBe('secret-a')
+    const reloaded = new EncryptedFileKeychain(path, cipher)
+    expect(reloaded.get('keychain://a')).toBe('secret-a')
+    reloaded.delete('keychain://a')
+    expect(reloaded.get('keychain://a')).toBeUndefined()
   })
 })

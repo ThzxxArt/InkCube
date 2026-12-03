@@ -10,7 +10,7 @@
 - **独立沙箱进程**：`child_process` 沙箱、权限 RPC、工具调用代理、崩溃隔离、5s 卸载超时、连续 3 次失败禁用。
 - **20 个示例插件**：覆盖 10 个 kind，20 × 3 轮装卸零残留。
 - **项目服务**：FR-PRJ-01/02 创建 8 个根条目、SQLite 落库、单实例锁。
-- **模型与密钥**：`models.yaml` 能力表/角色映射、`SecretService` + keychain 适配接口。
+- **模型与密钥**：`models.yaml` 能力表/角色映射、`SecretService`、`EncryptedFileKeychain` + Electron safeStorage 加密落盘。
 - **质量门**：覆盖率 85% per-file；CI 增加 Linux/macOS/Windows 测试矩阵、三平台构建、覆盖率门禁与报告上传。
 
 ### Planned

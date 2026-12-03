@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type { SecretHandle, SecretStore } from './permissions.js'
 
@@ -25,6 +27,56 @@ export class MemoryKeychain implements KeychainAdapter {
 
   list(): string[] {
     return [...this.values.keys()]
+  }
+}
+
+export interface KeychainCipher {
+  encrypt(value: string): string
+  decrypt(value: string): string
+}
+
+/**
+ * 加密文件 keychain。加密函数由宿主注入：
+ * Electron 主进程使用 safeStorage（OS keychain），测试使用可逆测试 cipher。
+ */
+export class EncryptedFileKeychain implements KeychainAdapter {
+  private readonly values = new Map<string, string>()
+
+  constructor(
+    private readonly path: string,
+    private readonly cipher: KeychainCipher,
+  ) {
+    if (!existsSync(path)) return
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
+    for (const [ref, encrypted] of Object.entries(raw)) {
+      this.values.set(ref, cipher.decrypt(encrypted))
+    }
+  }
+
+  get(ref: string): string | undefined {
+    return this.values.get(ref)
+  }
+
+  set(ref: string, value: string): void {
+    this.values.set(ref, value)
+    this.persist()
+  }
+
+  delete(ref: string): void {
+    this.values.delete(ref)
+    this.persist()
+  }
+
+  list(): string[] {
+    return [...this.values.keys()]
+  }
+
+  private persist(): void {
+    mkdirSync(dirname(this.path), { recursive: true })
+    const payload = Object.fromEntries(
+      [...this.values.entries()].map(([ref, value]) => [ref, this.cipher.encrypt(value)]),
+    )
+    writeFileSync(this.path, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
   }
 }
 
