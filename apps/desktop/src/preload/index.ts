@@ -27,6 +27,10 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterRevise, projectId, chapterNo, request),
     review: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterReview, projectId, chapterNo, request),
+    worldPlan: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterWorldPlan, projectId, chapterNo, request),
+    semanticCheck: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterSemanticCheck, projectId, chapterNo, request),
     suggest: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSuggest, projectId, chapterNo, request),
     applyRevision: (projectId, chapterNo, text) =>

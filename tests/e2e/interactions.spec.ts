@@ -91,6 +91,8 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await expect(page.locator('.stage-toolbar')).toContainText('P5 已接受')
   await page.getByRole('button', { name: '一致性 P6' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P6 通过')
+  await page.getByRole('button', { name: '语义 P6' }).click()
+  await expect(page.locator('.stage-toolbar')).toContainText('P6 语义 5 项通过')
   await page.getByRole('button', { name: '同步账本 P7' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('势力 1')
   await page.getByRole('button', { name: '定稿 P8' }).click()

@@ -381,6 +381,18 @@ export class WorkspaceService {
     const plan = this.readChapterPlan(root, chapterNo)
     const summaryCard = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
     const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
+    const checkRaw = readYamlObject(join(root, 'checks', `ch${padded(chapterNo)}.check.yaml`))
+    const semantic = Array.isArray(checkRaw?.semantic)
+      ? checkRaw.semantic
+          .filter(
+            (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+          )
+          .map((item) => ({
+            id: String(item.id ?? 'SEM-00'),
+            pass: Boolean(item.pass),
+            note: typeof item.note === 'string' ? item.note : undefined,
+          }))
+      : []
     const machine = scoreMachine(text, {
       genre: project.genre,
       wordsMin: settings.wordsMin,
@@ -418,6 +430,7 @@ export class WorkspaceService {
             count: 1,
           })),
         },
+        semantic,
       },
       artifacts: {
         project: artifact('inkcube/project@1'),
@@ -1147,6 +1160,16 @@ export class WorkspaceService {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
     return path
+  }
+
+  saveWorldPlan(rootPathInput: string, chapterNo: number, plan: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.world.yaml`, plan)
+  }
+
+  saveCheck(rootPathInput: string, chapterNo: number, check: Record<string, unknown>): string {
+    const { root } = this.handleFor(rootPathInput)
+    return this.writeYaml(root, 'checks', `ch${padded(chapterNo)}.check.yaml`, check)
   }
 
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {

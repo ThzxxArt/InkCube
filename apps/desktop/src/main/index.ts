@@ -31,6 +31,10 @@ import {
   type ChapterReviewRequest,
   type ChapterReviseReport,
   type ChapterReviseRequest,
+  type ChapterSemanticReport,
+  type ChapterSemanticRequest,
+  type ChapterWorldPlanReport,
+  type ChapterWorldPlanRequest,
   type CheckpointSettings,
   type CreateProjectInput,
   type GateReport,
@@ -631,9 +635,11 @@ function createStageModel(apiKey: string, drafterModel?: string): StageModel {
             ? 'draft'
             : prompt.purpose === 'ledger'
               ? 'plan'
-              : prompt.purpose === 'review'
-                ? 'review'
-                : 'summary',
+              : prompt.purpose === 'world'
+                ? 'plan'
+                : prompt.purpose === 'review' || prompt.purpose === 'semantic'
+                  ? 'review'
+                  : 'summary',
         chapterNo: 1,
         modelRole: prompt.purpose === 'review' ? 'reviewer' : 'drafter',
         system: prompt.system,
@@ -706,6 +712,54 @@ async function reviewChapter(
     requireCheckpointClear(root)
     const project = requireProject(projectId)
     return await new ChapterStageService(workspace).review(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.reviewerModel),
+    )
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+async function worldPlanChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterWorldPlanRequest,
+): Promise<ChapterWorldPlanReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    requireCheckpointClear(root)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).worldPlan(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.drafterModel),
+    )
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+async function semanticCheckChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterSemanticRequest,
+): Promise<ChapterSemanticReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    requireCheckpointClear(root)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).semanticCheck(
       root,
       project,
       chapterNo,
@@ -887,6 +941,16 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterReview,
     (_event, projectId: string, chapterNo: number, request: ChapterReviewRequest) =>
       reviewChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterWorldPlan,
+    (_event, projectId: string, chapterNo: number, request: ChapterWorldPlanRequest) =>
+      worldPlanChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterSemanticCheck,
+    (_event, projectId: string, chapterNo: number, request: ChapterSemanticRequest) =>
+      semanticCheckChapter(projectId, chapterNo, request),
   )
   ipcMain.handle(
     IPC_CHANNELS.chapterSuggest,

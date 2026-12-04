@@ -257,6 +257,33 @@ export interface ChapterReviewReport {
   report: GateReport
 }
 
+export interface ChapterWorldPlanRequest {
+  drafterModel?: string
+}
+
+export interface ChapterWorldPlanReport {
+  rules: number
+  costCents: number
+  report: GateReport
+}
+
+export interface ChapterSemanticItem {
+  id: string
+  pass: boolean
+  note: string
+}
+
+export interface ChapterSemanticRequest {
+  reviewerModel?: string
+}
+
+export interface ChapterSemanticReport {
+  issues: number
+  costCents: number
+  report: GateReport
+  semantic: ChapterSemanticItem[]
+}
+
 export interface ChapterLedgerRequest {
   drafterModel?: string
 }
@@ -706,6 +733,8 @@ export const IPC_CHANNELS = {
   chapterGenerateProgress: 'ink:chapter:generate-progress',
   chapterRevise: 'ink:chapter:revise',
   chapterReview: 'ink:chapter:review',
+  chapterWorldPlan: 'ink:chapter:world-plan',
+  chapterSemanticCheck: 'ink:chapter:semantic-check',
   chapterSuggest: 'ink:chapter:suggest',
   chapterApplyRevision: 'ink:chapter:apply-revision',
   chapterRevisions: 'ink:chapter:revisions',
@@ -790,6 +819,16 @@ export interface InkBridge {
       chapterNo: number,
       request: ChapterReviewRequest,
     ): Promise<ChapterReviewReport>
+    worldPlan(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterWorldPlanRequest,
+    ): Promise<ChapterWorldPlanReport>
+    semanticCheck(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterSemanticRequest,
+    ): Promise<ChapterSemanticReport>
     suggest(
       projectId: string,
       chapterNo: number,

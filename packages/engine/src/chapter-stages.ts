@@ -15,7 +15,7 @@ import type {
 } from './workspace.js'
 
 export interface StageModelRequest {
-  purpose: 'revise' | 'ledger' | 'summary' | 'review'
+  purpose: 'revise' | 'ledger' | 'summary' | 'review' | 'world' | 'semantic'
   system: string
   prompt: string
   maxTokens: number
@@ -53,6 +53,25 @@ export interface ReviewStageReport {
   issues: number
   costCents: number
   report: GateReport
+}
+
+export interface WorldPlanReport {
+  rules: number
+  costCents: number
+  report: GateReport
+}
+
+export interface SemanticCheckReport {
+  issues: number
+  costCents: number
+  report: GateReport
+  semantic: SemanticItem[]
+}
+
+export interface SemanticItem {
+  id: string
+  pass: boolean
+  note: string
 }
 
 const SUMMARY_FIELDS = [
@@ -171,6 +190,87 @@ ${chapter.text}`,
     return { total, issues: review.issues.length, costCents: response.costCents, report }
   }
 
+  async worldPlan(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<WorldPlanReport> {
+    const entities = this.workspace.entities(root)
+    const response = await model.complete({
+      purpose: 'world',
+      system: '你是 InkCube 的世界观约束整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: `为《${project.title}》（${project.genre} / ${project.stylePack}）第 ${chapterNo} 章生成可直接用于写作的世界观约束。
+已有实体：${JSON.stringify(
+        entities.map((entity) => ({
+          name: entity.name,
+          kind: entity.kind,
+          locked: entity.locked,
+          summary: entity.summary,
+        })),
+      )}
+只输出 JSON：
+{"rules":[{"title":"硬规则","detail":"不可违背的细节"}],"locations":[{"name":"地点","detail":"空间/氛围约束"}],"constraints":["本章必须遵守的限制"],"forbidden":["本章禁止出现的设定"]}
+rules 1–20 条，title/detail 非空；constraints/forbidden 各 0–10 条。`,
+      maxTokens: 3200,
+      temperature: 0.4,
+    })
+    const parsed = parseWorldPlan(response.text)
+    this.workspace.saveWorldPlan(root, chapterNo, {
+      schema: 'inkcube/world-plan@1',
+      chapter: chapterNo,
+      generatedAt: new Date().toISOString(),
+      ...parsed,
+    })
+    const report = this.workspace.submitStage(root, chapterNo, 'P1')
+    if (report.pass) this.workspace.markStage(root, chapterNo, 'P1')
+    return { rules: parsed.rules.length, costCents: response.costCents, report }
+  }
+
+  async semanticCheck(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<SemanticCheckReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法语义校验')
+    const response = await model.complete({
+      purpose: 'semantic',
+      system: '你是 InkCube 的连续性审稿员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: `对《${project.title}》第 ${chapterNo} 章做 5 项语义连续性检查：
+SEM-01 人物状态（死亡/重伤/失能是否仍常态行动）
+SEM-02 地点（同一时刻是否出现在两处）
+SEM-03 时间线（顺序、时长、昼夜是否矛盾）
+SEM-04 势力关系（敌对/盟友是否无过渡翻转）
+SEM-05 物品状态（损毁/交出后是否再次可用）
+只输出 JSON：
+{"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
+必须恰好 5 项；失败项 note 写清冲突，quote 逐字引用正文。
+正文：
+${chapter.text}`,
+      maxTokens: 3200,
+      temperature: 0.1,
+    })
+    const semantic = parseSemantic(response.text)
+    this.workspace.saveCheck(root, chapterNo, {
+      schema: 'inkcube/check@1',
+      chapter: chapterNo,
+      subjectHash: chapter.contentHash ?? '',
+      semantic,
+      verdict: semantic.every((item) => item.pass) ? 'pass' : 'fail',
+      checkedAt: new Date().toISOString(),
+    })
+    const report = this.workspace.submitStage(root, chapterNo, 'P6', chapter.text)
+    if (report.pass) this.workspace.markStage(root, chapterNo, 'P6')
+    return {
+      issues: semantic.filter((item) => !item.pass).length,
+      costCents: response.costCents,
+      report,
+      semantic,
+    }
+  }
+
   async finalize(
     root: string,
     project: ProjectSummary,
@@ -262,6 +362,86 @@ function normalizeRevision(raw: string, chapterNo: number, title: string): strin
     value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
   }
   return `${value}\n`
+}
+
+function parseWorldPlan(text: string): {
+  rules: Array<{ title: string; detail: string }>
+  locations: Array<{ name: string; detail: string }>
+  constraints: string[]
+  forbidden: string[]
+} {
+  const raw = extractJsonObject(text, '世界观约束')
+  const rules = Array.isArray(raw.rules)
+    ? raw.rules
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          title: String(item.title ?? '').trim(),
+          detail: String(item.detail ?? '').trim(),
+        }))
+    : []
+  if (rules.length < 1 || rules.length > 20 || rules.some((rule) => !rule.title || !rule.detail)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '世界观 rules 必须是 1–20 条且字段非空')
+  }
+  const locations = Array.isArray(raw.locations)
+    ? raw.locations
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          name: String(item.name ?? '').trim(),
+          detail: String(item.detail ?? '').trim(),
+        }))
+        .filter((item) => item.name)
+    : []
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean) : []
+  return {
+    rules,
+    locations,
+    constraints: strings(raw.constraints),
+    forbidden: strings(raw.forbidden),
+  }
+}
+
+function parseSemantic(text: string): SemanticItem[] {
+  const raw = extractJsonObject(text, '语义检查')
+  const list = raw.semantic
+  if (!Array.isArray(list) || list.length !== 5) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查必须恰好 5 项')
+  }
+  return list.map((item) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查项必须是对象')
+    }
+    const entry = item as Record<string, unknown>
+    const id = String(entry.id ?? '').trim()
+    if (!id) throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查缺 id')
+    return {
+      id,
+      pass: Boolean(entry.pass),
+      note: String(entry.note ?? '').trim(),
+    }
+  })
+}
+
+function extractJsonObject(text: string, label: string): Record<string, unknown> {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label}缺少 JSON 对象`)
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.slice(start, end + 1)) as unknown
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label} JSON 解析失败`, error)
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', `${label}必须是对象`)
+  }
+  return raw as Record<string, unknown>
 }
 
 function parseSummary(text: string): {

@@ -36,7 +36,7 @@ const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
 const generationProgress = ref('')
-const stageBusy = ref<'review' | 'revise' | 'check' | 'ledger' | 'finalize' | ''>('')
+const stageBusy = ref<'review' | 'revise' | 'check' | 'semantic' | 'ledger' | 'finalize' | ''>('')
 const stageMessage = ref('')
 const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
@@ -263,6 +263,26 @@ async function check(): Promise<void> {
   }
 }
 
+async function semanticCheck(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'semantic'
+  stageMessage.value = 'P6 语义校验中…'
+  try {
+    const result = await window.ink.chapter.semanticCheck(projectId.value, chapterNo.value, {})
+    gateStore.applyReport(result.report)
+    stageMessage.value =
+      result.issues === 0
+        ? 'P6 语义 5 项通过'
+        : `P6 语义 ${result.issues} 项失败 · ${result.report.pass ? '已修复阻断' : `阻断 ${result.report.blocking.length} 项`}`
+    message[result.issues === 0 ? 'success' : 'warning'](stageMessage.value)
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
+}
+
 async function syncLedger(): Promise<void> {
   if (!projectId.value || !window.ink || stageBusy.value) return
   stageBusy.value = 'ledger'
@@ -390,6 +410,9 @@ onBeforeUnmount(() => {
       <n-button size="small" :loading="stageBusy === 'review'" @click="review">评审 P4</n-button>
       <n-button size="small" :loading="stageBusy === 'revise'" @click="revise">修订 P5</n-button>
       <n-button size="small" :loading="stageBusy === 'check'" @click="check">一致性 P6</n-button>
+      <n-button size="small" :loading="stageBusy === 'semantic'" @click="semanticCheck"
+        >语义 P6</n-button
+      >
       <n-button size="small" :loading="stageBusy === 'ledger'" @click="syncLedger"
         >同步账本 P7</n-button
       >

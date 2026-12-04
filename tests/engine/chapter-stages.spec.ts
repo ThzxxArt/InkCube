@@ -103,6 +103,20 @@ const reviewPayload = {
   ],
 }
 
+const worldPayload = {
+  rules: [{ title: '雾中视觉', detail: '雾中视觉半径不超过 5 米' }],
+  locations: [{ name: '第七码头', detail: '东区入夜断电' }],
+  constraints: ['章内不得出现现代通讯设备'],
+  forbidden: ['御剑飞行'],
+}
+
+const semanticPayload = {
+  semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+    id,
+    pass: true,
+  })),
+}
+
 function fakeModel(overrides: Record<string, unknown> = {}): StageModel {
   return {
     async complete(request) {
@@ -210,6 +224,55 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       await expect(
         stages.review(root, project, 2, fakeModel({ review: reviewPayload })),
       ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P1 世界规则与 P6 语义校验接入门控', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const world = await stages.worldPlan(root, project, 1, fakeModel({ world: worldPayload }))
+      expect(world.rules).toBe(1)
+      expect(world.report.pass).toBe(true)
+      expect(existsSync(join(root, 'plans/ch001.world.yaml'))).toBe(true)
+      expect(service.readChapter(root, 1).status).toBe('P1')
+
+      const minimal = await stages.worldPlan(
+        root,
+        project,
+        1,
+        fakeModel({ world: { rules: [{ title: '规则', detail: '细节' }] } }),
+      )
+      expect(minimal.rules).toBe(1)
+
+      const semantic = await stages.semanticCheck(
+        root,
+        project,
+        1,
+        fakeModel({ semantic: semanticPayload }),
+      )
+      expect(semantic.issues).toBe(0)
+      expect(semantic.report.pass).toBe(true)
+      expect(existsSync(join(root, 'checks/ch001.check.yaml'))).toBe(true)
+      expect(service.readChapter(root, 1).status).toBe('P6')
+
+      const failed = await stages.semanticCheck(
+        root,
+        project,
+        1,
+        fakeModel({
+          semantic: {
+            semantic: semanticPayload.semantic.map((item, index) =>
+              index === 0 ? { ...item, pass: false, note: '沈砚已死亡仍在行动' } : item,
+            ),
+          },
+        }),
+      )
+      expect(failed.issues).toBe(1)
+      expect(failed.report.pass).toBe(false)
+      expect(failed.report.blocking.some((finding) => finding.code === 'SEM-01')).toBe(true)
     } finally {
       service.closeAll()
     }
@@ -491,6 +554,79 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)
       expect(report.blocking.some((finding) => finding.code === 'R-C-03')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P1 / P6 非法模型输出全部拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      await expect(
+        stages.worldPlan(root, project, 1, fakeModel({ world: '没有 JSON' })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.worldPlan(root, project, 1, fakeModel({ world: '{bad}' })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.worldPlan(root, project, 1, fakeModel({ world: { rules: [] } })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.worldPlan(root, project, 1, fakeModel({ world: { rules: 'x' } })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.worldPlan(
+          root,
+          project,
+          1,
+          fakeModel({ world: { rules: [{ title: '', detail: '' }] } }),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.worldPlan(root, project, 1, fakeModel({ world: { rules: [null] } })),
+      ).rejects.toThrow(InkError)
+
+      await expect(
+        stages.semanticCheck(root, project, 2, fakeModel({ semantic: semanticPayload })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(root, project, 1, fakeModel({ semantic: '{}' })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(
+          root,
+          project,
+          1,
+          fakeModel({ semantic: { semantic: semanticPayload.semantic.slice(0, 4) } }),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(root, project, 1, fakeModel({ semantic: { semantic: [null] } })),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(
+          root,
+          project,
+          1,
+          fakeModel({
+            semantic: {
+              semantic: semanticPayload.semantic.map((item, index) =>
+                index === 0 ? { pass: true } : item,
+              ),
+            },
+          }),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.syncLedger(
+          root,
+          project,
+          service.projectSettings(root),
+          1,
+          fakeModel({ ledger: '没有 JSON' }),
+        ),
+      ).rejects.toThrow(InkError)
     } finally {
       service.closeAll()
     }

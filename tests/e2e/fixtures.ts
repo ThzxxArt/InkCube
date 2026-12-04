@@ -157,6 +157,35 @@ export const test = base.extend({
               rulepackVersion: '1.0.0',
             },
           }),
+          worldPlan: async () => ({
+            rules: 3,
+            costCents: 5,
+            report: {
+              pass: true,
+              blocking: [],
+              advisory: [],
+              evaluatedAt: now,
+              rulepackVersion: '1.0.0',
+            },
+          }),
+          semanticCheck: async () => ({
+            issues: 0,
+            costCents: 5,
+            semantic: [
+              { id: 'SEM-01', pass: true, note: '' },
+              { id: 'SEM-02', pass: true, note: '' },
+              { id: 'SEM-03', pass: true, note: '' },
+              { id: 'SEM-04', pass: true, note: '' },
+              { id: 'SEM-05', pass: true, note: '' },
+            ],
+            report: {
+              pass: true,
+              blocking: [],
+              advisory: [],
+              evaluatedAt: now,
+              rulepackVersion: '1.0.0',
+            },
+          }),
           suggest: async (_projectId: string, no: number) => ({
             text: chapter(no).text.replace(
               '雾把码头吃掉了，连灯都只剩一团黄。',

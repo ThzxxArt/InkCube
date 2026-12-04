@@ -70,6 +70,22 @@ async function passCheckpoint(): Promise<void> {
   }
 }
 
+async function generateWorldPlan(): Promise<void> {
+  if (!window.ink || !props.projectId || busy.value) return
+  busy.value = true
+  try {
+    const result = await window.ink.chapter.worldPlan(props.projectId, chapterNo.value, {})
+    gateStore.applyReport(result.report)
+    await load()
+    note.value = `P1 世界规则 ${result.rules} 条 · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
+    message[result.report.pass ? 'success' : 'warning'](note.value)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submitCurrent(): Promise<void> {
   if (!window.ink || !props.projectId || busy.value || !canSubmit.value) return
   busy.value = true
@@ -185,6 +201,15 @@ watch(chapterNo, () => {
     </div>
 
     <div class="pipeline-actions">
+      <n-button
+        v-if="stage === 'P1'"
+        size="small"
+        secondary
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="generateWorldPlan"
+        >生成 P1 世界规则</n-button
+      >
       <n-button
         v-if="stage === 'idle'"
         type="primary"
