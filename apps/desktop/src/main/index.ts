@@ -174,7 +174,7 @@ function savePluginApprovals(approvals: Record<string, string[]>): void {
   writeFileSync(pluginApprovalsPath(), JSON.stringify(approvals, null, 2), 'utf8')
 }
 
-function pluginPermissionKeys(permissions: Record<string, unknown>): string[] {
+function pluginPermissionKeys(permissions: Record<string, unknown> = {}): string[] {
   const keys = new Set<string>()
   const fsPermissions = permissions.fs as { read?: unknown; write?: unknown } | undefined
   for (const target of Array.isArray(fsPermissions?.read) ? fsPermissions.read : []) {
@@ -446,7 +446,7 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   await authorizePluginPermissions(
     parsed.manifest.id,
     parsed.manifest.name,
-    parsed.manifest.permissions as Record<string, unknown>,
+    (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
   )
   const target = join(
     installedPluginsDirectory(),
