@@ -116,7 +116,7 @@ export const test = base.extend({
         app: {
           info: async () => ({
             name: 'InkCube',
-            version: '0.3.0',
+            version: '0.1.0',
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 版本基线回退至 **0.1.0**；本地与远程 tags、GitHub Releases 已清空。
+
 ### Added
 
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
@@ -105,6 +109,5 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.3.0...HEAD[0.3.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.3.0
-[0.2.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.2.0
-[0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
+[Unreleased]: https://github.com/ThzxxArt/InkCube/commits/main
+

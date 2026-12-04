@@ -14,7 +14,7 @@ import { themeOverrides } from './theme'
 const { t } = useI18n()
 const projectStore = useProjectStore()
 const ui = useUiStore()
-const appVersion = ref('0.3.0')
+const appVersion = ref('0.1.0')
 
 const projectId = computed(() => projectStore.activeProject?.id ?? 'demo-wugang')
 const navItems = computed(() => [
