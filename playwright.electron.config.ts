@@ -9,6 +9,11 @@ export default defineConfig({
   reporter: 'line',
   expect: {
     timeout: 10_000,
+    toHaveScreenshot: {
+      maxDiffPixelRatio: 0.03,
+      animations: 'disabled',
+      caret: 'hide',
+    },
   },
   use: {
     trace: 'retain-on-failure',

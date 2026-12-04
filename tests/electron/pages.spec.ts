@@ -67,6 +67,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         animations: 'disabled',
         caret: 'hide',
       })
+      await expect(page).toHaveScreenshot(`${name}.png`, {
+        animations: 'disabled',
+        caret: 'hide',
+        maxDiffPixelRatio: 0.03,
+      })
     }
 
     const go = async (route: string): Promise<void> => {
