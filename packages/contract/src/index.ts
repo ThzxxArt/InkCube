@@ -597,6 +597,12 @@ export interface PluginManifest {
     host: string
     ui?: string
   }
+  author?: {
+    name: string
+    url?: string
+    email?: string
+  }
+  license?: string
   permissions: PluginPermissions
   config?: {
     schema?: string

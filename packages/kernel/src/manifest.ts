@@ -55,6 +55,15 @@ const manifestSchema = z
     name: z.string().min(1).max(40),
     version: z.string().refine((value) => semver.valid(value) !== null, '必须是 semver'),
     kind: z.array(pluginKindSchema).min(1),
+    author: z
+      .object({
+        name: z.string().min(1),
+        url: z.string().min(1).optional(),
+        email: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    license: z.string().min(1).optional(),
     engines: z
       .object({
         inkcube: z.string().min(1),
