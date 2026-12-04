@@ -43,6 +43,23 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
     })
     expect(info.name).toBe('InkCube')
     expect(info.version).toMatch(/^\d+\.\d+\.\d+/)
+    const runtime = await window.evaluate(async () => {
+      const bridge = (
+        globalThis as unknown as {
+          ink: {
+            plugins: {
+              runtime(): Promise<{
+                plugins: Array<{ id: string; status: string }>
+                contributions: { gates: number }
+              }>
+            }
+          }
+        }
+      ).ink
+      return bridge.plugins.runtime()
+    })
+    expect(runtime.plugins.some((plugin) => plugin.status === 'active')).toBe(true)
+    expect(runtime.contributions.gates).toBeGreaterThan(0)
     const png = await app
       .evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0]
