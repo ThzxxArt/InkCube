@@ -39,6 +39,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
   app.process().stdout?.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`))
   try {
     const page = await app.firstWindow({ timeout: 60_000 })
+    await page.setViewportSize({ width: 1280, height: 900 })
     page.on('pageerror', (error) => console.error('[pageerror]', error))
     page.on('console', (message) => {
       if (message.type() === 'error') console.error('[console]', message.text())

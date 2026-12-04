@@ -465,11 +465,11 @@ onMounted(() => {
         </div>
         <div class="switch-row">
           <span>已抽检章末钩子</span>
-          <n-checkbox v-model:checked="submission.hooksVerified">SC-11 已完成抽检</n-checkbox>
+          <n-checkbox v-model:checked="submission.hooksVerified">SC-11 抽检完成</n-checkbox>
         </div>
         <div class="switch-row">
           <span>封面素材已确认</span>
-          <n-checkbox v-model:checked="submission.coverCompliant">SC-12 素材已确认</n-checkbox>
+          <n-checkbox v-model:checked="submission.coverCompliant">SC-12 封面符合</n-checkbox>
         </div>
       </div>
       <template v-if="submissionReport">
