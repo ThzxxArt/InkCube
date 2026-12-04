@@ -224,6 +224,9 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(
       chain.plugins.plugins.some((plugin: { status: string }) => plugin.status === 'active'),
     ).toBe(true)
+    expect(
+      chain.plugins.plugins.filter((plugin: { status: string }) => plugin.status === 'failed'),
+    ).toHaveLength(0)
     expect(chain.plugins.contributions.gates).toBeGreaterThan(0)
     expect(chain.search.length).toBeGreaterThan(0)
   } finally {

@@ -555,6 +555,24 @@ async function extractPluginArchive(archive: string, destination: string): Promi
   }
 }
 
+function pluginSdkSource(): string | undefined {
+  const candidates = [
+    join(process.resourcesPath, 'node_modules/@inkcube/sdk'),
+    join(__dirname, '../../../..', 'packages/sdk'),
+    join(process.cwd(), 'packages/sdk'),
+  ]
+  return candidates.find((path) => existsSync(join(path, 'package.json')))
+}
+
+function ensurePluginSdk(target: string): void {
+  const source = pluginSdkSource()
+  if (!source) return
+  const destination = join(target, 'node_modules/@inkcube/sdk')
+  rmSync(destination, { recursive: true, force: true })
+  mkdirSync(join(target, 'node_modules/@inkcube'), { recursive: true })
+  cpSync(source, destination, { recursive: true })
+}
+
 async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   let source = sourceInput
   let manifestPath = join(source, 'plugin.yaml')
@@ -593,6 +611,7 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   rmSync(target, { recursive: true, force: true })
   mkdirSync(installedPluginsDirectory(), { recursive: true })
   cpSync(source, target, { recursive: true })
+  ensurePluginSdk(target)
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
   appendPluginAudit('install', parsed.manifest.id, `v${parsed.manifest.version} → ${target}`)
