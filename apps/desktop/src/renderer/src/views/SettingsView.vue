@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
 import type {
   AppInfo,
   AppSettings,
   LlmProviderId,
+  ModelCapabilitySnapshot,
   OpenCodeFamily,
   ProjectDetail,
   ThemeMode,
@@ -33,7 +35,9 @@ const llmOpencodeFamily = ref<OpenCodeFamily>('openai')
 const llmDrafter = ref('deepseek-v4-flash')
 const llmReviewer = ref('deepseek-v4-pro')
 const llmTesting = ref(false)
+const llmProbing = ref(false)
 const llmTestMessage = ref('')
+const capabilities = ref<ModelCapabilitySnapshot | null>(null)
 const projectSettings = ref({
   budgetYuan: 30,
   minScore: 120,
@@ -50,6 +54,12 @@ const appSettings = ref<AppSettings>({
   pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
   devMode: false,
   backupRetention: 5,
+  chapterBudgetCents: 1500,
+  dayBudgetCents: 8000,
+  nightBudgetCents: 800,
+  budgetAction: 'pause',
+  backupDirectory: '',
+  logLevel: 'warn',
 })
 
 const providerOptions: Array<{ label: string; value: LlmProviderId }> = [
@@ -75,6 +85,16 @@ const themeOptions = [
 const languageOptions = [
   { label: '简体中文', value: 'zh-CN' },
   { label: 'English（骨架）', value: 'en-US' },
+]
+const budgetActionOptions = [
+  { label: '挂起（硬停）', value: 'pause' },
+  { label: '提醒（允许 10% 缓冲后硬停）', value: 'warn' },
+]
+const logLevelOptions = [
+  { label: 'debug', value: 'debug' },
+  { label: 'info', value: 'info' },
+  { label: 'warn', value: 'warn' },
+  { label: 'error', value: 'error' },
 ]
 const providerDefaults: Record<
   LlmProviderId,
@@ -123,6 +143,20 @@ async function loadLlm(): Promise<void> {
   llmReviewer.value = status.models.reviewer
   keyConfigured.value = status.configured
   keyTail.value = status.keyTail
+  capabilities.value = await window.ink.llm.capabilities()
+}
+
+async function probeLlm(): Promise<void> {
+  if (!window.ink || llmProbing.value) return
+  llmProbing.value = true
+  try {
+    capabilities.value = await window.ink.llm.probe()
+    message.success(`已探测 ${capabilities.value.models.length} 个模型能力`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    llmProbing.value = false
+  }
 }
 
 async function testLlm(): Promise<void> {
@@ -227,6 +261,11 @@ async function backup(): Promise<void> {
   }
 }
 
+async function pickBackupDirectory(): Promise<void> {
+  const selected = await window.ink?.fs.pickDirectory()
+  if (selected) appSettings.value.backupDirectory = selected
+}
+
 async function openDataDirectory(): Promise<void> {
   try {
     await window.ink?.data.openDirectory()
@@ -260,6 +299,15 @@ onMounted(async () => {
 
 watch(projectId, () => {
   void loadProject()
+})
+
+watch(llmOpencodeFamily, (family) => {
+  if (llmProvider.value !== 'opencode') return
+  if (!llmBaseUrl.value.startsWith('https://opencode.ai/inference/')) return
+  llmBaseUrl.value =
+    family === 'anthropic'
+      ? 'https://opencode.ai/inference/anthropic/v1'
+      : 'https://opencode.ai/inference/openai/v1'
 })
 
 watch(
@@ -330,6 +378,45 @@ watch(
         <p class="panel-note">
           兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。
         </p>
+        <div class="panel-head">
+          <h2>模型能力表</h2>
+          <n-button size="small" secondary :loading="llmProbing" @click="probeLlm"
+            >探测模型</n-button
+          >
+        </div>
+        <p class="ink-muted">
+          来源 {{ capabilities?.source ?? '—' }}
+          <span v-if="capabilities?.probedAt">
+            · {{ capabilities.probedAt.replace('T', ' ').slice(0, 19) }}</span
+          >
+        </p>
+        <div v-if="capabilities" class="entity-chip-row">
+          <span v-for="(model, role) in capabilities.defaults" :key="role" class="ink-chip"
+            >{{ role }} → {{ model }}</span
+          >
+        </div>
+        <div v-if="capabilities" class="model-table-wrap">
+          <div class="model-table model-card-list">
+            <article v-for="model in capabilities.models" :key="model.id" class="model-card">
+              <div class="model-card-head">
+                <strong class="mono">{{ model.id }}</strong>
+                <span class="ink-muted"
+                  >{{ model.context.toLocaleString() }} ctx ·
+                  {{ model.maxOutput.toLocaleString() }} out</span
+                >
+              </div>
+              <p class="ink-muted">
+                tools {{ model.supportsTools ? '✓' : '×' }} · json
+                {{ model.supportsJson ? '✓' : '×' }} · thinking
+                {{ model.supportsThinking ? '✓' : '×' }}
+              </p>
+              <p class="mono ink-muted">
+                价格 入 {{ model.price.inputPerMTok }} / 出 {{ model.price.outputPerMTok }} / 命中
+                {{ model.price.cacheHitPerMTok }} 每百万 tok
+              </p>
+            </article>
+          </div>
+        </div>
       </section>
 
       <section class="panel">
@@ -380,6 +467,57 @@ watch(
           </div>
         </label>
         <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>成本守卫</h2>
+          <span class="ink-muted">项目 / 单章 / 日 / 夜航</span>
+        </div>
+        <label class="field">
+          <span>单章预算（元）</span>
+          <n-input-number
+            :value="appSettings.chapterBudgetCents / 100"
+            :min="0.01"
+            :step="1"
+            @update:value="
+              (value: number | null) =>
+                (appSettings.chapterBudgetCents = Math.max(1, Math.round((value ?? 0) * 100)))
+            "
+          />
+        </label>
+        <label class="field">
+          <span>每日预算（元）</span>
+          <n-input-number
+            :value="appSettings.dayBudgetCents / 100"
+            :min="0.01"
+            :step="5"
+            @update:value="
+              (value: number | null) =>
+                (appSettings.dayBudgetCents = Math.max(1, Math.round((value ?? 0) * 100)))
+            "
+          />
+        </label>
+        <label class="field">
+          <span>夜航单夜上限（元）</span>
+          <n-input-number
+            :value="appSettings.nightBudgetCents / 100"
+            :min="0.01"
+            :step="1"
+            @update:value="
+              (value: number | null) =>
+                (appSettings.nightBudgetCents = Math.max(1, Math.round((value ?? 0) * 100)))
+            "
+          />
+        </label>
+        <label class="field">
+          <span>超限策略</span>
+          <n-select v-model:value="appSettings.budgetAction" :options="budgetActionOptions" />
+        </label>
+        <p class="panel-note">
+          每次模型调用前按 prompt + 输出上限预估；项目预算永远硬停，单章/日/夜航按策略在 10%
+          缓冲后硬停。
+        </p>
       </section>
 
       <section class="panel">
@@ -444,6 +582,26 @@ watch(
           <span>备份保留份数</span>
           <n-input-number v-model:value="appSettings.backupRetention" :min="1" :max="50" />
         </label>
+        <label class="field">
+          <span>自定义备份目录（留空使用项目 backups/）</span>
+          <div style="display: flex; gap: 8px">
+            <n-input
+              v-model:value="appSettings.backupDirectory"
+              placeholder="留空则写入项目 backups/"
+            />
+            <n-button secondary @click="pickBackupDirectory">选择</n-button>
+            <n-button
+              v-if="appSettings.backupDirectory"
+              secondary
+              @click="appSettings.backupDirectory = ''"
+              >清除</n-button
+            >
+          </div>
+        </label>
+        <label class="field">
+          <span>日志级别</span>
+          <n-select v-model:value="appSettings.logLevel" :options="logLevelOptions" />
+        </label>
         <p class="panel-note">切换开发模式会重启插件运行时；示例插件仅开发模式装载。</p>
       </section>
 
@@ -465,6 +623,8 @@ watch(
           <n-tag :bordered="false">Electron {{ appInfo?.electron ?? '—' }}</n-tag>
           <n-tag :bordered="false">Node {{ appInfo?.node ?? '—' }}</n-tag>
           <n-tag :bordered="false" type="warning">rulepack 1.0.0</n-tag>
+          <n-tag :bordered="false">schema v{{ appInfo?.migrationVersion ?? '—' }}</n-tag>
+          <n-tag :bordered="false">log {{ appInfo?.logLevel ?? '—' }}</n-tag>
         </div>
         <p class="panel-note">
           诊断包脱敏：去掉密钥与绝对路径，保留 hash 与最近事件元数据，不含正文。

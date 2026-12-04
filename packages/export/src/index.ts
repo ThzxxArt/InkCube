@@ -74,10 +74,23 @@ export function toInkProjectManifest(project: ProjectSummary): string {
 export async function exportDocx(
   project: Pick<ProjectSummary, 'title'>,
   chapters: readonly ChapterExport[],
+  options: ExportOptions = {},
 ): Promise<Buffer> {
   const children: Paragraph[] = [
     new Paragraph({ text: project.title, heading: HeadingLevel.TITLE }),
   ]
+  if (options.includeToc ?? false) {
+    children.push(new Paragraph({ text: '目录', heading: HeadingLevel.HEADING_1 }))
+    for (const chapter of chapters) {
+      children.push(
+        new Paragraph({
+          text: formatChapterHeading(chapter.no, chapter.title),
+          bullet: { level: 0 },
+        }),
+      )
+    }
+    children.push(new Paragraph({ text: '' }))
+  }
   for (const chapter of chapters) {
     children.push(
       new Paragraph({

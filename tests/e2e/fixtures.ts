@@ -356,6 +356,11 @@ export const test = base.extend({
               wordCount: no <= 4 ? 3000 + no * 10 : 0,
               score: no <= 4 ? 118 + no : null,
               blockingCount: no === 4 ? 1 : 0,
+              modelScore: no <= 4 ? 118 + no : null,
+              machineTotal: no <= 4 ? 26 : null,
+              groupA: no <= 4 ? 72 : null,
+              groupB: no <= 4 ? 38 : null,
+              groupC: no <= 4 ? 14 : null,
             })),
           detail: async () => ({
             chapterNo: 4,
@@ -440,6 +445,28 @@ export const test = base.extend({
             ...entity,
             id: entity.id ?? 'new',
           }),
+          saveForeshadow: async (
+            _projectId: string,
+            input: {
+              code: string
+              title?: string
+              state: string
+              plantedChapter?: number
+              plannedPayoff?: number | null
+              paidChapter?: number | null
+              weight?: number
+            },
+          ) => ({
+            id: `fs-${input.code}`,
+            code: input.code,
+            title: input.title ?? input.code,
+            state: input.state,
+            plantedChapter: input.plantedChapter ?? 1,
+            plannedPayoff: input.plannedPayoff ?? null,
+            paidChapter: input.paidChapter ?? null,
+            weight: input.weight ?? 1,
+          }),
+          saveLedger: async () => ({}),
           reconcile: async (_projectId: string, chapter: number) => [
             {
               chapterNo: chapter,
@@ -823,6 +850,20 @@ export const test = base.extend({
               acceptedAt: now,
             }
           },
+          detail: async () => ({
+            schema: 'inkcube/blueprint@1',
+            logline: '一个巡夜人在账本最后一页看见自己的名字。',
+            themes: ['记忆'],
+            worldRules: [{ title: '雾港潮汐', detail: '雾中视觉半径不超过 5 米。' }],
+            factions: [],
+            characters: [{ name: '沈砚', role: '主角', motivation: '查妹妹' }],
+            volumes: [{ title: '第一卷', chapters: 10, arc: '开局' }],
+            foreshadows: [],
+          }),
+          save: async (_projectId: string, document: unknown) => {
+            blueprintPending = true
+            return document
+          },
         },
         secrets: {
           status: async () => ({ configured: true, tail: '4f2a' }),
@@ -846,6 +887,37 @@ export const test = base.extend({
             keyTail: '4f2a',
           }),
           test: async () => ({ ok: true, models: ['deepseek-v4-flash'] }),
+          capabilities: async () => ({
+            source: 'config',
+            defaults: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+            models: [
+              {
+                id: 'deepseek-v4-flash',
+                context: 1000000,
+                maxOutput: 16000,
+                supportsTools: true,
+                supportsJson: true,
+                supportsThinking: true,
+                price: { inputPerMTok: 0.7, outputPerMTok: 2.8, cacheHitPerMTok: 0.14 },
+              },
+            ],
+          }),
+          probe: async () => ({
+            source: 'probe',
+            probedAt: now,
+            defaults: { drafter: 'deepseek-v4-flash' },
+            models: [
+              {
+                id: 'deepseek-v4-flash',
+                context: 1000000,
+                maxOutput: 16000,
+                supportsTools: true,
+                supportsJson: true,
+                supportsThinking: true,
+                price: { inputPerMTok: 0.7, outputPerMTok: 2.8, cacheHitPerMTok: 0.14 },
+              },
+            ],
+          }),
         },
         data: {
           backup: async () => '/tmp/inkcube-demo/backups/inkcube.db',

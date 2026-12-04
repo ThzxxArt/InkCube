@@ -63,6 +63,9 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     const appUrl = page.url().split('#')[0]
 
     const screenshot = async (name: string): Promise<void> => {
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>('.main-stage')?.scrollTo({ top: 0, left: 0 })
+      })
       await page.waitForTimeout(350)
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
@@ -80,10 +83,58 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       })
     }
 
+    const assertLayout = async (name: string): Promise<void> => {
+      const layout = await page.evaluate(() => {
+        const main = document.querySelector<HTMLElement>('.main-stage')
+        const pageNode = document.querySelector<HTMLElement>('.page')
+        const dock = document.querySelector<HTMLElement>('.dock')
+        const drawer = document.querySelector<HTMLElement>('.drawer')
+        const sidebar = document.querySelector<HTMLElement>('.sidebar')
+        if (!main || !pageNode || !dock || !sidebar) {
+          return { missing: true }
+        }
+        const pageRect = pageNode.getBoundingClientRect()
+        const dockRect = dock.getBoundingClientRect()
+        const dockChildren = [...dock.children].map((child) => child.getBoundingClientRect())
+        const drawerRect = drawer?.getBoundingClientRect()
+        const boundary =
+          drawerRect && drawerRect.width > 0
+            ? drawerRect.left
+            : document.documentElement.clientWidth
+        return {
+          missing: false,
+          documentOverflow:
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          mainOverflow: main.scrollWidth - main.clientWidth,
+          pageOverflow: pageNode.scrollWidth - pageNode.clientWidth,
+          dockOverflowX: dock.scrollWidth - dock.clientWidth,
+          dockOverflowY: dock.scrollHeight - dock.clientHeight,
+          rightGap: boundary - pageRect.right,
+          leftGap: pageRect.left - sidebar.getBoundingClientRect().right,
+          bottomGap:
+            document.documentElement.clientHeight -
+            Math.max(...dockChildren.map((rect) => rect.bottom)),
+          dockHeight: dockRect.height,
+        }
+      })
+      expect(layout.missing, `${name} 缺少布局节点`).toBe(false)
+      if (layout.missing) return
+      expect(layout.documentOverflow, `${name} 文档横向溢出`).toBeLessThanOrEqual(1)
+      expect(layout.mainOverflow, `${name} 主舞台横向溢出`).toBeLessThanOrEqual(1)
+      expect(layout.pageOverflow, `${name} 页面横向溢出`).toBeLessThanOrEqual(1)
+      expect(layout.dockOverflowX, `${name} 底栏横向溢出`).toBeLessThanOrEqual(1)
+      expect(layout.dockOverflowY, `${name} 底栏纵向溢出`).toBeLessThanOrEqual(1)
+      expect(layout.leftGap, `${name} 左侧安全边距`).toBeGreaterThanOrEqual(16)
+      expect(layout.rightGap, `${name} 右侧安全边距`).toBeGreaterThanOrEqual(16)
+      expect(layout.rightGap, `${name} 右侧边距不应过宽`).toBeLessThanOrEqual(40)
+      expect(layout.bottomGap, `${name} 底部安全边距`).toBeGreaterThanOrEqual(8)
+    }
+
     const go = async (route: string): Promise<void> => {
       await page.goto(`${appUrl}#${route}`)
       await page.waitForSelector('.app-shell')
       await page.waitForTimeout(250)
+      await assertLayout(route)
     }
 
     await go('/')
@@ -95,6 +146,33 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.pipeline-board')).toContainText('阶段 P4')
     await expect(page.locator('.stat-card', { hasText: '未回收伏笔' })).toContainText('1')
     await screenshot('02-command')
+    const lowContrastButtons = await page.evaluate(() => {
+      const parse = (value: string): number[] => (value.match(/\d+(\.\d+)?/g) ?? []).map(Number)
+      const luminance = (color: string): number => {
+        const [r = 0, g = 0, b = 0] = parse(color)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      return [...document.querySelectorAll<HTMLButtonElement>('.n-button--primary-type')]
+        .filter((button) => button.offsetParent !== null)
+        .map((button) => {
+          const style = getComputedStyle(button)
+          const alpha = parse(style.backgroundColor)[3] ?? 1
+          return {
+            text: button.textContent?.trim().slice(0, 30) ?? '',
+            background: style.backgroundColor,
+            color: style.color,
+            contrast: Math.abs(luminance(style.backgroundColor) - luminance(style.color)),
+            transparent: alpha === 0,
+          }
+        })
+        .filter((button) => button.transparent || button.contrast < 60)
+    })
+    expect(lowContrastButtons).toEqual([])
+    await page.getByRole('button', { name: '查看/编辑蓝图' }).click()
+    await expect(page.locator('.blueprint-modal')).toContainText('G-B 蓝图编辑')
+    await expect(page.locator('.blueprint-editor')).toContainText('巡夜人')
+    await screenshot('17-blueprint-editor')
+    await page.locator('.blueprint-modal').getByRole('button', { name: '取消' }).click()
 
     await go(`/p/${meta.projectId}/manuscript/4`)
     await expect(page.locator('.ink-editor-content')).toContainText('雾把码头吃掉了')
@@ -113,6 +191,15 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await go(`/p/${meta.projectId}/world`)
     await expect(page.locator('.entity-card').first()).toContainText('沈砚')
     await screenshot('05-worldbook')
+    await page.getByRole('button', { name: '改状态' }).first().click()
+    await expect(page.locator('.entity-modal')).toContainText('伏笔状态机')
+    await screenshot('18-foreshadow-state')
+    await page.locator('.entity-modal').getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '时间线' }).click()
+    await page.getByRole('button', { name: '补录当前账本' }).click()
+    await expect(page.locator('.entity-modal')).toContainText('账本条目纠正')
+    await screenshot('19-ledger-correction')
+    await page.locator('.entity-modal').getByRole('button', { name: '取消' }).click()
     await page.getByRole('button', { name: '扫描冲突' }).click()
     await expect(page.locator('.reconcile-panel').getByText(/R-C-|未发现连续性冲突/u)).toBeVisible()
     await page
@@ -160,10 +247,31 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.page-header')).toContainText('设置')
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()
     await screenshot('09-settings')
+    await page.locator('.model-table-wrap').scrollIntoViewIfNeeded()
+    await expect(page.locator('.model-table')).toContainText('deepseek-v4-flash')
+    await screenshot('20-settings-models')
 
     await go('/onboarding')
     await expect(page.locator('.wizard-steps')).toContainText('文风层')
     await screenshot('10-onboarding')
+
+    const layoutRoutes = [
+      '/',
+      '/onboarding',
+      '/plugins',
+      '/settings',
+      `/p/${meta.projectId}/command`,
+      `/p/${meta.projectId}/manuscript/4`,
+      `/p/${meta.projectId}/outline`,
+      `/p/${meta.projectId}/world`,
+      `/p/${meta.projectId}/quality`,
+      `/p/${meta.projectId}/trace`,
+    ]
+    for (const width of [1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      for (const route of layoutRoutes) await go(route)
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
 
     await go(`/p/${meta.projectId}/command`)
     await page.keyboard.press('Control+K')
@@ -223,6 +331,23 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         const compare = await ink.chapter.compare(projectId, 3)
         const reviseRounds = await ink.chapter.reviseRounds(projectId, 4)
         const ledger = await ink.worldbook.ledger(projectId)
+        const blueprint = await ink.blueprint.detail(projectId)
+        const blueprintSaved = await ink.blueprint.save(projectId, {
+          ...blueprint!,
+          logline: '作者编辑后的 logline',
+        })
+        const blueprintGate = await ink.blueprint.confirm(projectId)
+        const foreshadow = await ink.worldbook.saveForeshadow(projectId, {
+          code: 'FS-001',
+          state: 'paid',
+          paidChapter: 4,
+          reason: 'E2E 手动回收',
+        })
+        const ledgerAfter = await ink.worldbook.saveLedger(projectId, {
+          table: 'item',
+          data: { name: '账本', owner: '阿棠', state: 'transferred', chapterNo: 4 },
+        })
+        const capabilities = await ink.llm.capabilities()
         const cost = await ink.cost.summary(projectId)
         const settings = await ink.settings.get()
         const contributions = await ink.plugins.contributions()
@@ -282,6 +407,12 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           compare,
           reviseRounds,
           ledger,
+          blueprint,
+          blueprintSaved,
+          blueprintGate,
+          foreshadow,
+          ledgerAfter,
+          capabilities,
           cost,
           settings,
           contributions,
@@ -341,6 +472,15 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.reviseRounds).toBe(0)
     expect(chain.ledger.foreshadows[0]!.code).toBe('FS-001')
     expect(chain.ledger.timeline.length).toBeGreaterThan(0)
+    expect(chain.quality[0]!.groupA).toBeGreaterThan(0)
+    expect(chain.blueprint?.logline).toContain('巡夜人')
+    expect(chain.blueprintSaved.logline).toBe('作者编辑后的 logline')
+    expect(chain.blueprintGate.pending).toBe(false)
+    expect(chain.foreshadow.state).toBe('paid')
+    expect(chain.ledgerAfter.items.some((item: { owner: string }) => item.owner === '阿棠')).toBe(
+      true,
+    )
+    expect(chain.capabilities.models.length).toBeGreaterThan(0)
     expect(chain.cost.budgetCents).toBeGreaterThan(0)
     expect(chain.settings.theme).toBe('dark')
     expect(Array.isArray(chain.contributions)).toBe(true)

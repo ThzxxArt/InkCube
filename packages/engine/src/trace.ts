@@ -43,6 +43,7 @@ export interface RequestSnapshot {
   model?: string
   temperature?: number
   maxOutputTokens?: number
+  context_meta?: unknown
 }
 
 export class TraceService {
@@ -143,6 +144,7 @@ export class TraceService {
       model: request.model,
       temperature: request.temperature,
       maxOutputTokens: request.maxOutputTokens,
+      context_meta: request.context_meta,
       requestHash: hash(JSON.stringify(request)),
     })
   }
@@ -233,12 +235,19 @@ export class TraceService {
     }
     const requestEvent = scoped.filter((event) => event.kind === 'inject').at(-1)
     const meta = requestEvent?.payload as
-      { model?: string; temperature?: number; maxOutputTokens?: number } | undefined
+      | {
+          model?: string
+          temperature?: number
+          maxOutputTokens?: number
+          context_meta?: unknown
+        }
+      | undefined
     return {
       messages,
       model: meta?.model,
       temperature: meta?.temperature,
       maxOutputTokens: meta?.maxOutputTokens,
+      ...(meta?.context_meta !== undefined ? { context_meta: meta.context_meta } : {}),
     }
   }
 

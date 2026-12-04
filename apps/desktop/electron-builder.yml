@@ -14,6 +14,10 @@ extraResources:
     to: migrations
   - from: ../../resources
     to: resources
+  - from: ../../config
+    to: config
+    filter:
+      - '**/*'
   - from: ../../plugins
     to: plugins
     filter:

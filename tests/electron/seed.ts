@@ -48,6 +48,23 @@ try {
     rootPath: root,
   })
   service.confirmStyle(root)
+  service.saveBlueprintDocument(root, {
+    generatedAt: '2026-12-03T09:00:00.000Z',
+    logline: '一个巡夜人在账本最后一页看见自己的名字。',
+    themes: ['记忆', '身份'],
+    worldRules: [
+      { title: '雾港潮汐', detail: '雾中视觉半径不超过 5 米。' },
+      { title: '账本规则', detail: '名字写进账本后不可擦除。' },
+    ],
+    factions: [{ name: '码头公会', goal: '封锁账本交易。' }],
+    characters: [
+      { name: '沈砚', role: '主角', motivation: '查清妹妹失踪', locked: '左眼有疤' },
+      { name: '阿棠', role: '引路人', motivation: '拿回旧船票' },
+    ],
+    volumes: [{ title: '第一卷 雾港', chapters: 6, arc: '从查账到被账本追猎。' }],
+    foreshadows: [{ code: 'FS-001', title: '账本名字', payoffChapter: 9 }],
+  })
+  service.confirmBlueprint(root)
 
   for (let chapterNo = 1; chapterNo <= 6; chapterNo += 1) {
     service.saveChapterPlan(root, chapterNo, {

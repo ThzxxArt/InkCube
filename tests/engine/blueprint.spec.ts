@@ -98,6 +98,53 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('G-B 可读取/保存蓝图，重生成保留作者修改', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveBlueprintDocument(root, {
+        ...blueprint,
+        logline: '作者改过的 logline',
+        characters: [
+          {
+            name: '沈砚',
+            role: '作者改过的角色定位',
+            motivation: '查清妹妹失踪。',
+            locked: '左眼有疤',
+          },
+        ],
+      })
+      const detail = service.blueprintDetail(root)
+      expect(detail?.logline).toBe('作者改过的 logline')
+      expect(detail?.characters[0]?.role).toBe('作者改过的角色定位')
+
+      const generated = {
+        ...blueprint,
+        logline: '模型新 logline',
+        characters: [
+          { name: '沈砚', role: '模型角色', motivation: '模型动机', locked: '模型锁定' },
+          { name: '阿棠', role: '新增角色', motivation: '新增动机' },
+        ],
+      }
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel({ blueprint: generated }),
+        { chapterCount: 3, preserveEdits: true },
+      )
+      expect(report.logline).toBe('作者改过的 logline')
+      const saved = readBlueprint(root) as {
+        logline: string
+        characters: Array<{ name: string; role: string }>
+      }
+      expect(saved.logline).toBe('作者改过的 logline')
+      expect(saved.characters.find((item) => item.name === '沈砚')?.role).toBe('作者改过的角色定位')
+      expect(saved.characters.find((item) => item.name === '阿棠')?.role).toBe('新增角色')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('可选字段缺省时仍可使用', async () => {
     const { service, root, project } = setup()
     try {
@@ -139,6 +186,65 @@ describe('P0–P2 blueprint pipeline', () => {
       expect(report).toMatchObject({ chapters: 1, entities: 3, volumes: 1 })
       expect(readBlueprint(root)?.themes).toEqual(['null', '主题'])
       expect(service.readChapterPlan(root, 1)?.wordTarget).toEqual({ min: 2600, max: 3400 })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('缺省数组与偏好字段时仍走完整生成链', async () => {
+    const { service, root, project } = setup()
+    try {
+      const sparse = {
+        logline: '缺省蓝图',
+        characters: [{ name: '主角' }],
+        worldRules: [{ title: '规则', detail: '细节' }],
+        volumes: [{ title: '第一卷' }],
+      }
+      const sparsePlans = {
+        plans: [
+          {
+            title: '开篇',
+            beats: Array.from({ length: 5 }, () => ({
+              goal: '目标',
+              obstacle: '阻力',
+              turn: '转折',
+            })),
+          },
+        ],
+      }
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel({ blueprint: sparse, plans: sparsePlans }),
+        {
+          chapterCount: 1,
+          sellingPoint: '账本悬念',
+          mainline: '查妹妹',
+          rhythm: '快节奏',
+          volumeCount: 2,
+        },
+      )
+      expect(report.chapters).toBe(1)
+      const saved = readBlueprint(root) as {
+        themes: unknown
+        factions: unknown
+        foreshadows: unknown
+        characters: Array<{ role: string }>
+        volumes: Array<{ chapters: number; arc: string }>
+      }
+      expect(saved.themes).toEqual([])
+      expect(saved.factions).toEqual([])
+      expect(saved.foreshadows).toEqual([])
+      expect(saved.characters[0]?.role).toBe('')
+      expect(saved.volumes[0]?.chapters).toBe(0)
+      expect(saved.volumes[0]?.arc).toBe('')
+      expect(service.readChapterPlan(root, 1)).toMatchObject({
+        pov: '',
+        goal: '',
+        obstacle: '',
+        hook: '',
+      })
     } finally {
       service.closeAll()
     }

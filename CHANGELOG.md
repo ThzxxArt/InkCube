@@ -20,14 +20,20 @@
 - **真实设置**：Provider/Key/预算/门槛/G-C/主题/字号/减少动效/语言/插件源/开发模式/备份保留份数持久化到 `settings.json`；切换开发模式重启插件运行时。
 - **夜航修正**：从下一未完成章开始；项目剩余预算硬闸；自动修订最多 3 次；归档后同步 `pipeline_state=done`。
 - **IPC 与打包**：全部 IPC 通道在主进程用 zod 校验（`INK_IPC_INVALID` / `INK_IPC_FORBIDDEN_CHANNEL`）；迁移目录支持 env / 打包 `resources/migrations`；electron-builder 补打包 `migrations/`。
-- **测试基线**：364 个 Vitest / 55 文件；25 个 Chromium E2E（13 交互 + 12 视觉）；真实 Electron 2 个测试（16 张 1280×900 页面基线 + IPC 主链路）；覆盖率语句 97.14% / 分支 90.20% / 函数 97.70% / 行 97.79%。
+- **上下文装配 v2**：`assembleContext` 按 brief → 章卡 → 上一章摘要/交接 → 世界规则 → 账本切片 → 原文引用装配，整块裁剪并写 `context_meta.v2`；轨迹台展示 included/dropped 块与回源文件；生成初稿时真实注入上一章摘要与账本，不再只看章卡。
+- **G-B 蓝图就地编辑**：新增蓝图 detail/save IPC；指挥台可编辑人物、世界规则、卷结构、伏笔与 logline，保存后 digest 更新并重新等待确认；“保留修改重生成”会把已改条目作为不可改写约束交给模型，并合并新增条目。
+- **账本人工纠正**：伏笔状态机强制 planted → advanced → paid，未回收可 abandoned，paid 必须填回收章；八类账本均可补录/纠正，写 `state/ledger-audit.jsonl` 与 `revision(kind=patch)`，稿件台历史版本不混入账本 patch。
+- **模型能力与预算守卫**：设置页展示模型上下文/输出/工具/JSON/thinking/价格并支持真实 `/models` 探测；新增单章、每日、夜航预算上限与 `pause/warn` 策略，每次模型调用前按 prompt + 输出上限预估硬闸；打包携带 `config/` 模型价格表。
+- **导出与视觉**：Markdown/DOCX 可选目录；Naive UI 全局中文 locale；真实 Electron 新增蓝图编辑、伏笔状态、账本纠正、模型能力表 4 张截图。
+- **统一桌面布局规范**：改用与组件库兼容的 `@unocss/reset/tailwind-compat.css`，移除按钮背景覆盖补丁；主舞台统一使用 `--ink-layout-gutter`（24/20/16px）与 `scrollbar-gutter: stable both-edges`，页面不再各写 `max-width`；所有 `auto-fill` 栅格使用 `minmax(min(100%, Npx), 1fr)`；底栏固定 92px 并支持 1080/900 两档堆叠；路由切换自动回顶。Electron 主链路在 1024 / 1440 / 1920 三种宽度逐页断言文档、主舞台、页面、底栏无横向/纵向溢出，且左右至少 16px、底栏至少 8px 安全边距。
+- **测试基线**：379 个 Vitest / 57 文件；26 个 Chromium E2E（14 交互 + 12 视觉）；真实 Electron 2 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言）；覆盖率语句 96.98% / 分支 90.10% / 函数 97.70% / 行 97.62%。
 
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
-- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；25 个 E2E（13 交互 + 12 视觉，覆盖书架导入、投稿包、历史版本/豁免、命令面板、保存、生成、P5–P8、对账、插件日志等），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
-- **真实 Electron 全页面链路**：真实 SQLite 种子项目 + 真实 IPC；覆盖书架/指挥台/稿件台/章卡/设定/质量/轨迹/插件/设置/开书 10 个页面 + 命令面板 + 世界对账 + 插件详情 + 历史版本 + 投稿包共 16 张真实窗口截图基线；另断言项目列表、章节、revision、快照、实体、对账、伏笔、章卡、质量、轨迹、pipeline brief/submit、check、checkpoint、插件运行时、导入、复制/删除项目、导出与检索等真实调用。
+- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；26 个 E2E（14 交互 + 12 视觉，覆盖书架导入、投稿包、历史版本/豁免、命令面板、保存、生成、P5–P8、对账、插件日志、蓝图编辑、伏笔状态机与账本纠错等），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
+- **真实 Electron 全页面链路**：真实 SQLite 种子项目 + 真实 IPC；覆盖书架/指挥台/稿件台/章卡/设定/质量/轨迹/插件/设置/开书 10 个页面 + 命令面板 + 世界对账 + 插件详情 + 历史版本 + 投稿包 + 蓝图编辑 + 伏笔状态 + 账本纠正 + 模型能力表共 20 张真实窗口截图基线；另断言项目列表、章节、revision、快照、实体、对账、伏笔、章卡、质量、轨迹、pipeline brief/submit、check、checkpoint、插件运行时、导入、复制/删除项目、导出、蓝图保存、账本纠正、模型能力与检索等真实调用。
 - **P0–P2 生成链**：`BlueprintPipeline` 一次生成全书蓝图、人物/势力/世界规则与连续章卡；落盘 `outline/blueprint.yaml`、`plans/`、`ledger_entity`，章节推进 P2；指挥台可触发。
 - **单章生成**：稿件台“生成这一章”复用已有章卡，执行 P3–P9（初稿/评审/摘要/门控/归档），支持一次自动修订；真实模型调用并回写 review/state。
 - **P5/P6/P7/P8 人工阶段**：按 review issues 修订、P6 一致性校验、模型抽取账本 delta 并事务写入实体/物品/伏笔/时间线/势力/能力/称谓，按键落 `ledger/chNNN.delta.yaml`；P8 生成摘要卡与交接并跑 P9 门控归档。

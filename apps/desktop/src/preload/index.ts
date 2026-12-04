@@ -85,6 +85,10 @@ const api: InkBridge = {
   worldbook: {
     entities: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookEntities, projectId),
     save: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.worldbookSave, projectId, input),
+    saveForeshadow: (projectId, input) =>
+      ipcRenderer.invoke(IPC_CHANNELS.worldbookSaveForeshadow, projectId, input),
+    saveLedger: (projectId, input) =>
+      ipcRenderer.invoke(IPC_CHANNELS.worldbookSaveLedger, projectId, input),
     reconcile: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.worldbookReconcile, projectId, chapterNo),
     involved: (projectId, chapterNo) =>
@@ -183,6 +187,9 @@ const api: InkBridge = {
     },
     gate: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.blueprintGate, projectId),
     confirm: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.blueprintConfirm, projectId),
+    detail: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.blueprintDetail, projectId),
+    save: (projectId, document) =>
+      ipcRenderer.invoke(IPC_CHANNELS.blueprintSave, projectId, document),
   },
   secrets: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.secretsStatus),
@@ -193,6 +200,8 @@ const api: InkBridge = {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.llmStatus),
     save: (request) => ipcRenderer.invoke(IPC_CHANNELS.llmSave, request),
     test: () => ipcRenderer.invoke(IPC_CHANNELS.llmTest),
+    capabilities: () => ipcRenderer.invoke(IPC_CHANNELS.llmCapabilities),
+    probe: () => ipcRenderer.invoke(IPC_CHANNELS.llmProbe),
   },
   data: {
     backup: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.dataBackup, projectId),

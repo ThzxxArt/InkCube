@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { NButton, useMessage } from 'naive-ui'
+import { NButton, NInput, NModal, useMessage } from 'naive-ui'
 import { useRouter } from 'vue-router'
-import type { BlueprintGateStatus, ForeshadowLedgerRow, QualityRow } from '@inkcube/contract'
+import type {
+  BlueprintDocument,
+  BlueprintGateStatus,
+  ForeshadowLedgerRow,
+  QualityRow,
+} from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
 import PipelineBoard from '@/components/PipelineBoard.vue'
@@ -20,6 +25,11 @@ const foreshadows = ref<ForeshadowLedgerRow[]>([])
 const qualityRows = ref<QualityRow[]>([])
 const blueprintGate = ref<BlueprintGateStatus | null>(null)
 const confirmingBlueprint = ref(false)
+const showBlueprint = ref(false)
+const blueprintDraft = ref<BlueprintDocument | null>(null)
+const blueprintJson = ref('')
+const blueprintSaving = ref(false)
+const blueprintError = ref('')
 const pendingForeshadows = computed(() =>
   foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
 )
@@ -74,15 +84,24 @@ async function acceptBlueprint(): Promise<void> {
 }
 
 async function generateBlueprint(): Promise<void> {
+  await runBlueprintGeneration(false)
+}
+
+async function regenerateBlueprint(): Promise<void> {
+  await runBlueprintGeneration(true)
+}
+
+async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
   if (!window.ink || !projectId.value || blueprintLoading.value) return
   blueprintLoading.value = true
-  blueprintProgress.value = '准备生成蓝图…'
+  blueprintProgress.value = preserveEdits ? '保留已改条目并重新生成…' : '准备生成蓝图…'
   const unsubscribe = window.ink.blueprint.onProgress((text) => {
     blueprintProgress.value = text
   })
   try {
     const report = await window.ink.blueprint.generate(projectId.value, {
-      chapterCount: 10,
+      chapterCount: blueprintDraft.value?.volumes?.[0]?.chapters ?? 10,
+      preserveEdits,
     })
     blueprintResult.value = `${report.volumes} 卷 · ${report.chapters} 张章卡 · ${report.entities} 个实体 · ${report.logline}`
     blueprintProgress.value = '蓝图与章卡已生成'
@@ -95,6 +114,54 @@ async function generateBlueprint(): Promise<void> {
   } finally {
     unsubscribe()
     blueprintLoading.value = false
+  }
+}
+
+function editableBlueprint(document: BlueprintDocument): Record<string, unknown> {
+  return {
+    logline: document.logline,
+    themes: document.themes,
+    worldRules: document.worldRules,
+    factions: document.factions,
+    characters: document.characters,
+    volumes: document.volumes,
+    foreshadows: document.foreshadows,
+  }
+}
+
+async function openBlueprint(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  blueprintError.value = ''
+  blueprintDraft.value = await window.ink.blueprint.detail(projectId.value)
+  if (!blueprintDraft.value) {
+    message.warning('蓝图尚未生成')
+    return
+  }
+  blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
+  showBlueprint.value = true
+}
+
+async function saveAndRegenerate(): Promise<void> {
+  await saveBlueprint()
+  if (blueprintError.value) return
+  await regenerateBlueprint()
+  showBlueprint.value = false
+}
+
+async function saveBlueprint(): Promise<void> {
+  if (!window.ink || !projectId.value || blueprintSaving.value) return
+  blueprintSaving.value = true
+  blueprintError.value = ''
+  try {
+    const parsed = JSON.parse(blueprintJson.value) as BlueprintDocument
+    blueprintDraft.value = await window.ink.blueprint.save(projectId.value, parsed)
+    blueprintGate.value = await window.ink.blueprint.gate(projectId.value)
+    blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
+    message.success('蓝图已保存；G-B digest 已更新，需要重新确认')
+  } catch (error) {
+    blueprintError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    blueprintSaving.value = false
   }
 }
 
@@ -113,6 +180,9 @@ onMounted(() => {
       </div>
       <div class="page-actions">
         <n-button secondary @click="router.push(`/p/${projectId}/trace`)">查看轨迹</n-button>
+        <n-button v-if="blueprintGate?.exists" secondary @click="openBlueprint"
+          >查看/编辑蓝图</n-button
+        >
         <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
           >生成蓝图</n-button
         >
@@ -126,8 +196,9 @@ onMounted(() => {
         <span class="ink-muted">蓝图已生成；接受前 P1 世界规则与 P2 章卡门控不可提交。</span>
       </div>
       <div class="page-actions">
-        <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
-          >重新生成</n-button
+        <n-button secondary @click="openBlueprint">就地编辑</n-button>
+        <n-button secondary :loading="blueprintLoading" @click="regenerateBlueprint"
+          >保留修改重生成</n-button
         >
         <n-button type="primary" :loading="confirmingBlueprint" @click="acceptBlueprint"
           >接受蓝图</n-button
@@ -211,6 +282,39 @@ onMounted(() => {
         打开第 {{ nextChapter }} 章稿件台
       </n-button>
     </section>
+    <n-modal
+      v-model:show="showBlueprint"
+      preset="card"
+      title="G-B 蓝图编辑"
+      class="blueprint-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">
+        直接修改 logline、人物、世界规则、卷结构与伏笔；保存后 digest 变化，需要重新接受。JSON
+        字段必须完整。
+      </p>
+      <n-input
+        v-model:value="blueprintJson"
+        type="textarea"
+        :autosize="{ minRows: 18, maxRows: 30 }"
+        class="blueprint-editor"
+      />
+      <p v-if="blueprintError" class="panel-note" style="color: var(--ink-danger)">
+        {{ blueprintError }}
+      </p>
+      <div class="page-actions wrap">
+        <n-button @click="showBlueprint = false">取消</n-button>
+        <n-button
+          secondary
+          :loading="blueprintLoading || blueprintSaving"
+          @click="saveAndRegenerate"
+          >保存并保留修改重生成</n-button
+        >
+        <n-button type="primary" :loading="blueprintSaving" @click="saveBlueprint"
+          >保存蓝图</n-button
+        >
+      </div>
+    </n-modal>
     <night-run-panel v-model:show="nightOpen" :project-id="projectId" />
   </section>
 </template>

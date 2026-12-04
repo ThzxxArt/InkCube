@@ -11,6 +11,12 @@ const FALLBACK: AppSettings = {
   pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
   devMode: false,
   backupRetention: 5,
+  chapterBudgetCents: 1500,
+  dayBudgetCents: 8000,
+  nightBudgetCents: 800,
+  budgetAction: 'pause',
+  backupDirectory: '',
+  logLevel: 'warn',
 }
 
 const STORAGE_KEY = 'inkcube.app-settings.v1'

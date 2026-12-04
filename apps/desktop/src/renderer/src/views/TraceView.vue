@@ -21,6 +21,8 @@ const eventOptions = [
   { label: 'system', value: 'system' },
   { label: 'user', value: 'user' },
   { label: 'assistant', value: 'assistant' },
+  { label: 'reasoning', value: 'reasoning' },
+  { label: 'tool', value: 'tool' },
   { label: 'inject', value: 'inject' },
   { label: 'gate', value: 'gate' },
   { label: 'tx', value: 'tx' },
@@ -31,11 +33,28 @@ const filteredEvents = computed(() =>
     (event) => eventFilter.value === 'all' || event.kind === eventFilter.value,
   ),
 )
+const contextMeta = computed(() => {
+  const payload = selectedEvent.value?.payload as
+    { context_meta?: Record<string, unknown> } | undefined
+  const meta = payload?.context_meta
+  return meta && typeof meta === 'object' ? meta : null
+})
+const contextIncluded = computed(
+  () =>
+    (contextMeta.value?.included as
+      Array<{ block: string; tokens: number; overBudget?: boolean }> | undefined) ?? [],
+)
+const contextDropped = computed(
+  () =>
+    (contextMeta.value?.dropped as
+      Array<{ block: string; tokens: number; where?: string; reason?: string }> | undefined) ?? [],
+)
 
 function eventText(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return String(payload)
   const record = payload as Record<string, unknown>
-  return String(record.message ?? record.content ?? record.kind ?? JSON.stringify(payload))
+  const text = String(record.message ?? record.content ?? record.kind ?? JSON.stringify(payload))
+  return text.length > 140 ? `${text.slice(0, 140)}…` : text
 }
 
 function payloadJson(payload: unknown): string {
@@ -227,6 +246,35 @@ onMounted(() => {
           payloadJson(selectedEvent.payload)
         }}</pre>
         <p v-else class="panel-note">点击上方任意事件查看完整 payload。</p>
+        <div v-if="contextMeta" class="context-meta">
+          <div class="panel-head">
+            <h2>上下文装配（context_meta.v2）</h2>
+            <span class="ink-muted">
+              预算 {{ (contextMeta.budget as { total?: number })?.total ?? '—' }} · 已用
+              {{ (contextMeta.budget as { used?: number })?.used ?? '—' }}
+            </span>
+          </div>
+          <div class="entity-chip-row">
+            <span
+              v-for="block in contextIncluded"
+              :key="block.block"
+              class="ink-chip"
+              :class="{ danger: block.overBudget }"
+            >
+              {{ block.block }} · {{ block.tokens }} tok
+              <template v-if="block.overBudget"> · 超预算保留</template>
+            </span>
+          </div>
+          <div v-if="contextDropped.length" class="context-dropped">
+            <strong>被裁剪的块（可回源文件查看）</strong>
+            <p v-for="block in contextDropped" :key="`${block.block}-${block.reason}`">
+              <span class="ink-chip danger">{{ block.block }}</span>
+              {{ block.reason ?? 'over_budget' }} · {{ block.tokens }} tok
+              <span v-if="block.where" class="mono ink-muted">{{ block.where }}</span>
+            </p>
+          </div>
+          <p v-else class="panel-note">本次装配没有丢弃块。</p>
+        </div>
       </section>
 
       <section class="panel">

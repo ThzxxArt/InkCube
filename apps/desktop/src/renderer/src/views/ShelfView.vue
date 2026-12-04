@@ -193,6 +193,7 @@ async function confirmDelete(): Promise<void> {
 const showExport = ref(false)
 const exportTarget = ref<ProjectSummary | null>(null)
 const exportFormat = ref<ExportFormat>('md')
+const exportIncludeToc = ref(true)
 const exportBusy = ref(false)
 const exportResult = ref<string>('')
 const exportFormats = [
@@ -206,6 +207,7 @@ const exportFormats = [
 function openExport(project: ProjectSummary): void {
   exportTarget.value = project
   exportFormat.value = 'md'
+  exportIncludeToc.value = true
   exportResult.value = ''
   showExport.value = true
 }
@@ -216,6 +218,7 @@ async function confirmExport(): Promise<void> {
   try {
     const result = await window.ink.export.project(exportTarget.value.id, {
       format: exportFormat.value,
+      includeToc: exportIncludeToc.value,
     })
     exportResult.value = result.path
     message.success(`已导出 ${Math.round(result.bytes / 1024)} KB`)
@@ -505,6 +508,10 @@ onMounted(() => {
         <span>格式</span>
         <n-select v-model:value="exportFormat" :options="exportFormats" />
       </label>
+      <div v-if="exportFormat === 'md' || exportFormat === 'docx'" class="switch-row">
+        <span>生成目录</span>
+        <n-switch v-model:value="exportIncludeToc" />
+      </div>
       <p v-if="exportResult" class="panel-note">
         已写入：<code>{{ exportResult }}</code>
       </p>

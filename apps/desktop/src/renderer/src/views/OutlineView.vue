@@ -120,11 +120,17 @@ onMounted(() => {
       <div>
         <p class="eyebrow">Outline</p>
         <h1>章卡表</h1>
-        <p class="ink-muted">章号、状态与节拍来自项目真实数据；点“编辑章卡”写入 plans/。</p>
+        <p class="ink-muted">
+          章号、状态与节拍来自项目真实数据；当前共 {{ rows.length }} 章，点“编辑章卡”写入 plans/。
+        </p>
       </div>
       <div class="page-actions">
-        <n-tag :bordered="false" type="info">{{ rows.length }} 章</n-tag>
-        <n-input v-model:value="query" clearable placeholder="按标题 / 章号 / 状态筛选" />
+        <n-input
+          v-model:value="query"
+          class="outline-search"
+          clearable
+          placeholder="按标题 / 章号 / 状态筛选"
+        />
         <n-button type="primary" @click="openNew">新建章卡</n-button>
       </div>
     </header>

@@ -11,6 +11,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
   devMode: false,
   backupRetention: 5,
+  chapterBudgetCents: 1500,
+  dayBudgetCents: 8000,
+  nightBudgetCents: 800,
+  budgetAction: 'pause',
+  backupDirectory: '',
+  logLevel: 'warn',
 }
 
 export function loadAppSettings(path: string): AppSettings {
@@ -44,6 +50,15 @@ function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
     raw.backupRetention <= 50
       ? raw.backupRetention
       : DEFAULT_APP_SETTINGS.backupRetention
+  const cents = (value: unknown, fallback: number, max = 100_000_000): number =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+      ? value
+      : fallback
+  const budgetAction = raw.budgetAction === 'warn' ? 'warn' : 'pause'
+  const logLevel =
+    raw.logLevel === 'debug' || raw.logLevel === 'info' || raw.logLevel === 'error'
+      ? raw.logLevel
+      : 'warn'
   return {
     theme,
     fontScale,
@@ -56,5 +71,12 @@ function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
         : DEFAULT_APP_SETTINGS.pluginRegistryUrl,
     devMode: raw.devMode === true,
     backupRetention,
+    chapterBudgetCents: cents(raw.chapterBudgetCents, DEFAULT_APP_SETTINGS.chapterBudgetCents),
+    dayBudgetCents: cents(raw.dayBudgetCents, DEFAULT_APP_SETTINGS.dayBudgetCents),
+    nightBudgetCents: cents(raw.nightBudgetCents, DEFAULT_APP_SETTINGS.nightBudgetCents),
+    budgetAction,
+    backupDirectory:
+      typeof raw.backupDirectory === 'string' ? raw.backupDirectory.trim().slice(0, 4096) : '',
+    logLevel,
   }
 }

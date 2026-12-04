@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NModal, NSelect, NTag, useMessage } from 'naive-ui'
-import type { LedgerConflict, WorldEntity, WorldLedgerOverview } from '@inkcube/contract'
+import type {
+  ForeshadowLedgerRow,
+  LedgerConflict,
+  LedgerTable,
+  WorldEntity,
+  WorldLedgerOverview,
+} from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 
 const message = useMessage()
@@ -29,9 +35,10 @@ const form = reactive({
   locked: '',
   firstChapter: null as number | null,
   status: 'alive',
+  reason: '',
 })
 
-const kindOptions = ['人物', '地点', '势力', '设定规则'].map((kind) => ({
+const kindOptions = ['人物', '地点', '势力', '道具', '设定规则'].map((kind) => ({
   label: kind,
   value: kind,
 }))
@@ -108,6 +115,7 @@ function openNew(): void {
     locked: '',
     firstChapter: null,
     status: 'alive',
+    reason: '',
   })
   show.value = true
 }
@@ -122,6 +130,7 @@ function openEdit(entity: WorldEntity): void {
     locked: entity.locked ?? '',
     firstChapter: entity.firstChapter,
     status: entity.status,
+    reason: '',
   })
   show.value = true
 }
@@ -145,6 +154,7 @@ async function save(): Promise<void> {
       locked: form.locked.trim() || null,
       firstChapter: form.firstChapter,
       status: form.status,
+      reason: form.reason.trim() || undefined,
     })
     show.value = false
     await load()
@@ -154,6 +164,143 @@ async function save(): Promise<void> {
   } finally {
     saving.value = false
   }
+}
+
+/* ---------------------------- 伏笔状态机 ---------------------------- */
+const showForeshadow = ref(false)
+const foreshadowSaving = ref(false)
+const foreshadowForm = reactive({
+  code: '',
+  title: '',
+  state: 'planted' as 'planted' | 'advanced' | 'paid' | 'abandoned',
+  plantedChapter: 1,
+  plannedPayoff: null as number | null,
+  paidChapter: null as number | null,
+  weight: 1,
+  reason: '',
+})
+const foreshadowStateOptions = [
+  { label: 'planted 已埋设', value: 'planted' },
+  { label: 'advanced 已推进', value: 'advanced' },
+  { label: 'paid 已回收', value: 'paid' },
+  { label: 'abandoned 已放弃', value: 'abandoned' },
+]
+
+function openForeshadow(item?: ForeshadowLedgerRow): void {
+  Object.assign(foreshadowForm, {
+    code: item?.code ?? '',
+    title: item?.title ?? '',
+    state: (item?.state as typeof foreshadowForm.state) ?? 'planted',
+    plantedChapter:
+      item?.plantedChapter ?? Math.max(1, projectStore.activeProject?.archivedChapters ?? 1),
+    plannedPayoff: item?.plannedPayoff ?? null,
+    paidChapter: item?.paidChapter ?? null,
+    weight: item?.weight ?? 1,
+    reason: '',
+  })
+  showForeshadow.value = true
+}
+
+async function saveForeshadow(): Promise<void> {
+  if (!window.ink || !projectId.value || foreshadowSaving.value) return
+  if (!foreshadowForm.code.trim() || !foreshadowForm.title.trim()) {
+    message.warning('伏笔代码与标题不能为空')
+    return
+  }
+  foreshadowSaving.value = true
+  try {
+    await window.ink.worldbook.saveForeshadow(projectId.value, {
+      code: foreshadowForm.code.trim(),
+      title: foreshadowForm.title.trim(),
+      state: foreshadowForm.state,
+      plantedChapter: foreshadowForm.plantedChapter,
+      plannedPayoff: foreshadowForm.plannedPayoff,
+      paidChapter: foreshadowForm.paidChapter,
+      weight: foreshadowForm.weight,
+      reason: foreshadowForm.reason.trim() || undefined,
+    })
+    showForeshadow.value = false
+    await load()
+    message.success('伏笔状态已更新并写入审计')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    foreshadowSaving.value = false
+  }
+}
+
+/* ---------------------------- 其他账本纠错 ---------------------------- */
+const showLedgerEdit = ref(false)
+const ledgerSaving = ref(false)
+const ledgerError = ref('')
+const ledgerEdit = reactive({
+  table: 'timeline' as LedgerTable,
+  id: '',
+  json: '',
+  reason: '',
+})
+
+function ledgerTemplate(table: LedgerTable): Record<string, unknown> {
+  if (table === 'timeline') {
+    return { chapterNo: 1, storyTime: '', summary: '', location: '', cast: [] }
+  }
+  if (table === 'faction') return { a: '', b: '', relation: '', since: 1, evidence: '' }
+  if (table === 'power') {
+    return { owner: '', name: '', level: '', cost: '', limits: '', evidence: '' }
+  }
+  if (table === 'item') {
+    return { name: '', owner: '', state: 'holding', chapterNo: 1, evidence: '' }
+  }
+  if (table === 'address') {
+    return { from: '', to: '', term: '', context: '', evidence: '' }
+  }
+  return { scope: '', rule: '', penalty: '' }
+}
+
+function openLedgerEdit(table: LedgerTable, row?: Record<string, unknown>): void {
+  ledgerEdit.table = table
+  ledgerEdit.id = typeof row?.id === 'string' ? row.id : ''
+  ledgerEdit.json = JSON.stringify(row ?? ledgerTemplate(table), null, 2)
+  ledgerEdit.reason = ''
+  ledgerError.value = ''
+  showLedgerEdit.value = true
+}
+
+async function saveLedgerEdit(): Promise<void> {
+  if (!window.ink || !projectId.value || ledgerSaving.value) return
+  ledgerSaving.value = true
+  ledgerError.value = ''
+  try {
+    const data = JSON.parse(ledgerEdit.json) as Record<string, unknown>
+    await window.ink.worldbook.saveLedger(projectId.value, {
+      table: ledgerEdit.table,
+      id: ledgerEdit.id || undefined,
+      data,
+      reason: ledgerEdit.reason.trim() || undefined,
+    })
+    showLedgerEdit.value = false
+    await load()
+    message.success('账本条目已纠正并写入审计')
+  } catch (error) {
+    ledgerError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    ledgerSaving.value = false
+  }
+}
+
+function currentLedgerTable(): LedgerTable | null {
+  return ledgerTab.value === 'foreshadow' ? null : ledgerTab.value
+}
+
+function openCurrentLedgerNew(): void {
+  const table = currentLedgerTable()
+  if (table) openLedgerEdit(table)
+  else openForeshadow()
+}
+
+function openCurrentLedgerRow(row: object): void {
+  const table = currentLedgerTable()
+  if (table) openLedgerEdit(table, row as Record<string, unknown>)
 }
 
 function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
@@ -227,17 +374,22 @@ onMounted(() => {
           <h2>八类账本</h2>
           <span class="ink-muted">实体与伏笔只增不删；退场改状态</span>
         </div>
-        <div class="ledger-tabs">
-          <button
-            v-for="tab in ledgerTabs"
-            :key="tab.id"
-            type="button"
-            class="ledger-tab"
-            :class="{ active: ledgerTab === tab.id }"
-            @click="ledgerTab = tab.id"
-          >
-            {{ tab.label }} <span>{{ tab.count() }}</span>
-          </button>
+        <div class="page-actions">
+          <div class="ledger-tabs">
+            <button
+              v-for="tab in ledgerTabs"
+              :key="tab.id"
+              type="button"
+              class="ledger-tab"
+              :class="{ active: ledgerTab === tab.id }"
+              @click="ledgerTab = tab.id"
+            >
+              {{ tab.label }} <span>{{ tab.count() }}</span>
+            </button>
+          </div>
+          <n-button size="small" secondary @click="openCurrentLedgerNew">
+            {{ ledgerTab === 'foreshadow' ? '新增伏笔' : '补录当前账本' }}
+          </n-button>
         </div>
       </div>
 
@@ -251,10 +403,11 @@ onMounted(() => {
             <th>计划回收</th>
             <th>实际回收</th>
             <th>权重</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in ledger?.foreshadows ?? []" :key="item.code">
+          <tr v-for="item in ledger?.foreshadows ?? []" :key="item.id">
             <td class="mono">{{ item.code }}</td>
             <td>{{ item.title }}</td>
             <td>{{ item.state }}</td>
@@ -262,6 +415,9 @@ onMounted(() => {
             <td class="mono">{{ item.plannedPayoff ?? '—' }}</td>
             <td class="mono">{{ item.paidChapter ?? '—' }}</td>
             <td class="mono">{{ item.weight }}</td>
+            <td>
+              <n-button size="tiny" text @click="openForeshadow(item)">改状态</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -274,15 +430,19 @@ onMounted(() => {
             <th>摘要</th>
             <th>地点</th>
             <th>人物</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.timeline ?? []" :key="index">
+          <tr v-for="item in ledger?.timeline ?? []" :key="item.id">
             <td class="mono">#{{ item.chapterNo }}</td>
             <td class="mono">{{ item.storyTime }}</td>
             <td>{{ item.summary }}</td>
             <td>{{ item.location || '—' }}</td>
             <td>{{ item.cast.join('、') || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -295,15 +455,19 @@ onMounted(() => {
             <th>关系</th>
             <th>起始章</th>
             <th>证据</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.factions ?? []" :key="index">
+          <tr v-for="item in ledger?.factions ?? []" :key="item.id">
             <td>{{ item.a }}</td>
             <td>{{ item.b }}</td>
             <td>{{ item.relation }}</td>
             <td class="mono">{{ item.since }}</td>
             <td class="ink-muted">{{ item.evidence || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -316,15 +480,19 @@ onMounted(() => {
             <th>等级</th>
             <th>代价</th>
             <th>限制</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.powers ?? []" :key="index">
+          <tr v-for="item in ledger?.powers ?? []" :key="item.id">
             <td>{{ item.owner }}</td>
             <td>{{ item.name }}</td>
             <td>{{ item.level || '—' }}</td>
             <td>{{ item.cost || '—' }}</td>
             <td>{{ item.limits || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -337,15 +505,19 @@ onMounted(() => {
             <th>状态</th>
             <th>章节</th>
             <th>证据</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.items ?? []" :key="index">
+          <tr v-for="item in ledger?.items ?? []" :key="item.id">
             <td>{{ item.name }}</td>
             <td>{{ item.owner || '—' }}</td>
             <td>{{ item.state }}</td>
             <td class="mono">{{ item.chapterNo }}</td>
             <td class="ink-muted">{{ item.evidence || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -358,15 +530,19 @@ onMounted(() => {
             <th>称谓</th>
             <th>语境</th>
             <th>证据</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.addresses ?? []" :key="index">
+          <tr v-for="item in ledger?.addresses ?? []" :key="item.id">
             <td>{{ item.from }}</td>
             <td>{{ item.to }}</td>
             <td>{{ item.term }}</td>
             <td>{{ item.context || '—' }}</td>
             <td class="ink-muted">{{ item.evidence || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -377,13 +553,17 @@ onMounted(() => {
             <th>范围</th>
             <th>禁忌</th>
             <th>惩罚</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in ledger?.taboos ?? []" :key="index">
+          <tr v-for="item in ledger?.taboos ?? []" :key="item.id">
             <td>{{ item.scope }}</td>
             <td>{{ item.rule }}</td>
             <td>{{ item.penalty || '—' }}</td>
+            <td>
+              <n-button size="tiny" text @click="openCurrentLedgerRow(item)">纠正</n-button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -435,6 +615,85 @@ onMounted(() => {
     </section>
 
     <n-modal
+      v-model:show="showForeshadow"
+      preset="card"
+      title="伏笔状态机"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <div class="nightrun-form">
+        <label class="field"
+          ><span>代码</span><n-input v-model:value="foreshadowForm.code" placeholder="FS-001"
+        /></label>
+        <label class="field"
+          ><span>标题</span><n-input v-model:value="foreshadowForm.title"
+        /></label>
+        <label class="field"
+          ><span>状态</span
+          ><n-select v-model:value="foreshadowForm.state" :options="foreshadowStateOptions"
+        /></label>
+        <label class="field"
+          ><span>埋设章</span
+          ><n-input-number v-model:value="foreshadowForm.plantedChapter" :min="1"
+        /></label>
+        <label class="field"
+          ><span>计划回收章</span
+          ><n-input-number v-model:value="foreshadowForm.plannedPayoff" :min="1" clearable
+        /></label>
+        <label class="field"
+          ><span>实际回收章（paid 必填）</span
+          ><n-input-number v-model:value="foreshadowForm.paidChapter" :min="1" clearable
+        /></label>
+      </div>
+      <label class="field"
+        ><span>变更原因（写入 ledger-audit）</span
+        ><n-input v-model:value="foreshadowForm.reason" type="textarea" :rows="2"
+      /></label>
+      <p class="panel-note">
+        合法路径：planted → advanced → paid；任意未回收状态可 abandoned。paid/abandoned
+        为终态，防止误改历史。
+      </p>
+      <div class="page-actions wrap">
+        <n-button @click="showForeshadow = false">取消</n-button>
+        <n-button type="primary" :loading="foreshadowSaving" @click="saveForeshadow"
+          >保存伏笔状态</n-button
+        >
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showLedgerEdit"
+      preset="card"
+      title="账本条目纠正"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">
+        当前账本：{{ ledgerEdit.table }}。保存会写 revision(kind=patch) 与
+        state/ledger-audit.jsonl。
+      </p>
+      <n-input
+        v-model:value="ledgerEdit.json"
+        type="textarea"
+        :autosize="{ minRows: 12, maxRows: 24 }"
+        class="mono"
+      />
+      <label class="field"
+        ><span>变更原因（写入审计）</span
+        ><n-input v-model:value="ledgerEdit.reason" type="textarea" :rows="2"
+      /></label>
+      <p v-if="ledgerError" class="panel-note" style="color: var(--ink-danger)">
+        {{ ledgerError }}
+      </p>
+      <div class="page-actions wrap">
+        <n-button @click="showLedgerEdit = false">取消</n-button>
+        <n-button type="primary" :loading="ledgerSaving" @click="saveLedgerEdit"
+          >保存账本纠正</n-button
+        >
+      </div>
+    </n-modal>
+
+    <n-modal
       v-model:show="show"
       preset="card"
       title="实体卡"
@@ -465,6 +724,10 @@ onMounted(() => {
         <label class="field">
           <span>锁定细节（不可漂移）</span>
           <n-input v-model:value="form.locked" placeholder="左眼有疤" />
+        </label>
+        <label class="field">
+          <span>锁定字段变更原因（改动锁定时必填，走 G-D）</span>
+          <n-input v-model:value="form.reason" placeholder="例如：作者确认左眼伤疤改为右眼" />
         </label>
       </div>
       <label class="field">

@@ -417,6 +417,9 @@ export interface QualityRow {
   blockingCount: number
   modelScore?: number | null
   machineTotal?: number | null
+  groupA?: number | null
+  groupB?: number | null
+  groupC?: number | null
 }
 
 export interface ReviewDetail {
@@ -516,6 +519,8 @@ export interface WorldEntityInput {
   locked?: string | null
   firstChapter?: number | null
   status?: string
+  /** 修改 locked 字段时的 G-D 原因，必填 */
+  reason?: string
 }
 
 export interface LedgerConflict {
@@ -527,6 +532,7 @@ export interface LedgerConflict {
 }
 
 export interface ForeshadowLedgerRow {
+  id: string
   code: string
   title: string
   state: string
@@ -536,7 +542,19 @@ export interface ForeshadowLedgerRow {
   weight: number
 }
 
+export interface ForeshadowUpdateInput {
+  code: string
+  title?: string
+  state: 'planted' | 'advanced' | 'paid' | 'abandoned'
+  plantedChapter?: number
+  plannedPayoff?: number | null
+  paidChapter?: number | null
+  weight?: number
+  reason?: string
+}
+
 export interface WorldTimelineRow {
+  id: string
   chapterNo: number
   storyTime: string
   summary: string
@@ -545,6 +563,7 @@ export interface WorldTimelineRow {
 }
 
 export interface WorldFactionRow {
+  id: string
   a: string
   b: string
   relation: string
@@ -553,6 +572,7 @@ export interface WorldFactionRow {
 }
 
 export interface WorldPowerRow {
+  id: string
   owner: string
   name: string
   level: string
@@ -562,6 +582,7 @@ export interface WorldPowerRow {
 }
 
 export interface WorldItemRow {
+  id: string
   name: string
   owner: string
   state: string
@@ -570,6 +591,7 @@ export interface WorldItemRow {
 }
 
 export interface WorldAddressRow {
+  id: string
   from: string
   to: string
   term: string
@@ -578,9 +600,19 @@ export interface WorldAddressRow {
 }
 
 export interface WorldTabooRow {
+  id: string
   scope: string
   rule: string
   penalty: string
+}
+
+export type LedgerTable = 'timeline' | 'faction' | 'power' | 'item' | 'address' | 'taboo'
+
+export interface LedgerEntryInput {
+  table: LedgerTable
+  id?: string
+  data: Record<string, unknown>
+  reason?: string
 }
 
 export interface WorldLedgerOverview {
@@ -644,6 +676,11 @@ export interface ChapterPlanInput {
 export interface BlueprintRequest {
   chapterCount: number
   premise?: string
+  sellingPoint?: string
+  volumeCount?: number
+  mainline?: string
+  rhythm?: string
+  preserveEdits?: boolean
   drafterModel?: string
 }
 
@@ -654,6 +691,48 @@ export interface BlueprintReport {
   costCents: number
   blueprintPath: string
   logline: string
+}
+
+export interface BlueprintWorldRule {
+  title: string
+  detail: string
+}
+
+export interface BlueprintFaction {
+  name: string
+  goal: string
+}
+
+export interface BlueprintCharacter {
+  name: string
+  role: string
+  motivation: string
+  locked?: string
+}
+
+export interface BlueprintVolume {
+  title: string
+  chapters: number
+  arc: string
+}
+
+export interface BlueprintForeshadow {
+  code: string
+  title: string
+  payoffChapter?: number
+}
+
+export interface BlueprintDocument {
+  schema?: string
+  generatedAt?: string
+  projectId?: string
+  logline: string
+  themes: string[]
+  worldRules: BlueprintWorldRule[]
+  factions: BlueprintFaction[]
+  characters: BlueprintCharacter[]
+  volumes: BlueprintVolume[]
+  foreshadows: BlueprintForeshadow[]
 }
 
 export interface BlueprintGateStatus {
@@ -695,6 +774,8 @@ export interface AppInfo {
   electron: string
   node: string
   platform: string
+  migrationVersion: number
+  logLevel: string
 }
 
 /* ------------------------------------------------------------------ */
@@ -794,6 +875,12 @@ export interface AppSettings {
   pluginRegistryUrl: string
   devMode: boolean
   backupRetention: number
+  chapterBudgetCents: number
+  dayBudgetCents: number
+  nightBudgetCents: number
+  budgetAction: 'pause' | 'warn'
+  backupDirectory: string
+  logLevel: 'debug' | 'info' | 'warn' | 'error'
 }
 
 export interface PluginUiContribution {
@@ -823,6 +910,14 @@ export interface ModelsConfig {
   schema: 'inkcube/models@1'
   defaults: Record<string, string>
   models: ModelCapability[]
+}
+
+export interface ModelCapabilitySnapshot {
+  defaults: Record<string, string>
+  models: ModelCapability[]
+  source: 'config' | 'probe'
+  probedAt?: string
+  available?: string[]
 }
 
 export interface PluginPermissions {
@@ -1116,8 +1211,12 @@ export const IPC_CHANNELS = {
   blueprintProgress: 'ink:blueprint:progress',
   blueprintGate: 'ink:blueprint:gate',
   blueprintConfirm: 'ink:blueprint:confirm',
+  blueprintDetail: 'ink:blueprint:detail',
+  blueprintSave: 'ink:blueprint:save',
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
+  worldbookSaveForeshadow: 'ink:worldbook:save-foreshadow',
+  worldbookSaveLedger: 'ink:worldbook:save-ledger',
   worldbookReconcile: 'ink:worldbook:reconcile',
   worldbookInvolved: 'ink:worldbook:involved',
   worldbookForeshadows: 'ink:worldbook:foreshadows',
@@ -1169,6 +1268,8 @@ export const IPC_CHANNELS = {
   llmStatus: 'ink:llm:status',
   llmSave: 'ink:llm:save',
   llmTest: 'ink:llm:test',
+  llmCapabilities: 'ink:llm:capabilities',
+  llmProbe: 'ink:llm:probe',
   dataBackup: 'ink:data:backup',
   dataExportAll: 'ink:data:export-all',
   dataOpenDirectory: 'ink:data:open-directory',
@@ -1279,10 +1380,14 @@ export interface InkBridge {
     onProgress(listener: (message: string) => void): () => void
     gate(projectId: string): Promise<BlueprintGateStatus>
     confirm(projectId: string): Promise<BlueprintGateStatus>
+    detail(projectId: string): Promise<BlueprintDocument | null>
+    save(projectId: string, document: BlueprintDocument): Promise<BlueprintDocument>
   }
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>
     save(projectId: string, input: WorldEntityInput): Promise<WorldEntity>
+    saveForeshadow(projectId: string, input: ForeshadowUpdateInput): Promise<ForeshadowLedgerRow>
+    saveLedger(projectId: string, input: LedgerEntryInput): Promise<WorldLedgerOverview>
     reconcile(projectId: string, chapterNo: number): Promise<LedgerConflict[]>
     involved(projectId: string, chapterNo: number): Promise<WorldEntity[]>
     foreshadows(projectId: string): Promise<ForeshadowLedgerRow[]>
@@ -1378,6 +1483,8 @@ export interface InkBridge {
     status(): Promise<LlmStatus>
     save(request: LlmSaveRequest): Promise<LlmStatus>
     test(): Promise<LlmTestResult>
+    capabilities(): Promise<ModelCapabilitySnapshot>
+    probe(): Promise<ModelCapabilitySnapshot>
   }
   data: {
     backup(projectId: string): Promise<string>

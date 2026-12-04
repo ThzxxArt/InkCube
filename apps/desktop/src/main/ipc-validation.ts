@@ -81,6 +81,12 @@ const appSettings = z.object({
   pluginRegistryUrl: z.string().trim().min(1).max(2048),
   devMode: z.boolean(),
   backupRetention: z.number().int().min(1).max(50),
+  chapterBudgetCents: z.number().int().min(1).max(100_000_000),
+  dayBudgetCents: z.number().int().min(1).max(100_000_000),
+  nightBudgetCents: z.number().int().min(1).max(100_000_000),
+  budgetAction: z.enum(['pause', 'warn']),
+  backupDirectory: z.string().max(4096),
+  logLevel: z.enum(['debug', 'info', 'warn', 'error']),
 })
 
 const importedChapter = z.object({
@@ -88,6 +94,51 @@ const importedChapter = z.object({
   content: z.string().max(5_000_000),
   startLine: z.number().int().min(1),
   chars: z.number().int().min(0),
+})
+
+const blueprintDocument = z.object({
+  schema: z.string().max(100).optional(),
+  generatedAt: z.string().max(100).optional(),
+  projectId: z.string().max(200).optional(),
+  logline: z.string().trim().min(1).max(20_000),
+  themes: z.array(z.string().max(200)).max(50),
+  worldRules: z
+    .array(z.object({ title: z.string().trim().min(1).max(200), detail: z.string().max(5000) }))
+    .min(1)
+    .max(20),
+  factions: z.array(
+    z.object({ name: z.string().trim().min(1).max(200), goal: z.string().max(5000) }),
+  ),
+  characters: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(200),
+        role: z.string().max(500),
+        motivation: z.string().max(5000),
+        locked: z.string().max(5000).optional(),
+      }),
+    )
+    .min(1)
+    .max(12),
+  volumes: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        chapters: z.number().int().min(1).max(2000),
+        arc: z.string().max(5000),
+      }),
+    )
+    .min(1)
+    .max(20),
+  foreshadows: z
+    .array(
+      z.object({
+        code: z.string().trim().min(1).max(40),
+        title: z.string().max(500),
+        payoffChapter: z.number().int().min(1).optional(),
+      }),
+    )
+    .max(100),
 })
 
 const exportRequest = z.object({
@@ -119,6 +170,8 @@ const noArgs = new Set<string>([
   IPC_CHANNELS.pluginsMarket,
   IPC_CHANNELS.secretsStatus,
   IPC_CHANNELS.llmStatus,
+  IPC_CHANNELS.llmCapabilities,
+  IPC_CHANNELS.llmProbe,
   IPC_CHANNELS.dataExportAll,
   IPC_CHANNELS.dataOpenDirectory,
   IPC_CHANNELS.settingsGet,
@@ -141,6 +194,7 @@ const projectIdFirst = new Set<string>([
   IPC_CHANNELS.checkpointStatus,
   IPC_CHANNELS.dataBackup,
   IPC_CHANNELS.costSummary,
+  IPC_CHANNELS.blueprintDetail,
 ])
 
 const projectChapterSecond = new Set<string>([
@@ -296,6 +350,36 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
             locked: z.string().max(5000).nullable().optional(),
             firstChapter: z.number().int().min(1).nullable().optional(),
             status: z.string().max(40).optional(),
+            reason: z.string().max(2000).optional(),
+          }),
+        ])
+        return
+      case IPC_CHANNELS.worldbookSaveForeshadow:
+        exact(channel, args, [
+          projectId,
+          z.object({
+            code: z
+              .string()
+              .trim()
+              .regex(/^FS-\d{3,}$/iu),
+            title: z.string().trim().min(1).max(500).optional(),
+            state: z.enum(['planted', 'advanced', 'paid', 'abandoned']),
+            plantedChapter: z.number().int().min(1).optional(),
+            plannedPayoff: z.number().int().min(1).nullable().optional(),
+            paidChapter: z.number().int().min(1).nullable().optional(),
+            weight: z.number().int().min(1).max(100).optional(),
+            reason: z.string().max(2000).optional(),
+          }),
+        ])
+        return
+      case IPC_CHANNELS.worldbookSaveLedger:
+        exact(channel, args, [
+          projectId,
+          z.object({
+            table: z.enum(['timeline', 'faction', 'power', 'item', 'address', 'taboo']),
+            id: z.string().max(200).optional(),
+            data: z.record(z.string(), z.unknown()),
+            reason: z.string().max(2000).optional(),
           }),
         ])
         return
@@ -353,6 +437,11 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
           z.object({
             chapterCount: z.number().int().min(1).max(50),
             premise: z.string().max(20_000).optional(),
+            sellingPoint: z.string().max(20_000).optional(),
+            volumeCount: z.number().int().min(1).max(20).optional(),
+            mainline: z.string().max(20_000).optional(),
+            rhythm: z.string().max(2000).optional(),
+            preserveEdits: z.boolean().optional(),
             drafterModel: optionalText,
           }),
         ])
@@ -360,6 +449,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.blueprintGate:
       case IPC_CHANNELS.blueprintConfirm:
         exact(channel, args, [projectId])
+        return
+      case IPC_CHANNELS.blueprintSave:
+        exact(channel, args, [projectId, blueprintDocument])
         return
       case IPC_CHANNELS.nightRunStart:
         exact(channel, args, [projectId, nightRun])

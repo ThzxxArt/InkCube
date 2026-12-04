@@ -2,7 +2,12 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { SCORE_DIMENSIONS } from '@inkcube/domain'
-import { NightChapterPipeline, WorkspaceService, type NightModel } from '@inkcube/engine'
+import {
+  NightChapterPipeline,
+  WorkspaceService,
+  parseReview,
+  type NightModel,
+} from '@inkcube/engine'
 import { tempProject } from '../kernel/helpers.js'
 
 const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
@@ -334,6 +339,138 @@ describe('night chapter pipeline', () => {
     } finally {
       service.closeAll()
     }
+  })
+
+  it('第二章装配上一章摘要、交接、世界规则、账本与修订问题', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveDraft(root, 1, DRAFT)
+      service.saveSummary(root, 1, summary.summary, summary.handoff)
+      service.saveWorldPlan(root, 2, {
+        schema: 'inkcube/world-plan@1',
+        rules: [{ title: '雾中视觉', detail: '半径不超过 5 米' }],
+      })
+      service.saveReview(root, 2, {
+        scores: review.scores,
+        total: 100,
+        proofs: review.proofs,
+      })
+      const sparsePlan = {
+        title: '雾',
+        beats: plan.beats,
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 2,
+          attempt: 2,
+          model: fakeModel({ plan: sparsePlan, draft: DRAFT }),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.words).toBeGreaterThan(0)
+      expect(service.readChapterPlan(root, 2)?.title).toBe('雾')
+      expect(service.readChapterPlan(root, 2)?.wordTarget).toEqual({ min: 2600, max: 3400 })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('已有章卡缺省可选字段时直接复用', async () => {
+    const { service, root, project } = setup()
+    try {
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel(),
+          plan: {
+            title: '雾',
+            beats: plan.beats,
+          } as never,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.words).toBeGreaterThan(0)
+      expect(service.readChapterPlan(root, 1)).toMatchObject({ pov: '', goal: '', hook: '' })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('已有章卡非法时拒绝运行，模型章卡缺字段也拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model: fakeModel(),
+            plan: { title: '', beats: plan.beats } as never,
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model: fakeModel(),
+            plan: { title: '雾', beats: plan.beats.slice(0, 4) } as never,
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 2,
+            attempt: 1,
+            model: fakeModel({
+              plan: {
+                title: '雾',
+                beats: plan.beats.map((beat) => ({ ...beat, goal: undefined })),
+              },
+            }),
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('parseReview 对缺省 issue / proof 字段做保守兜底', () => {
+    const parsed = parseReview(
+      JSON.stringify({
+        scores: review.scores,
+        issues: [
+          { severity: 'report', anchor: {} },
+          { severity: 'unknown', message: '普通' },
+        ],
+        proofs: [{}],
+      }),
+    )
+    expect(parsed.issues[0]).toMatchObject({ code: 'R-X-00', severity: 'report', message: '' })
+    expect(parsed.issues[1]?.severity).toBe('advisory')
+    expect(parsed.issues[0]?.anchor).toEqual({ quote: '' })
+    expect(parsed.proofs[0]).toEqual({ kind: 'quote', quote: '' })
+    const sparse = parseReview(JSON.stringify({ scores: review.scores }))
+    expect(sparse.issues).toEqual([])
+    expect(sparse.proofs).toEqual([])
   })
 
   it('无标题正文自动补标题，空 JSON 与非法 JSON 抛错', async () => {

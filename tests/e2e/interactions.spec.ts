@@ -53,6 +53,20 @@ test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
   await expect(page.locator('.pipeline-board')).toContainText('阶段 P6')
 })
 
+test('设定集伏笔状态机与账本纠错可保存', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/world')
+  await page.waitForSelector('.ledger-panel')
+  await page.getByRole('button', { name: '改状态' }).first().click()
+  await expect(page.locator('.entity-modal')).toContainText('伏笔状态机')
+  await page.getByRole('button', { name: '保存伏笔状态' }).click()
+  await expect(page.locator('.n-message').last()).toContainText('伏笔状态已更新')
+  await page.getByRole('button', { name: '时间线' }).click()
+  await page.getByRole('button', { name: '补录当前账本' }).click()
+  await expect(page.locator('.entity-modal')).toContainText('账本条目纠正')
+  await page.getByRole('button', { name: '保存账本纠正' }).click()
+  await expect(page.locator('.n-message').last()).toContainText('账本条目已纠正')
+})
+
 test('设定集对账并标记实体冲突', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/world')
   await page.waitForSelector('.entity-card')
@@ -83,6 +97,12 @@ test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await expect(page.locator('.next-panel')).toContainText('3 卷')
   await expect(page.locator('.next-panel')).toContainText('10 张章卡')
   await expect(page.locator('.gb-banner')).toContainText('G-B 蓝图确认')
+  await page.getByRole('button', { name: '就地编辑' }).click()
+  await page.waitForSelector('.blueprint-modal')
+  await expect(page.locator('.blueprint-editor')).toContainText('巡夜人')
+  await page.getByRole('button', { name: '保存蓝图' }).click()
+  await expect(page.locator('.n-message').last()).toContainText('蓝图已保存')
+  await page.locator('.blueprint-modal').getByRole('button', { name: '取消' }).click()
   await page.getByRole('button', { name: '接受蓝图' }).click()
   await expect(page.locator('.gb-banner')).toBeHidden()
 })
@@ -123,6 +143,7 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')
+  await expect(page.locator('.data-table tbody tr').first()).toContainText('72 / 38 / 14')
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出审稿报告' }).click()
   const download = await downloadPromise

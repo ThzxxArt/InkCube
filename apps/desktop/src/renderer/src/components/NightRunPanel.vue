@@ -12,6 +12,8 @@ import {
   useMessage,
 } from 'naive-ui'
 import type { NightRunReport } from '@inkcube/contract'
+import { useProjectStore } from '@/stores/project'
+import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 
 const props = defineProps<{
@@ -24,6 +26,8 @@ const emit = defineEmits<{
 
 const message = useMessage()
 const ui = useUiStore()
+const projectStore = useProjectStore()
+const settingsStore = useSettingsStore()
 const visible = computed({
   get: () => props.show,
   set: (value) => emit('update:show', value),
@@ -108,8 +112,15 @@ function statusType(status: 'done' | 'skipped' | 'paused'): 'success' | 'warning
 
 watch(
   () => props.show,
-  (value) => {
-    if (value) void refreshKey()
+  async (value) => {
+    if (!value) return
+    void refreshKey()
+    if (!settingsStore.loaded) await settingsStore.load()
+    budgetYuan.value = Math.max(1, Math.round(settingsStore.appSettings.nightBudgetCents / 100))
+    if (projectStore.activeProject) {
+      await projectStore.loadDetail()
+      minScore.value = projectStore.detail?.minScore ?? 120
+    }
   },
 )
 </script>

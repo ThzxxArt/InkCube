@@ -37,7 +37,33 @@ describe('IPC 参数校验', () => {
           pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
           devMode: false,
           backupRetention: 5,
+          chapterBudgetCents: 1500,
+          dayBudgetCents: 8000,
+          nightBudgetCents: 800,
+          budgetAction: 'pause',
+          backupDirectory: '',
+          logLevel: 'warn',
         },
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.blueprintSave, [
+        projectId,
+        {
+          logline: '雾港',
+          themes: [],
+          worldRules: [{ title: '规则', detail: '细节' }],
+          factions: [],
+          characters: [{ name: '沈砚', role: '主角', motivation: '查账' }],
+          volumes: [{ title: '第一卷', chapters: 10, arc: '开局' }],
+          foreshadows: [],
+        },
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.worldbookSaveForeshadow, [
+        projectId,
+        { code: 'FS-001', title: '账本名字', state: 'paid', paidChapter: 3 },
       ]),
     ).not.toThrow()
   })

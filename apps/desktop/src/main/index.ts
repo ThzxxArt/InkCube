@@ -23,6 +23,7 @@ import {
   type AppInfo,
   type AppSettings,
   type ArchiveReceipt,
+  type BlueprintDocument,
   type BlueprintReport,
   type BlueprintRequest,
   type ChapterArchiveComparison,
@@ -46,6 +47,8 @@ import {
   type ChapterWorldPlanReport,
   type ChapterWorldPlanRequest,
   type CheckpointSettings,
+  type ForeshadowUpdateInput,
+  type LedgerEntryInput,
   type CostSummary,
   type CreateProjectInput,
   type ExportRequest,
@@ -60,6 +63,9 @@ import {
   type LlmStatus,
   type LlmTestResult,
   type MarketPlugin,
+  type ModelCapability,
+  type ModelCapabilitySnapshot,
+  type ModelsConfig,
   type NightRunReport,
   type NightRunRequest,
   type PipelineStage,
@@ -90,6 +96,8 @@ import {
   createDiagnosticBundle,
   createProjectBundle,
   createSubmissionPackage,
+  assembleContext,
+  estimateTokens,
   fetchMarketIndex,
   parseMarketIndex,
   readProjectExport,
@@ -227,7 +235,7 @@ async function initPluginRuntime(): Promise<void> {
     projectRoot: app.getPath('userData'),
     pluginRoot: installedPluginsDirectory(),
     hostVersion: app.getVersion(),
-    logLevel: 'warn',
+    logLevel: appSettings?.logLevel ?? 'warn',
   })
   const discovered = listPlugins()
   smokeLog(`plugin discovered: ${discovered.map((plugin) => plugin.id).join(',') || 'none'}`)
@@ -779,29 +787,114 @@ interface ModelPrice {
 
 const FALLBACK_PRICE: ModelPrice = { inputPerMTok: 1, outputPerMTok: 3 }
 
-function modelPrices(): Map<string, ModelPrice> {
+function loadModelConfig(): ModelsConfig | null {
   const candidates = [
+    join(app.getPath('userData'), 'config', 'models.yaml'),
     join(process.cwd(), 'config/models.example.yaml'),
     join(app.getAppPath(), '../../config/models.example.yaml'),
     join(process.resourcesPath, 'config/models.example.yaml'),
   ]
-  const prices = new Map<string, ModelPrice>()
   for (const path of candidates) {
     if (!existsSync(path)) continue
     try {
-      const config = loadModelsConfig(path)
-      for (const model of config.models) {
-        prices.set(model.id, {
-          inputPerMTok: model.price.inputPerMTok,
-          outputPerMTok: model.price.outputPerMTok,
-        })
-      }
-      break
+      return loadModelsConfig(path)
     } catch {
-      // 配置损坏时回退到通用价格，夜航仍受预算硬闸保护
+      // 配置损坏时继续找下一份，最终回退到通用价格
     }
   }
+  return null
+}
+
+function modelPrices(): Map<string, ModelPrice> {
+  const config = loadModelConfig()
+  const prices = new Map<string, ModelPrice>()
+  for (const model of config?.models ?? []) {
+    prices.set(model.id, {
+      inputPerMTok: model.price.inputPerMTok,
+      outputPerMTok: model.price.outputPerMTok,
+    })
+  }
   return prices
+}
+
+function modelCapabilitiesPath(): string {
+  return join(app.getPath('userData'), 'model-capabilities.json')
+}
+
+function fallbackCapability(id: string): ModelCapability {
+  return {
+    id,
+    context: 64_000,
+    maxOutput: 8000,
+    supportsTools: false,
+    supportsJson: false,
+    supportsThinking: false,
+    price: { inputPerMTok: 1, outputPerMTok: 3, cacheHitPerMTok: 0 },
+  }
+}
+
+function storedCapabilities(): ModelCapabilitySnapshot | null {
+  try {
+    if (!existsSync(modelCapabilitiesPath())) return null
+    const raw = JSON.parse(
+      readFileSync(modelCapabilitiesPath(), 'utf8'),
+    ) as Partial<ModelCapabilitySnapshot>
+    if (!Array.isArray(raw.models) || !raw.models.length) return null
+    return {
+      defaults: raw.defaults ?? {},
+      models: raw.models as ModelCapability[],
+      source: 'probe',
+      probedAt: raw.probedAt,
+      available: raw.available,
+    }
+  } catch {
+    return null
+  }
+}
+
+function configCapabilities(): ModelCapabilitySnapshot | null {
+  const config = loadModelConfig()
+  if (!config) return null
+  return {
+    defaults: config.defaults,
+    models: config.models,
+    source: 'config',
+  }
+}
+
+function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
+  const stored = storedCapabilities()
+  if (stored) return stored
+  return (
+    configCapabilities() ?? {
+      defaults: {},
+      models: [fallbackCapability('deepseek-v4-flash'), fallbackCapability('deepseek-v4-pro')],
+      source: 'config',
+    }
+  )
+}
+
+async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 API Key')
+  const settings = loadLlmSettings(llmSettingsPath())
+  const available = await createLlmProvider(settings, apiKey).listModels()
+  const known = configCapabilities()
+  const models = available.slice(0, 500).map((id) => {
+    const found = known?.models.find((model) => model.id === id)
+    return found ?? fallbackCapability(id)
+  })
+  const snapshot: ModelCapabilitySnapshot = {
+    defaults: known?.defaults ?? {},
+    models,
+    source: 'probe',
+    probedAt: new Date().toISOString(),
+    available,
+  }
+  const path = modelCapabilitiesPath()
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify(snapshot, null, 2), 'utf8')
+  return snapshot
 }
 
 function getApiKey(): string | undefined {
@@ -845,6 +938,16 @@ interface ModelTraceContext {
   chapterNo?: number
   stage?: string
   agentId?: string
+  budget?: {
+    /** 本次操作可用预算（分） */
+    limitCents: number
+    /** 操作开始前的项目累计花费（分） */
+    baselineCents: number
+    /** 项目预算上限（分） */
+    projectLimitCents: number
+    /** pause 硬停；warn 允许 10% 缓冲后仍硬停 */
+    action?: 'pause' | 'warn'
+  }
 }
 
 function stageForPurpose(purpose: string): string {
@@ -875,6 +978,35 @@ function createNightModel(
   return {
     async complete(prompt) {
       const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
+      if (trace?.budget) {
+        const price = prices.get(model) ?? FALLBACK_PRICE
+        const projected =
+          estimateTokens(prompt.system) + estimateTokens(prompt.prompt) + prompt.maxTokens
+        const estimate = Math.max(
+          1,
+          Math.ceil(
+            ((projected * Math.max(price.inputPerMTok, price.outputPerMTok)) / 1_000_000) * 100,
+          ),
+        )
+        const current = workspace.costSummary(trace.projectId).projectCents
+        const operationSpent = Math.max(0, current - trace.budget.baselineCents)
+        const operationLimit =
+          trace.budget.action === 'warn'
+            ? Math.ceil(trace.budget.limitCents * 1.1)
+            : trace.budget.limitCents
+        if (
+          current + estimate > trace.budget.projectLimitCents ||
+          operationSpent + estimate > operationLimit
+        ) {
+          throw new InkError(
+            'INK_COST_BUDGET_EXCEEDED',
+            `预算不足：本次预估 ${estimate} 分，项目剩余 ${Math.max(
+              0,
+              trace.budget.projectLimitCents - current,
+            )} 分`,
+          )
+        }
+      }
       const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
       const stage = trace?.stage ?? stageForPurpose(prompt.purpose)
       const chapterNo = trace?.chapterNo ?? prompt.chapterNo
@@ -893,12 +1025,22 @@ function createNightModel(
         { role: 'system' as const, content: prompt.system },
         { role: 'user' as const, content: prompt.prompt },
       ]
+      const contextMeta =
+        prompt.contextMeta ??
+        assembleContext(
+          [
+            { id: 'system', kind: 'brief', priority: 1, required: true, content: prompt.system },
+            { id: 'request', kind: 'extra', priority: 2, required: true, content: prompt.prompt },
+          ],
+          { totalTokens: 64_000, reservedOut: prompt.maxTokens },
+        ).meta
       if (run) {
         workspace.traceRequest(trace!.projectId, run.id, {
           messages,
           model,
           temperature: prompt.temperature,
           maxOutputTokens: prompt.maxTokens,
+          context_meta: contextMeta,
         })
       }
       try {
@@ -966,6 +1108,14 @@ async function runBlueprint(
     }
     const project = requireProject(projectId)
     const settings = workspace.projectSettings(root)
+    const costSummary = workspace.costSummary(root)
+    const budgetLimit = Math.max(
+      1,
+      Math.min(
+        settings.budgetCents - costSummary.projectCents,
+        appSettings.dayBudgetCents - costSummary.todayCents,
+      ),
+    )
     const nightModel = createNightModel(
       apiKey,
       {
@@ -976,7 +1126,16 @@ async function runBlueprint(
         onError: 'pause',
         drafterModel: request.drafterModel,
       },
-      { projectId, chapterNo: 1 },
+      {
+        projectId,
+        chapterNo: 1,
+        budget: {
+          limitCents: budgetLimit,
+          baselineCents: costSummary.projectCents,
+          projectLimitCents: settings.budgetCents,
+          action: appSettings.budgetAction,
+        },
+      },
     )
     const model: BlueprintModel = {
       async complete(prompt) {
@@ -995,6 +1154,11 @@ async function runBlueprint(
     return await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
       chapterCount: request.chapterCount,
       premise: request.premise,
+      sellingPoint: request.sellingPoint,
+      volumeCount: request.volumeCount,
+      mainline: request.mainline,
+      rhythm: request.rhythm,
+      preserveEdits: request.preserveEdits,
       onProgress: (message) => {
         mainWindow?.webContents.send(IPC_CHANNELS.blueprintProgress, message)
       },
@@ -1026,19 +1190,30 @@ async function generateChapter(
     const settings = workspace.projectSettings(root)
     const costSummary = workspace.costSummary(root)
     const remaining = Math.max(0, costSummary.budgetCents - costSummary.projectCents)
+    const dayRemaining = Math.max(0, appSettings.dayBudgetCents - costSummary.todayCents)
+    const operationLimit = Math.max(
+      0,
+      Math.min(remaining, dayRemaining, appSettings.chapterBudgetCents),
+    )
     if (remaining <= 0) {
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
+    }
+    if (operationLimit <= 0) {
+      throw new InkError(
+        'INK_COST_BUDGET_EXCEEDED',
+        dayRemaining <= 0 ? '今日预算已耗尽，请明日继续或提高日上限' : '单章预算已耗尽',
+      )
     }
     const cost = workspace.costService(
       root,
       {
         projectCents: remaining,
-        chapterCents: remaining,
-        dayCents: remaining,
+        chapterCents: operationLimit,
+        dayCents: dayRemaining,
       },
       false,
     )
-    const reservation = cost.reserve(Math.max(1, Math.ceil(remaining / 10)), {
+    const reservation = cost.reserve(Math.max(1, Math.ceil(operationLimit / 10)), {
       agentId: 'drafter',
       projectId,
     })
@@ -1053,7 +1228,16 @@ async function generateChapter(
         drafterModel: request.drafterModel,
         reviewerModel: request.reviewerModel,
       },
-      { projectId, chapterNo },
+      {
+        projectId,
+        chapterNo,
+        budget: {
+          limitCents: operationLimit,
+          baselineCents: costSummary.projectCents,
+          projectLimitCents: settings.budgetCents,
+          action: appSettings.budgetAction,
+        },
+      },
     )
     const pipeline = new NightChapterPipeline(workspace)
     const plan = workspace.readChapterPlan(root, chapterNo) ?? undefined
@@ -1303,7 +1487,10 @@ async function exportProjectPackage(
       writeFileSync(target, toPlainText(data.chapters), 'utf8')
       break
     case 'docx':
-      writeFileSync(target, await exportDocx(data.project, data.chapters))
+      writeFileSync(
+        target,
+        await exportDocx(data.project, data.chapters, { includeToc: request.includeToc ?? false }),
+      )
       break
     case 'epub':
       writeFileSync(target, await exportEpub(data.project, data.chapters))
@@ -1319,6 +1506,21 @@ function createStageModel(
   drafterModel: string | undefined,
   context: ModelTraceContext,
 ): StageModel {
+  const root = workspace.rootFor(context.projectId)
+  if (root) {
+    const current = workspace.costSummary(root)
+    const settings = workspace.projectSettings(root)
+    context.budget = {
+      limitCents: Math.min(
+        Math.max(1, settings.budgetCents - current.projectCents),
+        appSettings.chapterBudgetCents,
+        Math.max(1, appSettings.dayBudgetCents - current.todayCents),
+      ),
+      baselineCents: current.projectCents,
+      projectLimitCents: settings.budgetCents,
+      action: appSettings.budgetAction,
+    }
+  }
   const nightModel = createNightModel(
     apiKey,
     {
@@ -1597,7 +1799,12 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     if (remaining <= 0) {
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
     }
-    const nightBudget = Math.min(request.budgetCents, remaining)
+    const nightBudget = Math.min(
+      request.budgetCents,
+      remaining,
+      appSettings.nightBudgetCents,
+      Math.max(1, appSettings.dayBudgetCents - costSummary.todayCents),
+    )
     const settings = {
       ...projectSettings,
       minScore: request.minScore,
@@ -1616,7 +1823,18 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     )
     const night = new NightRunService(cost)
     const pipeline = new NightChapterPipeline(workspace)
-    const model = createNightModel(apiKey, request, { projectId })
+    const model = createNightModel(apiKey, request, {
+      projectId,
+      budget: {
+        limitCents: Math.max(
+          1,
+          Math.min(nightBudget, appSettings.dayBudgetCents - costSummary.todayCents),
+        ),
+        baselineCents: costSummary.projectCents,
+        projectLimitCents: projectSettings.budgetCents,
+        action: appSettings.budgetAction,
+      },
+    })
 
     const report = await night.run(
       {
@@ -1671,6 +1889,8 @@ function registerIpc(): void {
     electron: process.versions.electron ?? '',
     node: process.versions.node,
     platform: process.platform,
+    migrationVersion: 1,
+    logLevel: appSettings.logLevel,
   }))
 
   handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
@@ -1848,6 +2068,14 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.worldbookSave, (_event, projectId: string, input: WorldEntityInput) =>
     workspace.saveEntity(rootFor(projectId), input),
   )
+  handle(
+    IPC_CHANNELS.worldbookSaveForeshadow,
+    (_event, projectId: string, input: ForeshadowUpdateInput) =>
+      workspace.saveForeshadow(rootFor(projectId), input),
+  )
+  handle(IPC_CHANNELS.worldbookSaveLedger, (_event, projectId: string, input: LedgerEntryInput) =>
+    workspace.saveLedgerEntry(rootFor(projectId), input),
+  )
   handle(IPC_CHANNELS.worldbookReconcile, (_event, projectId: string, chapterNo: number) =>
     workspace.reconcileLedger(rootFor(projectId), chapterNo),
   )
@@ -1995,6 +2223,14 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.blueprintConfirm, (_event, projectId: string) =>
     workspace.confirmBlueprint(rootFor(projectId)),
   )
+  handle(IPC_CHANNELS.blueprintDetail, (_event, projectId: string): BlueprintDocument | null =>
+    workspace.blueprintDetail(rootFor(projectId)),
+  )
+  handle(
+    IPC_CHANNELS.blueprintSave,
+    (_event, projectId: string, document: BlueprintDocument): BlueprintDocument =>
+      workspace.saveBlueprintDocument(rootFor(projectId), document),
+  )
   handle(IPC_CHANNELS.nightRunStart, (_event, projectId: string, request: NightRunRequest) =>
     runNightRun(projectId, request),
   )
@@ -2054,8 +2290,16 @@ function registerIpc(): void {
       }
     }
   })
+  handle(IPC_CHANNELS.llmCapabilities, (): ModelCapabilitySnapshot => modelCapabilitySnapshot())
+  handle(IPC_CHANNELS.llmProbe, async (): Promise<ModelCapabilitySnapshot> =>
+    probeModelCapabilities(),
+  )
   handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
-    workspace.backup(rootFor(projectId), undefined, appSettings.backupRetention),
+    workspace.backup(
+      rootFor(projectId),
+      appSettings.backupDirectory || undefined,
+      appSettings.backupRetention,
+    ),
   )
   handle(IPC_CHANNELS.dataExportAll, async (): Promise<string> => {
     const userData = app.getPath('userData')

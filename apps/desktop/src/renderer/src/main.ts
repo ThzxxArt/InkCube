@@ -1,4 +1,4 @@
-import '@unocss/reset/tailwind.css'
+import '@unocss/reset/tailwind-compat.css'
 import 'uno.css'
 import '@inkcube/ui/tokens.css'
 import './styles/main.css'

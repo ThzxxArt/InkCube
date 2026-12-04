@@ -8,6 +8,7 @@ import {
 } from '@inkcube/contract'
 import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
+import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
 import { evaluateGates } from './gates.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
@@ -23,6 +24,7 @@ export interface NightModelRequest {
   maxTokens: number
   temperature: number
   modelRole: 'drafter' | 'reviewer'
+  contextMeta?: ContextMetaV2
 }
 
 export interface NightModelResponse {
@@ -129,6 +131,15 @@ export class NightChapterPipeline {
 
     progress(`第 ${chapterNo} 章：生成初稿`)
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
+    const assembled = this.draftContext(
+      root,
+      project,
+      chapterNo,
+      plan,
+      settings,
+      input.attempt,
+      previousReview,
+    )
     const draftResponse = await model.complete({
       purpose: 'draft',
       chapterNo,
@@ -137,7 +148,8 @@ export class NightChapterPipeline {
       maxTokens: Math.max(8000, plan.wordTarget.max * 2),
       system:
         '你是 InkCube 的执笔。只输出章节 Markdown 正文；不要解释过程；不要输出 YAML 或 JSON。',
-      prompt: draftPrompt(project, chapterNo, plan, settings, input.attempt, previousReview),
+      prompt: assembled.prompt,
+      contextMeta: assembled.meta,
     })
     spentCents += draftResponse.costCents
     const draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
@@ -298,6 +310,133 @@ export class NightChapterPipeline {
       title: plan.title,
     }
   }
+
+  /**
+   * 任务书按 brief → 章卡 → 摘要 → 账本 → 设定 → 原文引用装配。
+   * 所有块整块进出预算，并把 context_meta.v2 写进轨迹。
+   */
+  private draftContext(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    plan: ChapterPlan,
+    settings: ProjectSettings,
+    attempt: number,
+    previousReview: Record<string, unknown> | null,
+  ): ReturnType<typeof assembleContext> {
+    const blocks: ContextBlock[] = []
+    const summary = chapterNo > 1 ? this.workspace.readSummary(root, chapterNo - 1) : null
+    const worldPlan = this.workspace.readWorldPlan(root, chapterNo)
+    const ledger = this.workspace.ledgerSnapshot(root)
+    const previousText = chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : ''
+
+    blocks.push({
+      id: 'brief',
+      kind: 'brief',
+      priority: 1,
+      required: true,
+      content: `为《${project.title}》（${project.genre} / ${project.platform} / ${project.stylePack}）写第 ${chapterNo} 章。`,
+    })
+    blocks.push({
+      id: 'chapter_plan',
+      kind: 'chapter_plan',
+      priority: 2,
+      required: true,
+      source: `plans/ch${String(chapterNo).padStart(3, '0')}.chapter.yaml`,
+      content: jsonBlock('chapter_plan', 'chapter_plan', plan),
+    })
+    blocks.push({
+      id: 'writing_constraints',
+      kind: 'extra',
+      priority: 3,
+      required: true,
+      content: [
+        `- 字数 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）`,
+        '- 12–80 个自然段；单段不超过 260 字',
+        '- 至少 2 个场景，用单独一行 *** 分隔',
+        '- 开头直接入戏；章末落实 hook',
+        '- 每个 beat.goal 必须逐字出现在正文里',
+        `- 标题行格式：# 第${chapterNo}章 ${plan.title}`,
+        '- 只输出正文 Markdown，不要解释过程',
+      ].join('\n'),
+    })
+    blocks.push({
+      id: 'style_pack',
+      kind: 'style_pack',
+      priority: 4,
+      content: `风格包：${project.stylePack}。保持既有叙事视角与语言质感，不要解释设定。`,
+    })
+    if (summary) {
+      blocks.push({
+        id: 'prev_summary',
+        kind: 'prev_summary',
+        priority: 5,
+        source: `summary/ch${String(chapterNo - 1).padStart(3, '0')}.card.yaml`,
+        content: jsonBlock('prev_summary', 'prev_summary', summary.summary),
+      })
+      blocks.push({
+        id: 'prev_handoff',
+        kind: 'handoff',
+        priority: 6,
+        source: `handoff/ch${String(chapterNo - 1).padStart(3, '0')}.yaml`,
+        content: jsonBlock('prev_handoff', 'handoff', summary.handoff),
+      })
+    }
+    if (worldPlan) {
+      blocks.push({
+        id: 'world_plan',
+        kind: 'world_plan',
+        priority: 7,
+        source: `plans/ch${String(chapterNo).padStart(3, '0')}.world.yaml`,
+        content: jsonBlock('world_plan', 'world_plan', worldPlan),
+      })
+    }
+    blocks.push({
+      id: 'ledger_slice',
+      kind: 'ledger',
+      priority: 8,
+      source: 'inkcube.db#ledger_*',
+      content: jsonBlock('ledger_slice', 'ledger', {
+        entities: ledger.entities ?? [],
+        foreshadows: (ledger.foreshadows ?? []).filter(
+          (item) => item.state === 'planted' || item.state === 'advanced',
+        ),
+        timeline: (ledger.timeline ?? []).slice(-3),
+        items: ledger.items ?? [],
+        powers: ledger.powers ?? [],
+        factions: ledger.factions ?? [],
+        addresses: ledger.addresses ?? [],
+        taboos: ledger.taboos ?? [],
+      }),
+    })
+    if (previousText.trim()) {
+      blocks.push({
+        id: 'prev_text_tail',
+        kind: 'prev_text',
+        priority: 9,
+        source: `chapters/chapter-${String(chapterNo - 1).padStart(3, '0')}.md`,
+        content: previousText.slice(-800),
+      })
+    }
+    if (attempt > 1 && previousReview) {
+      blocks.push({
+        id: 'review_issues',
+        kind: 'issues',
+        priority: 10,
+        required: true,
+        content: `这是第 ${attempt} 次修订。上次评审问题（必须逐条修复，并保持已达标部分）：\n${JSON.stringify(
+          previousReview.issues ?? [],
+          null,
+          2,
+        )}`,
+      })
+    }
+
+    return assembleContext(blocks, {
+      totalTokens: 64_000,
+      reservedOut: Math.max(8000, plan.wordTarget.max * 2),
+    })
+  }
 }
 
 function planPrompt(project: ProjectSummary, chapterNo: number, settings: ProjectSettings): string {
@@ -306,30 +445,6 @@ function planPrompt(project: ProjectSummary, chapterNo: number, settings: Projec
 必须输出 JSON：
 {"title":"章节名（不含“第N章”）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}
 beats 恰好 6 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。`
-}
-
-function draftPrompt(
-  project: ProjectSummary,
-  chapterNo: number,
-  plan: ChapterPlan,
-  settings: ProjectSettings,
-  attempt: number,
-  previousReview: Record<string, unknown> | null,
-): string {
-  const feedback =
-    attempt > 1 && previousReview
-      ? `\n这是第 ${attempt} 次修订。上次评审问题：\n${JSON.stringify(previousReview.issues ?? [])}\n必须逐条修复，并保持已达标部分。`
-      : ''
-  return `写《${project.title}》第 ${chapterNo} 章正文。
-章卡：${JSON.stringify(plan)}
-硬约束：
-- 字数 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）
-- 12–80 个自然段；单段不超过 260 字
-- 至少 2 个场景，用单独一行 *** 分隔
-- 开头直接入戏；章末落实 hook
-- 每个 beat.goal 必须逐字出现在正文里
-- 标题行格式：# 第${chapterNo}章 ${plan.title}
-- 只输出正文 Markdown${feedback}`
 }
 
 function reviewPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {

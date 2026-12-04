@@ -25,6 +25,11 @@ export interface BlueprintModel {
 export interface BlueprintGenerateOptions {
   chapterCount: number
   premise?: string
+  sellingPoint?: string
+  volumeCount?: number
+  mainline?: string
+  rhythm?: string
+  preserveEdits?: boolean
   onProgress?: (message: string) => void
 }
 
@@ -85,15 +90,25 @@ export class BlueprintPipeline {
     let costCents = 0
 
     progress('P1：生成全书蓝图')
+    let previous: ReturnType<WorkspaceService['blueprintDetail']> = null
+    if (options.preserveEdits) {
+      try {
+        previous = this.workspace.blueprintDetail(root)
+      } catch {
+        // 旧版/损坏蓝图不阻塞重生成，直接按新蓝图落盘
+        previous = null
+      }
+    }
     const blueprintResponse = await model.complete({
       purpose: 'blueprint',
       system: '你是 InkCube 的总编。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: blueprintPrompt(project, settings, chapterCount, options.premise),
+      prompt: blueprintPrompt(project, settings, chapterCount, options, previous),
       maxTokens: 6000,
       temperature: 0.8,
     })
     costCents += blueprintResponse.costCents
-    const blueprint = parseBlueprint(blueprintResponse.text)
+    const generated = parseBlueprint(blueprintResponse.text)
+    const blueprint = previous ? mergeBlueprint(previous, generated) : generated
     const blueprintPath = this.workspace.saveBlueprint(root, {
       schema: 'inkcube/blueprint@1',
       generatedAt: new Date().toISOString(),
@@ -163,11 +178,34 @@ function blueprintPrompt(
   project: ProjectSummary,
   settings: ProjectSettings,
   chapterCount: number,
-  premise?: string,
+  options: BlueprintGenerateOptions,
+  previous: {
+    logline: string
+    themes: string[]
+    worldRules: Array<{ title: string; detail: string }>
+    factions: Array<{ name: string; goal: string }>
+    characters: Array<{ name: string; role: string; motivation: string; locked?: string }>
+    volumes: Array<{ title: string; chapters: number; arc: string }>
+    foreshadows: Array<{ code: string; title: string; payoffChapter?: number }>
+  } | null,
 ): string {
+  const preference = [
+    options.premise ? `作者前提：${options.premise}` : '',
+    options.sellingPoint ? `核心卖点：${options.sellingPoint}` : '',
+    options.mainline ? `主线要求：${options.mainline}` : '',
+    options.rhythm ? `节奏要求：${options.rhythm}` : '',
+    options.volumeCount ? `卷数要求：约 ${options.volumeCount} 卷` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const preserved = previous
+    ? `\n这是重生成：以下条目是作者已确认或手工改过的内容，必须原样保留，不得改写：
+${JSON.stringify(previous, null, 2)}
+可以在保留条目的基础上补充新条目，但总数不得超过硬约束。`
+    : ''
   return `为《${project.title}》（${project.genre}，平台 ${project.platform}，风格 ${project.stylePack}）设计全书蓝图。
 目标 ${project.totalChapters} 章，单章 ${settings.wordsMin}–${settings.wordsMax} 字；先生成前 ${chapterCount} 章所需的世界观与卷结构。
-${premise ? `作者前提：${premise}` : ''}
+${preference}${preserved}
 只输出 JSON：
 {"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":"不可漂移细节"}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
 硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。`
@@ -185,6 +223,40 @@ function plansPrompt(
 只输出 JSON：
 {"plans":[{"no":1,"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
 硬约束：plans 恰好 ${chapterCount} 个且 no 从 1 连续；每章 beats 恰好 6 个；字段不能为空。`
+}
+
+export function mergeBlueprint(
+  previous: BlueprintPayload,
+  generated: BlueprintPayload,
+): BlueprintPayload {
+  const byKey = <T>(items: T[], key: (item: T) => string): Map<string, T> =>
+    new Map(items.map((item) => [key(item), item]))
+  const merge = <T>(oldItems: T[], newItems: T[], key: (item: T) => string, max: number): T[] => {
+    const oldMap = byKey(oldItems, key)
+    const known = new Set(oldMap.keys())
+    const result = oldItems.map((item) => {
+      const fresh = newItems.find((entry) => key(entry) === key(item))
+      return fresh ? { ...fresh, ...item } : item
+    })
+    for (const item of newItems) {
+      if (result.length >= max) break
+      if (!known.has(key(item))) {
+        result.push(item)
+        known.add(key(item))
+      }
+    }
+    return result
+  }
+  return {
+    // 作者改过的 logline 优先
+    logline: previous.logline || generated.logline,
+    themes: [...new Set([...previous.themes, ...generated.themes])],
+    worldRules: merge(previous.worldRules, generated.worldRules, (item) => item.title, 20),
+    factions: merge(previous.factions, generated.factions, (item) => item.name, 50),
+    characters: merge(previous.characters, generated.characters, (item) => item.name, 12),
+    volumes: merge(previous.volumes, generated.volumes, (item) => item.title, 20),
+    foreshadows: merge(previous.foreshadows, generated.foreshadows, (item) => item.code, 100),
+  }
 }
 
 function parseBlueprint(text: string): BlueprintPayload {

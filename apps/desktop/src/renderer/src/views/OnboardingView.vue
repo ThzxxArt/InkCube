@@ -14,7 +14,12 @@ const genre = ref<Genre>('悬疑')
 const platform = ref<Platform>('fanqie')
 const stylePack = ref<StylePackId>('cold-suspense')
 const premise = ref('')
+const sellingPoint = ref('')
 const chapters = ref<number | null>(120)
+const chapterCards = ref<number | null>(10)
+const volumeCount = ref<number | null>(3)
+const mainline = ref('')
+const rhythm = ref('稳健推进，每章至少一次状态变化')
 const wordsMin = ref<number | null>(2600)
 const wordsMax = ref<number | null>(3400)
 const budget = ref<number | null>(30)
@@ -25,7 +30,7 @@ const styleConfirmed = ref(false)
 const progress = ref('')
 const generated = ref(false)
 
-const steps = ['题材与平台', '一句话种子', '文风层', '运营参数', '蓝图生成']
+const steps = ['题材与平台', '一句话与卖点', '文风层（G-A）', '蓝图偏好', '预算与确认']
 const genreOptions = [
   '玄幻',
   '仙侠',
@@ -110,8 +115,12 @@ async function finish(): Promise<void> {
           progress.value = text
         })
         const report = await window.ink.blueprint.generate(id, {
-          chapterCount: 10,
+          chapterCount: Math.max(1, Math.round(chapterCards.value ?? 10)),
           premise: premise.value.trim() || undefined,
+          sellingPoint: sellingPoint.value.trim() || undefined,
+          volumeCount: Math.max(1, Math.round(volumeCount.value ?? 3)),
+          mainline: mainline.value.trim() || undefined,
+          rhythm: rhythm.value.trim() || undefined,
         })
         generated.value = true
         progress.value = `蓝图完成：${report.volumes} 卷 / ${report.chapters} 张章卡 / ${report.entities} 个实体`
@@ -201,7 +210,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="step === 1">
-        <h2>一句话种子</h2>
+        <h2>一句话与卖点</h2>
         <label class="field"
           ><span>一句话 premise</span
           ><n-input
@@ -210,7 +219,15 @@ onBeforeUnmount(() => {
             :rows="4"
             placeholder="一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。"
         /></label>
-        <p class="panel-note">可跳过；有 Key 时会作为蓝图生成的作者前提。</p>
+        <label class="field"
+          ><span>核心卖点</span
+          ><n-input
+            v-model:value="sellingPoint"
+            type="textarea"
+            :rows="2"
+            placeholder="连续反转的港口悬疑 + 账本规则带来的压迫感。"
+        /></label>
+        <p class="panel-note">可跳过；有 Key 时会作为蓝图生成的作者前提与卖点约束。</p>
       </template>
 
       <template v-else-if="step === 2">
@@ -230,7 +247,33 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="step === 3">
-        <h2>运营参数</h2>
+        <h2>蓝图偏好</h2>
+        <label class="field"
+          ><span>计划生成章卡数</span
+          ><n-input-number v-model:value="chapterCards" :min="1" :max="50"
+        /></label>
+        <label class="field"
+          ><span>预计卷数</span><n-input-number v-model:value="volumeCount" :min="1" :max="20"
+        /></label>
+        <label class="field"
+          ><span>主线要求</span
+          ><n-input
+            v-model:value="mainline"
+            type="textarea"
+            :rows="3"
+            placeholder="沈砚追查妹妹失踪，逐步发现账本与整座港口的交易。"
+        /></label>
+        <label class="field"
+          ><span>节奏</span
+          ><n-input v-model:value="rhythm" placeholder="稳健推进，每章至少一次状态变化" />
+        </label>
+        <p class="panel-note">
+          蓝图生成后停在 G-B；可在指挥台就地编辑人物、规则、卷结构，再接受或保留修改重生成。
+        </p>
+      </template>
+
+      <template v-else>
+        <h2>预算与确认</h2>
         <label class="field"
           ><span>目标章数</span><n-input-number v-model:value="chapters" :min="1" :max="2000"
         /></label>
@@ -244,23 +287,20 @@ onBeforeUnmount(() => {
         <label class="field"
           ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="1" :step="5"
         /></label>
-        <p class="panel-note">默认 30 元/本；夜航默认 8 元/夜，预算耗尽立即挂起。</p>
-      </template>
-
-      <template v-else>
-        <h2>蓝图生成</h2>
-        <p class="ink-muted">
-          将生成全书蓝图 + 第一卷卷纲 + 前 10 张章卡；生成后停在 G-B 人工闸门。
-        </p>
         <div class="blueprint-preview">
-          <span class="ink-chip">卷结构</span>
-          <span class="ink-chip">主线</span>
-          <span class="ink-chip">主要人物 ≤ 12</span>
-          <span class="ink-chip">核心设定 ≤ 20</span>
-          <span class="ink-chip">前 10 章章卡</span>
+          <span class="ink-chip">《{{ title || '未命名' }}》</span>
+          <span class="ink-chip">{{ genre }} · {{ platform }}</span>
+          <span class="ink-chip">风格 {{ stylePack }}</span>
+          <span class="ink-chip">约 {{ volumeCount }} 卷</span>
+          <span class="ink-chip">前 {{ chapterCards }} 章章卡</span>
         </div>
+        <p class="ink-muted">
+          将生成全书蓝图 + 卷结构 + 前 {{ chapterCards }} 张章卡；生成后停在 G-B 人工闸门。
+        </p>
         <p v-if="progress" class="panel-note">{{ progress }}</p>
-        <p v-if="generated" class="panel-note">已停在 G-B：请在指挥台接受或重新生成。</p>
+        <p v-if="generated" class="panel-note">
+          已停在 G-B：请在指挥台编辑蓝图、接受或保留修改重生成。
+        </p>
       </template>
 
       <p v-if="error" class="panel-note" style="color: var(--ink-danger)">{{ error }}</p>

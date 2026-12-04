@@ -370,13 +370,25 @@ describe('workspace service', () => {
         locked: '左眼有疤',
         status: 'active',
       })
+      expect(() =>
+        service.saveEntity(root, {
+          id: created.id,
+          kind: '人物',
+          name: '沈砚',
+          aliases: ['阿砚'],
+          summary: '主角',
+          locked: null,
+        }),
+      ).toThrow(InkError)
       const updated = service.saveEntity(root, {
         id: created.id,
         kind: '人物',
         name: '沈砚',
         aliases: ['阿砚', '小沈'],
         summary: '主角，前巡夜人。',
+        locked: null,
         status: 'alive',
+        reason: '作者确认去疤',
       })
       expect(updated.id).toBe(created.id)
       expect(updated.summary).toContain('巡夜人')

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
   BriefInfo,
+  BlueprintDocument,
   BlueprintGateStatus,
   ChapterArchiveComparison,
   ChapterIssue,
@@ -27,10 +29,12 @@ import type {
   CostSummary,
   CreateProjectInput,
   ForeshadowLedgerRow,
+  ForeshadowUpdateInput,
   GateExemption,
   GateExemptionInput,
   GateReport,
   LedgerConflict,
+  LedgerEntryInput,
   OutlineRow,
   PipelineStage,
   ProjectCopyInput,
@@ -609,6 +613,7 @@ export class WorkspaceService {
       .prepare(
         `SELECT id, kind, actor, created_at, content_hash, substr(content, 1, 160) AS preview
          FROM revision WHERE project_id = ? AND chapter_no = ?
+           AND actor NOT LIKE 'human:ledger%'
          ORDER BY created_at DESC, rowid DESC`,
       )
       .all(handle.id, chapterNo) as Array<{
@@ -1328,6 +1333,7 @@ export class WorkspaceService {
             0,
           )
         : null
+      const final = review ? computeScore(row.no, recordScores(review.scores)) : null
       return {
         chapterNo: row.no,
         title: row.title,
@@ -1337,6 +1343,9 @@ export class WorkspaceService {
         blockingCount: row.blocking_count,
         modelScore: review ? computeScore(row.no, modelValues).total : null,
         machineTotal,
+        groupA: final?.groupA ?? null,
+        groupB: final?.groupB ?? null,
+        groupC: final?.groupC ?? null,
       }
     })
   }
@@ -1548,10 +1557,11 @@ export class WorkspaceService {
     const { handle } = this.handleFor(rootPathInput)
     const rows = handle.database.db
       .prepare(
-        `SELECT code, title, state, planted_chapter, planned_payoff, paid_chapter, weight
+        `SELECT id, code, title, state, planted_chapter, planned_payoff, paid_chapter, weight
          FROM ledger_foreshadow WHERE project_id = ? ORDER BY code`,
       )
       .all(handle.id) as Array<{
+      id: string
       code: string
       title: string
       state: string
@@ -1561,6 +1571,7 @@ export class WorkspaceService {
       weight: number
     }>
     return rows.map((row) => ({
+      id: row.id,
       code: row.code,
       title: row.title,
       state: row.state,
@@ -1577,10 +1588,11 @@ export class WorkspaceService {
     const timeline = (
       db
         .prepare(
-          `SELECT chapter_no, story_time, summary, location, cast_json FROM ledger_timeline
+          `SELECT id, chapter_no, story_time, summary, location, cast_json FROM ledger_timeline
            WHERE project_id = ? ORDER BY seq`,
         )
         .all(handle.id) as Array<{
+        id: string
         chapter_no: number
         story_time: string
         summary: string
@@ -1588,6 +1600,7 @@ export class WorkspaceService {
         cast_json: string | null
       }>
     ).map((row) => ({
+      id: row.id,
       chapterNo: row.chapter_no,
       storyTime: row.story_time,
       summary: row.summary,
@@ -1597,10 +1610,11 @@ export class WorkspaceService {
     const factions = (
       db
         .prepare(
-          `SELECT a, b, relation, since, evidence FROM ledger_faction
+          `SELECT id, a, b, relation, since, evidence FROM ledger_faction
            WHERE project_id = ? ORDER BY a, b`,
         )
         .all(handle.id) as Array<{
+        id: string
         a: string
         b: string
         relation: string
@@ -1608,6 +1622,7 @@ export class WorkspaceService {
         evidence: string | null
       }>
     ).map((row) => ({
+      id: row.id,
       a: row.a,
       b: row.b,
       relation: row.relation,
@@ -1617,10 +1632,11 @@ export class WorkspaceService {
     const powers = (
       db
         .prepare(
-          `SELECT owner, name, level, cost, limits, evidence FROM ledger_power
+          `SELECT id, owner, name, level, cost, limits, evidence FROM ledger_power
            WHERE project_id = ? ORDER BY owner, name`,
         )
         .all(handle.id) as Array<{
+        id: string
         owner: string
         name: string
         level: string | null
@@ -1629,6 +1645,7 @@ export class WorkspaceService {
         evidence: string | null
       }>
     ).map((row) => ({
+      id: row.id,
       owner: row.owner,
       name: row.name,
       level: row.level ?? '',
@@ -1639,10 +1656,11 @@ export class WorkspaceService {
     const items = (
       db
         .prepare(
-          `SELECT name, owner, state, chapter_no, evidence FROM ledger_item
+          `SELECT id, name, owner, state, chapter_no, evidence FROM ledger_item
            WHERE project_id = ? ORDER BY name`,
         )
         .all(handle.id) as Array<{
+        id: string
         name: string
         owner: string | null
         state: string
@@ -1650,6 +1668,7 @@ export class WorkspaceService {
         evidence: string | null
       }>
     ).map((row) => ({
+      id: row.id,
       name: row.name,
       owner: row.owner ?? '',
       state: row.state,
@@ -1659,10 +1678,11 @@ export class WorkspaceService {
     const addresses = (
       db
         .prepare(
-          `SELECT from_entity, to_entity, term, context, evidence FROM ledger_address
+          `SELECT id, from_entity, to_entity, term, context, evidence FROM ledger_address
            WHERE project_id = ? ORDER BY from_entity, to_entity, term`,
         )
         .all(handle.id) as Array<{
+        id: string
         from_entity: string
         to_entity: string
         term: string
@@ -1670,6 +1690,7 @@ export class WorkspaceService {
         evidence: string | null
       }>
     ).map((row) => ({
+      id: row.id,
       from: row.from_entity,
       to: row.to_entity,
       term: row.term,
@@ -1679,11 +1700,21 @@ export class WorkspaceService {
     const taboos = (
       db
         .prepare(
-          `SELECT scope, rule, penalty FROM ledger_taboo
+          `SELECT id, scope, rule, penalty FROM ledger_taboo
            WHERE project_id = ? ORDER BY scope, rule`,
         )
-        .all(handle.id) as Array<{ scope: string; rule: string; penalty: string | null }>
-    ).map((row) => ({ scope: row.scope, rule: row.rule, penalty: row.penalty ?? '' }))
+        .all(handle.id) as Array<{
+        id: string
+        scope: string
+        rule: string
+        penalty: string | null
+      }>
+    ).map((row) => ({
+      id: row.id,
+      scope: row.scope,
+      rule: row.rule,
+      penalty: row.penalty ?? '',
+    }))
     return {
       foreshadows: this.foreshadows(rootPathInput),
       timeline,
@@ -1696,7 +1727,7 @@ export class WorkspaceService {
   }
 
   saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {
-    const { handle } = this.handleFor(rootPathInput)
+    const { root, handle } = this.handleFor(rootPathInput)
     const kind = input.kind.trim()
     const name = input.name.trim()
     if (!kind || !name) {
@@ -1705,17 +1736,22 @@ export class WorkspaceService {
     const existing = (
       input.id
         ? handle.database.db
-            .prepare('SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND id = ?')
+            .prepare(
+              'SELECT id, fields_json, locked_json FROM ledger_entity WHERE project_id = ? AND id = ?',
+            )
             .get(handle.id, input.id)
         : handle.database.db
             .prepare(
-              'SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
+              'SELECT id, fields_json, locked_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
             )
             .get(handle.id, kind, name)
-    ) as { id: string; fields_json: string } | undefined
+    ) as { id: string; fields_json: string; locked_json: string | null } | undefined
     const id = existing?.id ?? input.id ?? randomUUID()
     const fields = { ...parseJsonObject(existing?.fields_json ?? '{}'), summary: input.summary }
     const locked = input.locked?.trim() ? JSON.stringify(input.locked.trim()) : null
+    if (existing && (existing.locked_json ?? null) !== locked && !input.reason?.trim()) {
+      throw new InkError('INK_GATE_BLOCKED', '修改锁定字段必须走 G-D 并填写 reason')
+    }
     if (existing) {
       handle.database.db
         .prepare(
@@ -1763,7 +1799,351 @@ export class WorkspaceService {
       firstChapter: input.firstChapter ?? null,
       status: input.status ?? 'active',
     }
+    this.recordLedgerAudit(
+      handle,
+      root,
+      input.firstChapter ?? 1,
+      'entity',
+      {
+        id,
+        kind,
+        name,
+        aliases: input.aliases,
+        summary: input.summary,
+        locked: input.locked ?? null,
+        status: input.status ?? 'active',
+        ...(input.reason ? { reason: input.reason } : {}),
+      },
+      existing ? 'updated' : 'created',
+    )
     return entity
+  }
+
+  saveForeshadow(rootPathInput: string, input: ForeshadowUpdateInput): ForeshadowLedgerRow {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const code = input.code.trim().toUpperCase()
+    if (!/^FS-\d{3,}$/u.test(code)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '伏笔代码必须形如 FS-001')
+    }
+    const states = ['planted', 'advanced', 'paid', 'abandoned'] as const
+    if (!states.includes(input.state)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '伏笔状态非法')
+    }
+    const existing = handle.database.db
+      .prepare(
+        `SELECT id, title, state, planted_chapter, planned_payoff, paid_chapter, weight
+         FROM ledger_foreshadow WHERE project_id = ? AND code = ?`,
+      )
+      .get(handle.id, code) as
+      | {
+          id: string
+          title: string
+          state: (typeof states)[number]
+          planted_chapter: number
+          planned_payoff: number | null
+          paid_chapter: number | null
+          weight: number
+        }
+      | undefined
+    const plantedChapter = Math.max(
+      1,
+      Math.round(input.plantedChapter ?? existing?.planted_chapter ?? 1),
+    )
+    const plannedPayoff =
+      input.plannedPayoff === undefined ? (existing?.planned_payoff ?? null) : input.plannedPayoff
+    const paidChapter =
+      input.paidChapter === undefined ? (existing?.paid_chapter ?? null) : input.paidChapter
+    if (plannedPayoff !== null && plannedPayoff < plantedChapter) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '计划回收章不能早于埋设章')
+    }
+    if (input.state === 'paid') {
+      if (paidChapter === null || paidChapter < plantedChapter) {
+        throw new InkError('INK_PROJECT_INVALID_FIELD', '伏笔回收必须填写不早于埋设章的回收章')
+      }
+    }
+    const allowed: Record<string, string[]> = {
+      planted: ['advanced', 'paid', 'abandoned'],
+      advanced: ['paid', 'abandoned'],
+      paid: [],
+      abandoned: [],
+    }
+    if (existing && existing.state !== input.state) {
+      if (!(allowed[existing.state] ?? []).includes(input.state)) {
+        throw new InkError(
+          'INK_STAGE_ILLEGAL_TRANSITION',
+          `伏笔状态不能从 ${existing.state} 变为 ${input.state}`,
+        )
+      }
+    }
+    if (!existing && input.state !== 'planted' && input.state !== 'advanced') {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '新伏笔只能从 planted 或 advanced 开始')
+    }
+    const title = (input.title ?? existing?.title ?? '').trim()
+    if (!title) throw new InkError('INK_PROJECT_INVALID_FIELD', '伏笔标题不能为空')
+    const weight = Math.max(1, Math.round(input.weight ?? existing?.weight ?? 1))
+    const id = existing?.id ?? randomUUID()
+    if (existing) {
+      handle.database.db
+        .prepare(
+          `UPDATE ledger_foreshadow SET title = ?, planted_chapter = ?, planned_payoff = ?,
+             paid_chapter = ?, state = ?, weight = ? WHERE project_id = ? AND id = ?`,
+        )
+        .run(title, plantedChapter, plannedPayoff, paidChapter, input.state, weight, handle.id, id)
+    } else {
+      handle.database.db
+        .prepare(
+          `INSERT INTO ledger_foreshadow
+           (id, project_id, code, title, planted_chapter, planned_payoff, paid_chapter, state, weight)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          handle.id,
+          code,
+          title,
+          plantedChapter,
+          plannedPayoff,
+          paidChapter,
+          input.state,
+          weight,
+        )
+    }
+    this.recordLedgerAudit(
+      handle,
+      root,
+      paidChapter ?? plantedChapter,
+      'foreshadow',
+      {
+        code,
+        title,
+        state: input.state,
+        plantedChapter,
+        plannedPayoff,
+        paidChapter,
+        weight,
+        ...(input.reason ? { reason: input.reason } : {}),
+      },
+      existing ? 'updated' : 'created',
+    )
+    return this.foreshadows(root).find((item) => item.code === code)!
+  }
+
+  saveLedgerEntry(rootPathInput: string, input: LedgerEntryInput): WorldLedgerOverview {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const db = handle.database.db
+    const text = (field: string, max = 5000): string => {
+      const value = input.data[field]
+      const result =
+        typeof value === 'string' ? value.trim() : value === undefined ? '' : String(value).trim()
+      if (result.length > max) {
+        throw new InkError('INK_PROJECT_INVALID_FIELD', `字段 ${field} 过长`)
+      }
+      return result
+    }
+    const number = (field: string, fallback = 1): number => {
+      const value = Number(input.data[field] ?? fallback)
+      if (!Number.isFinite(value) || value < 1) {
+        throw new InkError('INK_PROJECT_INVALID_FIELD', `字段 ${field} 必须是正整数`)
+      }
+      return Math.round(value)
+    }
+    const id = input.id ?? randomUUID()
+    const chapterNo = number('chapterNo', 1)
+    db.transaction(() => {
+      switch (input.table) {
+        case 'timeline': {
+          const row = {
+            story_time: text('storyTime', 200),
+            summary: text('summary', 20_000),
+            location: text('location', 500) || null,
+            cast_json: JSON.stringify(
+              Array.isArray(input.data.cast)
+                ? input.data.cast.map((item) => String(item)).filter(Boolean)
+                : [],
+            ),
+          }
+          if (!row.story_time || !row.summary) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '时间线条目必须有 storyTime/summary')
+          }
+          if (input.id) {
+            db.prepare(
+              `UPDATE ledger_timeline SET chapter_no = ?, story_time = ?, summary = ?, location = ?, cast_json = ?
+               WHERE project_id = ? AND id = ?`,
+            ).run(
+              chapterNo,
+              row.story_time,
+              row.summary,
+              row.location,
+              row.cast_json,
+              handle.id,
+              id,
+            )
+          } else {
+            const seq =
+              (
+                db
+                  .prepare(
+                    'SELECT COALESCE(MAX(seq), 0) AS seq FROM ledger_timeline WHERE project_id = ?',
+                  )
+                  .get(handle.id) as { seq: number }
+              ).seq + 1
+            db.prepare(
+              `INSERT INTO ledger_timeline (id, project_id, seq, story_time, chapter_no, summary, location, cast_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).run(
+              id,
+              handle.id,
+              seq,
+              row.story_time,
+              chapterNo,
+              row.summary,
+              row.location,
+              row.cast_json,
+            )
+          }
+          break
+        }
+        case 'faction': {
+          const a = text('a')
+          const b = text('b')
+          const relation = text('relation')
+          if (!a || !b || !relation) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '势力关系必须有 a/b/relation')
+          }
+          const since = number('since', chapterNo)
+          const evidence = text('evidence', 20_000) || null
+          if (input.id) {
+            db.prepare(
+              `UPDATE ledger_faction SET chapter_no = ?, a = ?, b = ?, relation = ?, since = ?, evidence = ?
+               WHERE project_id = ? AND id = ?`,
+            ).run(chapterNo, a, b, relation, since, evidence, handle.id, id)
+          } else {
+            db.prepare(
+              `INSERT INTO ledger_faction (id, project_id, chapter_no, a, b, relation, since, evidence)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).run(id, handle.id, chapterNo, a, b, relation, since, evidence)
+          }
+          break
+        }
+        case 'power': {
+          const owner = text('owner')
+          const name = text('name')
+          if (!owner || !name) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '能力条目必须有 owner/name')
+          }
+          const level = text('level', 200) || null
+          const cost = text('cost', 5000) || null
+          const limits = text('limits', 5000) || null
+          const evidence = text('evidence', 20_000) || null
+          if (input.id) {
+            db.prepare(
+              `UPDATE ledger_power SET chapter_no = ?, owner = ?, name = ?, level = ?, cost = ?, limits = ?, evidence = ?
+               WHERE project_id = ? AND id = ?`,
+            ).run(chapterNo, owner, name, level, cost, limits, evidence, handle.id, id)
+          } else {
+            db.prepare(
+              `INSERT INTO ledger_power (id, project_id, chapter_no, owner, name, level, cost, limits, evidence)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).run(id, handle.id, chapterNo, owner, name, level, cost, limits, evidence)
+          }
+          break
+        }
+        case 'item': {
+          const name = text('name')
+          const state = text('state') || 'holding'
+          if (!name || !['holding', 'destroyed', 'transferred'].includes(state)) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '物品条目必须有 name 与合法 state')
+          }
+          const owner = text('owner') || null
+          const evidence = text('evidence', 20_000) || null
+          if (input.id) {
+            db.prepare(
+              `UPDATE ledger_item SET chapter_no = ?, name = ?, owner = ?, state = ?, evidence = ?
+               WHERE project_id = ? AND id = ?`,
+            ).run(chapterNo, name, owner, state, evidence, handle.id, id)
+          } else {
+            db.prepare(
+              `INSERT INTO ledger_item (id, project_id, chapter_no, name, owner, state, evidence)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            ).run(id, handle.id, chapterNo, name, owner, state, evidence)
+          }
+          break
+        }
+        case 'address': {
+          const from = text('from')
+          const to = text('to')
+          const term = text('term')
+          if (!from || !to || !term) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '称谓条目必须有 from/to/term')
+          }
+          const context = text('context', 5000) || null
+          const evidence = text('evidence', 20_000) || null
+          if (input.id) {
+            db.prepare(
+              `UPDATE ledger_address SET chapter_no = ?, from_entity = ?, to_entity = ?, term = ?, context = ?, evidence = ?
+               WHERE project_id = ? AND id = ?`,
+            ).run(chapterNo, from, to, term, context, evidence, handle.id, id)
+          } else {
+            db.prepare(
+              `INSERT INTO ledger_address (id, project_id, chapter_no, from_entity, to_entity, term, context, evidence)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).run(id, handle.id, chapterNo, from, to, term, context, evidence)
+          }
+          break
+        }
+        case 'taboo': {
+          const scope = text('scope')
+          const rule = text('rule')
+          if (!scope || !rule) {
+            throw new InkError('INK_PROJECT_INVALID_FIELD', '禁忌条目必须有 scope/rule')
+          }
+          const penalty = text('penalty', 5000) || null
+          if (input.id) {
+            db.prepare(
+              'UPDATE ledger_taboo SET scope = ?, rule = ?, penalty = ? WHERE project_id = ? AND id = ?',
+            ).run(scope, rule, penalty, handle.id, id)
+          } else {
+            db.prepare(
+              'INSERT INTO ledger_taboo (id, project_id, scope, rule, penalty) VALUES (?, ?, ?, ?, ?)',
+            ).run(id, handle.id, scope, rule, penalty)
+          }
+          break
+        }
+        default:
+          throw new InkError('INK_PROJECT_INVALID_FIELD', `未知账本表：${String(input.table)}`)
+      }
+    })()
+    this.recordLedgerAudit(
+      handle,
+      root,
+      chapterNo,
+      input.table,
+      { id, ...input.data, ...(input.reason ? { reason: input.reason } : {}) },
+      input.id ? 'updated' : 'created',
+    )
+    return this.ledgerOverview(root)
+  }
+
+  private recordLedgerAudit(
+    handle: ProjectHandle,
+    root: string,
+    chapterNo: number,
+    kind: string,
+    data: Record<string, unknown>,
+    action: 'created' | 'updated',
+  ): void {
+    const at = new Date().toISOString()
+    const payload = { at, kind, action, chapterNo, data }
+    const auditPath = join(root, 'state', 'ledger-audit.jsonl')
+    mkdirSync(dirname(auditPath), { recursive: true })
+    appendFileSync(auditPath, `${JSON.stringify(payload)}\n`, 'utf8')
+    const content = JSON.stringify(payload)
+    handle.database.db
+      .prepare(
+        `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+         VALUES (?, ?, ?, 'patch', ?, ?, NULL, ?, ?)`,
+      )
+      .run(randomUUID(), handle.id, chapterNo, content, sha256(content), at, `human:ledger:${kind}`)
   }
 
   reviewDetail(rootPathInput: string, chapterNo: number): ReviewDetail | null {
@@ -1978,6 +2358,7 @@ export class WorkspaceService {
       model?: string
       temperature?: number
       maxOutputTokens?: number
+      context_meta?: unknown
     },
   ): void {
     const { handle } = this.handleFor(rootPathInput)
@@ -2448,6 +2829,22 @@ export class WorkspaceService {
     return this.writeYaml(root, 'plans', `ch${padded(chapterNo)}.world.yaml`, plan)
   }
 
+  readWorldPlan(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
+    const { root } = this.handleFor(rootPathInput)
+    return readYamlObject(join(root, 'plans', `ch${padded(chapterNo)}.world.yaml`))
+  }
+
+  readSummary(
+    rootPathInput: string,
+    chapterNo: number,
+  ): { summary: Record<string, unknown>; handoff: Record<string, unknown> } | null {
+    const { root } = this.handleFor(rootPathInput)
+    const summary = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
+    if (!summary) return null
+    const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`)) ?? {}
+    return { summary, handoff }
+  }
+
   saveCheck(rootPathInput: string, chapterNo: number, check: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'checks', `ch${padded(chapterNo)}.check.yaml`, check)
@@ -2456,6 +2853,32 @@ export class WorkspaceService {
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'outline', 'blueprint.yaml', blueprint)
+  }
+
+  blueprintDetail(rootPathInput: string): BlueprintDocument | null {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'outline', 'blueprint.yaml'))
+    if (!raw) return null
+    return normalizeBlueprintDocument(raw, handle.id)
+  }
+
+  saveBlueprintDocument(rootPathInput: string, document: BlueprintDocument): BlueprintDocument {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const normalized = normalizeBlueprintDocument(
+      {
+        ...document,
+        schema: 'inkcube/blueprint@1',
+        generatedAt: document.generatedAt ?? new Date().toISOString(),
+      } as Record<string, unknown>,
+      handle.id,
+    )
+    this.writeYaml(
+      root,
+      'outline',
+      'blueprint.yaml',
+      normalized as unknown as Record<string, unknown>,
+    )
+    return normalized
   }
 
   blueprintGate(rootPathInput: string): BlueprintGateStatus {
@@ -3375,6 +3798,73 @@ function parseLockedRecord(raw: string | null): Record<string, string> | undefin
   }
   if (typeof value === 'string') return classifyLocked(value)
   return classifyLocked(String(value))
+}
+
+function normalizeBlueprintDocument(
+  raw: Record<string, unknown>,
+  projectId?: string,
+): BlueprintDocument {
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean) : []
+  const objects = (value: unknown): Array<Record<string, unknown>> =>
+    Array.isArray(value)
+      ? value.filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+      : []
+  const document: BlueprintDocument = {
+    schema: typeof raw.schema === 'string' ? raw.schema : 'inkcube/blueprint@1',
+    generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : new Date().toISOString(),
+    projectId: typeof raw.projectId === 'string' ? raw.projectId : (projectId ?? undefined),
+    logline: String(raw.logline ?? '').trim(),
+    themes: strings(raw.themes),
+    worldRules: objects(raw.worldRules).map((item) => ({
+      title: String(item.title ?? '').trim(),
+      detail: String(item.detail ?? '').trim(),
+    })),
+    factions: objects(raw.factions).map((item) => ({
+      name: String(item.name ?? '').trim(),
+      goal: String(item.goal ?? '').trim(),
+    })),
+    characters: objects(raw.characters).map((item) => ({
+      name: String(item.name ?? '').trim(),
+      role: String(item.role ?? '').trim(),
+      motivation: String(item.motivation ?? '').trim(),
+      ...(typeof item.locked === 'string' && item.locked.trim()
+        ? { locked: item.locked.trim() }
+        : {}),
+    })),
+    volumes: objects(raw.volumes).map((item) => ({
+      title: String(item.title ?? '').trim(),
+      chapters: Math.max(1, Math.round(Number(item.chapters ?? 1))),
+      arc: String(item.arc ?? '').trim(),
+    })),
+    foreshadows: objects(raw.foreshadows).map((item) => ({
+      code: String(item.code ?? '').trim(),
+      title: String(item.title ?? '').trim(),
+      ...(typeof item.payoffChapter === 'number'
+        ? { payoffChapter: Math.round(item.payoffChapter) }
+        : {}),
+    })),
+  }
+  if (!document.logline) throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图缺 logline')
+  if (document.characters.length < 1 || document.characters.length > 12) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图 characters 必须 1–12 个')
+  }
+  if (document.worldRules.length < 1 || document.worldRules.length > 20) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图 worldRules 必须 1–20 个')
+  }
+  if (document.volumes.length < 1) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图至少 1 卷')
+  }
+  if (
+    document.characters.some((item) => !item.name) ||
+    document.worldRules.some((item) => !item.title || !item.detail) ||
+    document.volumes.some((item) => !item.title)
+  ) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '蓝图条目字段不完整')
+  }
+  return document
 }
 
 function classifyLocked(value: string): Record<string, string> {

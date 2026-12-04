@@ -195,7 +195,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page quality-page">
     <header class="page-header">
       <div>
         <p class="eyebrow">Quality</p>
@@ -318,8 +318,8 @@ onMounted(() => {
             </td>
             <td class="mono">
               {{
-                qualityStore.selectedChapter === row.chapterNo && qualityStore.detail
-                  ? `${detail.groupA} / ${detail.groupB} / ${detail.groupC}`
+                row.groupA !== null && row.groupA !== undefined
+                  ? `${row.groupA} / ${row.groupB} / ${row.groupC}`
                   : '—'
               }}
             </td>

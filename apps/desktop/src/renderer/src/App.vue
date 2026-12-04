@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { NButton, NConfigProvider, NMessageProvider, NTag, darkTheme } from 'naive-ui'
+import {
+  NButton,
+  NConfigProvider,
+  NMessageProvider,
+  NTag,
+  darkTheme,
+  dateZhCN,
+  zhCN,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import type {
   CostSummary,
@@ -249,6 +257,14 @@ watch(
   },
 )
 
+watch(
+  () => route.fullPath,
+  async () => {
+    await nextTick()
+    document.querySelector<HTMLElement>('.main-stage')?.scrollTo({ top: 0, left: 0 })
+  },
+)
+
 function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
@@ -268,7 +284,12 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <n-config-provider :theme="ui.isDark ? darkTheme : null" :theme-overrides="themeOverrides">
+  <n-config-provider
+    :theme="ui.isDark ? darkTheme : null"
+    :theme-overrides="themeOverrides"
+    :locale="zhCN"
+    :date-locale="dateZhCN"
+  >
     <n-message-provider>
       <div class="app-shell" :class="{ 'drawer-closed': !ui.drawerOpen }">
         <header class="titlebar">
