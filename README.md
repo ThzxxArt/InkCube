@@ -33,7 +33,7 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 - **DeepSeek**：默认 `https://api.deepseek.com`
 - **OpenAI 兼容**：Chat Completions 或 Responses，自定义 Base URL
 - **Anthropic 兼容**：Messages API，默认 `anthropic-version: 2026-10-21`，新模型默认不发送 temperature
-- **OpenCode Inference**：OpenAI Chat / OpenAI Responses / Anthropic Messages 三种接口族
+- **OpenCode Inference**：OpenAI Chat / OpenAI Responses / Anthropic Messages 三种接口族；自动为每个 provider 实例生成并发送 `x-opencode-session` 稳定会话头，避免 `MissingSessionID`。
 
 可配置 Base URL、模型 ID、API Key，并使用“测试连接”读取 `/models` 验证。密钥只写系统钥匙串。
 

@@ -304,6 +304,9 @@ describe('OpenCode provider', () => {
     expect((await provider.complete({ model: 'kimi-k3', messages: [] })).text).toBe('oc')
     expect(calls[0]?.url).toBe('https://opencode.ai/inference/v1/models')
     expect(calls[1]?.url).toBe('https://opencode.ai/inference/openai/v1/chat/completions')
+    const headers = calls[1]?.init?.headers as Record<string, string>
+    expect(headers['x-opencode-session']).toBe(provider.sessionId)
+    expect(provider.sessionId).toMatch(/^ses_/u)
   })
 
   it('responses and anthropic families map to correct endpoints and auth', async () => {
@@ -322,6 +325,7 @@ describe('OpenCode provider', () => {
     const anthropic = new OpenCodeProvider({
       apiKey: 'oc',
       family: 'anthropic',
+      sessionId: 'ses_custom',
       fetchImpl: (async (url: string, init?: RequestInit) => {
         calls.push({ url, init })
         return json({ content: [{ type: 'text', text: 'claude' }] })
@@ -331,6 +335,7 @@ describe('OpenCode provider', () => {
     expect(calls[1]?.url).toBe('https://opencode.ai/inference/anthropic/v1/messages')
     const headers = calls[1]?.init?.headers as Record<string, string>
     expect(headers.authorization).toBe('Bearer oc')
+    expect(headers['x-opencode-session']).toBe('ses_custom')
   })
 
   it('model list auth failure', async () => {

@@ -16,6 +16,13 @@ export interface OpenCodeProviderOptions extends BaseProviderOptions {
   family?: OpenCodeFamily
   apiVersion?: string
   modelsUrl?: string
+  /** OpenCode Go 要求的稳定会话 ID；缺省时按 provider 实例生成 */
+  sessionId?: string
+}
+
+function createSessionId(): string {
+  const value = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+  return `ses_${value.replace(/-/gu, '').slice(0, 26)}`
 }
 
 const DEFAULT_BASE_URLS: Record<OpenCodeFamily, string> = {
@@ -33,6 +40,7 @@ const DEFAULT_BASE_URLS: Record<OpenCodeFamily, string> = {
  */
 export class OpenCodeProvider implements ProviderTransport {
   readonly family: OpenCodeFamily
+  readonly sessionId: string
   private readonly delegate: ProviderTransport
   private readonly apiKey: string
   private readonly fetchImpl: typeof fetch
@@ -44,7 +52,11 @@ export class OpenCodeProvider implements ProviderTransport {
     this.apiKey = options.apiKey
     this.fetchImpl = options.fetchImpl ?? fetch
     this.modelsUrl = trimBaseUrl(options.modelsUrl ?? 'https://opencode.ai/inference/v1/models')
-    this.extraHeaders = options.headers ?? {}
+    this.sessionId = options.sessionId ?? createSessionId()
+    this.extraHeaders = {
+      ...options.headers,
+      'x-opencode-session': this.sessionId,
+    }
     const baseUrl = trimBaseUrl(options.baseUrl ?? DEFAULT_BASE_URLS[this.family])
     this.delegate =
       this.family === 'anthropic'
@@ -52,7 +64,7 @@ export class OpenCodeProvider implements ProviderTransport {
             apiKey: options.apiKey,
             baseUrl,
             fetchImpl: options.fetchImpl,
-            headers: options.headers,
+            headers: this.extraHeaders,
             apiVersion: options.apiVersion,
             authScheme: 'bearer',
           })
@@ -60,7 +72,7 @@ export class OpenCodeProvider implements ProviderTransport {
             apiKey: options.apiKey,
             baseUrl,
             fetchImpl: options.fetchImpl,
-            headers: options.headers,
+            headers: this.extraHeaders,
             mode: this.family === 'openai-responses' ? 'responses' : 'chat',
           })
   }
