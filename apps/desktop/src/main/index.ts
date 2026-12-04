@@ -1204,7 +1204,11 @@ function registerIpc(): void {
     platform: process.platform,
   }))
 
-  ipcMain.handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => workspace.list())
+  ipcMain.handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
+    const items = workspace.list()
+    smokeLog(`project list: ${items.length}`)
+    return items
+  })
   ipcMain.handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
     const summary = workspace.create(input)
     return { id: summary.id }

@@ -34,7 +34,25 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
   app.process().stdout?.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`))
   try {
     const page = await app.firstWindow({ timeout: 60_000 })
+    page.on('pageerror', (error) => console.error('[pageerror]', error))
+    page.on('console', (message) => {
+      if (message.type() === 'error') console.error('[console]', message.text())
+    })
     await page.waitForSelector('.app-shell')
+    const probe = await page.evaluate(async () => {
+      const ink = (globalThis as unknown as { ink?: InkBridge }).ink
+      if (!ink) return { hasBridge: false, projects: null, error: null }
+      try {
+        return { hasBridge: true, projects: await ink.project.list(), error: null }
+      } catch (error) {
+        return {
+          hasBridge: true,
+          projects: null,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    })
+    console.log('[project probe]', JSON.stringify(probe))
     await expect(page.locator('.titlebar-project')).toContainText(meta.title)
     const appUrl = page.url().split('#')[0]
 
