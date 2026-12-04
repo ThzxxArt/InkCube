@@ -26,7 +26,8 @@
 - **模型能力与预算守卫**：设置页展示模型上下文/输出/工具/JSON/thinking/价格并支持真实 `/models` 探测；新增单章、每日、夜航预算上限与 `pause/warn` 策略，每次模型调用前按 prompt + 输出上限预估硬闸；打包携带 `config/` 模型价格表。
 - **导出与视觉**：Markdown/DOCX 可选目录；Naive UI 全局中文 locale；真实 Electron 新增蓝图编辑、伏笔状态、账本纠正、模型能力表 4 张截图。
 - **统一桌面布局规范**：改用与组件库兼容的 `@unocss/reset/tailwind-compat.css`，移除按钮背景覆盖补丁；主舞台统一使用 `--ink-layout-gutter`（24/20/16px）与 `scrollbar-gutter: stable both-edges`，页面不再各写 `max-width`；所有 `auto-fill` 栅格使用 `minmax(min(100%, Npx), 1fr)`；底栏固定 92px 并支持 1080/900 两档堆叠；路由切换自动回顶。Electron 主链路在 1024 / 1440 / 1920 三种宽度逐页断言文档、主舞台、页面、底栏无横向/纵向溢出，且左右至少 16px、底栏至少 8px 安全边距。
-- **测试基线**：379 个 Vitest / 57 文件；26 个 Chromium E2E（14 交互 + 12 视觉）；真实 Electron 2 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言）；覆盖率语句 96.98% / 分支 90.10% / 函数 97.70% / 行 97.62%。
+- **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。
+- **测试基线**：394 个 Vitest / 59 文件；26 个 Chromium E2E（14 交互 + 12 视觉）；真实 Electron 2 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言）；覆盖率语句 96.96% / 分支 89.91% / 函数 97.77% / 行 97.66%。
 
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。

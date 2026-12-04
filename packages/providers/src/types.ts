@@ -1,6 +1,14 @@
+import type { LlmThinkingSettings } from '@inkcube/contract'
+import { InkError } from '@inkcube/contract'
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
+}
+
+export interface ProviderDelta {
+  type: 'text' | 'reasoning'
+  text: string
 }
 
 export interface CompletionRequest {
@@ -9,15 +17,23 @@ export interface CompletionRequest {
   temperature?: number
   maxTokens?: number
   signal?: AbortSignal
+  /** 使用 SSE；未提供 onDelta 时也会完整聚合后返回 */
+  stream?: boolean
+  /** 思考/推理控制；auto 表示不发送，交给提供商默认值 */
+  thinking?: LlmThinkingSettings
+  onDelta?: (event: ProviderDelta) => void
 }
 
 export interface CompletionResponse {
   text: string
+  reasoning?: string
   finishReason: string | null
   usage?: {
     promptTokens: number
     completionTokens: number
     totalTokens: number
+    reasoningTokens?: number
+    cachedTokens?: number
   }
 }
 
@@ -33,6 +49,11 @@ export interface BaseProviderOptions {
   headers?: Record<string, string>
 }
 
+export interface SseEvent {
+  event: string | null
+  data: string
+}
+
 export function trimBaseUrl(value: string): string {
   return value.replace(/\/+$/u, '')
 }
@@ -45,4 +66,62 @@ export function modelIds(payload: unknown): string[] {
       item && typeof item === 'object' ? String((item as { id?: unknown }).id ?? '') : '',
     )
     .filter((id) => id.length > 0)
+}
+
+/**
+ * 逐帧读取 SSE。只按空行分帧，块内 data: 多行按规范用换行拼接；
+ * 注释、ping 与空 data 会被忽略。
+ */
+export async function consumeSse(
+  response: Response,
+  onEvent: (event: SseEvent) => void,
+): Promise<void> {
+  if (!response.body) {
+    throw new InkError('INK_LLM_UNAVAILABLE', '流式响应缺少 body')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      for (;;) {
+        const match = buffer.match(/\r?\n\r?\n/u)
+        if (!match || match.index === undefined) break
+        const frame = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        emitFrame(frame, onEvent)
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) emitFrame(buffer, onEvent)
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+function emitFrame(frame: string, onEvent: (event: SseEvent) => void): void {
+  const lines = frame.split(/\r?\n/u)
+  let event: string | null = null
+  const data: string[] = []
+  for (const line of lines) {
+    if (!line || line.startsWith(':')) continue
+    if (line.startsWith('event:')) {
+      event = line.slice(6).trim() || null
+    } else if (line.startsWith('data:')) {
+      data.push(line.slice(5).replace(/^ /u, ''))
+    }
+  }
+  if (data.length > 0) onEvent({ event, data: data.join('\n') })
+}
+
+export function applyReasoningEffort(
+  thinking: LlmThinkingSettings | undefined,
+  fallback?: string,
+): string | undefined {
+  if (!thinking) return fallback
+  if (thinking.effort !== 'default') return thinking.effort
+  return fallback
 }

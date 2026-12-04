@@ -32,8 +32,15 @@ const llmBaseUrl = ref('https://api.deepseek.com')
 const llmApiVersion = ref('2026-10-21')
 const llmOpenaiMode = ref<'chat' | 'responses'>('chat')
 const llmOpencodeFamily = ref<OpenCodeFamily>('openai')
-const llmDrafter = ref('deepseek-v4-flash')
+const llmDrafter = ref('deepseek-flash')
 const llmReviewer = ref('deepseek-v4-pro')
+const llmStream = ref(false)
+const llmThinkingMode = ref<'auto' | 'off' | 'on' | 'adaptive'>('auto')
+const llmReasoningEffort = ref<
+  'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+>('default')
+const llmThinkingBudget = ref<number | null>(null)
+const llmThinkingDisplay = ref<'summarized' | 'omitted'>('summarized')
 const llmTesting = ref(false)
 const llmProbing = ref(false)
 const llmTestMessage = ref('')
@@ -77,6 +84,26 @@ const opencodeFamilyOptions = [
   { label: 'OpenAI Responses', value: 'openai-responses' },
   { label: 'Anthropic Messages', value: 'anthropic' },
 ]
+const thinkingModeOptions = [
+  { label: '自动（不传，使用提供商默认）', value: 'auto' },
+  { label: '关闭思考', value: 'off' },
+  { label: '开启思考', value: 'on' },
+  { label: '自适应思考', value: 'adaptive' },
+]
+const reasoningEffortOptions = [
+  { label: '默认（不传）', value: 'default' },
+  { label: 'none', value: 'none' },
+  { label: 'minimal', value: 'minimal' },
+  { label: 'low', value: 'low' },
+  { label: 'medium', value: 'medium' },
+  { label: 'high', value: 'high' },
+  { label: 'xhigh', value: 'xhigh' },
+  { label: 'max', value: 'max' },
+]
+const thinkingDisplayOptions = [
+  { label: '摘要（summarized）', value: 'summarized' },
+  { label: '省略（omitted）', value: 'omitted' },
+]
 const themeOptions = [
   { label: '暗色', value: 'dark' },
   { label: '亮色', value: 'light' },
@@ -102,7 +129,7 @@ const providerDefaults: Record<
 > = {
   deepseek: {
     baseUrl: 'https://api.deepseek.com',
-    models: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+    models: { drafter: 'deepseek-flash', reviewer: 'deepseek-v4-pro' },
     opencodeFamily: 'openai',
   },
   openai: {
@@ -141,6 +168,11 @@ async function loadLlm(): Promise<void> {
   llmOpencodeFamily.value = status.opencodeFamily
   llmDrafter.value = status.models.drafter
   llmReviewer.value = status.models.reviewer
+  llmStream.value = status.stream
+  llmThinkingMode.value = status.thinking.mode
+  llmReasoningEffort.value = status.thinking.effort
+  llmThinkingBudget.value = status.thinking.budgetTokens
+  llmThinkingDisplay.value = status.thinking.display
   keyConfigured.value = status.configured
   keyTail.value = status.keyTail
   capabilities.value = await window.ink.llm.capabilities()
@@ -166,7 +198,7 @@ async function testLlm(): Promise<void> {
     await save()
     const result = await window.ink.llm.test()
     llmTestMessage.value = result.ok
-      ? `连接成功 · ${result.models.length} 个模型`
+      ? `连接成功 · ${result.models.length} 个模型 · 非流式/流式可用 · ${result.latencyMs ?? 0}ms`
       : `连接失败 · ${result.error ?? '未知错误'}`
     message[result.ok ? 'success' : 'error'](llmTestMessage.value)
   } finally {
@@ -218,6 +250,13 @@ async function save(): Promise<void> {
       openaiMode: llmOpenaiMode.value,
       opencodeFamily: llmOpencodeFamily.value,
       models: { drafter: llmDrafter.value.trim(), reviewer: llmReviewer.value.trim() },
+      stream: llmStream.value,
+      thinking: {
+        mode: llmThinkingMode.value,
+        effort: llmReasoningEffort.value,
+        budgetTokens: llmThinkingBudget.value,
+        display: llmThinkingDisplay.value,
+      },
       apiKey: apiKey.value.trim() || undefined,
     })
     keyConfigured.value = status.configured
@@ -355,8 +394,8 @@ watch(
           <span>Base URL</span>
           <n-input v-model:value="llmBaseUrl" placeholder="https://api.example.com/v1" />
         </label>
-        <label v-if="llmProvider === 'openai'" class="field">
-          <span>OpenAI 模式</span>
+        <label v-if="llmProvider === 'openai' || llmProvider === 'deepseek'" class="field">
+          <span>{{ llmProvider === 'deepseek' ? 'DeepSeek 接口族' : 'OpenAI 模式' }}</span>
           <n-select v-model:value="llmOpenaiMode" :options="openaiModeOptions" />
         </label>
         <label v-if="llmProvider === 'opencode'" class="field">
@@ -375,6 +414,32 @@ watch(
           <span>评审模型</span>
           <n-input v-model:value="llmReviewer" placeholder="模型 ID" />
         </label>
+        <div class="switch-row">
+          <span>流式响应（SSE，最终仍聚合为完整文本）</span>
+          <n-switch v-model:value="llmStream" />
+        </div>
+        <label class="field">
+          <span>思考模式</span>
+          <n-select v-model:value="llmThinkingMode" :options="thinkingModeOptions" />
+        </label>
+        <label class="field">
+          <span>推理强度 / reasoning effort</span>
+          <n-select v-model:value="llmReasoningEffort" :options="reasoningEffortOptions" />
+        </label>
+        <label v-if="llmThinkingMode === 'on'" class="field">
+          <span>Anthropic 手动思考预算（token，留空则 adaptive）</span>
+          <n-input-number v-model:value="llmThinkingBudget" :min="1024" :step="1024" clearable />
+        </label>
+        <label v-if="llmThinkingMode === 'on' || llmThinkingMode === 'adaptive'" class="field">
+          <span>Anthropic 思考展示</span>
+          <n-select v-model:value="llmThinkingDisplay" :options="thinkingDisplayOptions" />
+        </label>
+        <p class="panel-note">
+          自动 = 不发送思考字段。DeepSeek 默认开启思考；关闭时发送 thinking.disabled。OpenAI 使用
+          reasoning_effort；Anthropic 使用 thinking + output_config.effort。不同模型支持的 effort
+          值不同，none/minimal 可能被部分模型拒绝；部分 Claude 5.5 / Opus 5.5 也不接受
+          thinking.disabled。
+        </p>
         <p class="panel-note">
           兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。
         </p>
@@ -439,7 +504,10 @@ watch(
           >
           <span v-if="llmTestMessage" class="ink-muted">{{ llmTestMessage }}</span>
         </div>
-        <p class="panel-note">存系统钥匙串；不落明文到项目目录、日志或轨迹。</p>
+        <p class="panel-note">
+          存系统钥匙串；不落明文到项目目录、日志或轨迹。测试连接会读取
+          /models，并各发送一次最小非流式/流式补全（会计费）。
+        </p>
       </section>
 
       <section class="panel">

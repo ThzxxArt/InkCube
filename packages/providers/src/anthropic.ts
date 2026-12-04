@@ -1,5 +1,7 @@
+import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import {
+  consumeSse,
   modelIds,
   trimBaseUrl,
   type BaseProviderOptions,
@@ -19,11 +21,13 @@ export interface AnthropicCompatibleOptions extends BaseProviderOptions {
 }
 
 interface AnthropicPayload {
-  content?: Array<{ type?: string; text?: string }> | string
+  content?: Array<{ type?: string; text?: string; thinking?: string }> | string
   stop_reason?: string | null
   usage?: {
     input_tokens?: number
     output_tokens?: number
+    cache_read_input_tokens?: number
+    cache_creation_input_tokens?: number
   }
   error?: { message?: string }
 }
@@ -77,15 +81,25 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const messages = request.messages
       .filter((message) => message.role !== 'system')
       .map((message: ChatMessage) => ({ role: message.role, content: message.content }))
+    const budget = thinkingBudget(request.thinking)
+    const stream = request.stream === true || request.onDelta !== undefined
     const body: Record<string, unknown> = {
       model: request.model,
-      max_tokens: request.maxTokens ?? 4096,
+      max_tokens: Math.max(request.maxTokens ?? 4096, budget ? budget + 1024 : 0),
       messages,
+      stream,
     }
     if (system) body.system = system
-    if (this.sendSampling && request.temperature !== undefined) {
+    if (
+      this.sendSampling &&
+      request.temperature !== undefined &&
+      thinkingDisabled(request.thinking)
+    ) {
       body.temperature = request.temperature
     }
+    applyThinking(body, request.thinking)
+    const effort = thinkingEffort(request.thinking)
+    if (effort) body.output_config = { effort }
 
     const response = await this.fetchImpl(`${this.baseUrl}/messages`, {
       method: 'POST',
@@ -97,30 +111,146 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型调用失败：${response.status}`)
     }
+    if (stream) return this.readStream(response, request)
     const payload = (await response.json()) as AnthropicPayload
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
-    const text =
-      typeof payload.content === 'string'
-        ? payload.content
-        : (payload.content ?? [])
-            .filter((item) => item.type === 'text' && typeof item.text === 'string')
-            .map((item) => item.text)
-            .join('')
+    const text = textFromContent(payload.content)
     if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
     const input = payload.usage?.input_tokens ?? 0
     const output = payload.usage?.output_tokens ?? 0
     return {
       text,
+      reasoning: reasoningFromContent(payload.content),
       finishReason: payload.stop_reason ?? null,
       usage: payload.usage
         ? {
             promptTokens: input,
             completionTokens: output,
             totalTokens: input + output,
+            ...(payload.usage.cache_read_input_tokens !== undefined
+              ? { cachedTokens: payload.usage.cache_read_input_tokens }
+              : {}),
           }
         : undefined,
     }
   }
+
+  private async readStream(
+    response: Response,
+    request: CompletionRequest,
+  ): Promise<CompletionResponse> {
+    let text = ''
+    let reasoning = ''
+    let finishReason: string | null = null
+    let inputTokens = 0
+    let outputTokens = 0
+    let cachedTokens: number | undefined
+    await consumeSse(response, ({ data, event }) => {
+      if (!data) return
+      let payload: Record<string, unknown>
+      try {
+        payload = JSON.parse(data) as Record<string, unknown>
+      } catch {
+        return
+      }
+      const type = String(payload.type ?? event ?? '')
+      if (type === 'error') {
+        const message = (payload.error as { message?: string } | undefined)?.message
+        throw new InkError('INK_LLM_UNAVAILABLE', message ?? 'Anthropic 流式响应错误')
+      }
+      if (type === 'message_start') {
+        const usage = (payload.message as { usage?: AnthropicPayload['usage'] } | undefined)?.usage
+        inputTokens = usage?.input_tokens ?? 0
+        cachedTokens = usage?.cache_read_input_tokens
+        return
+      }
+      if (type === 'content_block_delta') {
+        const delta = payload.delta as
+          { type?: string; text?: string; thinking?: string } | undefined
+        if (delta?.type === 'text_delta' && delta.text) {
+          text += delta.text
+          request.onDelta?.({ type: 'text', text: delta.text })
+        }
+        if (delta?.type === 'thinking_delta' && delta.thinking) {
+          reasoning += delta.thinking
+          request.onDelta?.({ type: 'reasoning', text: delta.thinking })
+        }
+        return
+      }
+      if (type === 'message_delta') {
+        const delta = payload.delta as { stop_reason?: string | null } | undefined
+        finishReason = delta?.stop_reason ?? finishReason
+        const usage = payload.usage as AnthropicPayload['usage'] | undefined
+        if (usage?.output_tokens !== undefined) outputTokens = usage.output_tokens
+        if (usage?.cache_read_input_tokens !== undefined) {
+          cachedTokens = usage.cache_read_input_tokens
+        }
+      }
+    })
+    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+    return {
+      text,
+      reasoning: reasoning || undefined,
+      finishReason,
+      usage:
+        inputTokens || outputTokens
+          ? {
+              promptTokens: inputTokens,
+              completionTokens: outputTokens,
+              totalTokens: inputTokens + outputTokens,
+              ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+            }
+          : undefined,
+    }
+  }
+}
+
+function textFromContent(content: AnthropicPayload['content']): string {
+  if (typeof content === 'string') return content
+  return (content ?? [])
+    .filter((item) => item.type === 'text' && typeof item.text === 'string')
+    .map((item) => item.text)
+    .join('')
+}
+
+function reasoningFromContent(content: AnthropicPayload['content']): string | undefined {
+  if (typeof content === 'string') return undefined
+  const reasoning = (content ?? [])
+    .filter((item) => item.type === 'thinking' && typeof item.thinking === 'string')
+    .map((item) => item.thinking)
+    .join('')
+  return reasoning || undefined
+}
+
+function thinkingDisabled(thinking: LlmThinkingSettings | undefined): boolean {
+  return !thinking || thinking.mode === 'off'
+}
+
+function thinkingBudget(thinking: LlmThinkingSettings | undefined): number | undefined {
+  if (!thinking || thinking.mode !== 'on') return undefined
+  if (!thinking.budgetTokens || thinking.budgetTokens <= 0) return undefined
+  return Math.max(1024, Math.round(thinking.budgetTokens))
+}
+
+function thinkingEffort(thinking: LlmThinkingSettings | undefined): string | undefined {
+  if (!thinking || thinking.mode === 'off' || thinking.effort === 'default') return undefined
+  if (thinking.effort === 'none' || thinking.effort === 'minimal') return undefined
+  return thinking.effort
+}
+
+function applyThinking(
+  body: Record<string, unknown>,
+  thinking: LlmThinkingSettings | undefined,
+): void {
+  if (!thinking || thinking.mode === 'auto') return
+  if (thinking.mode === 'off') {
+    body.thinking = { type: 'disabled' }
+    return
+  }
+  const budget = thinkingBudget(thinking)
+  body.thinking = budget
+    ? { type: 'enabled', budget_tokens: budget }
+    : { type: 'adaptive', display: thinking.display }
 }
 
 export function createAnthropicCompatibleProvider(

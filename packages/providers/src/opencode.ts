@@ -16,6 +16,8 @@ export interface OpenCodeProviderOptions extends BaseProviderOptions {
   family?: OpenCodeFamily
   apiVersion?: string
   modelsUrl?: string
+  /** 兼容网关的输出上限字段；OpenAI Chat 默认 max_tokens */
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens'
   /** OpenCode Go 要求的稳定会话 ID；缺省时按 provider 实例生成 */
   sessionId?: string
 }
@@ -74,6 +76,7 @@ export class OpenCodeProvider implements ProviderTransport {
             fetchImpl: options.fetchImpl,
             headers: this.extraHeaders,
             mode: this.family === 'openai-responses' ? 'responses' : 'chat',
+            maxTokensField: options.maxTokensField ?? 'max_tokens',
           })
   }
 

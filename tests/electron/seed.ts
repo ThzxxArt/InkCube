@@ -225,14 +225,14 @@ try {
     chapterNo: 4,
     agentId: 'drafter',
     stage: 'P3',
-    model: 'deepseek-v4-flash',
+    model: 'deepseek-flash',
   })
   trace.appendRequest(run.id, {
     messages: [
       { role: 'system', content: '你是 InkCube 的执笔。' },
       { role: 'user', content: '写第 4 章初稿。' },
     ],
-    model: 'deepseek-v4-flash',
+    model: 'deepseek-flash',
     temperature: 1.1,
     maxOutputTokens: 12000,
   })

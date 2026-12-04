@@ -14,6 +14,19 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
+function sse(frames: string[], status = 200): Response {
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const frame of frames) controller.enqueue(encoder.encode(frame))
+        controller.close()
+      },
+    }),
+    { status, headers: { 'content-type': 'text/event-stream' } },
+  )
+}
+
 interface Call {
   url: string
   init?: RequestInit
@@ -48,7 +61,7 @@ describe('OpenAI-compatible provider', () => {
     expect(headers['x-tenant']).toBe('ink')
     expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
       model: 'gpt-test',
-      max_tokens: 64,
+      max_completion_tokens: 64,
       temperature: 0.2,
       stream: false,
     })
@@ -169,6 +182,271 @@ describe('OpenAI-compatible provider', () => {
     })
   })
 
+  it('chat 推理参数、流式 SSE 与 usage 聚合', async () => {
+    const calls: Call[] = []
+    const deltas: string[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'sk',
+      baseUrl: 'https://x/v1',
+      style: 'deepseek',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return sse([
+          'data: {"choices":[{"delta":{"reasoning_content":"先想"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5,"completion_tokens_details":{"reasoning_tokens":1}}}\n\n',
+          'data: [DONE]\n\n',
+        ])
+      }) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 128,
+      temperature: 0.7,
+      stream: true,
+      thinking: {
+        mode: 'on',
+        effort: 'high',
+        budgetTokens: null,
+        display: 'summarized',
+      },
+      onDelta: (delta) => deltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(result).toMatchObject({
+      text: '你好',
+      reasoning: '先想',
+      finishReason: 'stop',
+      usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5, reasoningTokens: 1 },
+    })
+    expect(deltas).toEqual(['reasoning:先想', 'text:你好'])
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
+    expect(body).toMatchObject({
+      model: 'deepseek-flash',
+      max_tokens: 128,
+      stream: true,
+      stream_options: { include_usage: true },
+      thinking: { type: 'enabled' },
+      reasoning_effort: 'high',
+    })
+    expect(body.temperature).toBeUndefined()
+  })
+
+  it('Responses 流式 reasoning_text / output_text / completed', async () => {
+    const calls: Call[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'sk',
+      baseUrl: 'https://api.openai.com/v1',
+      mode: 'responses',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return sse([
+          'event: response.reasoning_text.delta\ndata: {"type":"response.reasoning_text.delta","delta":"推理"}\n\n',
+          'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"正文"}\n\n',
+          'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}}\n\n',
+        ])
+      }) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'gpt-6.1-sol',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 64,
+      stream: true,
+      thinking: {
+        mode: 'on',
+        effort: 'high',
+        budgetTokens: null,
+        display: 'summarized',
+      },
+    })
+    expect(result).toMatchObject({
+      text: '正文',
+      reasoning: '推理',
+      finishReason: 'completed',
+      usage: { promptTokens: 4, completionTokens: 3, totalTokens: 7 },
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
+    expect(body).toMatchObject({
+      max_output_tokens: 64,
+      stream: true,
+      reasoning: { effort: 'high' },
+    })
+    expect(body.temperature).toBeUndefined()
+  })
+
+  it('covers thinking toggles, reasoning fields and stream error paths', async () => {
+    const bodyFor = async (
+      options: Partial<ConstructorParameters<typeof OpenAICompatibleProvider>[0]>,
+      request: Parameters<OpenAICompatibleProvider['complete']>[0],
+    ): Promise<Record<string, unknown>> => {
+      let body: Record<string, unknown> = {}
+      const provider = new OpenAICompatibleProvider({
+        apiKey: 'x',
+        baseUrl: 'https://x/v1',
+        fetchImpl: (async (_url: string, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body)) as Record<string, unknown>
+          return json({ choices: [{ message: { content: 'ok' } }] })
+        }) as typeof fetch,
+        ...options,
+      })
+      await provider.complete(request)
+      return body
+    }
+
+    const thinking = {
+      mode: 'off' as const,
+      effort: 'none' as const,
+      budgetTokens: null,
+      display: 'summarized' as const,
+    }
+    const deepseekOff = await bodyFor(
+      { style: 'deepseek' },
+      {
+        model: 'deepseek-flash',
+        messages: [],
+        maxTokens: 32,
+        temperature: 0.5,
+        thinking,
+      },
+    )
+    expect(deepseekOff).toMatchObject({
+      max_tokens: 32,
+      temperature: 0.5,
+      reasoning_effort: 'none',
+      thinking: { type: 'disabled' },
+    })
+
+    const deepseekAdaptive = await bodyFor(
+      { style: 'deepseek' },
+      {
+        model: 'deepseek-flash',
+        messages: [],
+        thinking: { ...thinking, mode: 'adaptive', effort: 'high' },
+      },
+    )
+    expect(deepseekAdaptive).toMatchObject({
+      thinking: { type: 'enabled' },
+      reasoning_effort: 'high',
+    })
+    expect(deepseekAdaptive.temperature).toBeUndefined()
+
+    const customField = await bodyFor(
+      { maxTokensField: 'max_tokens' },
+      { model: 'x', messages: [], maxTokens: 8 },
+    )
+    expect(customField.max_tokens).toBe(8)
+
+    const nonstream = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://x/v1',
+      fetchImpl: (async () =>
+        json({
+          choices: [
+            {
+              message: { content: '正文', reasoning_content: '思考' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: {
+            prompt_tokens: 1,
+            completion_tokens: 2,
+            prompt_tokens_details: { cached_tokens: 1 },
+            completion_tokens_details: { reasoning_tokens: 2 },
+          },
+        })) as typeof fetch,
+    })
+    expect(await nonstream.complete({ model: 'x', messages: [] })).toMatchObject({
+      text: '正文',
+      reasoning: '思考',
+      usage: { cachedTokens: 1, reasoningTokens: 2 },
+    })
+
+    const stream = (frame: string) =>
+      new OpenAICompatibleProvider({
+        apiKey: 'x',
+        baseUrl: 'https://x/v1',
+        fetchImpl: (async () => sse([frame])) as typeof fetch,
+      })
+    await expect(
+      stream('data: {"error":{"message":"stream bad"}}\n\n').complete({
+        model: 'x',
+        messages: [],
+        stream: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_UNAVAILABLE' })
+    await expect(
+      stream('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n').complete({
+        model: 'x',
+        messages: [],
+        stream: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
+  })
+
+  it('covers Responses stream errors, sparse deltas and final fallback', async () => {
+    const streamProvider = (frames: string[]) =>
+      new OpenAICompatibleProvider({
+        apiKey: 'x',
+        baseUrl: 'https://x/v1',
+        mode: 'responses',
+        fetchImpl: (async () => sse(frames)) as typeof fetch,
+      })
+
+    await expect(
+      streamProvider([
+        'event: error\ndata: {"type":"error","error":{"message":"bad"}}\n\n',
+      ]).complete({ model: 'x', messages: [], stream: true }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_UNAVAILABLE' })
+
+    const fallback = await streamProvider([
+      'event: response.reasoning_text.delta\ndata: {"type":"response.reasoning_text.delta","delta":12}\n\n',
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"文本"}\n\n',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"最终"}]}],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+    ]).complete({ model: 'x', messages: [], stream: true })
+    expect(fallback.text).toBe('文本')
+    expect(fallback.finishReason).toBe('completed')
+
+    const reasoningStream = await streamProvider([
+      'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"摘要"}\n\n',
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"正文"}\n\n',
+    ]).complete({ model: 'x', messages: [], stream: true })
+    expect(reasoningStream.reasoning).toBe('摘要')
+
+    await expect(
+      streamProvider(['event: response.output_text.delta\ndata: not-json\n\n']).complete({
+        model: 'x',
+        messages: [],
+        stream: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
+  })
+
+  it('parses Responses reasoning output and usage detail branches', async () => {
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://x/v1',
+      mode: 'responses',
+      fetchImpl: (async () =>
+        json({
+          output: [
+            { type: 'reasoning', summary: [{ text: '摘要' }], content: [{ text: '思考' }] },
+            { type: 'message', content: [{ type: 'output_text', text: '正文' }] },
+          ],
+          usage: {
+            input_tokens: 2,
+            output_tokens: 3,
+            input_tokens_details: { cached_tokens: 1 },
+            output_tokens_details: { reasoning_tokens: 2 },
+          },
+        })) as typeof fetch,
+    })
+    expect(await provider.complete({ model: 'x', messages: [] })).toMatchObject({
+      text: '正文',
+      reasoning: '摘要思考',
+      usage: { cachedTokens: 1, reasoningTokens: 2 },
+    })
+  })
+
   it('auth / server / empty output / models', async () => {
     const make = (body: unknown, status = 200) =>
       new OpenAICompatibleProvider({
@@ -260,6 +538,175 @@ describe('Anthropic-compatible provider', () => {
     const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
     expect(body.max_tokens).toBe(4096)
     expect(body.temperature).toBe(0.3)
+  })
+
+  it('adaptive thinking / output_config.effort / 流式 thinking_delta', async () => {
+    const calls: Call[] = []
+    const deltas: string[] = []
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'sk-ant',
+      baseUrl: 'https://api.anthropic.com/v1',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return sse([
+          'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":9,"cache_read_input_tokens":2}}}\n\n',
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"推理"}}\n\n',
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"正文"}}\n\n',
+          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}\n\n',
+          'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+        ])
+      }) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'claude-opus-5-5',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 2048,
+      stream: true,
+      thinking: {
+        mode: 'adaptive',
+        effort: 'high',
+        budgetTokens: null,
+        display: 'summarized',
+      },
+      onDelta: (delta) => deltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(result).toMatchObject({
+      text: '正文',
+      reasoning: '推理',
+      finishReason: 'end_turn',
+      usage: { promptTokens: 9, completionTokens: 4, totalTokens: 13, cachedTokens: 2 },
+    })
+    expect(deltas).toEqual(['reasoning:推理', 'text:正文'])
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
+    expect(body).toMatchObject({
+      stream: true,
+      thinking: { type: 'adaptive', display: 'summarized' },
+      output_config: { effort: 'high' },
+    })
+  })
+
+  it('manual thinking budget 保证 max_tokens 大于 budget', async () => {
+    const calls: Call[] = []
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://x/v1',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({ content: [{ type: 'text', text: 'ok' }] })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'claude-legacy',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 100,
+      thinking: {
+        mode: 'on',
+        effort: 'default',
+        budgetTokens: 2048,
+        display: 'summarized',
+      },
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
+    expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 2048 })
+    expect(Number(body.max_tokens)).toBeGreaterThan(2048)
+  })
+
+  it('covers disabled/adaptive thinking, sparse stream events and cache usage', async () => {
+    const bodyFor = async (
+      request: Parameters<AnthropicCompatibleProvider['complete']>[0],
+      options: Partial<ConstructorParameters<typeof AnthropicCompatibleProvider>[0]> = {},
+    ): Promise<Record<string, unknown>> => {
+      let body: Record<string, unknown> = {}
+      const provider = new AnthropicCompatibleProvider({
+        apiKey: 'x',
+        baseUrl: 'https://x/v1',
+        sendSampling: true,
+        fetchImpl: (async (_url: string, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body)) as Record<string, unknown>
+          return json({ content: [{ type: 'text', text: 'ok' }] })
+        }) as typeof fetch,
+        ...options,
+      })
+      await provider.complete(request)
+      return body
+    }
+
+    const off = await bodyFor({
+      model: 'x',
+      messages: [],
+      maxTokens: 128,
+      temperature: 0.4,
+      thinking: { mode: 'off', effort: 'default', budgetTokens: null, display: 'summarized' },
+    })
+    expect(off).toMatchObject({ thinking: { type: 'disabled' }, temperature: 0.4 })
+    expect(off.output_config).toBeUndefined()
+
+    const adaptive = await bodyFor({
+      model: 'x',
+      messages: [],
+      thinking: { mode: 'adaptive', effort: 'none', budgetTokens: null, display: 'omitted' },
+    })
+    expect(adaptive).toMatchObject({
+      thinking: { type: 'adaptive', display: 'omitted' },
+    })
+    expect(adaptive.output_config).toBeUndefined()
+
+    const on = await bodyFor({
+      model: 'x',
+      messages: [],
+      thinking: { mode: 'on', effort: 'minimal', budgetTokens: null, display: 'summarized' },
+    })
+    expect(on.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+
+    const nonstream = new AnthropicCompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://x/v1',
+      fetchImpl: (async () =>
+        json({
+          content: [
+            { type: 'thinking', thinking: '思考' },
+            { type: 'text', text: '正文' },
+          ],
+          stop_reason: 'end_turn',
+        })) as typeof fetch,
+    })
+    expect(await nonstream.complete({ model: 'x', messages: [] })).toMatchObject({
+      text: '正文',
+      reasoning: '思考',
+      finishReason: 'end_turn',
+    })
+
+    const streamProvider = (frames: string[]) =>
+      new AnthropicCompatibleProvider({
+        apiKey: 'x',
+        baseUrl: 'https://x/v1',
+        fetchImpl: (async () => sse(frames)) as typeof fetch,
+      })
+    await expect(
+      streamProvider([
+        'event: error\ndata: {"type":"error","error":{"message":"bad"}}\n\n',
+      ]).complete({ model: 'x', messages: [], stream: true }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_UNAVAILABLE' })
+
+    const cache = await streamProvider([
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":2}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1,"cache_read_input_tokens":3}}\n\n',
+    ]).complete({ model: 'x', messages: [], stream: true })
+    expect(cache.usage).toEqual({
+      promptTokens: 2,
+      completionTokens: 1,
+      totalTokens: 3,
+      cachedTokens: 3,
+    })
+
+    await expect(
+      streamProvider(['event: content_block_delta\ndata: not-json\n\n']).complete({
+        model: 'x',
+        messages: [],
+        stream: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
   })
 
   it('models + error branches', async () => {

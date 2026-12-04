@@ -62,10 +62,12 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.titlebar-project')).toContainText(meta.title)
     const appUrl = page.url().split('#')[0]
 
-    const screenshot = async (name: string): Promise<void> => {
-      await page.evaluate(() => {
-        document.querySelector<HTMLElement>('.main-stage')?.scrollTo({ top: 0, left: 0 })
-      })
+    const screenshot = async (name: string, resetScroll = true): Promise<void> => {
+      if (resetScroll) {
+        await page.evaluate(() => {
+          document.querySelector<HTMLElement>('.main-stage')?.scrollTo({ top: 0, left: 0 })
+        })
+      }
       await page.waitForTimeout(350)
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
@@ -248,8 +250,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()
     await screenshot('09-settings')
     await page.locator('.model-table-wrap').scrollIntoViewIfNeeded()
-    await expect(page.locator('.model-table')).toContainText('deepseek-v4-flash')
-    await screenshot('20-settings-models')
+    await expect(page.locator('.model-table')).toContainText('deepseek-flash')
+    await screenshot('20-settings-models', false)
 
     await go('/onboarding')
     await expect(page.locator('.wizard-steps')).toContainText('文风层')
@@ -323,6 +325,13 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           openaiMode: 'chat',
           opencodeFamily: 'openai',
           models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
+          stream: false,
+          thinking: {
+            mode: 'auto',
+            effort: 'default',
+            budgetTokens: null,
+            display: 'summarized',
+          },
           apiKey: 'sk-e2e-12345678',
         })
         const search = await ink.search.query(projectId, '码头', 10)

@@ -69,6 +69,13 @@ const llmSettings = z.object({
     drafter: z.string().trim().min(1).max(200),
     reviewer: z.string().trim().min(1).max(200),
   }),
+  stream: z.boolean(),
+  thinking: z.object({
+    mode: z.enum(['auto', 'off', 'on', 'adaptive']),
+    effort: z.enum(['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']),
+    budgetTokens: z.number().int().min(1024).max(1_000_000).nullable(),
+    display: z.enum(['summarized', 'omitted']),
+  }),
   apiKey: z.string().trim().max(4096).optional(),
 })
 

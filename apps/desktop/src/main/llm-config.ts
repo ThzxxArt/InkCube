@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { InkError } from '@inkcube/contract'
-import type { LlmProviderId, LlmSettings } from '@inkcube/contract'
+import type {
+  LlmProviderId,
+  LlmReasoningEffort,
+  LlmSettings,
+  LlmThinkingMode,
+} from '@inkcube/contract'
 import {
   createAnthropicCompatibleProvider,
   createDeepSeekProvider,
@@ -19,7 +24,14 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
     apiVersion: '2026-10-21',
     openaiMode: 'chat',
     opencodeFamily: 'openai',
-    models: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+    models: { drafter: 'deepseek-flash', reviewer: 'deepseek-v4-pro' },
+    stream: false,
+    thinking: {
+      mode: 'auto',
+      effort: 'default',
+      budgetTokens: null,
+      display: 'summarized',
+    },
   },
   openai: {
     provider: 'openai',
@@ -28,6 +40,13 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
     openaiMode: 'chat',
     opencodeFamily: 'openai',
     models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
+    stream: false,
+    thinking: {
+      mode: 'auto',
+      effort: 'default',
+      budgetTokens: null,
+      display: 'summarized',
+    },
   },
   anthropic: {
     provider: 'anthropic',
@@ -36,6 +55,13 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
     openaiMode: 'chat',
     opencodeFamily: 'anthropic',
     models: { drafter: 'claude-sonnet-5-5', reviewer: 'claude-opus-5-5' },
+    stream: false,
+    thinking: {
+      mode: 'auto',
+      effort: 'default',
+      budgetTokens: null,
+      display: 'summarized',
+    },
   },
   opencode: {
     provider: 'opencode',
@@ -44,6 +70,13 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
     openaiMode: 'chat',
     opencodeFamily: 'openai',
     models: { drafter: 'kimi-k3', reviewer: 'claude-sonnet-5-5' },
+    stream: false,
+    thinking: {
+      mode: 'auto',
+      effort: 'default',
+      budgetTokens: null,
+      display: 'summarized',
+    },
   },
 }
 
@@ -72,6 +105,8 @@ export function loadLlmSettings(path: string): LlmSettings {
             ? raw.models.reviewer
             : defaults.models.reviewer,
       },
+      stream: raw.stream === true,
+      thinking: normalizeThinking(raw.thinking, defaults.thinking),
     }
   } catch {
     return { ...LLM_DEFAULTS.deepseek }
@@ -84,6 +119,9 @@ export function saveLlmSettings(path: string, settings: LlmSettings): void {
   }
   if (!settings.models.drafter.trim() || !settings.models.reviewer.trim()) {
     throw new InkError('INK_PROJECT_INVALID_FIELD', 'drafter/reviewer 模型不能为空')
+  }
+  if (!settings.thinking || !THINKING_MODES.has(settings.thinking.mode)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '思考模式非法')
   }
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(settings, null, 2), 'utf8')
@@ -98,7 +136,11 @@ export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
 export function createLlmProvider(settings: LlmSettings, apiKey: string): ProviderTransport {
   switch (settings.provider) {
     case 'deepseek':
-      return createDeepSeekProvider({ apiKey, baseUrl: settings.baseUrl })
+      return createDeepSeekProvider({
+        apiKey,
+        baseUrl: settings.baseUrl,
+        mode: settings.openaiMode,
+      })
     case 'openai':
       return createOpenAICompatibleProvider({
         apiKey,
@@ -123,4 +165,34 @@ export function createLlmProvider(settings: LlmSettings, apiKey: string): Provid
 
 function isProvider(value: unknown): value is LlmProviderId {
   return value === 'deepseek' || value === 'openai' || value === 'anthropic' || value === 'opencode'
+}
+
+const THINKING_MODES = new Set<LlmThinkingMode>(['auto', 'off', 'on', 'adaptive'])
+const EFFORTS = new Set<LlmReasoningEffort>([
+  'default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+])
+
+function normalizeThinking(
+  raw: Partial<LlmSettings['thinking']> | undefined,
+  fallback: LlmSettings['thinking'],
+): LlmSettings['thinking'] {
+  return {
+    mode: raw?.mode && THINKING_MODES.has(raw.mode) ? raw.mode : fallback.mode,
+    effort: raw?.effort && EFFORTS.has(raw.effort) ? raw.effort : fallback.effort,
+    budgetTokens:
+      typeof raw?.budgetTokens === 'number' &&
+      Number.isInteger(raw.budgetTokens) &&
+      raw.budgetTokens >= 1024 &&
+      raw.budgetTokens <= 1_000_000
+        ? raw.budgetTokens
+        : null,
+    display: raw?.display === 'omitted' ? 'omitted' : 'summarized',
+  }
 }

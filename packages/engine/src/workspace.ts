@@ -426,14 +426,14 @@ export class WorkspaceService {
       chapterNo: 4,
       agentId: 'outliner',
       stage: 'P2',
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
     })
     trace.appendRequest(run.id, {
       messages: [
         { role: 'system', content: '你是 InkCube 的章卡策划。' },
         { role: 'user', content: '为《雾港档案》设计第 4 章章卡。' },
       ],
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       temperature: 0.9,
       maxOutputTokens: 1800,
     })
@@ -2359,6 +2359,8 @@ export class WorkspaceService {
       temperature?: number
       maxOutputTokens?: number
       context_meta?: unknown
+      stream?: boolean
+      thinking?: unknown
     },
   ): void {
     const { handle } = this.handleFor(rootPathInput)
@@ -2405,6 +2407,8 @@ export class WorkspaceService {
     model?: string
     temperature?: number
     maxOutputTokens?: number
+    stream?: boolean
+    thinking?: unknown
   } {
     const { handle } = this.handleFor(rootPathInput)
     const trace = new TraceService(handle.database)
@@ -2432,13 +2436,22 @@ export class WorkspaceService {
     }
     const requestEvent = scoped.filter((event) => event.kind === 'inject').at(-1)
     const meta = requestEvent?.payload as
-      { model?: string; temperature?: number; maxOutputTokens?: number } | undefined
+      | {
+          model?: string
+          temperature?: number
+          maxOutputTokens?: number
+          stream?: boolean
+          thinking?: unknown
+        }
+      | undefined
     return {
       run,
       messages,
       model: meta?.model ?? run.model,
       temperature: meta?.temperature,
       maxOutputTokens: meta?.maxOutputTokens,
+      stream: meta?.stream,
+      thinking: meta?.thinking,
     }
   }
 

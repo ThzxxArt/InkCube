@@ -1,5 +1,7 @@
+import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import {
+  consumeSse,
   modelIds,
   trimBaseUrl,
   type BaseProviderOptions,
@@ -9,19 +11,37 @@ import {
 } from './types.js'
 
 export interface OpenAICompatibleOptions extends BaseProviderOptions {
-  /** chat = /v1/chat/completions；responses = /v1/responses（GPT 新接口） */
+  /** chat = /v1/chat/completions；responses = /v1/responses */
   mode?: 'chat' | 'responses'
+  /**
+   * openai：reasoning_effort / reasoning.effort，max_completion_tokens；
+   * deepseek：额外发送 thinking.type，并继续使用 max_tokens。
+   */
+  style?: 'openai' | 'deepseek'
+  /** 兼容网关使用的输出上限字段；默认按 style 选择 */
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens'
 }
 
 interface ChatPayload {
   choices?: Array<{
-    message?: { content?: string | null }
+    message?: {
+      content?: string | null
+      reasoning_content?: string | null
+      reasoning?: string | null
+    }
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      reasoning?: string | null
+    }
     finish_reason?: string | null
   }>
   usage?: {
     prompt_tokens?: number
     completion_tokens?: number
     total_tokens?: number
+    prompt_tokens_details?: { cached_tokens?: number }
+    completion_tokens_details?: { reasoning_tokens?: number }
   }
   error?: { message?: string }
 }
@@ -29,7 +49,9 @@ interface ChatPayload {
 interface ResponsesPayload {
   output_text?: string
   output?: Array<{
+    type?: string
     content?: Array<{ type?: string; text?: string }>
+    summary?: Array<{ type?: string; text?: string }>
   }>
   status?: string
   incomplete_details?: { reason?: string }
@@ -37,6 +59,8 @@ interface ResponsesPayload {
     input_tokens?: number
     output_tokens?: number
     total_tokens?: number
+    input_tokens_details?: { cached_tokens?: number }
+    output_tokens_details?: { reasoning_tokens?: number }
   }
   error?: { message?: string }
 }
@@ -46,6 +70,8 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   protected readonly baseUrl: string
   protected readonly fetchImpl: typeof fetch
   private readonly mode: 'chat' | 'responses'
+  private readonly style: 'openai' | 'deepseek'
+  private readonly maxTokensField: 'max_tokens' | 'max_completion_tokens'
   private readonly extraHeaders: Record<string, string>
 
   constructor(options: OpenAICompatibleOptions) {
@@ -53,6 +79,9 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     this.baseUrl = trimBaseUrl(options.baseUrl ?? 'https://api.openai.com/v1')
     this.fetchImpl = options.fetchImpl ?? fetch
     this.mode = options.mode ?? 'chat'
+    this.style = options.style ?? 'openai'
+    this.maxTokensField =
+      options.maxTokensField ?? (this.style === 'deepseek' ? 'max_tokens' : 'max_completion_tokens')
     this.extraHeaders = options.headers ?? {}
   }
 
@@ -80,19 +109,36 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   private async completeChat(request: CompletionRequest): Promise<CompletionResponse> {
+    const stream = request.stream === true || request.onDelta !== undefined
+    const body: Record<string, unknown> = {
+      model: request.model,
+      messages: request.messages,
+      stream,
+    }
+    if (this.style === 'deepseek') {
+      if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens
+    } else if (request.maxTokens !== undefined) {
+      body[this.maxTokensField] = request.maxTokens
+    }
+    if (request.temperature !== undefined && shouldSendTemperature(request.thinking)) {
+      body.temperature = request.temperature
+    }
+    const effort = reasoningEffort(request.thinking)
+    if (effort) body.reasoning_effort = effort
+    if (this.style === 'deepseek') {
+      const thinking = deepSeekThinking(request.thinking)
+      if (thinking) body.thinking = thinking
+    }
+    if (stream) body.stream_options = { include_usage: true }
+
     const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: this.headers(),
       signal: request.signal,
-      body: JSON.stringify({
-        model: request.model,
-        messages: request.messages,
-        temperature: request.temperature,
-        max_tokens: request.maxTokens,
-        stream: false,
-      }),
+      body: JSON.stringify(body),
     })
     await this.assertOk(response)
+    if (stream) return this.readChatStream(response, request)
     const payload = (await response.json()) as ChatPayload
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const choice = payload.choices?.[0]
@@ -100,60 +146,135 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
     return {
       text,
+      reasoning: choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? undefined,
       finishReason: choice?.finish_reason ?? null,
-      usage: payload.usage
-        ? {
-            promptTokens: payload.usage.prompt_tokens ?? 0,
-            completionTokens: payload.usage.completion_tokens ?? 0,
-            totalTokens: payload.usage.total_tokens ?? 0,
-          }
-        : undefined,
+      usage: payload.usage ? mapChatUsage(payload.usage) : undefined,
     }
   }
 
+  private async readChatStream(
+    response: Response,
+    request: CompletionRequest,
+  ): Promise<CompletionResponse> {
+    let text = ''
+    let reasoning = ''
+    let finishReason: string | null = null
+    let usage: CompletionResponse['usage']
+    await consumeSse(response, ({ data }) => {
+      if (!data || data === '[DONE]') return
+      const payload = parseSseJson<ChatPayload>(data)
+      if (payload?.error?.message) {
+        throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
+      }
+      const choice = payload?.choices?.[0]
+      const delta = choice?.delta
+      const content = delta?.content ?? ''
+      const reasoningDelta = delta?.reasoning_content ?? delta?.reasoning ?? ''
+      if (content) {
+        text += content
+        request.onDelta?.({ type: 'text', text: content })
+      }
+      if (reasoningDelta) {
+        reasoning += reasoningDelta
+        request.onDelta?.({ type: 'reasoning', text: reasoningDelta })
+      }
+      if (choice?.finish_reason) finishReason = choice.finish_reason
+      if (payload?.usage) usage = mapChatUsage(payload.usage)
+    })
+    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+    return { text, reasoning: reasoning || undefined, finishReason, usage }
+  }
+
   private async completeResponses(request: CompletionRequest): Promise<CompletionResponse> {
+    const stream = request.stream === true || request.onDelta !== undefined
+    const body: Record<string, unknown> = {
+      model: request.model,
+      input: request.messages.map((message) => ({
+        role: message.role,
+        content: [
+          {
+            type: message.role === 'assistant' ? 'output_text' : 'input_text',
+            text: message.content,
+          },
+        ],
+      })),
+      stream,
+    }
+    if (request.maxTokens !== undefined) body.max_output_tokens = request.maxTokens
+    if (request.temperature !== undefined && shouldSendTemperature(request.thinking)) {
+      body.temperature = request.temperature
+    }
+    const effort = reasoningEffort(request.thinking)
+    if (effort) body.reasoning = { effort }
+    if (this.style === 'deepseek' && request.thinking?.mode === 'off' && !effort) {
+      body.reasoning = { effort: 'none' }
+    }
+
     const response = await this.fetchImpl(`${this.baseUrl}/responses`, {
       method: 'POST',
       headers: this.headers(),
       signal: request.signal,
-      body: JSON.stringify({
-        model: request.model,
-        input: request.messages.map((message) => ({
-          role: message.role,
-          content: [
-            {
-              type: message.role === 'assistant' ? 'output_text' : 'input_text',
-              text: message.content,
-            },
-          ],
-        })),
-        temperature: request.temperature,
-        max_output_tokens: request.maxTokens,
-      }),
+      body: JSON.stringify(body),
     })
     await this.assertOk(response)
+    if (stream) return this.readResponsesStream(response, request)
     const payload = (await response.json()) as ResponsesPayload
-    if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
-    const text =
-      payload.output_text ??
-      (payload.output ?? [])
-        .flatMap((item) => item.content ?? [])
-        .filter((item) => item.type === 'output_text' && typeof item.text === 'string')
-        .map((item) => item.text)
-        .join('')
+    return parseResponsesPayload(payload)
+  }
+
+  private async readResponsesStream(
+    response: Response,
+    request: CompletionRequest,
+  ): Promise<CompletionResponse> {
+    let text = ''
+    let reasoning = ''
+    let final: ResponsesPayload | undefined
+    await consumeSse(response, ({ data, event }) => {
+      if (!data || data === '[DONE]') return
+      const payload = parseSseJson<Record<string, unknown>>(data)
+      if (!payload) return
+      const type = String(payload.type ?? event ?? '')
+      if (type === 'error') {
+        const message = (payload.error as { message?: string } | undefined)?.message
+        throw new InkError('INK_LLM_UNAVAILABLE', message ?? '流式响应错误')
+      }
+      if (type === 'response.output_text.delta') {
+        const delta = typeof payload.delta === 'string' ? payload.delta : ''
+        if (delta) {
+          text += delta
+          request.onDelta?.({ type: 'text', text: delta })
+        }
+        return
+      }
+      if (
+        type === 'response.reasoning_text.delta' ||
+        type === 'response.reasoning_summary_text.delta'
+      ) {
+        const delta = typeof payload.delta === 'string' ? payload.delta : ''
+        if (delta) {
+          reasoning += delta
+          request.onDelta?.({ type: 'reasoning', text: delta })
+        }
+        return
+      }
+      if (
+        type === 'response.completed' ||
+        type === 'response.incomplete' ||
+        type === 'response.failed'
+      ) {
+        final = (payload.response as ResponsesPayload | undefined) ?? (payload as ResponsesPayload)
+      }
+    })
+    if (final?.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', final.error.message)
+    const parsed = final ? parseResponsesPayload(final, false) : undefined
+    if (!text.trim() && parsed?.text) text = parsed.text
+    if (!reasoning && parsed?.reasoning) reasoning = parsed.reasoning
     if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
     return {
       text,
-      finishReason: payload.incomplete_details?.reason ?? payload.status ?? null,
-      usage: payload.usage
-        ? {
-            promptTokens: payload.usage.input_tokens ?? 0,
-            completionTokens: payload.usage.output_tokens ?? 0,
-            totalTokens:
-              payload.usage.total_tokens ??
-              (payload.usage.input_tokens ?? 0) + (payload.usage.output_tokens ?? 0),
-          }
-        : undefined,
+      reasoning: reasoning || undefined,
+      finishReason: parsed?.finishReason ?? final?.status ?? null,
+      usage: parsed?.usage,
     }
   }
 
@@ -165,11 +286,18 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 }
 
-export type DeepSeekProviderOptions = BaseProviderOptions
+export type DeepSeekProviderOptions = BaseProviderOptions & {
+  mode?: 'chat' | 'responses'
+}
 
 export class DeepSeekProvider extends OpenAICompatibleProvider {
   constructor(options: DeepSeekProviderOptions) {
-    super({ ...options, baseUrl: options.baseUrl ?? 'https://api.deepseek.com', mode: 'chat' })
+    super({
+      ...options,
+      baseUrl: options.baseUrl ?? 'https://api.deepseek.com',
+      mode: options.mode ?? 'chat',
+      style: 'deepseek',
+    })
   }
 }
 
@@ -181,4 +309,86 @@ export function createOpenAICompatibleProvider(
 
 export function createDeepSeekProvider(options: DeepSeekProviderOptions): DeepSeekProvider {
   return new DeepSeekProvider(options)
+}
+
+function shouldSendTemperature(thinking: LlmThinkingSettings | undefined): boolean {
+  // OpenAI 推理模型在推理开启时拒绝 temperature；DeepSeek 会忽略它。
+  if (!thinking) return true
+  return thinking.mode === 'off' && (thinking.effort === 'default' || thinking.effort === 'none')
+}
+
+function reasoningEffort(thinking: LlmThinkingSettings | undefined): string | undefined {
+  if (!thinking) return undefined
+  if (thinking.mode === 'off') return 'none'
+  if (thinking.effort !== 'default') return thinking.effort
+  return undefined
+}
+
+function deepSeekThinking(thinking: LlmThinkingSettings | undefined): { type: string } | undefined {
+  if (!thinking || thinking.mode === 'auto') return undefined
+  return { type: thinking.mode === 'off' ? 'disabled' : 'enabled' }
+}
+
+function mapChatUsage(payload: NonNullable<ChatPayload['usage']>): CompletionResponse['usage'] {
+  const prompt = payload.prompt_tokens ?? 0
+  const completion = payload.completion_tokens ?? 0
+  return {
+    promptTokens: prompt,
+    completionTokens: completion,
+    totalTokens: payload.total_tokens ?? prompt + completion,
+    ...(payload.prompt_tokens_details?.cached_tokens !== undefined
+      ? { cachedTokens: payload.prompt_tokens_details.cached_tokens }
+      : {}),
+    ...(payload.completion_tokens_details?.reasoning_tokens !== undefined
+      ? { reasoningTokens: payload.completion_tokens_details.reasoning_tokens }
+      : {}),
+  }
+}
+
+function parseResponsesPayload(payload: ResponsesPayload, requireText = true): CompletionResponse {
+  if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
+  const text =
+    payload.output_text ??
+    (payload.output ?? [])
+      .flatMap((item) => item.content ?? [])
+      .filter((item) => item.type === 'output_text' && typeof item.text === 'string')
+      .map((item) => item.text)
+      .join('')
+  const reasoning = (payload.output ?? [])
+    .filter((item) => item.type === 'reasoning')
+    .flatMap((item) => [...(item.summary ?? []), ...(item.content ?? [])])
+    .map((item) => item.text)
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .join('')
+  if (requireText && !text.trim()) {
+    throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+  }
+  const input = payload.usage?.input_tokens ?? 0
+  const output = payload.usage?.output_tokens ?? 0
+  return {
+    text,
+    reasoning: reasoning || undefined,
+    finishReason: payload.incomplete_details?.reason ?? payload.status ?? null,
+    usage: payload.usage
+      ? {
+          promptTokens: input,
+          completionTokens: output,
+          totalTokens: payload.usage.total_tokens ?? input + output,
+          ...(payload.usage.input_tokens_details?.cached_tokens !== undefined
+            ? { cachedTokens: payload.usage.input_tokens_details.cached_tokens }
+            : {}),
+          ...(payload.usage.output_tokens_details?.reasoning_tokens !== undefined
+            ? { reasoningTokens: payload.usage.output_tokens_details.reasoning_tokens }
+            : {}),
+        }
+      : undefined,
+  }
+}
+
+function parseSseJson<T>(value: string): T | null {
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    return null
+  }
 }

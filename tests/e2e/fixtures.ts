@@ -586,7 +586,7 @@ export const test = base.extend({
               id: 'run-000001',
               agentId: 'drafter',
               stage: 'P3',
-              model: 'deepseek-v4-flash',
+              model: 'deepseek-flash',
               status: 'ok',
               startedAt: now,
               endedAt: now,
@@ -877,7 +877,14 @@ export const test = base.extend({
             apiVersion: '2026-10-21',
             openaiMode: 'chat',
             opencodeFamily: 'openai',
-            models: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+            models: { drafter: 'deepseek-flash', reviewer: 'deepseek-v4-pro' },
+            stream: false,
+            thinking: {
+              mode: 'auto',
+              effort: 'default',
+              budgetTokens: null,
+              display: 'summarized',
+            },
             configured: true,
             keyTail: '4f2a',
           }),
@@ -886,13 +893,13 @@ export const test = base.extend({
             configured: true,
             keyTail: '4f2a',
           }),
-          test: async () => ({ ok: true, models: ['deepseek-v4-flash'] }),
+          test: async () => ({ ok: true, models: ['deepseek-flash'] }),
           capabilities: async () => ({
             source: 'config',
-            defaults: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+            defaults: { drafter: 'deepseek-flash', reviewer: 'deepseek-v4-pro' },
             models: [
               {
-                id: 'deepseek-v4-flash',
+                id: 'deepseek-flash',
                 context: 1000000,
                 maxOutput: 16000,
                 supportsTools: true,
@@ -905,10 +912,10 @@ export const test = base.extend({
           probe: async () => ({
             source: 'probe',
             probedAt: now,
-            defaults: { drafter: 'deepseek-v4-flash' },
+            defaults: { drafter: 'deepseek-flash' },
             models: [
               {
-                id: 'deepseek-v4-flash',
+                id: 'deepseek-flash',
                 context: 1000000,
                 maxOutput: 16000,
                 supportsTools: true,

@@ -28,7 +28,7 @@ describe('DeepSeek provider', () => {
       })
     }) as unknown as typeof fetch
     const result = await provider(fake).complete({
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       messages: [{ role: 'user', content: 'hi' }],
       temperature: 0.7,
       maxTokens: 100,
@@ -74,6 +74,35 @@ describe('DeepSeek provider', () => {
       response({ choices: [{ message: { content: '   ' } }] })) as unknown as typeof fetch
     await expect(provider(fake).complete({ model: 'x', messages: [] })).rejects.toMatchObject({
       code: 'INK_LLM_OUTPUT_TRUNCATED',
+    })
+  })
+
+  it('DeepSeek Responses 使用 reasoning.effort 与 max_output_tokens', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    const provider = new DeepSeekProvider({
+      apiKey: 'x',
+      mode: 'responses',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return response({ output_text: 'ok', status: 'completed' })
+      }) as unknown as typeof fetch,
+    })
+    await provider.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 64,
+      thinking: {
+        mode: 'off',
+        effort: 'default',
+        budgetTokens: null,
+        display: 'summarized',
+      },
+    })
+    expect(calls[0]?.url).toBe('https://api.deepseek.com/responses')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
+      model: 'deepseek-flash',
+      max_output_tokens: 64,
+      reasoning: { effort: 'none' },
     })
   })
 

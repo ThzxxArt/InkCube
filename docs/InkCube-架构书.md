@@ -84,9 +84,9 @@
 
 ### 2.2 DeepSeek 接入口径（重要：版本差异必须可配置）
 
-- 协议：OpenAI 兼容 `POST https://api.deepseek.com/chat/completions`；另有 Anthropic 兼容面 `/anthropic`。
-- 能力：JSON Output、Function Calling、对话前缀续写（Beta）、FIM（Beta）、`reasoning_content`、流式 SSE。API **无状态**，多轮必须自带历史；`reasoning_content` **不得**回灌进下一轮 messages。
-- 模型 ID：**不硬编码**。2026 年官方定价页曾列 `deepseek-chat` / `deepseek-reasoner`（V3.2-Exp，128K），同期公开报道 V4 双档（`deepseek-v4-flash` / `deepseek-v4-pro`，1M 上下文）并将旧别名标记为退役。口径存在时间差，因此：
+- 协议：OpenAI Chat `POST https://api.deepseek.com/chat/completions`、OpenAI Responses `POST https://api.deepseek.com/responses`、Anthropic Messages `POST https://api.deepseek.com/anthropic/v1/messages`。
+- 能力：JSON Output、Function Calling、对话前缀续写（Beta）、FIM（Beta）、`reasoning_content`、流式 SSE。API **无状态**，多轮必须自带历史；DeepSeek 默认开启 thinking，Chat 用 `thinking.type` + `reasoning_effort`，Responses 用 `reasoning.effort`，Anthropic 用 `thinking` + `output_config.effort`。
+- 模型 ID：**不硬编码**。当前官方模型为 `deepseek-flash` / `deepseek-v4-pro`（1M 上下文；旧的 `deepseek-chat` / `deepseek-reasoner` 别名已进入退役流程）。因此：
   - `config/models.yaml` 声明"能力表"（context、maxOutput、supportsTools、supportsJson、supportsThinking、pricePerMTokIn/Out、cacheHitPrice）；
   - 启动时 `ModelProbe` 做一次 `GET /models`（若可用）+ 一次极短探测调用，写入 `model_capability` 表；
   - 任务书与预算按"探测到的能力"裁剪，而不是按代码里的常量。
@@ -227,10 +227,10 @@ export class LedgerService extends Service {
     provider: deepseek
     baseUrl: 'https://api.deepseek.com'
     # 角色→模型映射只是「默认建议值」，真实取值以 models.yaml 能力表 + 首次探测为准（ADR-10）。
-    # 下方 ID 仅作示例：DeepSeek 处于 V3.2/V4 并存期，厂商改名或退役时改这里即可，代码不含字面量。
+    # 下方 ID 仅作示例：当前官方为 deepseek-flash / deepseek-v4-pro，厂商改名或退役时改这里即可，代码不含字面量。
     models:
-      drafter: ${capability.lowLatency}     # 例：deepseek-v4-flash / deepseek-chat
-      reviewer: ${capability.highQuality}   # 例：deepseek-v4-pro / deepseek-reasoner
+      drafter: ${capability.lowLatency}     # 例：deepseek-flash
+      reviewer: ${capability.highQuality}   # 例：deepseek-v4-pro
       archivist: ${capability.lowLatency}
     keyRef: 'keychain://inkcube/deepseek'
 
@@ -369,7 +369,7 @@ interface LlmRequest {
 interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'; ... }
 ```
 
-**不变量**：`reasoning_content` 只进轨迹，不回灌 messages；每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
+**不变量**：未携带 `tools` 时 `reasoning_content` 只进轨迹、不回灌 messages；携带 `tools` 时必须完整回灌，否则 DeepSeek 会返回 400。每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
 
 ### 6.2 `ctx.tools` — 工具注册表
 

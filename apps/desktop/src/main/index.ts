@@ -868,7 +868,7 @@ function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
   return (
     configCapabilities() ?? {
       defaults: {},
-      models: [fallbackCapability('deepseek-v4-flash'), fallbackCapability('deepseek-v4-pro')],
+      models: [fallbackCapability('deepseek-flash'), fallbackCapability('deepseek-v4-pro')],
       source: 'config',
     }
   )
@@ -1041,6 +1041,8 @@ function createNightModel(
           temperature: prompt.temperature,
           maxOutputTokens: prompt.maxTokens,
           context_meta: contextMeta,
+          stream: settings.stream,
+          thinking: settings.thinking,
         })
       }
       try {
@@ -1049,6 +1051,8 @@ function createNightModel(
           messages,
           temperature: prompt.temperature,
           maxTokens: prompt.maxTokens,
+          stream: settings.stream,
+          thinking: settings.thinking,
           signal: controller?.signal,
         })
         const price = prices.get(model) ?? FALLBACK_PRICE
@@ -1058,7 +1062,10 @@ function createNightModel(
           ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
         )
         if (run) {
-          workspace.traceAppend(trace!.projectId, run.id, 'assistant', { content: response.text })
+          workspace.traceAppend(trace!.projectId, run.id, 'assistant', {
+            content: response.text,
+            ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+          })
           workspace.traceFinish(trace!.projectId, run.id, 'ok', {
             tokensIn: input,
             tokensOut: output,
@@ -1375,6 +1382,8 @@ async function replayTraceRun(
     model,
     temperature: replay.temperature,
     maxOutputTokens: replay.maxOutputTokens,
+    ...(replay.stream !== undefined ? { stream: replay.stream } : {}),
+    ...(replay.thinking !== undefined ? { thinking: replay.thinking } : {}),
   })
   const controller = new AbortController()
   activeAbortControllers.set(run.id, controller)
@@ -1387,6 +1396,10 @@ async function replayTraceRun(
       })),
       temperature: replay.temperature,
       maxTokens: replay.maxOutputTokens,
+      stream: replay.stream,
+      ...(replay.thinking !== undefined
+        ? { thinking: replay.thinking as LlmSettings['thinking'] }
+        : {}),
       signal: controller.signal,
     })
     const price = modelPrices().get(model) ?? FALLBACK_PRICE
@@ -1395,7 +1408,10 @@ async function replayTraceRun(
     const costCents = Math.ceil(
       ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
     )
-    workspace.traceAppend(root, run.id, 'assistant', { content: response.text })
+    workspace.traceAppend(root, run.id, 'assistant', {
+      content: response.text,
+      ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+    })
     workspace.traceFinish(root, run.id, 'ok', {
       tokensIn: input,
       tokensOut: output,
@@ -2278,14 +2294,48 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.llmTest, async (): Promise<LlmTestResult> => {
     const apiKey = getApiKey()
     if (!apiKey) return { ok: false, models: [], error: '未配置 API Key' }
+    let models: string[] = []
     try {
       const settings = loadLlmSettings(llmSettingsPath())
-      const models = await createLlmProvider(settings, apiKey).listModels()
-      return { ok: true, models: models.slice(0, 200) }
+      const provider = createLlmProvider(settings, apiKey)
+      models = await provider.listModels()
+      const model = settings.models.drafter
+      const started = Date.now()
+      const base = {
+        model,
+        messages: [
+          {
+            role: 'user' as const,
+            content: '只回复两个字：可用。不要解释。',
+          },
+        ],
+        maxTokens: 8192,
+        temperature: 0.2,
+        thinking: settings.thinking,
+      }
+      const nonstream = await provider.complete(base)
+      const stream = await provider.complete({
+        ...base,
+        stream: true,
+        onDelta: () => undefined,
+      })
+      const completionOk = nonstream.text.trim().length > 0
+      const streamOk = stream.text.trim().length > 0
+      return {
+        ok: completionOk && streamOk,
+        models: models.slice(0, 200),
+        completionOk,
+        streamOk,
+        latencyMs: Date.now() - started,
+        model,
+        ...(completionOk && streamOk
+          ? {}
+          : { error: '模型未返回可用文本；请检查模型 ID、思考预算或接口族' }),
+      }
     } catch (error) {
       return {
         ok: false,
-        models: [],
+        models: models.slice(0, 200),
         error: error instanceof Error ? error.message : String(error),
       }
     }

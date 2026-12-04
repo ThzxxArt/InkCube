@@ -3,13 +3,13 @@
 # 代码不得硬编码模型 ID；启动时 ModelProbe 会覆盖 context / maxOutput / price。
 schema: inkcube/models@1
 defaults:
-  drafter: deepseek-v4-flash
+  drafter: deepseek-flash
   reviewer: deepseek-v4-pro
-  archivist: deepseek-v4-flash
+  archivist: deepseek-flash
 models:
-  - id: deepseek-v4-flash
+  - id: deepseek-flash
     context: 1000000
-    maxOutput: 16000
+    maxOutput: 128000
     supportsTools: true
     supportsJson: true
     supportsThinking: true
@@ -19,7 +19,7 @@ models:
       cacheHitPerMTok: 0.14
   - id: deepseek-v4-pro
     context: 1000000
-    maxOutput: 32000
+    maxOutput: 384000
     supportsTools: true
     supportsJson: true
     supportsThinking: true

@@ -1028,6 +1028,18 @@ export interface LlmModels {
   reviewer: string
 }
 
+export type LlmThinkingMode = 'auto' | 'off' | 'on' | 'adaptive'
+export type LlmReasoningEffort =
+  'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export interface LlmThinkingSettings {
+  mode: LlmThinkingMode
+  effort: LlmReasoningEffort
+  /** Anthropic 旧模型的 manual thinking 预算；为空则使用 adaptive */
+  budgetTokens: number | null
+  display: 'summarized' | 'omitted'
+}
+
 export interface LlmSettings {
   provider: LlmProviderId
   baseUrl: string
@@ -1035,6 +1047,8 @@ export interface LlmSettings {
   openaiMode: 'chat' | 'responses'
   opencodeFamily: OpenCodeFamily
   models: LlmModels
+  stream: boolean
+  thinking: LlmThinkingSettings
 }
 
 export interface LlmStatus extends LlmSettings {
@@ -1050,6 +1064,10 @@ export interface LlmTestResult {
   ok: boolean
   models: string[]
   error?: string
+  completionOk?: boolean
+  streamOk?: boolean
+  latencyMs?: number
+  model?: string
 }
 
 export type InkErrorCode =

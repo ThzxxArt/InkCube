@@ -44,6 +44,8 @@ export interface RequestSnapshot {
   temperature?: number
   maxOutputTokens?: number
   context_meta?: unknown
+  stream?: boolean
+  thinking?: unknown
 }
 
 export class TraceService {
@@ -145,6 +147,8 @@ export class TraceService {
       temperature: request.temperature,
       maxOutputTokens: request.maxOutputTokens,
       context_meta: request.context_meta,
+      stream: request.stream,
+      thinking: request.thinking,
       requestHash: hash(JSON.stringify(request)),
     })
   }
@@ -240,6 +244,8 @@ export class TraceService {
           temperature?: number
           maxOutputTokens?: number
           context_meta?: unknown
+          stream?: boolean
+          thinking?: unknown
         }
       | undefined
     return {
@@ -248,6 +254,8 @@ export class TraceService {
       temperature: meta?.temperature,
       maxOutputTokens: meta?.maxOutputTokens,
       ...(meta?.context_meta !== undefined ? { context_meta: meta.context_meta } : {}),
+      ...(meta?.stream !== undefined ? { stream: meta.stream } : {}),
+      ...(meta?.thinking !== undefined ? { thinking: meta.thinking } : {}),
     }
   }
 
