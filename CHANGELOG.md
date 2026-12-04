@@ -28,6 +28,7 @@
 - **指挥台伏笔看板**：读取 `ledger_foreshadow`，实时统计未回收伏笔与逾期数量。
 - **插件生态 M4+**：本地 / 市场安装改为 G-E 逐项权限授权，权限升级重新询问；支持卸载已安装插件、生命周期日志（安装/启停/卸载/拒绝）、来源与同名覆盖提示；插件台“权限详情 / 查看日志”接真实数据。
 - **插件运行时**：主进程通过 Cordis 沙箱装载启用插件，注册 gate/agent/tool/stage/ui 贡献点；`--unsafe-dev` / `INKCUBE_UNSAFE_DEV=1` 加载示例插件并监听目录热重载；安装包携带 `plugins/`、`examples/plugins/`、SDK 与 `runner.js`（asar.unpacked）。
+- **多 Provider**：新增 OpenAI-compatible（Chat Completions / Responses）、Anthropic-compatible（Messages API 2026-10-21，默认不发 temperature）、OpenCode Inference（OpenAI / Responses / Anthropic 三种接口族）；设置页可配 Base URL、模型、Key 并测试连接。
 - **市场扩充**：官方市场新增 3 个社区插件（视角守卫、对话节奏、势力关系提醒），市场索引共 6 条可直接安装。
 - **E2E 扩展**：22 个 Playwright 测试，新增蓝图生成、单章生成、P5/P6/P7/P8 阶段按钮、P4→P6 人工推进、账本对账与插件详情/日志交互。
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。

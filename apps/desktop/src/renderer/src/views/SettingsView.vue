@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
+import type { LlmProviderId, OpenCodeFamily } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
 
 const message = useMessage()
 const ui = useUiStore()
-const settings = useSettingsStore()
+const settingsStore = useSettingsStore()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id)
 const apiKey = ref('')
@@ -15,39 +16,137 @@ const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
 const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
+const llmProvider = ref<LlmProviderId>('deepseek')
+const llmBaseUrl = ref('https://api.deepseek.com')
+const llmApiVersion = ref('2026-10-21')
+const llmOpenaiMode = ref<'chat' | 'responses'>('chat')
+const llmOpencodeFamily = ref<OpenCodeFamily>('openai')
+const llmDrafter = ref('deepseek-v4-flash')
+const llmReviewer = ref('deepseek-v4-pro')
+const llmTesting = ref(false)
+const llmTestMessage = ref('')
+const budget = computed({
+  get: () => settingsStore.budget,
+  set: (value: number | null) => (settingsStore.budget = value ?? 0),
+})
+const nightRun = computed({
+  get: () => settingsStore.nightRun,
+  set: (value: boolean) => (settingsStore.nightRun = value),
+})
+const autoSave = computed({
+  get: () => settingsStore.autoSave,
+  set: (value: boolean) => (settingsStore.autoSave = value),
+})
+const isDark = computed({
+  get: () => ui.isDark,
+  set: () => ui.toggleTheme(),
+})
 
-const modelOptions = [
-  { label: 'deepseek-v4-flash（低延迟）', value: 'deepseek-v4-flash' },
-  { label: 'deepseek-v4-pro（高质量）', value: 'deepseek-v4-pro' },
+const providerOptions: Array<{ label: string; value: LlmProviderId }> = [
+  { label: 'DeepSeek', value: 'deepseek' },
+  { label: 'OpenAI 兼容（Chat / Responses）', value: 'openai' },
+  { label: 'Anthropic 兼容（Messages）', value: 'anthropic' },
+  { label: 'OpenCode Inference', value: 'opencode' },
 ]
+const openaiModeOptions = [
+  { label: 'Chat Completions', value: 'chat' },
+  { label: 'Responses', value: 'responses' },
+]
+const opencodeFamilyOptions = [
+  { label: 'OpenAI Chat', value: 'openai' },
+  { label: 'OpenAI Responses', value: 'openai-responses' },
+  { label: 'Anthropic Messages', value: 'anthropic' },
+]
+const providerDefaults: Record<
+  LlmProviderId,
+  { baseUrl: string; models: { drafter: string; reviewer: string }; opencodeFamily: OpenCodeFamily }
+> = {
+  deepseek: {
+    baseUrl: 'https://api.deepseek.com',
+    models: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+    opencodeFamily: 'openai',
+  },
+  openai: {
+    baseUrl: 'https://api.openai.com/v1',
+    models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
+    opencodeFamily: 'openai',
+  },
+  anthropic: {
+    baseUrl: 'https://api.anthropic.com/v1',
+    models: { drafter: 'claude-sonnet-5-5', reviewer: 'claude-opus-5-5' },
+    opencodeFamily: 'anthropic',
+  },
+  opencode: {
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    models: { drafter: 'kimi-k3', reviewer: 'claude-sonnet-5-5' },
+    opencodeFamily: 'openai',
+  },
+}
 
-async function refreshKey(): Promise<void> {
+function applyProviderDefaults(provider: LlmProviderId): void {
+  const defaults = providerDefaults[provider]
+  llmBaseUrl.value = defaults.baseUrl
+  llmDrafter.value = defaults.models.drafter
+  llmReviewer.value = defaults.models.reviewer
+  llmOpencodeFamily.value = defaults.opencodeFamily
+  llmTestMessage.value = ''
+}
+
+async function loadLlm(): Promise<void> {
   if (!window.ink) return
-  const status = await window.ink.secrets.status()
+  const status = await window.ink.llm.status()
+  llmProvider.value = status.provider
+  llmBaseUrl.value = status.baseUrl
+  llmApiVersion.value = status.apiVersion
+  llmOpenaiMode.value = status.openaiMode
+  llmOpencodeFamily.value = status.opencodeFamily
+  llmDrafter.value = status.models.drafter
+  llmReviewer.value = status.models.reviewer
   keyConfigured.value = status.configured
-  keyTail.value = status.tail
+  keyTail.value = status.keyTail
+}
+
+async function testLlm(): Promise<void> {
+  if (!window.ink || llmTesting.value) return
+  llmTesting.value = true
+  try {
+    const result = await window.ink.llm.test()
+    llmTestMessage.value = result.ok
+      ? `连接成功 · ${result.models.length} 个模型`
+      : `连接失败 · ${result.error ?? '未知错误'}`
+    message[result.ok ? 'success' : 'error'](llmTestMessage.value)
+  } finally {
+    llmTesting.value = false
+  }
 }
 
 async function loadCheckpoint(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  const settings = await window.ink.checkpoint.settings(projectId.value)
-  checkpointEnabled.value = settings.enabled
-  checkpointEvery.value = settings.every
+  const checkpointSettings = await window.ink.checkpoint.settings(projectId.value)
+  checkpointEnabled.value = checkpointSettings.enabled
+  checkpointEvery.value = checkpointSettings.every
 }
 
 async function save(): Promise<void> {
-  if (window.ink && apiKey.value.trim()) {
-    try {
-      const status = await window.ink.secrets.save(apiKey.value)
-      keyConfigured.value = status.configured
-      keyTail.value = status.tail
-      apiKey.value = ''
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : String(error))
-      return
-    }
+  if (!window.ink) return
+  try {
+    const status = await window.ink.llm.save({
+      provider: llmProvider.value,
+      baseUrl: llmBaseUrl.value.trim(),
+      apiVersion: llmApiVersion.value.trim() || '2026-10-21',
+      openaiMode: llmOpenaiMode.value,
+      opencodeFamily: llmOpencodeFamily.value,
+      models: { drafter: llmDrafter.value.trim(), reviewer: llmReviewer.value.trim() },
+      apiKey: apiKey.value.trim() || undefined,
+    })
+    keyConfigured.value = status.configured
+    keyTail.value = status.keyTail
+    apiKey.value = ''
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+    return
   }
-  if (window.ink && projectId.value) {
+  if (projectId.value) {
     try {
       await window.ink.checkpoint.saveSettings(projectId.value, {
         enabled: checkpointEnabled.value,
@@ -104,7 +203,7 @@ async function diagnostic(): Promise<void> {
 }
 
 onMounted(() => {
-  void refreshKey()
+  void loadLlm()
   void loadCheckpoint()
 })
 
@@ -127,48 +226,78 @@ watch(projectId, () => {
     <div class="settings-grid">
       <section class="panel">
         <div class="panel-head">
-          <h2>模型</h2>
-          <span class="ink-muted">能力以探测结果为准</span>
+          <h2>模型接入</h2>
+          <span class="ink-muted">OpenAI / Anthropic / OpenCode 兼容</span>
         </div>
-        <label class="field"
-          ><span>执笔模型</span
-          ><n-select v-model:value="settings.drafterModel" :options="modelOptions"
-        /></label>
-        <label class="field"
-          ><span>评审模型</span
-          ><n-select v-model:value="settings.reviewerModel" :options="modelOptions"
-        /></label>
-        <p class="panel-note">模型 ID 不硬编码；首次启动探测上下文、输出上限与价格。</p>
+        <label class="field">
+          <span>Provider</span>
+          <n-select
+            :value="llmProvider"
+            :options="providerOptions"
+            @update:value="
+              (provider: LlmProviderId) => {
+                llmProvider = provider
+                applyProviderDefaults(provider)
+              }
+            "
+          />
+        </label>
+        <label class="field">
+          <span>Base URL</span>
+          <n-input v-model:value="llmBaseUrl" placeholder="https://api.example.com/v1" />
+        </label>
+        <label v-if="llmProvider === 'openai'" class="field">
+          <span>OpenAI 模式</span>
+          <n-select v-model:value="llmOpenaiMode" :options="openaiModeOptions" />
+        </label>
+        <label v-if="llmProvider === 'opencode'" class="field">
+          <span>OpenCode 接口族</span>
+          <n-select v-model:value="llmOpencodeFamily" :options="opencodeFamilyOptions" />
+        </label>
+        <label v-if="llmProvider === 'anthropic' || llmProvider === 'opencode'" class="field">
+          <span>Anthropic-Version</span>
+          <n-input v-model:value="llmApiVersion" placeholder="2026-10-21" />
+        </label>
+        <label class="field">
+          <span>执笔模型</span>
+          <n-input v-model:value="llmDrafter" placeholder="模型 ID" />
+        </label>
+        <label class="field">
+          <span>评审模型</span>
+          <n-input v-model:value="llmReviewer" placeholder="模型 ID" />
+        </label>
+        <p class="panel-note">
+          兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。
+        </p>
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h2>密钥</h2>
+          <h2>API Key</h2>
           <span class="ink-muted">只显示尾号</span>
         </div>
         <label class="field"
-          ><span>DeepSeek API Key</span
+          ><span>Provider API Key</span
           ><n-input
             v-model:value="apiKey"
             type="password"
             show-password-on="click"
             :placeholder="keyConfigured ? `已配置 · 尾号 ${keyTail}` : 'sk-...'"
         /></label>
+        <div class="page-actions wrap">
+          <n-button secondary :loading="llmTesting" @click="testLlm">测试连接</n-button>
+          <span v-if="llmTestMessage" class="ink-muted">{{ llmTestMessage }}</span>
+        </div>
         <p class="panel-note">存系统钥匙串；不落明文到项目目录、日志或轨迹。</p>
       </section>
 
       <section class="panel">
         <div class="panel-head"><h2>预算</h2></div>
         <label class="field"
-          ><span>单本预算（元）</span
-          ><n-input-number v-model:value="settings.budget" :min="0" :step="5"
+          ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="0" :step="5"
         /></label>
-        <div class="switch-row">
-          <span>夜航自动挂起</span><n-switch v-model:value="settings.nightRun" />
-        </div>
-        <div class="switch-row">
-          <span>正文自动保存</span><n-switch v-model:value="settings.autoSave" />
-        </div>
+        <div class="switch-row"><span>夜航自动挂起</span><n-switch v-model:value="nightRun" /></div>
+        <div class="switch-row"><span>正文自动保存</span><n-switch v-model:value="autoSave" /></div>
         <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
       </section>
 
@@ -190,9 +319,7 @@ watch(projectId, () => {
 
       <section class="panel">
         <div class="panel-head"><h2>外观</h2></div>
-        <div class="switch-row">
-          <span>暗色主题</span><n-switch :value="ui.isDark" @update:value="ui.toggleTheme()" />
-        </div>
+        <div class="switch-row"><span>暗色主题</span><n-switch v-model:value="isDark" /></div>
         <p class="panel-note">正文对比度 ≥ 7:1；尊重 prefers-reduced-motion。</p>
       </section>
 

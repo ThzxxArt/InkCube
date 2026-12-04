@@ -40,6 +40,10 @@ import {
   type CheckpointSettings,
   type CreateProjectInput,
   type GateReport,
+  type LlmSaveRequest,
+  type LlmSettings,
+  type LlmStatus,
+  type LlmTestResult,
   type MarketPlugin,
   type NightRunReport,
   type NightRunRequest,
@@ -77,8 +81,8 @@ import {
   verifyEntryChecksum,
   type InkKernel,
 } from '@inkcube/kernel'
-import { createDeepSeekProvider } from '@inkcube/providers'
 import { createSafeStorageKeychain } from './secrets'
+import { createLlmProvider, loadLlmSettings, saveLlmSettings, LLM_SECRET_REF } from './llm-config'
 
 let workspace: WorkspaceService
 let secrets: SecretService
@@ -94,6 +98,10 @@ let pluginKernel: InkKernel | null = null
 let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
 let pluginDevMode = false
 const SECRET_REF = 'keychain://inkcube/deepseek'
+
+function llmSettingsPath(): string {
+  return join(app.getPath('userData'), 'llm.json')
+}
 
 function smokeLog(message: string): void {
   const path = process.env['INKCUBE_SMOKE_LOG']
@@ -755,12 +763,33 @@ function modelPrices(): Map<string, ModelPrice> {
 }
 
 function getApiKey(): string | undefined {
-  const fromEnv = process.env['DEEPSEEK_API_KEY']?.trim()
+  const fromEnv =
+    process.env['INKCUBE_LLM_API_KEY']?.trim() ?? process.env['DEEPSEEK_API_KEY']?.trim()
   if (fromEnv) return fromEnv
+  const settings = loadLlmSettings(llmSettingsPath())
   try {
-    return secrets.getValue(SECRET_REF)
+    const value = secrets.getValue(LLM_SECRET_REF).trim()
+    if (value) return value
   } catch {
-    return undefined
+    // 回退旧版 DeepSeek 密钥
+  }
+  if (settings.provider === 'deepseek') {
+    try {
+      return secrets.getValue(SECRET_REF)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function llmStatus(): LlmStatus {
+  const settings = loadLlmSettings(llmSettingsPath())
+  const key = getApiKey()
+  return {
+    ...settings,
+    configured: Boolean(key),
+    keyTail: key ? key.slice(-4) : null,
   }
 }
 
@@ -770,10 +799,11 @@ function secretStatus(): SecretStatus {
 }
 
 function createNightModel(apiKey: string, request: NightRunRequest): NightModel {
-  const provider = createDeepSeekProvider({ apiKey })
+  const settings = loadLlmSettings(llmSettingsPath())
+  const provider = createLlmProvider(settings, apiKey)
   const prices = modelPrices()
-  const drafter = request.drafterModel ?? 'deepseek-v4-flash'
-  const reviewer = request.reviewerModel ?? 'deepseek-v4-pro'
+  const drafter = request.drafterModel ?? settings.models.drafter
+  const reviewer = request.reviewerModel ?? settings.models.reviewer
   return {
     async complete(prompt) {
       const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
@@ -1481,6 +1511,33 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC_CHANNELS.secretsClear, () => {
     secrets.delete(SECRET_REF)
+  })
+  ipcMain.handle(IPC_CHANNELS.llmStatus, (): LlmStatus => llmStatus())
+  ipcMain.handle(IPC_CHANNELS.llmSave, (_event, request: LlmSaveRequest): LlmStatus => {
+    const { apiKey, ...settings } = request
+    saveLlmSettings(llmSettingsPath(), settings as LlmSettings)
+    if (apiKey?.trim()) {
+      if (apiKey.trim().length < 8) {
+        throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
+      }
+      secrets.set(LLM_SECRET_REF, apiKey.trim())
+    }
+    return llmStatus()
+  })
+  ipcMain.handle(IPC_CHANNELS.llmTest, async (): Promise<LlmTestResult> => {
+    const apiKey = getApiKey()
+    if (!apiKey) return { ok: false, models: [], error: '未配置 API Key' }
+    try {
+      const settings = loadLlmSettings(llmSettingsPath())
+      const models = await createLlmProvider(settings, apiKey).listModels()
+      return { ok: true, models: models.slice(0, 200) }
+    } catch (error) {
+      return {
+        ok: false,
+        models: [],
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
   })
   ipcMain.handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
     workspace.backup(rootFor(projectId)),

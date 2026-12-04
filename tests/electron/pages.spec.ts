@@ -175,6 +175,16 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         const checkpoint = await ink.checkpoint.status(projectId)
         const sample = await ink.checkpoint.sample(projectId, 3)
         const plugins = await ink.plugins.runtime()
+        const llm = await ink.llm.status()
+        const llmSaved = await ink.llm.save({
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          apiVersion: '2026-10-21',
+          openaiMode: 'chat',
+          opencodeFamily: 'openai',
+          models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
+          apiKey: 'sk-e2e-12345678',
+        })
         const search = await ink.search.query(projectId, '码头', 10)
         return {
           projects,
@@ -198,6 +208,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           checkpoint,
           sample,
           plugins,
+          llm,
+          llmSaved,
           search,
         }
       },
@@ -233,6 +245,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       chain.plugins.plugins.filter((plugin: { status: string }) => plugin.status === 'failed'),
     ).toHaveLength(0)
     expect(chain.plugins.contributions.gates).toBeGreaterThan(0)
+    expect(chain.llm.provider).toBe('deepseek')
+    expect(chain.llm.models.drafter).toBeTruthy()
+    expect(chain.llmSaved.provider).toBe('openai')
+    expect(chain.llmSaved.configured).toBe(true)
+    expect(chain.llmSaved.keyTail).toBe('5678')
     expect(chain.search.length).toBeGreaterThan(0)
   } finally {
     await app.close()

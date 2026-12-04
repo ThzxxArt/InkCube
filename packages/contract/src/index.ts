@@ -662,6 +662,38 @@ export interface PluginRuntimeSnapshot {
   devMode: boolean
 }
 
+export type LlmProviderId = 'deepseek' | 'openai' | 'anthropic' | 'opencode'
+export type OpenCodeFamily = 'openai' | 'openai-responses' | 'anthropic'
+
+export interface LlmModels {
+  drafter: string
+  reviewer: string
+}
+
+export interface LlmSettings {
+  provider: LlmProviderId
+  baseUrl: string
+  apiVersion: string
+  openaiMode: 'chat' | 'responses'
+  opencodeFamily: OpenCodeFamily
+  models: LlmModels
+}
+
+export interface LlmStatus extends LlmSettings {
+  configured: boolean
+  keyTail: string | null
+}
+
+export interface LlmSaveRequest extends LlmSettings {
+  apiKey?: string
+}
+
+export interface LlmTestResult {
+  ok: boolean
+  models: string[]
+  error?: string
+}
+
 export type InkErrorCode =
   | 'INK_SCHEMA_PARSE_FAILED'
   | 'INK_SCHEMA_VERSION_UNSUPPORTED'
@@ -843,6 +875,9 @@ export const IPC_CHANNELS = {
   secretsStatus: 'ink:secrets:status',
   secretsSave: 'ink:secrets:save',
   secretsClear: 'ink:secrets:clear',
+  llmStatus: 'ink:llm:status',
+  llmSave: 'ink:llm:save',
+  llmTest: 'ink:llm:test',
   dataBackup: 'ink:data:backup',
   dataExportAll: 'ink:data:export-all',
   dataOpenDirectory: 'ink:data:open-directory',
@@ -997,6 +1032,11 @@ export interface InkBridge {
     status(): Promise<SecretStatus>
     save(value: string): Promise<SecretStatus>
     clear(): Promise<void>
+  }
+  llm: {
+    status(): Promise<LlmStatus>
+    save(request: LlmSaveRequest): Promise<LlmStatus>
+    test(): Promise<LlmTestResult>
   }
   data: {
     backup(projectId: string): Promise<string>

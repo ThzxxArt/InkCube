@@ -612,6 +612,24 @@ export const test = base.extend({
           save: async () => ({ configured: true, tail: '4f2a' }),
           clear: async () => undefined,
         },
+        llm: {
+          status: async () => ({
+            provider: 'deepseek',
+            baseUrl: 'https://api.deepseek.com',
+            apiVersion: '2026-10-21',
+            openaiMode: 'chat',
+            opencodeFamily: 'openai',
+            models: { drafter: 'deepseek-v4-flash', reviewer: 'deepseek-v4-pro' },
+            configured: true,
+            keyTail: '4f2a',
+          }),
+          save: async (request: Record<string, unknown>) => ({
+            ...request,
+            configured: true,
+            keyTail: '4f2a',
+          }),
+          test: async () => ({ ok: true, models: ['deepseek-v4-flash'] }),
+        },
         data: {
           backup: async () => '/tmp/inkcube-demo/backups/inkcube.db',
           exportAll: async () => '/tmp/inkcube-data.zip',
