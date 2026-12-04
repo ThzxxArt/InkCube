@@ -650,6 +650,12 @@ export interface PluginLifecycleEntry {
   detail?: string
 }
 
+export interface PluginRuntimeSnapshot {
+  plugins: PluginRuntimeInfo[]
+  contributions: { tools: number; agents: number; gates: number; stages: number; ui: number }
+  devMode: boolean
+}
+
 export type InkErrorCode =
   | 'INK_SCHEMA_PARSE_FAILED'
   | 'INK_SCHEMA_VERSION_UNSUPPORTED'
@@ -820,6 +826,7 @@ export const IPC_CHANNELS = {
   pluginsInstallMarket: 'ink:plugins:install-market',
   pluginsUninstall: 'ink:plugins:uninstall',
   pluginsAudit: 'ink:plugins:audit',
+  pluginsRuntime: 'ink:plugins:runtime',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
@@ -967,6 +974,7 @@ export interface InkBridge {
     installMarket(id: string): Promise<PluginSummary[]>
     uninstall(id: string): Promise<PluginSummary[]>
     audit(id?: string): Promise<PluginLifecycleEntry[]>
+    runtime(): Promise<PluginRuntimeSnapshot>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>

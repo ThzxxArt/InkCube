@@ -45,7 +45,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin({ exclude: workspacePackages })],
     build: {
       rollupOptions: {
-        input: { index: resolve(root, 'src/main/index.ts') },
+        input: {
+          index: resolve(root, 'src/main/index.ts'),
+          runner: resolve(root, '../../packages/kernel/src/sandbox/runner.ts'),
+        },
       },
     },
   },

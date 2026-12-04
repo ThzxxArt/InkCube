@@ -64,6 +64,8 @@ test('设定集对账并标记实体冲突', async ({ page }) => {
 test('插件权限详情与生命周期日志', async ({ page }) => {
   await page.goto('/#/plugins')
   await page.waitForSelector('.plugin-card')
+  await expect(page.locator('.plugin-runtime')).toContainText('插件运行时')
+  await expect(page.locator('.plugin-runtime')).toContainText('gates 1')
   await page.getByRole('button', { name: '权限详情' }).first().click()
   await expect(page.locator('.entity-modal')).toContainText('ink-plugin-gatepack-webnovel')
   await expect(page.locator('.entity-modal')).toContainText('同名覆盖 1 个')

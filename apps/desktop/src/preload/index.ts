@@ -107,6 +107,7 @@ const api: InkBridge = {
     installMarket: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsInstallMarket, id),
     uninstall: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsUninstall, id),
     audit: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsAudit, id),
+    runtime: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsRuntime),
   },
   nightRun: {
     start: (projectId, request) =>

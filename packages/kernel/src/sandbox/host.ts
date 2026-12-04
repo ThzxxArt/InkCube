@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { extname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, extname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { InkError } from '@inkcube/contract'
 import type { PluginManifest, PluginRuntimeInfo } from '@inkcube/contract'
@@ -76,12 +77,26 @@ export class SandboxRuntime {
   ): Promise<SandboxRuntime> {
     const hostFile = fileURLToPath(import.meta.url)
     const extension = extname(hostFile)
-    const runnerPath = hostFile.replace(/host\.(ts|js)$/, `runner${extension}`)
-    const child = fork(runnerPath, [], {
+    const directory = dirname(hostFile)
+    const runnerPath = [
+      join(directory, `runner${extension}`),
+      join(directory, 'sandbox', `runner${extension}`),
+      hostFile.replace(/host\.(ts|js)$/, `runner${extension}`),
+    ].find((candidate) => existsSync(candidate))
+    if (!runnerPath) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '沙箱子进程入口 runner 不存在')
+    }
+    const unpacked = runnerPath.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`)
+    const executableRunner = existsSync(unpacked) ? unpacked : runnerPath
+    const child = fork(executableRunner, [], {
       cwd: process.cwd(),
       execArgv: extension === '.ts' ? ['--import', 'tsx'] : [],
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: { ...process.env, INKCUBE_SANDBOX: '1' },
+      env: {
+        ...process.env,
+        INKCUBE_SANDBOX: '1',
+        ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      },
     })
 
     const broker = new PermissionBroker({

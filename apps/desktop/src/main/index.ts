@@ -8,7 +8,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  watch,
   writeFileSync,
+  type FSWatcher,
 } from 'node:fs'
 import JSZip from 'jszip'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
@@ -45,6 +47,8 @@ import {
   type PipelineStatus,
   type PluginSummary,
   type PluginLifecycleEntry,
+  type PluginRuntimeInfo,
+  type PluginRuntimeSnapshot,
   type ProjectSummary,
   type RunEvent,
   type SecretStatus,
@@ -67,7 +71,12 @@ import {
   type StageModel,
 } from '@inkcube/engine'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
-import { loadPluginManifest, verifyEntryChecksum } from '@inkcube/kernel'
+import {
+  createKernel,
+  loadPluginManifest,
+  verifyEntryChecksum,
+  type InkKernel,
+} from '@inkcube/kernel'
 import { createDeepSeekProvider } from '@inkcube/providers'
 import { createSafeStorageKeychain } from './secrets'
 
@@ -79,6 +88,11 @@ let blueprintActive = false
 let chapterGenerationActive = false
 let chapterStageActive = false
 const disabledPlugins = new Set<string>()
+const pluginRuntimeInfo = new Map<string, PluginRuntimeInfo>()
+const pluginWatchers: FSWatcher[] = []
+let pluginKernel: InkKernel | null = null
+let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
+let pluginDevMode = false
 const SECRET_REF = 'keychain://inkcube/deepseek'
 
 function smokeLog(message: string): void {
@@ -153,6 +167,117 @@ function readPluginAudit(pluginId?: string): PluginLifecycleEntry[] {
   } catch {
     return []
   }
+}
+
+function pluginDevModeEnabled(): boolean {
+  return process.env['INKCUBE_UNSAFE_DEV'] === '1' || process.argv.includes('--unsafe-dev')
+}
+
+async function initPluginRuntime(): Promise<void> {
+  pluginDevMode = pluginDevModeEnabled()
+  pluginKernel = createKernel({
+    projectRoot: app.getPath('userData'),
+    pluginRoot: installedPluginsDirectory(),
+    hostVersion: app.getVersion(),
+    logLevel: 'warn',
+  })
+  await syncPluginRuntime()
+  if (pluginDevMode) startPluginWatcher()
+}
+
+async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
+  if (!pluginKernel || !plugin.path) return
+  try {
+    const parsed = loadPluginManifest(join(plugin.path, 'plugin.yaml'), {
+      hostVersion: app.getVersion(),
+      nodeVersion: process.versions.node,
+      baseDir: plugin.path,
+    })
+    if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
+      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
+    }
+    const info = await pluginKernel.loader.installSandboxed(parsed.manifest, parsed.entryPath)
+    pluginRuntimeInfo.set(plugin.id, info)
+    if (info.status === 'failed') {
+      appendPluginAudit('disable', plugin.id, info.error ?? '运行时装载失败')
+    }
+  } catch (error) {
+    const info: PluginRuntimeInfo = {
+      id: plugin.id,
+      version: plugin.version,
+      status: 'failed',
+      kinds: plugin.kinds,
+      error: error instanceof Error ? error.message : String(error),
+    }
+    pluginRuntimeInfo.set(plugin.id, info)
+    appendPluginAudit('disable', plugin.id, info.error ?? '运行时装载失败')
+  }
+}
+
+async function syncPluginRuntime(): Promise<void> {
+  if (!pluginKernel) return
+  const plugins = listPlugins()
+  const desired = plugins.filter(
+    (plugin) => plugin.enabled && (plugin.source !== 'example' || pluginDevMode),
+  )
+  const desiredIds = new Set(desired.map((plugin) => plugin.id))
+  for (const info of pluginKernel.loader.list()) {
+    if (!desiredIds.has(info.id)) {
+      await pluginKernel.loader.unload(info.id)
+      pluginRuntimeInfo.delete(info.id)
+    }
+  }
+  for (const plugin of desired) {
+    if (!pluginKernel.loader.get(plugin.id)) await loadRuntimePlugin(plugin)
+  }
+}
+
+async function reloadRuntimePlugin(id: string): Promise<void> {
+  if (!pluginKernel) return
+  await pluginKernel.loader.unload(id)
+  pluginRuntimeInfo.delete(id)
+  const plugin = listPlugins().find((entry) => entry.id === id && entry.enabled)
+  if (plugin) await loadRuntimePlugin(plugin)
+}
+
+async function reloadAllRuntimePlugins(): Promise<void> {
+  for (const id of [...pluginRuntimeInfo.keys()]) {
+    await reloadRuntimePlugin(id)
+  }
+}
+
+function startPluginWatcher(): void {
+  if (pluginWatchers.length > 0) return
+  const schedule = (): void => {
+    if (pluginReloadTimer) clearTimeout(pluginReloadTimer)
+    pluginReloadTimer = setTimeout(() => {
+      pluginReloadTimer = null
+      void reloadAllRuntimePlugins()
+    }, 500)
+  }
+  for (const root of pluginDirectories()) {
+    try {
+      pluginWatchers.push(
+        watch(root, { recursive: true }, (_event, filename) => {
+          if (filename && !/\.(?:js|mjs|cjs|ts|json|ya?ml)$/iu.test(String(filename))) return
+          schedule()
+        }),
+      )
+    } catch {
+      // 某些平台不支持 recursive watch；开发模式降级为手动重载
+    }
+  }
+}
+
+function closePluginRuntime(): void {
+  for (const watcher of pluginWatchers.splice(0)) watcher.close()
+  if (pluginReloadTimer) {
+    clearTimeout(pluginReloadTimer)
+    pluginReloadTimer = null
+  }
+  void pluginKernel?.dispose()
+  pluginKernel = null
+  pluginRuntimeInfo.clear()
 }
 
 function loadPluginApprovals(): Record<string, string[]> {
@@ -310,12 +435,16 @@ function requireProject(projectId: string): ProjectSummary {
 }
 
 function pluginDirectories(): string[] {
+  const devDirectory = process.env['INKCUBE_DEV_PLUGIN_DIR']
   const candidates = [
+    ...(devDirectory ? [resolve(devDirectory)] : []),
     installedPluginsDirectory(),
     join(process.cwd(), 'examples/plugins'),
     join(app.getAppPath(), '../../examples/plugins'),
     join(process.cwd(), 'plugins'),
     join(app.getAppPath(), '../../plugins'),
+    join(process.resourcesPath, 'examples/plugins'),
+    join(process.resourcesPath, 'plugins'),
   ]
   return [
     ...new Set(
@@ -458,6 +587,7 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
   appendPluginAudit('install', parsed.manifest.id, `v${parsed.manifest.version} → ${target}`)
+  await syncPluginRuntime()
   return listPlugins()
 }
 
@@ -490,12 +620,15 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
     }
     rmSync(target, { recursive: true, force: true })
   }
+  await pluginKernel?.loader.unload(pluginId)
+  pluginRuntimeInfo.delete(pluginId)
   disabledPlugins.delete(pluginId)
   persistDisabledPlugins()
   const approvals = loadPluginApprovals()
   delete approvals[pluginId]
   savePluginApprovals(approvals)
   appendPluginAudit('uninstall', pluginId, `删除 ${directories.length} 个版本目录`)
+  await syncPluginRuntime()
   return listPlugins()
 }
 
@@ -1251,17 +1384,29 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.eventsSubscribe, (): { events: RunEvent[] } => ({ events: [] }))
 
   ipcMain.handle(IPC_CHANNELS.pluginsList, (): PluginSummary[] => listPlugins())
-  ipcMain.handle(IPC_CHANNELS.pluginsToggle, (_event, id: string) => {
+  ipcMain.handle(IPC_CHANNELS.pluginsToggle, async (_event, id: string) => {
     if (disabledPlugins.has(id)) disabledPlugins.delete(id)
     else disabledPlugins.add(id)
     persistDisabledPlugins()
     appendPluginAudit(disabledPlugins.has(id) ? 'disable' : 'enable', id)
+    await syncPluginRuntime()
   })
   ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
   ipcMain.handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
   ipcMain.handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
   ipcMain.handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
   ipcMain.handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))
+  ipcMain.handle(IPC_CHANNELS.pluginsRuntime, (): PluginRuntimeSnapshot => ({
+    plugins: [...pluginRuntimeInfo.values()],
+    contributions: pluginKernel?.registry.snapshot() ?? {
+      tools: 0,
+      agents: 0,
+      gates: 0,
+      stages: 0,
+      ui: 0,
+    },
+    devMode: pluginDevMode,
+  }))
   ipcMain.handle(
     IPC_CHANNELS.blueprintGenerate,
     (_event, projectId: string, request: BlueprintRequest) => runBlueprint(projectId, request),
@@ -1384,7 +1529,7 @@ function registerIpc(): void {
 
 app
   .whenReady()
-  .then(() => {
+  .then(async () => {
     smokeLog('app ready')
     electronApp.setAppUserModelId('app.inkcube.desktop')
     workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'), {
@@ -1400,6 +1545,10 @@ app
     smokeLog('secrets ready')
     loadDisabledPlugins()
     smokeLog('plugins loaded')
+    await initPluginRuntime().catch((error) => {
+      smokeLog(`plugin runtime failed: ${String(error)}`)
+    })
+    smokeLog('plugin runtime ready')
 
     app.on('browser-window-created', (_event, window) => {
       optimizer.watchWindowShortcuts(window)
@@ -1422,5 +1571,6 @@ app
 
 app.on('window-all-closed', () => {
   workspace?.closeAll()
+  closePluginRuntime()
   if (process.platform !== 'darwin') app.quit()
 })

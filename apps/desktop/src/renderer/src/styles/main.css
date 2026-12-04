@@ -1253,6 +1253,26 @@ kbd {
   font-size: 11px;
 }
 
+.plugin-runtime {
+  margin-bottom: 12px;
+}
+
+.runtime-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.runtime-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) 72px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ink-line);
+  font-size: 11px;
+}
+
 .entity-modal {
   width: min(720px, calc(100vw - 32px)) !important;
 }

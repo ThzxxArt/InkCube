@@ -474,6 +474,18 @@ export const test = base.extend({
             { at: now, action: 'install', pluginId: id, detail: 'v0.1.0' },
             { at: now, action: 'enable', pluginId: id },
           ],
+          runtime: async () => ({
+            plugins: [
+              {
+                id: 'ink-plugin-gatepack-webnovel',
+                version: '0.1.0',
+                status: 'active',
+                kinds: ['gate', 'rulepack'],
+              },
+            ],
+            contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 1 },
+            devMode: false,
+          }),
         },
         pipeline: {
           status: async () => ({

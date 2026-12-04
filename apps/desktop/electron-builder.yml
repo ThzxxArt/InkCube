@@ -12,7 +12,24 @@ files:
 extraResources:
   - from: ../../resources
     to: resources
+  - from: ../../plugins
+    to: plugins
+    filter:
+      - '**/*'
+      - '!**/node_modules/**'
+  - from: ../../examples/plugins
+    to: examples/plugins
+    filter:
+      - '**/*'
+      - '!**/node_modules/**'
+  - from: ../../packages/sdk
+    to: node_modules/@inkcube/sdk
+    filter:
+      - '**/*'
+      - '!**/node_modules/**'
 asar: true
+asarUnpack:
+  - out/main/runner.js
 win:
   target: nsis
 mac:

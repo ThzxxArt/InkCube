@@ -1,0 +1,12 @@
+apiVersion: inkcube/v1
+id: ink-plugin-market-faction-alert
+name: 势力关系提醒
+version: 0.1.0
+kind: [gate, rulepack]
+author: { name: InkCube Community, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ./src/index.ts }
+permissions: {}
+config: { defaults: {} }
+trust: { checksum: 'sha256:dev-placeholder' }

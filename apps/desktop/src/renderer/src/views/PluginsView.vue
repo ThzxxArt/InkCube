@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { NButton, NModal, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
-import type { MarketPlugin, PluginLifecycleEntry, PluginSummary } from '@inkcube/contract'
+import type {
+  MarketPlugin,
+  PluginLifecycleEntry,
+  PluginRuntimeSnapshot,
+  PluginSummary,
+} from '@inkcube/contract'
 
 const message = useMessage()
 
@@ -46,10 +51,12 @@ const showLogs = ref(false)
 const logsPlugin = ref<PluginSummary | null>(null)
 const logs = ref<PluginLifecycleEntry[]>([])
 const logsLoading = ref(false)
+const runtime = ref<PluginRuntimeSnapshot | null>(null)
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     plugins.value = await window.ink.plugins.list()
+    runtime.value = await window.ink.plugins.runtime()
   } else {
     plugins.value = fallback
   }
@@ -73,6 +80,7 @@ async function installMarket(entry: MarketPlugin): Promise<void> {
   try {
     plugins.value = await window.ink.plugins.installMarket(entry.id)
     message.success(`已安装 ${entry.name}`)
+    await load()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -98,6 +106,7 @@ async function install(): Promise<void> {
   try {
     plugins.value = await window.ink.plugins.install()
     message.success('插件已安装')
+    await load()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -133,6 +142,7 @@ async function uninstall(plugin: PluginSummary): Promise<void> {
   try {
     plugins.value = await window.ink.plugins.uninstall(plugin.id)
     message.success(`已卸载 ${plugin.name}`)
+    await load()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -156,6 +166,40 @@ onMounted(() => {
       </div>
       <div class="page-actions"><n-button type="primary" @click="install">安装插件</n-button></div>
     </header>
+
+    <section v-if="runtime" class="panel plugin-runtime">
+      <div class="panel-head">
+        <div>
+          <h2>插件运行时</h2>
+          <span class="ink-muted">沙箱装载 · 贡献点注册表</span>
+        </div>
+        <n-tag size="small" :bordered="false" :type="runtime.devMode ? 'warning' : 'info'">
+          {{ runtime.devMode ? '开发模式 · 热重载' : '生产模式' }}
+        </n-tag>
+      </div>
+      <div class="entity-chip-row">
+        <span class="ink-chip">tools {{ runtime.contributions.tools }}</span>
+        <span class="ink-chip">agents {{ runtime.contributions.agents }}</span>
+        <span class="ink-chip">gates {{ runtime.contributions.gates }}</span>
+        <span class="ink-chip">stages {{ runtime.contributions.stages }}</span>
+        <span class="ink-chip">ui {{ runtime.contributions.ui }}</span>
+      </div>
+      <div v-if="runtime.plugins.length" class="runtime-list">
+        <div v-for="info in runtime.plugins" :key="info.id" class="runtime-row">
+          <span class="mono">{{ info.id }}</span>
+          <n-tag
+            size="small"
+            :bordered="false"
+            :type="
+              info.status === 'active' ? 'success' : info.status === 'failed' ? 'error' : 'default'
+            "
+            >{{ info.status }}</n-tag
+          >
+          <span class="ink-muted">{{ info.error ?? '' }}</span>
+        </div>
+      </div>
+      <p v-else class="panel-note">没有已装载的插件运行时；启用插件后会自动装载。</p>
+    </section>
 
     <div class="plugin-grid">
       <article v-for="plugin in plugins" :key="plugin.id" class="panel plugin-card">
