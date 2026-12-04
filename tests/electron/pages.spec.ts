@@ -52,7 +52,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         }
       }
     })
-    console.log('[project probe]', JSON.stringify(probe))
+    console.error('[project probe]', JSON.stringify(probe))
     await expect(page.locator('.titlebar-project')).toContainText(meta.title)
     const appUrl = page.url().split('#')[0]
 

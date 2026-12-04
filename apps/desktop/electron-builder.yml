@@ -30,6 +30,7 @@ extraResources:
 asar: true
 asarUnpack:
   - out/main/runner.js
+  - '**/*.node'
 win:
   target: nsis
 mac:
