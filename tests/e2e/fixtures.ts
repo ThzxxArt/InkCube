@@ -66,6 +66,8 @@ export const test = base.extend({
           status: 'active',
           permissions: { fs: { read: [], write: [] }, net: [] },
           source: 'builtin',
+          path: '/app/resources/plugins/ink-plugin-gatepack-webnovel',
+          shadowedCopies: 1,
         },
         {
           id: 'ink-plugin-agent-continuity',
@@ -467,6 +469,11 @@ export const test = base.extend({
           install: async () => plugins,
           market: async () => market,
           installMarket: async () => plugins,
+          uninstall: async (id: string) => plugins.filter((plugin) => plugin.id !== id),
+          audit: async (id: string) => [
+            { at: now, action: 'install', pluginId: id, detail: 'v0.1.0' },
+            { at: now, action: 'enable', pluginId: id },
+          ],
         },
         pipeline: {
           status: async () => ({

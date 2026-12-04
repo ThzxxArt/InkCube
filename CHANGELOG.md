@@ -10,7 +10,7 @@
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
-- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；21 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成 + 单章生成 + P5/P6/P7/P8 + P4→P6 人工推进 + 账本对账），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
+- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；22 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成 + 单章生成 + P5/P6/P7/P8 + P4→P6 人工推进 + 账本对账 + 插件详情/日志），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
 - **P0–P2 生成链**：`BlueprintPipeline` 一次生成全书蓝图、人物/势力/世界规则与连续章卡；落盘 `outline/blueprint.yaml`、`plans/`、`ledger_entity`，章节推进 P2；指挥台可触发。
 - **单章生成**：稿件台“生成这一章”复用已有章卡，执行 P3–P9（初稿/评审/摘要/门控/归档），支持一次自动修订；真实模型调用并回写 review/state。
 - **P5/P6/P7/P8 人工阶段**：按 review issues 修订、P6 一致性校验、模型抽取账本 delta 并事务写入实体/物品/伏笔/时间线/势力/能力/称谓，按键落 `ledger/chNNN.delta.yaml`；P8 生成摘要卡与交接并跑 P9 门控归档。
@@ -25,7 +25,8 @@
 - **账本对账与冲突检测**：`submitStage` 注入八类账本快照，P6 起真实触发 R-C-01..12；设定集可逐章扫描连续性冲突，并在实体卡显示“冲突 ×N”。
 - **稿件台实体联动**：按本章正文匹配账本实体名称与别称，在右侧栏显示“本章涉及实体”。
 - **指挥台伏笔看板**：读取 `ledger_foreshadow`，实时统计未回收伏笔与逾期数量。
-- **E2E 扩展**：21 个 Playwright 测试，新增蓝图生成、单章生成、P5/P6/P7/P8 阶段按钮、P4→P6 人工推进与账本对账交互。
+- **插件生态 M4+**：本地 / 市场安装改为 G-E 逐项权限授权，权限升级重新询问；支持卸载已安装插件、生命周期日志（安装/启停/卸载/拒绝）、来源与同名覆盖提示；插件台“权限详情 / 查看日志”接真实数据。
+- **E2E 扩展**：22 个 Playwright 测试，新增蓝图生成、单章生成、P5/P6/P7/P8 阶段按钮、P4→P6 人工推进、账本对账与插件详情/日志交互。
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。
 - **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **修复打包运行**：主进程改为把 `@inkcube/*` workspace 包打进 bundle，preload 改为 sandbox 兼容的 CJS `.cjs`；真实 Electron 冒烟验证 `window.ink` 桥可用。

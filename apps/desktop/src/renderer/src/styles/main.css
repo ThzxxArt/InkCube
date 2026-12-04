@@ -1221,6 +1221,38 @@ kbd {
   line-height: 1.7;
 }
 
+.permission-json {
+  max-height: 42vh;
+  margin: 10px 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-2);
+  color: var(--ink-text-2);
+  font-family: var(--ink-font-mono);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.audit-list {
+  display: grid;
+  gap: 4px;
+  max-height: 46vh;
+  overflow: auto;
+  margin: 10px 0;
+}
+
+.audit-row {
+  display: grid;
+  grid-template-columns: 138px 90px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ink-line);
+  font-size: 11px;
+}
+
 .entity-modal {
   width: min(720px, calc(100vw - 32px)) !important;
 }

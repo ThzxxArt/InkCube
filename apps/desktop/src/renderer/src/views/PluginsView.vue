@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { NButton, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
-import type { MarketPlugin, PluginSummary } from '@inkcube/contract'
+import { NButton, NModal, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
+import type { MarketPlugin, PluginLifecycleEntry, PluginSummary } from '@inkcube/contract'
 
 const message = useMessage()
 
@@ -39,6 +39,13 @@ const plugins = ref<PluginSummary[]>([])
 const market = ref<MarketPlugin[]>([])
 const marketLoading = ref(false)
 const installing = ref<string | null>(null)
+const uninstalling = ref<string | null>(null)
+const detailPlugin = ref<PluginSummary | null>(null)
+const showDetail = ref(false)
+const showLogs = ref(false)
+const logsPlugin = ref<PluginSummary | null>(null)
+const logs = ref<PluginLifecycleEntry[]>([])
+const logsLoading = ref(false)
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
@@ -101,6 +108,38 @@ function permissionsText(plugin: PluginSummary): string {
   return text === '{}' ? '无额外权限' : text
 }
 
+function openDetail(plugin: PluginSummary): void {
+  detailPlugin.value = plugin
+  showDetail.value = true
+}
+
+async function openLogs(plugin: PluginSummary): Promise<void> {
+  if (!window.ink) return
+  logsPlugin.value = plugin
+  showLogs.value = true
+  logsLoading.value = true
+  try {
+    logs.value = await window.ink.plugins.audit(plugin.id)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    logsLoading.value = false
+  }
+}
+
+async function uninstall(plugin: PluginSummary): Promise<void> {
+  if (!window.ink || uninstalling.value) return
+  uninstalling.value = plugin.id
+  try {
+    plugins.value = await window.ink.plugins.uninstall(plugin.id)
+    message.success(`已卸载 ${plugin.name}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    uninstalling.value = null
+  }
+}
+
 onMounted(() => {
   void load()
   void loadMarket()
@@ -142,12 +181,25 @@ onMounted(() => {
         <div class="entity-chip-row">
           <span v-for="kind in plugin.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
           <span v-if="plugin.source" class="ink-chip">{{ plugin.source }}</span>
+          <span v-if="plugin.shadowedCopies" class="ink-chip danger"
+            >覆盖 {{ plugin.shadowedCopies }} 个同名副本</span
+          >
+          <span v-if="plugin.lastError" class="ink-chip danger">{{ plugin.lastError }}</span>
         </div>
         <p class="mono permission-line">{{ permissionsText(plugin) }}</p>
         <div class="plugin-actions">
           <n-switch :value="plugin.enabled" @update:value="() => void toggle(plugin)" />
-          <n-button size="tiny" secondary>查看日志</n-button>
-          <n-button size="tiny" secondary>权限详情</n-button>
+          <n-button size="tiny" secondary @click="openLogs(plugin)">查看日志</n-button>
+          <n-button size="tiny" secondary @click="openDetail(plugin)">权限详情</n-button>
+          <n-button
+            v-if="plugin.source === 'installed'"
+            size="tiny"
+            type="error"
+            secondary
+            :loading="uninstalling === plugin.id"
+            @click="uninstall(plugin)"
+            >卸载</n-button
+          >
         </div>
       </article>
     </div>
@@ -189,5 +241,54 @@ onMounted(() => {
         </article>
       </div>
     </section>
+
+    <n-modal
+      v-model:show="showDetail"
+      preset="card"
+      title="插件详情"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <template v-if="detailPlugin">
+        <p class="ink-muted">
+          {{ detailPlugin.id }} · v{{ detailPlugin.version }} ·
+          {{ detailPlugin.source ?? 'unknown' }}
+        </p>
+        <p class="ink-muted">
+          状态 {{ detailPlugin.status }} · {{ detailPlugin.enabled ? '启用' : '禁用' }} · 同名覆盖
+          {{ detailPlugin.shadowedCopies ?? 0 }} 个
+        </p>
+        <p v-if="detailPlugin.lastError" class="panel-note" style="color: var(--ink-danger)">
+          最近错误：{{ detailPlugin.lastError }}
+        </p>
+        <p class="mono ink-muted">{{ detailPlugin.path }}</p>
+        <pre class="permission-json">{{ JSON.stringify(detailPlugin.permissions, null, 2) }}</pre>
+      </template>
+      <div class="page-actions wrap">
+        <n-button @click="showDetail = false">关闭</n-button>
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showLogs"
+      preset="card"
+      title="插件生命周期日志"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">{{ logsPlugin?.name }} · 最近 200 条</p>
+      <div v-if="logsLoading" class="command-empty"><n-spin size="small" /> 读取日志…</div>
+      <div v-else-if="logs.length" class="audit-list">
+        <div v-for="(entry, index) in logs" :key="`${entry.at}-${index}`" class="audit-row">
+          <span class="mono">{{ entry.at.slice(0, 19).replace('T', ' ') }}</span>
+          <strong>{{ entry.action }}</strong>
+          <span class="ink-muted">{{ entry.detail ?? '' }}</span>
+        </div>
+      </div>
+      <p v-else class="panel-note">暂无生命周期日志。</p>
+      <div class="page-actions wrap">
+        <n-button @click="showLogs = false">关闭</n-button>
+      </div>
+    </n-modal>
   </section>
 </template>

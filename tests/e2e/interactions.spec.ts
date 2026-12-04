@@ -61,6 +61,19 @@ test('设定集对账并标记实体冲突', async ({ page }) => {
   await expect(page.locator('.entity-card').first()).toContainText('冲突 ×1')
 })
 
+test('插件权限详情与生命周期日志', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  await page.getByRole('button', { name: '权限详情' }).first().click()
+  await expect(page.locator('.entity-modal')).toContainText('ink-plugin-gatepack-webnovel')
+  await expect(page.locator('.entity-modal')).toContainText('同名覆盖 1 个')
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '查看日志' }).first().click()
+  await expect(page.locator('.entity-modal')).toContainText('生命周期日志')
+  await expect(page.locator('.entity-modal')).toContainText('install')
+  await page.getByRole('button', { name: '关闭' }).click()
+})
+
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.page-header')

@@ -44,6 +44,7 @@ import {
   type PipelineStage,
   type PipelineStatus,
   type PluginSummary,
+  type PluginLifecycleEntry,
   type ProjectSummary,
   type RunEvent,
   type SecretStatus,
@@ -113,6 +114,119 @@ function installedPluginsDirectory(): string {
 
 function disabledPluginsPath(): string {
   return join(app.getPath('userData'), 'plugins.json')
+}
+
+function pluginAuditPath(): string {
+  return join(app.getPath('userData'), 'plugin-audit.jsonl')
+}
+
+function pluginApprovalsPath(): string {
+  return join(app.getPath('userData'), 'plugin-approvals.json')
+}
+
+function appendPluginAudit(
+  action: PluginLifecycleEntry['action'],
+  pluginId: string,
+  detail?: string,
+): void {
+  try {
+    appendFileSync(
+      pluginAuditPath(),
+      `${JSON.stringify({ at: new Date().toISOString(), action, pluginId, detail })}\n`,
+      'utf8',
+    )
+  } catch {
+    // 审计写盘失败不影响插件操作
+  }
+}
+
+function readPluginAudit(pluginId?: string): PluginLifecycleEntry[] {
+  try {
+    if (!existsSync(pluginAuditPath())) return []
+    return readFileSync(pluginAuditPath(), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as PluginLifecycleEntry)
+      .filter((entry) => !pluginId || entry.pluginId === pluginId)
+      .slice(-200)
+      .reverse()
+  } catch {
+    return []
+  }
+}
+
+function loadPluginApprovals(): Record<string, string[]> {
+  try {
+    if (!existsSync(pluginApprovalsPath())) return {}
+    const value = JSON.parse(readFileSync(pluginApprovalsPath(), 'utf8')) as unknown
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, list]) => Array.isArray(list))
+        .map(([id, list]) => [id, (list as unknown[]).map(String)]),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function savePluginApprovals(approvals: Record<string, string[]>): void {
+  writeFileSync(pluginApprovalsPath(), JSON.stringify(approvals, null, 2), 'utf8')
+}
+
+function pluginPermissionKeys(permissions: Record<string, unknown>): string[] {
+  const keys = new Set<string>()
+  const fsPermissions = permissions.fs as { read?: unknown; write?: unknown } | undefined
+  for (const target of Array.isArray(fsPermissions?.read) ? fsPermissions.read : []) {
+    if (typeof target === 'string') keys.add(`fs.read:${target}`)
+  }
+  for (const target of Array.isArray(fsPermissions?.write) ? fsPermissions.write : []) {
+    if (typeof target === 'string') keys.add(`fs.write:${target}`)
+  }
+  const dbPermissions = permissions.db as { read?: unknown; write?: unknown } | undefined
+  for (const target of Array.isArray(dbPermissions?.read) ? dbPermissions.read : []) {
+    if (typeof target === 'string') keys.add(`db.read:${target}`)
+  }
+  for (const target of Array.isArray(dbPermissions?.write) ? dbPermissions.write : []) {
+    if (typeof target === 'string') keys.add(`db.write:${target}`)
+  }
+  for (const target of Array.isArray(permissions.net) ? permissions.net : []) {
+    if (typeof target === 'string') keys.add(`net:${target}`)
+  }
+  for (const target of Array.isArray(permissions.secrets) ? permissions.secrets : []) {
+    if (typeof target === 'string') keys.add(`secrets:${target}`)
+  }
+  return [...keys].sort()
+}
+
+async function authorizePluginPermissions(
+  pluginId: string,
+  pluginName: string,
+  permissions: Record<string, unknown>,
+): Promise<void> {
+  const requested = pluginPermissionKeys(permissions)
+  if (requested.length === 0) return
+  const approvals = loadPluginApprovals()
+  const existing = new Set(approvals[pluginId] ?? [])
+  const added = requested.filter((key) => !existing.has(key))
+  for (const key of added) {
+    const confirm = await dialog.showMessageBox({
+      type: 'warning',
+      title: '插件权限确认（G-E）',
+      message: `插件「${pluginName}」请求新权限`,
+      detail: `${key}\n\n允许后写入授权记录；未来新增权限会再次询问。`,
+      buttons: ['拒绝', '允许'],
+      defaultId: 1,
+      cancelId: 0,
+      noLink: true,
+    })
+    if (confirm.response !== 1) {
+      appendPluginAudit('permission-denied', pluginId, key)
+      throw new InkError('INK_PERMISSION_DENIED', `用户拒绝插件权限：${key}`)
+    }
+  }
+  approvals[pluginId] = [...new Set([...existing, ...requested])].sort()
+  savePluginApprovals(approvals)
 }
 
 function loadDisabledPlugins(): void {
@@ -218,42 +332,52 @@ function pluginDirectories(): string[] {
 }
 
 function listPlugins(): PluginSummary[] {
-  const result: PluginSummary[] = []
-  const seen = new Set<string>()
+  const groups = new Map<string, { summary: PluginSummary; paths: string[] }>()
   const installedRoot = installedPluginsDirectory()
   for (const root of pluginDirectories()) {
     for (const dir of readdirSync(root, { withFileTypes: true })) {
       if (!dir.isDirectory() || dir.name === 'shared') continue
+      const pluginPath = join(root, dir.name)
       try {
-        const parsed = loadPluginManifest(join(root, dir.name, 'plugin.yaml'), {
+        const parsed = loadPluginManifest(join(pluginPath, 'plugin.yaml'), {
           hostVersion: app.getVersion(),
           nodeVersion: process.versions.node,
         })
-        if (seen.has(parsed.manifest.id)) continue
+        const existing = groups.get(parsed.manifest.id)
+        if (existing) {
+          existing.paths.push(pluginPath)
+          continue
+        }
         const enabled = !disabledPlugins.has(parsed.manifest.id)
         const resolved = resolve(root)
-        result.push({
-          id: parsed.manifest.id,
-          name: parsed.manifest.name,
-          version: parsed.manifest.version,
-          kinds: parsed.manifest.kind,
-          enabled,
-          status: enabled ? 'active' : 'disabled',
-          permissions: parsed.manifest.permissions as Record<string, unknown>,
-          source:
-            resolved === resolve(installedRoot)
-              ? 'installed'
-              : resolved.includes(`${sep}examples${sep}`)
-                ? 'example'
-                : 'builtin',
+        groups.set(parsed.manifest.id, {
+          summary: {
+            id: parsed.manifest.id,
+            name: parsed.manifest.name,
+            version: parsed.manifest.version,
+            kinds: parsed.manifest.kind,
+            enabled,
+            status: enabled ? 'active' : 'disabled',
+            permissions: parsed.manifest.permissions as Record<string, unknown>,
+            source:
+              resolved === resolve(installedRoot)
+                ? 'installed'
+                : resolved.includes(`${sep}examples${sep}`)
+                  ? 'example'
+                  : 'builtin',
+            path: pluginPath,
+          },
+          paths: [pluginPath],
         })
-        seen.add(parsed.manifest.id)
       } catch {
         // 无效清单由契约检查单独报告，这里不阻塞书架
       }
     }
   }
-  return result
+  return [...groups.values()].map(({ summary, paths }) => ({
+    ...summary,
+    shadowedCopies: Math.max(0, paths.length - 1),
+  }))
 }
 
 async function installPlugin(): Promise<PluginSummary[]> {
@@ -319,22 +443,11 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   ) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
   }
-  const sensitive =
-    (parsed.manifest.permissions.net?.length ?? 0) > 0 ||
-    (parsed.manifest.permissions.fs?.write?.length ?? 0) > 0 ||
-    (parsed.manifest.permissions.secrets?.length ?? 0) > 0
-  if (sensitive) {
-    const confirm = await dialog.showMessageBox({
-      type: 'warning',
-      title: '插件权限确认',
-      message: `插件「${parsed.manifest.name}」请求敏感权限`,
-      detail: JSON.stringify(parsed.manifest.permissions, null, 2),
-      buttons: ['取消', '允许'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户拒绝插件权限')
-  }
+  await authorizePluginPermissions(
+    parsed.manifest.id,
+    parsed.manifest.name,
+    parsed.manifest.permissions as Record<string, unknown>,
+  )
   const target = join(
     installedPluginsDirectory(),
     `${parsed.manifest.id}@${parsed.manifest.version}`,
@@ -344,6 +457,45 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   cpSync(source, target, { recursive: true })
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
+  appendPluginAudit('install', parsed.manifest.id, `v${parsed.manifest.version} → ${target}`)
+  return listPlugins()
+}
+
+async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
+  const plugin = listPlugins().find((entry) => entry.id === pluginId)
+  if (!plugin) throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件不存在：${pluginId}`)
+  if (plugin.source !== 'installed') {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '内置 / 示例插件不可卸载')
+  }
+  const root = resolve(installedPluginsDirectory())
+  const directories = readdirSync(root).filter((name) => name.startsWith(`${pluginId}@`))
+  if (directories.length === 0) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `未找到已安装目录：${pluginId}`)
+  }
+  const confirm = await dialog.showMessageBox({
+    type: 'warning',
+    title: '卸载插件',
+    message: `确认卸载「${plugin.name}」？`,
+    detail: '将删除已安装目录并清除禁用状态；内置与示例插件不受影响。',
+    buttons: ['取消', '卸载'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  })
+  if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户取消卸载')
+  for (const name of directories) {
+    const target = resolve(root, name)
+    if (!target.startsWith(`${root}${sep}`)) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件目录越界：${name}`)
+    }
+    rmSync(target, { recursive: true, force: true })
+  }
+  disabledPlugins.delete(pluginId)
+  persistDisabledPlugins()
+  const approvals = loadPluginApprovals()
+  delete approvals[pluginId]
+  savePluginApprovals(approvals)
+  appendPluginAudit('uninstall', pluginId, `删除 ${directories.length} 个版本目录`)
   return listPlugins()
 }
 
@@ -1103,10 +1255,13 @@ function registerIpc(): void {
     if (disabledPlugins.has(id)) disabledPlugins.delete(id)
     else disabledPlugins.add(id)
     persistDisabledPlugins()
+    appendPluginAudit(disabledPlugins.has(id) ? 'disable' : 'enable', id)
   })
   ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
   ipcMain.handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
   ipcMain.handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
+  ipcMain.handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
+  ipcMain.handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))
   ipcMain.handle(
     IPC_CHANNELS.blueprintGenerate,
     (_event, projectId: string, request: BlueprintRequest) => runBlueprint(projectId, request),

@@ -639,6 +639,15 @@ export interface PluginSummary {
   permissions: Record<string, unknown>
   source?: 'builtin' | 'installed' | 'example'
   lastError?: string
+  path?: string
+  shadowedCopies?: number
+}
+
+export interface PluginLifecycleEntry {
+  at: string
+  action: 'install' | 'enable' | 'disable' | 'uninstall' | 'permission-denied'
+  pluginId: string
+  detail?: string
 }
 
 export type InkErrorCode =
@@ -809,6 +818,8 @@ export const IPC_CHANNELS = {
   pluginsInstall: 'ink:plugins:install',
   pluginsMarket: 'ink:plugins:market',
   pluginsInstallMarket: 'ink:plugins:install-market',
+  pluginsUninstall: 'ink:plugins:uninstall',
+  pluginsAudit: 'ink:plugins:audit',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
@@ -954,6 +965,8 @@ export interface InkBridge {
     install(): Promise<PluginSummary[]>
     market(): Promise<MarketPlugin[]>
     installMarket(id: string): Promise<PluginSummary[]>
+    uninstall(id: string): Promise<PluginSummary[]>
+    audit(id?: string): Promise<PluginLifecycleEntry[]>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>
