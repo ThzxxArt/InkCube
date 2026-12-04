@@ -175,12 +175,15 @@ function pluginDevModeEnabled(): boolean {
 
 async function initPluginRuntime(): Promise<void> {
   pluginDevMode = pluginDevModeEnabled()
+  smokeLog(`plugin roots: ${pluginDirectories().join(' | ')}`)
   pluginKernel = createKernel({
     projectRoot: app.getPath('userData'),
     pluginRoot: installedPluginsDirectory(),
     hostVersion: app.getVersion(),
     logLevel: 'warn',
   })
+  const discovered = listPlugins()
+  smokeLog(`plugin discovered: ${discovered.map((plugin) => plugin.id).join(',') || 'none'}`)
   await syncPluginRuntime()
   if (pluginDevMode) startPluginWatcher()
 }
@@ -501,7 +504,10 @@ function listPlugins(): PluginSummary[] {
           },
           paths: [pluginPath],
         })
-      } catch {
+      } catch (error) {
+        smokeLog(
+          `plugin manifest skipped: ${pluginPath}: ${error instanceof Error ? error.message : String(error)}`,
+        )
         // 无效清单由契约检查单独报告，这里不阻塞书架
       }
     }
