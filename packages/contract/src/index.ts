@@ -271,6 +271,7 @@ export interface ChapterSemanticItem {
   id: string
   pass: boolean
   note: string
+  quote?: string
 }
 
 export interface ChapterSemanticRequest {

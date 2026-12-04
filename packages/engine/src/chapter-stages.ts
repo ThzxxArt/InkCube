@@ -72,6 +72,7 @@ export interface SemanticItem {
   id: string
   pass: boolean
   note: string
+  quote?: string
 }
 
 const SUMMARY_FIELDS = [
@@ -235,6 +236,7 @@ rules 1–20 条，title/detail 非空；constraints/forbidden 各 0–10 条。
   ): Promise<SemanticCheckReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法语义校验')
+    const ledger = this.workspace.ledgerSnapshot(root)
     const response = await model.complete({
       purpose: 'semantic',
       system: '你是 InkCube 的连续性审稿员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
@@ -244,15 +246,21 @@ SEM-02 地点（同一时刻是否出现在两处）
 SEM-03 时间线（顺序、时长、昼夜是否矛盾）
 SEM-04 势力关系（敌对/盟友是否无过渡翻转）
 SEM-05 物品状态（损毁/交出后是否再次可用）
+当前账本快照：${JSON.stringify(ledger)}
 只输出 JSON：
 {"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
-必须恰好 5 项；失败项 note 写清冲突，quote 逐字引用正文。
+必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 必须逐字引用正文。
 正文：
 ${chapter.text}`,
       maxTokens: 3200,
       temperature: 0.1,
     })
     const semantic = parseSemantic(response.text)
+    for (const item of semantic) {
+      if (!item.pass && item.quote && !chapter.text.includes(item.quote)) {
+        throw new InkError('INK_PROOF_MISSING', `语义检查引文不在正文：${item.id}`)
+      }
+    }
     this.workspace.saveCheck(root, chapterNo, {
       schema: 'inkcube/check@1',
       chapter: chapterNo,
@@ -411,7 +419,8 @@ function parseSemantic(text: string): SemanticItem[] {
   if (!Array.isArray(list) || list.length !== 5) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查必须恰好 5 项')
   }
-  return list.map((item) => {
+  const expected = ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05']
+  const semantic = list.map((item) => {
     if (!item || typeof item !== 'object') {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查项必须是对象')
     }
@@ -422,8 +431,14 @@ function parseSemantic(text: string): SemanticItem[] {
       id,
       pass: Boolean(entry.pass),
       note: String(entry.note ?? '').trim(),
+      quote: String(entry.quote ?? '').trim() || undefined,
     }
   })
+  const ids = new Set(semantic.map((item) => item.id))
+  if (ids.size !== 5 || expected.some((id) => !ids.has(id))) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查 id 必须是 SEM-01..05 且唯一')
+  }
+  return semantic
 }
 
 function extractJsonObject(text: string, label: string): Record<string, unknown> {

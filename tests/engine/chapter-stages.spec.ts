@@ -265,7 +265,14 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         fakeModel({
           semantic: {
             semantic: semanticPayload.semantic.map((item, index) =>
-              index === 0 ? { ...item, pass: false, note: '沈砚已死亡仍在行动' } : item,
+              index === 0
+                ? {
+                    ...item,
+                    pass: false,
+                    note: '沈砚已死亡仍在行动',
+                    quote: '沈砚想要找到账本',
+                  }
+                : item,
             ),
           },
         }),
@@ -616,6 +623,36 @@ describe('P5/P6/P7/P8 chapter stages', () => {
             semantic: {
               semantic: semanticPayload.semantic.map((item, index) =>
                 index === 0 ? { pass: true } : item,
+              ),
+            },
+          }),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(
+          root,
+          project,
+          1,
+          fakeModel({
+            semantic: {
+              semantic: semanticPayload.semantic.map((item, index) =>
+                index === 0 ? { ...item, id: 'SEM-02' } : item,
+              ),
+            },
+          }),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(
+          root,
+          project,
+          1,
+          fakeModel({
+            semantic: {
+              semantic: semanticPayload.semantic.map((item, index) =>
+                index === 0
+                  ? { ...item, pass: false, note: '冲突', quote: '这句不在正文里' }
+                  : item,
               ),
             },
           }),
