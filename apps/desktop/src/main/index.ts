@@ -210,6 +210,7 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
       error: error instanceof Error ? error.message : String(error),
     }
     pluginRuntimeInfo.set(plugin.id, info)
+    smokeLog(`plugin runtime failed: ${plugin.id}: ${info.error ?? ''}`)
     appendPluginAudit('disable', plugin.id, info.error ?? '运行时装载失败')
   }
 }
@@ -441,8 +442,10 @@ function pluginDirectories(): string[] {
     installedPluginsDirectory(),
     join(process.cwd(), 'examples/plugins'),
     join(app.getAppPath(), '../../examples/plugins'),
+    join(__dirname, '../../../..', 'examples/plugins'),
     join(process.cwd(), 'plugins'),
     join(app.getAppPath(), '../../plugins'),
+    join(__dirname, '../../../..', 'plugins'),
     join(process.resourcesPath, 'examples/plugins'),
     join(process.resourcesPath, 'plugins'),
   ]
@@ -1548,7 +1551,7 @@ app
     await initPluginRuntime().catch((error) => {
       smokeLog(`plugin runtime failed: ${String(error)}`)
     })
-    smokeLog('plugin runtime ready')
+    smokeLog(`plugin runtime ready: ${pluginRuntimeInfo.size} loaded`)
 
     app.on('browser-window-created', (_event, window) => {
       optimizer.watchWindowShortcuts(window)
