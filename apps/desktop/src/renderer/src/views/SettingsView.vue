@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
 import { useProjectStore } from '@/stores/project'
 import { useUiStore } from '@/stores/ui'
@@ -13,6 +13,8 @@ const projectId = computed(() => projectStore.activeProject?.id)
 const apiKey = ref('')
 const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
+const checkpointEnabled = ref(true)
+const checkpointEvery = ref(10)
 
 const modelOptions = [
   { label: 'deepseek-v4-flash（低延迟）', value: 'deepseek-v4-flash' },
@@ -26,6 +28,13 @@ async function refreshKey(): Promise<void> {
   keyTail.value = status.tail
 }
 
+async function loadCheckpoint(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  const settings = await window.ink.checkpoint.settings(projectId.value)
+  checkpointEnabled.value = settings.enabled
+  checkpointEvery.value = settings.every
+}
+
 async function save(): Promise<void> {
   if (window.ink && apiKey.value.trim()) {
     try {
@@ -33,14 +42,23 @@ async function save(): Promise<void> {
       keyConfigured.value = status.configured
       keyTail.value = status.tail
       apiKey.value = ''
-      message.success('设置已保存，密钥写入系统钥匙串')
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error))
       return
     }
-  } else {
-    message.success('设置已保存到用户 patch 层')
   }
+  if (window.ink && projectId.value) {
+    try {
+      await window.ink.checkpoint.saveSettings(projectId.value, {
+        enabled: checkpointEnabled.value,
+        every: checkpointEvery.value,
+      })
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error))
+      return
+    }
+  }
+  message.success('设置已保存')
 }
 
 async function backup(): Promise<void> {
@@ -87,6 +105,11 @@ async function diagnostic(): Promise<void> {
 
 onMounted(() => {
   void refreshKey()
+  void loadCheckpoint()
+})
+
+watch(projectId, () => {
+  void loadCheckpoint()
 })
 </script>
 
@@ -147,6 +170,22 @@ onMounted(() => {
           <span>正文自动保存</span><n-switch v-model:value="settings.autoSave" />
         </div>
         <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>归档闸门</h2>
+          <span class="ink-muted">G-C</span>
+        </div>
+        <div class="switch-row">
+          <span>每 N 章暂停抽查</span>
+          <n-switch v-model:value="checkpointEnabled" />
+        </div>
+        <label class="field">
+          <span>抽查间隔（章）</span>
+          <n-input-number v-model:value="checkpointEvery" :min="1" :max="100" />
+        </label>
+        <p class="panel-note">归档后暂停；通过 G-C 后才能继续下一章，夜航同样在此暂停。</p>
       </section>
 
       <section class="panel">

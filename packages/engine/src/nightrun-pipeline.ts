@@ -56,7 +56,7 @@ interface ChapterPlan {
   wordTarget: { min: number; max: number }
 }
 
-interface ReviewPayload {
+export interface ReviewPayload {
   scores: Record<string, number>
   issues: Array<{
     code: string
@@ -359,7 +359,7 @@ function parsePlan(text: string): ChapterPlan {
   }
 }
 
-function parseReview(text: string): ReviewPayload {
+export function parseReview(text: string): ReviewPayload {
   const raw = extractJson(text) as {
     scores?: Record<string, unknown>
     issues?: Array<Record<string, unknown>>

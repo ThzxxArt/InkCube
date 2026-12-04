@@ -4,6 +4,10 @@ import { dirname, join, resolve } from 'node:path'
 import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
   ChapterPlanInput,
+  ChapterRevisionSummary,
+  ChapterSnapshotFile,
+  CheckpointSettings,
+  CheckpointStatus,
   CreateProjectInput,
   ForeshadowLedgerRow,
   GateReport,
@@ -211,6 +215,57 @@ export class WorkspaceService {
     return this.readChapter(rootPathInput, chapterNo)
   }
 
+  revisions(rootPathInput: string, chapterNo: number): ChapterRevisionSummary[] {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare(
+        `SELECT id, kind, actor, created_at, content_hash, substr(content, 1, 160) AS preview
+         FROM revision WHERE project_id = ? AND chapter_no = ?
+         ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all(handle.id, chapterNo) as Array<{
+      id: string
+      kind: string
+      actor: string
+      created_at: string
+      content_hash: string
+      preview: string
+    }>
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      actor: row.actor,
+      createdAt: row.created_at,
+      contentHash: row.content_hash,
+      preview: row.preview.replace(/\s+/gu, ' ').trim(),
+    }))
+  }
+
+  snapshotRevision(
+    rootPathInput: string,
+    chapterNo: number,
+    revisionId: string,
+    name: string,
+  ): ChapterSnapshotFile {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare('SELECT content FROM revision WHERE id = ? AND project_id = ? AND chapter_no = ?')
+      .get(revisionId, handle.id, chapterNo) as { content: string } | undefined
+    if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', '修订版本不存在')
+    const safeName =
+      name
+        .trim()
+        .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+        .replace(/^-+|-+$/gu, '')
+        .slice(0, 40) || 'snapshot'
+    const createdAt = new Date().toISOString()
+    const filename = `ch${padded(chapterNo)}-${safeName}-${Date.now()}.md`
+    const path = join(root, 'snapshots', filename)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, row.content, 'utf8')
+    return { name: filename, path, createdAt }
+  }
+
   pipelineStatus(
     rootPathInput: string,
     chapterNo: number,
@@ -254,6 +309,13 @@ export class WorkspaceService {
     stage: Stage
     updatedAt: string
   } {
+    const checkpoint = this.checkpointStatus(rootPathInput)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
     const { handle } = this.handleFor(rootPathInput)
     const current = this.pipelineStatus(rootPathInput, chapterNo).stage as Stage
     assertLegalTransition(current, to)
@@ -293,6 +355,13 @@ export class WorkspaceService {
     textInput?: string,
     idemKey?: string,
   ): GateReport {
+    const checkpoint = this.checkpointStatus(rootPathInput)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
     const { root, handle } = this.handleFor(rootPathInput)
     if (idemKey) {
       const cached = handle.database.db
@@ -782,13 +851,22 @@ export class WorkspaceService {
     score?: number,
   ) {
     const { root, handle } = this.handleFor(rootPathInput)
-    return new ArchiveService(root, handle.database).archive({
+    const checkpoint = this.checkpointStatus(root)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
+    const receipt = await new ArchiveService(root, handle.database).archive({
       projectId: handle.id,
       chapterNo,
       title,
       content: text,
       score,
     })
+    this.maybeCreateCheckpoint(root, chapterNo)
+    return receipt
   }
 
   async archiveChapter(rootPathInput: string, chapterNo: number) {
@@ -854,6 +932,83 @@ export class WorkspaceService {
       minScore: row.min_score,
       budgetCents: row.budget_cents,
     }
+  }
+
+  checkpointSettings(rootPathInput: string): CheckpointSettings {
+    const { root } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'state', 'checkpoint-settings.yaml'))
+    const enabled = typeof raw?.enabled === 'boolean' ? raw.enabled : true
+    const rawEvery = Number(raw?.every ?? 10)
+    const every = Number.isInteger(rawEvery) && rawEvery >= 1 && rawEvery <= 100 ? rawEvery : 10
+    return { enabled, every }
+  }
+
+  saveCheckpointSettings(rootPathInput: string, settings: CheckpointSettings): CheckpointSettings {
+    const { root } = this.handleFor(rootPathInput)
+    if (!Number.isInteger(settings.every) || settings.every < 1 || settings.every > 100) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', 'G-C 间隔必须是 1–100 的整数')
+    }
+    this.writeYaml(root, 'state', 'checkpoint-settings.yaml', {
+      schema: 'inkcube/checkpoint-settings@1',
+      enabled: settings.enabled,
+      every: settings.every,
+    })
+    return { enabled: settings.enabled, every: settings.every }
+  }
+
+  checkpointStatus(rootPathInput: string): CheckpointStatus {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const settings = this.checkpointSettings(root)
+    const archivedChapters = this.archivedCount(handle)
+    const raw = readYamlObject(join(root, 'state', 'checkpoint.yaml'))
+    const pending = settings.enabled && Boolean(raw) && typeof raw?.passedAt !== 'string'
+    return {
+      ...settings,
+      pending,
+      chapterNo: typeof raw?.chapterNo === 'number' ? raw.chapterNo : null,
+      archivedChapters,
+      createdAt: typeof raw?.createdAt === 'string' ? raw.createdAt : undefined,
+      passedAt: typeof raw?.passedAt === 'string' ? raw.passedAt : undefined,
+      note: typeof raw?.note === 'string' ? raw.note : undefined,
+    }
+  }
+
+  passCheckpoint(rootPathInput: string, note?: string): CheckpointStatus {
+    const { root } = this.handleFor(rootPathInput)
+    const current = this.checkpointStatus(root)
+    if (!current.pending) return current
+    const raw = readYamlObject(join(root, 'state', 'checkpoint.yaml')) ?? {}
+    this.writeYaml(root, 'state', 'checkpoint.yaml', {
+      schema: 'inkcube/checkpoint@1',
+      chapterNo: raw.chapterNo ?? current.chapterNo ?? 0,
+      archivedChapters: raw.archivedChapters ?? current.archivedChapters,
+      createdAt: raw.createdAt ?? new Date().toISOString(),
+      passedAt: new Date().toISOString(),
+      note: note?.trim() || String(raw.note ?? ''),
+    })
+    return this.checkpointStatus(root)
+  }
+
+  private archivedCount(handle: ProjectHandle): number {
+    const row = handle.database.db
+      .prepare("SELECT COUNT(*) AS count FROM chapter WHERE project_id = ? AND status = 'done'")
+      .get(handle.id) as { count: number }
+    return row.count
+  }
+
+  private maybeCreateCheckpoint(root: string, chapterNo: number): void {
+    const settings = this.checkpointSettings(root)
+    if (!settings.enabled) return
+    const { handle } = this.handleFor(root)
+    const archivedChapters = this.archivedCount(handle)
+    if (archivedChapters === 0 || archivedChapters % settings.every !== 0) return
+    this.writeYaml(root, 'state', 'checkpoint.yaml', {
+      schema: 'inkcube/checkpoint@1',
+      chapterNo,
+      archivedChapters,
+      createdAt: new Date().toISOString(),
+      passedAt: null,
+    })
   }
 
   costService(rootPathInput: string, budgets: CostBudgets): CostService {

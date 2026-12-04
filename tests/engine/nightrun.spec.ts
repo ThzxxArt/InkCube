@@ -67,6 +67,25 @@ describe('night run', () => {
     }
   })
 
+  it('外部暂停条件在章节完成后生效', async () => {
+    const { night, close } = setup()
+    try {
+      let completed = 0
+      const report = await night.run(
+        { ...options, shouldPause: () => completed >= 1 },
+        async () => {
+          completed += 1
+          return { score: 130, words: 100, rejected: 0, costCents: 5 }
+        },
+      )
+      expect(report.completed).toBe(1)
+      expect(report.paused).toBe(true)
+      expect(report.records).toHaveLength(1)
+    } finally {
+      close()
+    }
+  })
+
   it('预算耗尽立即挂起', async () => {
     const { night, close } = setup(10)
     try {

@@ -93,6 +93,16 @@ const summaryPayload = {
   handoff: { nextChapter: 2, openThreads: ['账本名字'], notes: '继续追踪账本' },
 }
 
+const reviewPayload = {
+  scores: Object.fromEntries(SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max])),
+  issues: [] as Array<{ code: string; severity: string; message: string }>,
+  proofs: [
+    { kind: 'opening', quote: QUOTE },
+    { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+    { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
+  ],
+}
+
 function fakeModel(overrides: Record<string, unknown> = {}): StageModel {
   return {
     async complete(request) {
@@ -181,6 +191,25 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(applied.text).toBe(suggestion.text)
       expect(service.readChapter(root, 1).status).toBe('P5')
       expect(() => stages.applyRevision(root, 1, '   ')).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P4 独立评审写入 review 并推进状态', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const result = await stages.review(root, project, 1, fakeModel({ review: reviewPayload }))
+      expect(result.total).toBeGreaterThanOrEqual(120)
+      expect(result.issues).toBe(0)
+      expect(result.report.pass).toBe(true)
+      expect(service.readChapter(root, 1).status).toBe('P4')
+      expect(service.readReview(root, 1)?.total).toBe(result.total)
+      service.saveDraft(root, 2, '')
+      await expect(
+        stages.review(root, project, 2, fakeModel({ review: reviewPayload })),
+      ).rejects.toThrow(InkError)
     } finally {
       service.closeAll()
     }

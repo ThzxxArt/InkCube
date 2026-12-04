@@ -66,6 +66,25 @@ describe('workspace service', () => {
     }
   })
 
+  it('修订列表与命名快照', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第一版正文。')
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第二版正文。')
+      const revisions = service.revisions(root, 1)
+      expect(revisions).toHaveLength(2)
+      expect(revisions[0]?.preview).toContain('第二版')
+      const snapshot = service.snapshotRevision(root, 1, revisions[1]!.id, '精修 前/快照')
+      expect(snapshot.name).toContain('精修-前-快照')
+      expect(existsSync(snapshot.path)).toBe(true)
+      expect(readFileSync(snapshot.path, 'utf8')).toContain('第一版正文')
+      expect(() => service.snapshotRevision(root, 1, 'missing', 'x')).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('轨迹列表 / 事件 / 回放 / 分叉', () => {
     const { service, root } = workspace()
     try {

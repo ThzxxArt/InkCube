@@ -25,10 +25,16 @@ const api: InkBridge = {
     },
     revise: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterRevise, projectId, chapterNo, request),
+    review: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterReview, projectId, chapterNo, request),
     suggest: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSuggest, projectId, chapterNo, request),
     applyRevision: (projectId, chapterNo, text) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterApplyRevision, projectId, chapterNo, text),
+    revisions: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRevisions, projectId, chapterNo),
+    snapshot: (projectId, chapterNo, revisionId, name) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterSnapshot, projectId, chapterNo, revisionId, name),
     check: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterCheck, projectId, chapterNo),
     syncLedger: (projectId, chapterNo, request) =>
@@ -103,6 +109,13 @@ const api: InkBridge = {
       ipcRenderer.on(IPC_CHANNELS.nightRunProgress, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.nightRunProgress, handler)
     },
+  },
+  checkpoint: {
+    status: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointStatus, projectId),
+    pass: (projectId, note) => ipcRenderer.invoke(IPC_CHANNELS.checkpointPass, projectId, note),
+    settings: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointSettings, projectId),
+    saveSettings: (projectId, settings) =>
+      ipcRenderer.invoke(IPC_CHANNELS.checkpointSaveSettings, projectId, settings),
   },
   blueprint: {
     generate: (projectId, request) =>

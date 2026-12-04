@@ -425,6 +425,24 @@ kbd {
   gap: 6px;
 }
 
+.checkpoint-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ink-warn) 55%, var(--ink-line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink-warn) 10%, transparent);
+}
+
+.checkpoint-banner div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .pipeline-meta .ink-muted {
   font-family: var(--ink-font-mono);
   font-size: 10px;
@@ -1171,6 +1189,14 @@ kbd {
 
 .suggestion-modal {
   width: min(900px, calc(100vw - 32px)) !important;
+}
+
+.snapshot-modal {
+  width: min(520px, calc(100vw - 32px)) !important;
+}
+
+.revision-select {
+  width: 230px;
 }
 
 .suggestion-list {

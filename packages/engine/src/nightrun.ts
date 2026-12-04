@@ -7,6 +7,7 @@ export interface NightRunOptions {
   minScore: number
   autoRevise: boolean
   onError: 'pause' | 'skip'
+  shouldPause?: () => boolean
 }
 
 export interface NightRunChapterResult {
@@ -119,6 +120,10 @@ export class NightRunService {
           costCents: result.costCents,
           status: 'done',
         })
+        if (options.shouldPause?.()) {
+          report.paused = true
+          break
+        }
       } catch {
         this.cost.settle(reservation, 0, { agentId: 'nightrun' })
         if (options.onError === 'pause') {

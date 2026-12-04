@@ -4,7 +4,8 @@ import {
   type GateReport,
   type ProjectSummary,
 } from '@inkcube/contract'
-import { formatChapterHeading } from '@inkcube/domain'
+import { computeScore, formatChapterHeading, SCORE_DIMENSIONS } from '@inkcube/domain'
+import { parseReview } from './nightrun-pipeline.js'
 import type {
   ChapterSnapshot,
   LedgerDeltaOperation,
@@ -14,7 +15,7 @@ import type {
 } from './workspace.js'
 
 export interface StageModelRequest {
-  purpose: 'revise' | 'ledger' | 'summary'
+  purpose: 'revise' | 'ledger' | 'summary' | 'review'
   system: string
   prompt: string
   maxTokens: number
@@ -43,6 +44,13 @@ export interface LedgerSyncReport extends LedgerDeltaResult {
 
 export interface FinalizeReport {
   receipt: ArchiveReceipt
+  costCents: number
+  report: GateReport
+}
+
+export interface ReviewStageReport {
+  total: number
+  issues: number
   costCents: number
   report: GateReport
 }
@@ -119,6 +127,48 @@ ${chapter.text}`,
     const report = this.workspace.submitStage(root, chapterNo, 'P6')
     this.workspace.markStage(root, chapterNo, 'P6')
     return report
+  }
+
+  async review(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<ReviewStageReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法评审')
+    const plan = this.workspace.readChapterPlan(root, chapterNo)
+    const dimensions = SCORE_DIMENSIONS.map(
+      (dimension) => `${dimension.id}(${dimension.name}) 0–${dimension.max}`,
+    ).join('；')
+    const response = await model.complete({
+      purpose: 'review',
+      system: '你是 InkCube 的评审官。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+      prompt: `评审《${project.title}》第 ${chapterNo} 章。
+维度与上限：${dimensions}
+章卡：${JSON.stringify(plan ?? {})}
+输出 JSON：
+{"scores":{"R-W-01":0,"R-W-02":0,"R-W-03":0,"R-W-04":0,"R-W-05":0,"R-W-06":0,"R-W-07":0,"R-W-08":0,"R-W-09":0,"R-W-10":0,"R-W-11":0,"R-W-12":0,"R-W-13":0,"R-W-14":0,"R-W-15":0},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}]}
+scores 必须覆盖全部 15 维；proofs 必须逐字引用正文。
+正文：
+${chapter.text}`,
+      maxTokens: 5000,
+      temperature: 0.2,
+    })
+    const review = parseReview(response.text)
+    const total = computeScore(chapterNo, review.scores).total
+    this.workspace.saveReview(root, chapterNo, {
+      schema: 'inkcube/review@1',
+      chapter: chapterNo,
+      subjectHash: chapter.contentHash ?? '',
+      scores: review.scores,
+      total,
+      issues: review.issues,
+      proofs: review.proofs,
+    })
+    const report = this.workspace.submitStage(root, chapterNo, 'P4', chapter.text)
+    if (report.pass) this.workspace.markStage(root, chapterNo, 'P4')
+    return { total, issues: review.issues.length, costCents: response.costCents, report }
   }
 
   async finalize(

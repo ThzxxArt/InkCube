@@ -54,6 +54,7 @@ export const test = base.extend({
         'R-W-15': 3,
       }
       let pipelineStage = 'P4'
+      let checkpointPending = true
       const plugins = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -144,6 +145,18 @@ export const test = base.extend({
             costCents: 5,
             issues: 1,
           }),
+          review: async () => ({
+            total: 128,
+            issues: 1,
+            costCents: 5,
+            report: {
+              pass: true,
+              blocking: [],
+              advisory: [],
+              evaluatedAt: now,
+              rulepackVersion: '1.0.0',
+            },
+          }),
           suggest: async (_projectId: string, no: number) => ({
             text: chapter(no).text.replace(
               '雾把码头吃掉了，连灯都只剩一团黄。',
@@ -156,6 +169,29 @@ export const test = base.extend({
             ...chapter(no),
             text: textValue,
             status: 'P5',
+          }),
+          revisions: async (_projectId: string, no: number) => [
+            {
+              id: 'rev-2',
+              kind: 'draft',
+              actor: 'human:editor',
+              createdAt: now,
+              contentHash: 'hash-2',
+              preview: chapter(no).text.slice(0, 40),
+            },
+            {
+              id: 'rev-1',
+              kind: 'draft',
+              actor: 'agent:drafter',
+              createdAt: now,
+              contentHash: 'hash-1',
+              preview: chapter(no).text.slice(0, 40),
+            },
+          ],
+          snapshot: async (_projectId: string, no: number, _revisionId: string, name: string) => ({
+            name: `ch00${no}-${name}.md`,
+            path: `/tmp/inkcube-demo/snapshots/ch00${no}-${name}.md`,
+            createdAt: now,
           }),
           check: async () => ({
             pass: true,
@@ -443,6 +479,31 @@ export const test = base.extend({
             ],
           }),
           onProgress: () => () => undefined,
+        },
+        checkpoint: {
+          status: async () => ({
+            enabled: true,
+            every: 10,
+            pending: checkpointPending,
+            chapterNo: 3,
+            archivedChapters: 3,
+            createdAt: now,
+          }),
+          pass: async () => {
+            checkpointPending = false
+            return {
+              enabled: true,
+              every: 10,
+              pending: false,
+              chapterNo: 3,
+              archivedChapters: 3,
+              createdAt: now,
+              passedAt: now,
+            }
+          },
+          settings: async () => ({ enabled: true, every: 10 }),
+          saveSettings: async (_projectId: string, settings: { enabled: boolean; every: number }) =>
+            settings,
         },
         blueprint: {
           generate: async () => ({

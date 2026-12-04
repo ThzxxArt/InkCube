@@ -204,6 +204,21 @@ export interface ChapterSnapshot {
   contentHash: string | null
 }
 
+export interface ChapterRevisionSummary {
+  id: string
+  kind: string
+  actor: string
+  createdAt: string
+  contentHash: string
+  preview: string
+}
+
+export interface ChapterSnapshotFile {
+  name: string
+  path: string
+  createdAt: string
+}
+
 export interface ChapterGenerateRequest {
   minScore: number
   autoRevise: boolean
@@ -229,6 +244,17 @@ export interface ChapterReviseReport {
   text: string
   costCents: number
   issues: number
+}
+
+export interface ChapterReviewRequest {
+  reviewerModel?: string
+}
+
+export interface ChapterReviewReport {
+  total: number
+  issues: number
+  costCents: number
+  report: GateReport
 }
 
 export interface ChapterLedgerRequest {
@@ -382,6 +408,20 @@ export interface ForeshadowLedgerRow {
   plannedPayoff: number | null
   paidChapter: number | null
   weight: number
+}
+
+export interface CheckpointSettings {
+  enabled: boolean
+  every: number
+}
+
+export interface CheckpointStatus extends CheckpointSettings {
+  pending: boolean
+  chapterNo: number | null
+  archivedChapters: number
+  createdAt?: string
+  passedAt?: string
+  note?: string
 }
 
 export interface ChapterPlanInput {
@@ -665,8 +705,11 @@ export const IPC_CHANNELS = {
   chapterGenerate: 'ink:chapter:generate',
   chapterGenerateProgress: 'ink:chapter:generate-progress',
   chapterRevise: 'ink:chapter:revise',
+  chapterReview: 'ink:chapter:review',
   chapterSuggest: 'ink:chapter:suggest',
   chapterApplyRevision: 'ink:chapter:apply-revision',
+  chapterRevisions: 'ink:chapter:revisions',
+  chapterSnapshot: 'ink:chapter:snapshot',
   chapterCheck: 'ink:chapter:check',
   chapterSyncLedger: 'ink:chapter:sync-ledger',
   chapterFinalize: 'ink:chapter:finalize',
@@ -704,6 +747,10 @@ export const IPC_CHANNELS = {
   pluginsInstallMarket: 'ink:plugins:install-market',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
+  checkpointStatus: 'ink:checkpoint:status',
+  checkpointPass: 'ink:checkpoint:pass',
+  checkpointSettings: 'ink:checkpoint:settings',
+  checkpointSaveSettings: 'ink:checkpoint:save-settings',
   secretsStatus: 'ink:secrets:status',
   secretsSave: 'ink:secrets:save',
   secretsClear: 'ink:secrets:clear',
@@ -738,12 +785,24 @@ export interface InkBridge {
       chapterNo: number,
       request: ChapterReviseRequest,
     ): Promise<ChapterReviseReport>
+    review(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterReviewRequest,
+    ): Promise<ChapterReviewReport>
     suggest(
       projectId: string,
       chapterNo: number,
       request: ChapterReviseRequest,
     ): Promise<ChapterReviseReport>
     applyRevision(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
+    revisions(projectId: string, chapterNo: number): Promise<ChapterRevisionSummary[]>
+    snapshot(
+      projectId: string,
+      chapterNo: number,
+      revisionId: string,
+      name: string,
+    ): Promise<ChapterSnapshotFile>
     check(projectId: string, chapterNo: number): Promise<GateReport>
     syncLedger(
       projectId: string,
@@ -821,6 +880,12 @@ export interface InkBridge {
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>
     onProgress(listener: (message: string) => void): () => void
+  }
+  checkpoint: {
+    status(projectId: string): Promise<CheckpointStatus>
+    pass(projectId: string, note?: string): Promise<CheckpointStatus>
+    settings(projectId: string): Promise<CheckpointSettings>
+    saveSettings(projectId: string, settings: CheckpointSettings): Promise<CheckpointSettings>
   }
   secrets: {
     status(): Promise<SecretStatus>

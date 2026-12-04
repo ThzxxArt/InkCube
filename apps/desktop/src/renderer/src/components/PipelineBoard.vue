@@ -2,7 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NInput, NInputNumber, NTag, useMessage } from 'naive-ui'
-import type { GateReport, PipelineStage, PipelineStatus, Stage } from '@inkcube/contract'
+import type {
+  CheckpointStatus,
+  GateReport,
+  PipelineStage,
+  PipelineStatus,
+  Stage,
+} from '@inkcube/contract'
 import { nextStages, STAGE_INDEX } from '@inkcube/domain'
 import StageRail from '@/components/StageRail.vue'
 import { useGateStore } from '@/stores/gates'
@@ -22,6 +28,7 @@ const busy = ref(false)
 const reason = ref('')
 const note = ref('')
 const report = ref<GateReport | null>(null)
+const checkpoint = ref<CheckpointStatus | null>(null)
 
 const stage = computed<Stage>(() => (status.value?.stage ?? 'idle') as Stage)
 const targets = computed(() => nextStages(stage.value).filter((target) => target !== 'idle'))
@@ -41,9 +48,25 @@ async function load(): Promise<void> {
   if (!window.ink || !props.projectId) return
   try {
     status.value = await window.ink.pipeline.status(props.projectId, chapterNo.value)
+    checkpoint.value = await window.ink.checkpoint.status(props.projectId)
     note.value = `第 ${chapterNo.value} 章 · ${status.value.stage}`
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function passCheckpoint(): Promise<void> {
+  if (!window.ink || !props.projectId || busy.value) return
+  busy.value = true
+  try {
+    checkpoint.value = await window.ink.checkpoint.pass(props.projectId)
+    await load()
+    note.value = 'G-C 归档抽查已通过'
+    message.success(note.value)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    busy.value = false
   }
 }
 
@@ -138,6 +161,18 @@ watch(chapterNo, () => {
 
     <stage-rail :current="stage" />
 
+    <div v-if="checkpoint?.pending" class="checkpoint-banner">
+      <div>
+        <strong>G-C 归档抽查</strong>
+        <span class="ink-muted"
+          >第 {{ checkpoint.chapterNo }} 章已归档；通过前不得继续下一章。</span
+        >
+      </div>
+      <n-button size="small" type="warning" :loading="busy" @click="passCheckpoint"
+        >通过 G-C</n-button
+      >
+    </div>
+
     <div class="pipeline-meta">
       <n-tag size="small" :bordered="false" type="info">阶段 {{ stage }}</n-tag>
       <n-tag v-if="status?.blockingCount" size="small" :bordered="false" type="error"
@@ -150,13 +185,28 @@ watch(chapterNo, () => {
     </div>
 
     <div class="pipeline-actions">
-      <n-button v-if="stage === 'idle'" type="primary" :loading="busy" @click="transitionTo('P0')"
+      <n-button
+        v-if="stage === 'idle'"
+        type="primary"
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="transitionTo('P0')"
         >开始 P0</n-button
       >
-      <n-button v-if="canSubmit" type="primary" :loading="busy" @click="submitCurrent"
+      <n-button
+        v-if="canSubmit"
+        type="primary"
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="submitCurrent"
         >提交 {{ stage }} 门控</n-button
       >
-      <n-button v-if="stage === 'P9'" type="primary" :loading="busy" @click="archive"
+      <n-button
+        v-if="stage === 'P9'"
+        type="primary"
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="archive"
         >归档并结束</n-button
       >
       <n-button
@@ -165,6 +215,7 @@ watch(chapterNo, () => {
         size="small"
         secondary
         :loading="busy"
+        :disabled="checkpoint?.pending"
         @click="transitionTo(target)"
         >转到 {{ target }}</n-button
       >

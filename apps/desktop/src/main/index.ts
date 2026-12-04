@@ -27,8 +27,11 @@ import {
   type ChapterLedgerReport,
   type ChapterLedgerRequest,
   type ChapterPlanInput,
+  type ChapterReviewReport,
+  type ChapterReviewRequest,
   type ChapterReviseReport,
   type ChapterReviseRequest,
+  type CheckpointSettings,
   type CreateProjectInput,
   type GateReport,
   type MarketPlugin,
@@ -541,6 +544,7 @@ async function generateChapter(
   chapterGenerationActive = true
   try {
     const root = rootFor(projectId)
+    requireCheckpointClear(root)
     const project = requireProject(projectId)
     const settings = workspace.projectSettings(root)
     const model = createNightModel(apiKey, {
@@ -600,6 +604,16 @@ async function generateChapter(
   }
 }
 
+function requireCheckpointClear(root: string): void {
+  const checkpoint = workspace.checkpointStatus(root)
+  if (checkpoint.pending) {
+    throw new InkError(
+      'INK_GATE_BLOCKED',
+      `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+    )
+  }
+}
+
 function createStageModel(apiKey: string, drafterModel?: string): StageModel {
   const nightModel = createNightModel(apiKey, {
     chapters: 1,
@@ -613,9 +627,15 @@ function createStageModel(apiKey: string, drafterModel?: string): StageModel {
     async complete(prompt) {
       const response = await nightModel.complete({
         purpose:
-          prompt.purpose === 'revise' ? 'draft' : prompt.purpose === 'ledger' ? 'plan' : 'summary',
+          prompt.purpose === 'revise'
+            ? 'draft'
+            : prompt.purpose === 'ledger'
+              ? 'plan'
+              : prompt.purpose === 'review'
+                ? 'review'
+                : 'summary',
         chapterNo: 1,
-        modelRole: 'drafter',
+        modelRole: prompt.purpose === 'review' ? 'reviewer' : 'drafter',
         system: prompt.system,
         prompt: prompt.prompt,
         maxTokens: prompt.maxTokens,
@@ -666,6 +686,30 @@ async function suggestChapter(
       project,
       chapterNo,
       createStageModel(apiKey, request.drafterModel),
+    )
+  } finally {
+    chapterStageActive = false
+  }
+}
+
+async function reviewChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterReviewRequest,
+): Promise<ChapterReviewReport> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  chapterStageActive = true
+  try {
+    const root = rootFor(projectId)
+    requireCheckpointClear(root)
+    const project = requireProject(projectId)
+    return await new ChapterStageService(workspace).review(
+      root,
+      project,
+      chapterNo,
+      createStageModel(apiKey, request.reviewerModel),
     )
   } finally {
     chapterStageActive = false
@@ -752,6 +796,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   nightRunActive = true
   try {
     const root = rootFor(projectId)
+    requireCheckpointClear(root)
     const project = requireProject(projectId)
     const settings = {
       ...workspace.projectSettings(root),
@@ -776,6 +821,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         minScore: request.minScore,
         autoRevise: request.autoRevise,
         onError: request.onError,
+        shouldPause: () => workspace.checkpointStatus(root).pending,
       },
       async (chapterNo, attempt) => {
         const outcome = await pipeline.run(
@@ -838,6 +884,11 @@ function registerIpc(): void {
       reviseChapter(projectId, chapterNo, request),
   )
   ipcMain.handle(
+    IPC_CHANNELS.chapterReview,
+    (_event, projectId: string, chapterNo: number, request: ChapterReviewRequest) =>
+      reviewChapter(projectId, chapterNo, request),
+  )
+  ipcMain.handle(
     IPC_CHANNELS.chapterSuggest,
     (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
       suggestChapter(projectId, chapterNo, request),
@@ -846,6 +897,14 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterApplyRevision,
     (_event, projectId: string, chapterNo: number, text: string) =>
       applyChapterRevision(projectId, chapterNo, text),
+  )
+  ipcMain.handle(IPC_CHANNELS.chapterRevisions, (_event, projectId: string, chapterNo: number) =>
+    workspace.revisions(rootFor(projectId), chapterNo),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.chapterSnapshot,
+    (_event, projectId: string, chapterNo: number, revisionId: string, name: string) =>
+      workspace.snapshotRevision(rootFor(projectId), chapterNo, revisionId, name),
   )
   ipcMain.handle(IPC_CHANNELS.chapterCheck, (_event, projectId: string, chapterNo: number) =>
     checkChapter(projectId, chapterNo),
@@ -982,6 +1041,20 @@ function registerIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.nightRunStart,
     (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),
+  )
+  ipcMain.handle(IPC_CHANNELS.checkpointStatus, (_event, projectId: string) =>
+    workspace.checkpointStatus(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.checkpointPass, (_event, projectId: string, note?: string) =>
+    workspace.passCheckpoint(rootFor(projectId), note),
+  )
+  ipcMain.handle(IPC_CHANNELS.checkpointSettings, (_event, projectId: string) =>
+    workspace.checkpointSettings(rootFor(projectId)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.checkpointSaveSettings,
+    (_event, projectId: string, settings: CheckpointSettings) =>
+      workspace.saveCheckpointSettings(rootFor(projectId), settings),
   )
   ipcMain.handle(IPC_CHANNELS.secretsStatus, (): SecretStatus => secretStatus())
   ipcMain.handle(IPC_CHANNELS.secretsSave, (_event, value: string): SecretStatus => {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NCheckbox, NModal, NTag, useMessage } from 'naive-ui'
-import type { WorldEntity } from '@inkcube/contract'
+import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
+import type { ChapterRevisionSummary, WorldEntity } from '@inkcube/contract'
 import {
   applyParagraphHunks,
   countChars,
@@ -36,13 +36,24 @@ const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
 const generationProgress = ref('')
-const stageBusy = ref<'revise' | 'check' | 'ledger' | 'finalize' | ''>('')
+const stageBusy = ref<'review' | 'revise' | 'check' | 'ledger' | 'finalize' | ''>('')
 const stageMessage = ref('')
 const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
 const showSuggestion = ref(false)
 const suggestionApplying = ref(false)
 const involved = ref<WorldEntity[]>([])
+const revisions = ref<ChapterRevisionSummary[]>([])
+const selectedRevision = ref<string | null>(null)
+const showSnapshot = ref(false)
+const snapshotName = ref('')
+const snapshotBusy = ref(false)
+const revisionOptions = computed(() =>
+  revisions.value.map((revision) => ({
+    label: `${revision.kind} · ${revision.actor} · ${revision.createdAt.slice(5, 16).replace('T', ' ')}`,
+    value: revision.id,
+  })),
+)
 const acceptedChanges = computed(
   () =>
     suggestionHunks.value.filter((hunk, index) => hunk.changed && suggestionAccepted.value[index])
@@ -92,6 +103,7 @@ const issueRows = computed(() =>
 async function save(): Promise<void> {
   if (!projectId.value) return
   await chapterStore.save(projectId.value, chapterNo.value, text.value)
+  await loadRevisions()
 }
 
 async function submit(): Promise<void> {
@@ -103,6 +115,25 @@ async function submit(): Promise<void> {
     crypto.randomUUID(),
   )
   gateStore.applyReport(report)
+}
+
+async function review(): Promise<void> {
+  if (!projectId.value || !window.ink || stageBusy.value) return
+  stageBusy.value = 'review'
+  stageMessage.value = 'P4 评审中…'
+  try {
+    const result = await window.ink.chapter.review(projectId.value, chapterNo.value, {})
+    gateStore.applyReport(result.report)
+    stageMessage.value = `P4 评审 ${result.total} 分 · ${result.issues} 条 issue · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
+    message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
+    await chapterStore.load(projectId.value, chapterNo.value)
+    await loadRevisions()
+  } catch (error) {
+    stageMessage.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stageBusy.value = ''
+  }
 }
 
 async function revise(): Promise<void> {
@@ -130,6 +161,42 @@ async function loadInvolved(): Promise<void> {
   involved.value = await window.ink.worldbook.involved(projectId.value, chapterNo.value)
 }
 
+async function loadRevisions(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  revisions.value = await window.ink.chapter.revisions(projectId.value, chapterNo.value)
+  if (!selectedRevision.value && revisions.value[0]) {
+    selectedRevision.value = revisions.value[0].id
+  }
+}
+
+function openSnapshot(): void {
+  if (!selectedRevision.value) {
+    message.warning('当前章节还没有可快照的版本')
+    return
+  }
+  snapshotName.value = `第${chapterNo.value}章快照`
+  showSnapshot.value = true
+}
+
+async function saveSnapshot(): Promise<void> {
+  if (!window.ink || !projectId.value || !selectedRevision.value || snapshotBusy.value) return
+  snapshotBusy.value = true
+  try {
+    const file = await window.ink.chapter.snapshot(
+      projectId.value,
+      chapterNo.value,
+      selectedRevision.value,
+      snapshotName.value,
+    )
+    showSnapshot.value = false
+    message.success(`快照已保存：${file.name}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    snapshotBusy.value = false
+  }
+}
+
 async function acceptSuggestion(): Promise<void> {
   if (!projectId.value || !window.ink || suggestionApplying.value) return
   if (acceptedChanges.value === 0) {
@@ -147,6 +214,7 @@ async function acceptSuggestion(): Promise<void> {
     text.value = snapshot.text
     await chapterStore.load(projectId.value, chapterNo.value)
     await loadInvolved()
+    await loadRevisions()
     showSuggestion.value = false
     stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
     message.success('修订建议已写入草稿')
@@ -248,6 +316,7 @@ onMounted(async () => {
   await chapterStore.load(projectId.value, chapterNo.value)
   if (chapterStore.current?.text) text.value = chapterStore.current.text
   await loadInvolved()
+  await loadRevisions()
   ready.value = true
 })
 
@@ -281,6 +350,14 @@ onBeforeUnmount(() => {
       </div>
       <div class="page-actions">
         <n-tag :bordered="false" type="warning">{{ chars }} 字 / 2600–3400</n-tag>
+        <n-select
+          v-model:value="selectedRevision"
+          :options="revisionOptions"
+          size="small"
+          class="revision-select"
+          placeholder="版本"
+        />
+        <n-button secondary @click="openSnapshot">另存快照</n-button>
         <n-button secondary @click="showDiff = !showDiff">{{
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
@@ -291,6 +368,7 @@ onBeforeUnmount(() => {
     </header>
     <p v-if="generationProgress" class="panel-note generation-progress">{{ generationProgress }}</p>
     <div class="stage-toolbar panel">
+      <n-button size="small" :loading="stageBusy === 'review'" @click="review">评审 P4</n-button>
       <n-button size="small" :loading="stageBusy === 'revise'" @click="revise">修订 P5</n-button>
       <n-button size="small" :loading="stageBusy === 'check'" @click="check">一致性 P6</n-button>
       <n-button size="small" :loading="stageBusy === 'ledger'" @click="syncLedger"
@@ -376,6 +454,24 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+
+    <n-modal
+      v-model:show="showSnapshot"
+      preset="card"
+      title="另存修订快照"
+      class="snapshot-modal"
+      :bordered="false"
+    >
+      <label class="field">
+        <span>快照名称</span>
+        <n-input v-model:value="snapshotName" placeholder="例如：第三轮精修前" />
+      </label>
+      <p class="panel-note">快照写入 `snapshots/`，不参与门控，也不会覆盖当前草稿。</p>
+      <div class="page-actions wrap">
+        <n-button @click="showSnapshot = false">取消</n-button>
+        <n-button type="primary" :loading="snapshotBusy" @click="saveSnapshot">保存快照</n-button>
+      </div>
+    </n-modal>
 
     <n-modal
       v-model:show="showSuggestion"
