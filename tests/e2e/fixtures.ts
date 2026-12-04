@@ -55,6 +55,7 @@ export const test = base.extend({
       }
       let pipelineStage = 'P4'
       let checkpointPending = true
+      let blueprintPending = false
       const plugins = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -476,6 +477,14 @@ export const test = base.extend({
             blockingCount: 0,
             updatedAt: now,
           }),
+          brief: async (_projectId: string, stage: string) => ({
+            stage,
+            role: 'drafter',
+            objective: `${stage} 任务书`,
+            digest: 'sha256:demo',
+            rulepackVersion: '1.0.0',
+            stylePack: project.stylePack,
+          }),
           submit: async () => ({
             pass: true,
             blocking: [],
@@ -535,15 +544,32 @@ export const test = base.extend({
             settings,
         },
         blueprint: {
-          generate: async () => ({
-            chapters: 10,
-            entities: 8,
-            volumes: 3,
-            costCents: 21,
-            blueprintPath: '/tmp/inkcube-demo/outline/blueprint.yaml',
-            logline: '一个巡夜人在账本最后一页看见自己的名字。',
-          }),
+          generate: async () => {
+            blueprintPending = true
+            return {
+              chapters: 10,
+              entities: 8,
+              volumes: 3,
+              costCents: 21,
+              blueprintPath: '/tmp/inkcube-demo/outline/blueprint.yaml',
+              logline: '一个巡夜人在账本最后一页看见自己的名字。',
+            }
+          },
           onProgress: () => () => undefined,
+          gate: async () => ({
+            exists: blueprintPending,
+            pending: blueprintPending,
+            digest: 'sha256:blueprint-demo',
+          }),
+          confirm: async () => {
+            blueprintPending = false
+            return {
+              exists: true,
+              pending: false,
+              digest: 'sha256:blueprint-demo',
+              acceptedAt: now,
+            }
+          },
         },
         secrets: {
           status: async () => ({ configured: true, tail: '4f2a' }),

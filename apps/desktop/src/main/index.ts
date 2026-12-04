@@ -1052,10 +1052,18 @@ function registerIpc(): void {
     },
   )
 
+  ipcMain.handle(IPC_CHANNELS.pipelineBrief, (_event, projectId: string, stage: PipelineStage) =>
+    workspace.brief(rootFor(projectId), stage),
+  )
+
   ipcMain.handle(
     IPC_CHANNELS.pipelineSubmit,
     (_event, projectId: string, stage: string, payload: unknown, idemKey?: string): GateReport => {
-      const request = payload as { text?: string; chapterNo?: number } | undefined
+      const request = payload as
+        { text?: string; chapterNo?: number; briefDigest?: string } | undefined
+      if (!request?.briefDigest) {
+        throw new InkError('INK_BRIEF_STALE', '提交缺少任务书 digest')
+      }
       const chapterNo = request?.chapterNo ?? 1
       return workspace.submitStage(
         rootFor(projectId),
@@ -1063,6 +1071,7 @@ function registerIpc(): void {
         stage as PipelineStage,
         request?.text,
         idemKey,
+        request.briefDigest,
       )
     },
   )
@@ -1101,6 +1110,12 @@ function registerIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.blueprintGenerate,
     (_event, projectId: string, request: BlueprintRequest) => runBlueprint(projectId, request),
+  )
+  ipcMain.handle(IPC_CHANNELS.blueprintGate, (_event, projectId: string) =>
+    workspace.blueprintGate(rootFor(projectId)),
+  )
+  ipcMain.handle(IPC_CHANNELS.blueprintConfirm, (_event, projectId: string) =>
+    workspace.confirmBlueprint(rootFor(projectId)),
   )
   ipcMain.handle(
     IPC_CHANNELS.nightRunStart,
@@ -1214,7 +1229,11 @@ app
   .then(() => {
     smokeLog('app ready')
     electronApp.setAppUserModelId('app.inkcube.desktop')
-    workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'))
+    workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'), {
+      resourcesDir: app.isPackaged
+        ? join(process.resourcesPath, 'resources')
+        : resolve(__dirname, '../../../..', 'resources'),
+    })
     smokeLog('workspace ready')
     const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
       ? null

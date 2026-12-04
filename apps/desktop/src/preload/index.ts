@@ -82,6 +82,7 @@ const api: InkBridge = {
   pipeline: {
     status: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineStatus, projectId, chapterNo),
+    brief: (projectId, stage) => ipcRenderer.invoke(IPC_CHANNELS.pipelineBrief, projectId, stage),
     submit: (projectId, stage, payload, idemKey) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineSubmit, projectId, stage, payload, idemKey),
     archive: (projectId, chapterNo) =>
@@ -129,6 +130,8 @@ const api: InkBridge = {
       ipcRenderer.on(IPC_CHANNELS.blueprintProgress, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.blueprintProgress, handler)
     },
+    gate: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.blueprintGate, projectId),
+    confirm: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.blueprintConfirm, projectId),
   },
   secrets: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.secretsStatus),

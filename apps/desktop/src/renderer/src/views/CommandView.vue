@@ -2,7 +2,7 @@
 import { NButton, useMessage } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { ForeshadowLedgerRow } from '@inkcube/contract'
+import type { BlueprintGateStatus, ForeshadowLedgerRow } from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
 import PipelineBoard from '@/components/PipelineBoard.vue'
@@ -17,6 +17,8 @@ const blueprintProgress = ref('')
 const blueprintResult = ref('')
 const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
+const blueprintGate = ref<BlueprintGateStatus | null>(null)
+const confirmingBlueprint = ref(false)
 const pendingForeshadows = computed(() =>
   foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
 )
@@ -32,6 +34,24 @@ const maxBar = Math.max(...bars)
 async function loadForeshadows(): Promise<void> {
   if (!window.ink || !projectId.value) return
   foreshadows.value = await window.ink.worldbook.foreshadows(projectId.value)
+}
+
+async function loadBlueprintGate(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  blueprintGate.value = await window.ink.blueprint.gate(projectId.value)
+}
+
+async function acceptBlueprint(): Promise<void> {
+  if (!window.ink || !projectId.value || confirmingBlueprint.value) return
+  confirmingBlueprint.value = true
+  try {
+    blueprintGate.value = await window.ink.blueprint.confirm(projectId.value)
+    message.success('G-B 已确认，P1/P2 可以继续')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    confirmingBlueprint.value = false
+  }
 }
 
 async function generateBlueprint(): Promise<void> {
@@ -50,6 +70,7 @@ async function generateBlueprint(): Promise<void> {
     message.success('蓝图与章卡已生成，可在章卡表查看')
     await store.load()
     await loadForeshadows()
+    await loadBlueprintGate()
   } catch (error) {
     blueprintProgress.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -61,6 +82,7 @@ async function generateBlueprint(): Promise<void> {
 
 onMounted(() => {
   void loadForeshadows()
+  void loadBlueprintGate()
 })
 </script>
 
@@ -80,6 +102,21 @@ onMounted(() => {
         <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>
     </header>
+
+    <section v-if="blueprintGate?.pending" class="panel checkpoint-banner gb-banner">
+      <div>
+        <strong>G-B 蓝图确认</strong>
+        <span class="ink-muted">蓝图已生成；接受前 P1 世界规则与 P2 章卡门控不可提交。</span>
+      </div>
+      <div class="page-actions">
+        <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
+          >重新生成</n-button
+        >
+        <n-button type="primary" :loading="confirmingBlueprint" @click="acceptBlueprint"
+          >接受蓝图</n-button
+        >
+      </div>
+    </section>
 
     <div class="stat-grid">
       <div class="stat-card">

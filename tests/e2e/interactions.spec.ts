@@ -64,6 +64,9 @@ test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.getByRole('button', { name: '生成蓝图' }).click()
   await expect(page.locator('.next-panel')).toContainText('3 卷')
   await expect(page.locator('.next-panel')).toContainText('10 张章卡')
+  await expect(page.locator('.gb-banner')).toContainText('G-B 蓝图确认')
+  await page.getByRole('button', { name: '接受蓝图' }).click()
+  await expect(page.locator('.gb-banner')).toBeHidden()
 })
 
 test('稿件台生成这一章并更新状态', async ({ page }) => {

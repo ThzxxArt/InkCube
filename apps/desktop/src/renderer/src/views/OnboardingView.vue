@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NInput, NInputNumber, NSelect } from 'naive-ui'
+import { NButton, NCheckbox, NInput, NInputNumber, NSelect } from 'naive-ui'
 import type { Genre, Platform, StylePackId } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 
@@ -16,6 +16,7 @@ const budget = ref<number | null>(30)
 const rootPath = ref('')
 const creating = ref(false)
 const error = ref<string | null>(null)
+const styleConfirmed = ref(false)
 
 const steps = ['题材与平台', '一句话种子', '文风层', '运营参数', '蓝图生成']
 const genreOptions = [
@@ -52,6 +53,11 @@ const styleOptions = [
 ]
 
 function next(): void {
+  if (step.value === 2 && !styleConfirmed.value) {
+    error.value = '请先确认并锁定风格包（G-A）'
+    return
+  }
+  error.value = null
   if (step.value < steps.length - 1) step.value += 1
   else void finish()
 }
@@ -156,8 +162,15 @@ function prev(): void {
         <h2>文风层</h2>
         <label class="field"
           ><span>风格包（一次性选择）</span
-          ><n-select v-model:value="stylePack" :options="styleOptions"
+          ><n-select
+            v-model:value="stylePack"
+            :options="styleOptions"
+            @update:value="styleConfirmed = false"
         /></label>
+        <label class="switch-row">
+          <span>G-A：我确认并锁定该风格包，开书后不再更改</span>
+          <n-checkbox v-model:checked="styleConfirmed" />
+        </label>
         <p class="panel-note">不提供“稍后再选”。`none` 时 PG-14 恒通过；选错需重建项目。</p>
       </template>
 

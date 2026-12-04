@@ -123,10 +123,11 @@ function flushAutosave(): void {
 
 async function submit(): Promise<void> {
   if (!projectId.value || !window.ink) return
+  const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
   const report = await window.ink.pipeline.submit(
     projectId.value,
     'P4',
-    { text: text.value, chapterNo: chapterNo.value },
+    { text: text.value, chapterNo: chapterNo.value, briefDigest: brief.digest },
     crypto.randomUUID(),
   )
   gateStore.applyReport(report)

@@ -19,6 +19,7 @@
 - **锁定字段与自动保存**：`locked_json` 按眼睛 / 年龄 / 身份归类后参与 R-C-03；正文自动保存为 800ms 防抖、失焦立即保存、连续输入最长 2s 落盘。
 - **P4 独立评审**：稿件台可单独对当前稿调用评审模型，写 `reviews/chNNN.review.yaml` 并跑 P4 门控，不必整章重生成。
 - **P1 世界规则与 P6 语义校验**：P1 生成 `plans/chNNN.world.yaml`；P6 可对正文做 5 项语义连续性检查，写 `checks/chNNN.check.yaml`，失败项以 `SEM-*` 阻断 PG-06。
+- **任务书 digest 与 G-A/G-B**：提交阶段门控必须携带当前 `briefTemplate + rulepackVersion + stylePack + projectSeed` 的 digest，不匹配返回 `INK_BRIEF_STALE`；开书第 3 步必须确认并锁定风格包（G-A），蓝图生成后必须接受后才允许 P1/P2 提交（G-B）。
 - **revision 命名快照**：稿件台版本下拉读取不可变 `revision` 历史，任意版本可另存到 `snapshots/`，快照不参与门控。
 - **P0–P9 人工编排板**：指挥台按章读取 `pipeline_state`，显示动态阶段轨、阻断数与评分；支持逐阶段提交门控、合法迁移、跨阶段回退（必填原因）和 P9 归档，归档后状态落 `done`。
 - **账本对账与冲突检测**：`submitStage` 注入八类账本快照，P6 起真实触发 R-C-01..12；设定集可逐章扫描连续性冲突，并在实体卡显示“冲突 ×N”。

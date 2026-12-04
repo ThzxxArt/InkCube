@@ -90,10 +90,11 @@ async function submitCurrent(): Promise<void> {
   if (!window.ink || !props.projectId || busy.value || !canSubmit.value) return
   busy.value = true
   try {
+    const brief = await window.ink.pipeline.brief(props.projectId, stage.value as PipelineStage)
     report.value = await window.ink.pipeline.submit(
       props.projectId,
       stage.value as PipelineStage,
-      { chapterNo: chapterNo.value },
+      { chapterNo: chapterNo.value, briefDigest: brief.digest },
       crypto.randomUUID(),
     )
     gateStore.applyReport(report.value)

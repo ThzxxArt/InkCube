@@ -566,6 +566,31 @@ ${[
     }
   })
 
+  it('G-B 蓝图未确认时阻断 P1/P2', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      expect(service.blueprintGate(root)).toMatchObject({ exists: false, pending: false })
+      service.saveBlueprint(root, {
+        schema: 'inkcube/blueprint@1',
+        logline: '一个巡夜人看见自己的名字。',
+        characters: [],
+        factions: [],
+        worldRules: [],
+        volumes: [],
+        foreshadows: [],
+      })
+      expect(service.blueprintGate(root)).toMatchObject({ exists: true, pending: true })
+      expect(() => service.submitStage(root, 1, 'P1')).toThrow(InkError)
+      expect(() => service.submitStage(root, 1, 'P2')).toThrow(InkError)
+      expect(service.confirmBlueprint(root).pending).toBe(false)
+      expect(() => service.submitStage(root, 1, 'P1')).not.toThrow()
+      expect(() => service.confirmBlueprint(root)).not.toThrow()
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 提交走真实门控、idempotent 去重与 pipeline_state', () => {
     const { service, root } = workspace()
     try {
@@ -634,7 +659,14 @@ ${[
           { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
         ],
       })
-      const passed = service.submitStage(root, 1, 'P4', text, 'idem-p4')
+      const brief = service.brief(root, 'P4')
+      expect(brief.digest).toMatch(/^sha256:[0-9a-f]{64}$/)
+      expect(brief.stage).toBe('P4')
+      expect(() => service.submitStage(root, 1, 'P4', text, undefined, 'sha256:stale')).toThrow(
+        InkError,
+      )
+
+      const passed = service.submitStage(root, 1, 'P4', text, 'idem-p4', brief.digest)
       expect(passed.pass).toBe(true)
       expect(passed.idempotent).toBe(false)
       const duplicate = service.submitStage(root, 1, 'P4', text, 'idem-p4')

@@ -451,6 +451,15 @@ export interface CheckpointStatus extends CheckpointSettings {
   note?: string
 }
 
+export interface BriefInfo {
+  stage: PipelineStage
+  role: string
+  objective: string
+  digest: string
+  rulepackVersion: string
+  stylePack: string
+}
+
 export interface ChapterPlanInput {
   title: string
   pov?: string
@@ -474,6 +483,13 @@ export interface BlueprintReport {
   costCents: number
   blueprintPath: string
   logline: string
+}
+
+export interface BlueprintGateStatus {
+  exists: boolean
+  pending: boolean
+  digest?: string
+  acceptedAt?: string
 }
 
 export interface MarketPlugin {
@@ -750,6 +766,8 @@ export const IPC_CHANNELS = {
   outlineSavePlan: 'ink:outline:save-plan',
   blueprintGenerate: 'ink:blueprint:generate',
   blueprintProgress: 'ink:blueprint:progress',
+  blueprintGate: 'ink:blueprint:gate',
+  blueprintConfirm: 'ink:blueprint:confirm',
   worldbookEntities: 'ink:worldbook:entities',
   worldbookSave: 'ink:worldbook:save',
   worldbookReconcile: 'ink:worldbook:reconcile',
@@ -762,6 +780,7 @@ export const IPC_CHANNELS = {
   traceReport: 'ink:trace:report',
   fsPickDirectory: 'ink:fs:pick-directory',
   pipelineStatus: 'ink:pipeline:status',
+  pipelineBrief: 'ink:pipeline:brief',
   pipelineSubmit: 'ink:pipeline:submit',
   pipelineArchive: 'ink:pipeline:archive',
   pipelineTransition: 'ink:pipeline:transition',
@@ -867,6 +886,8 @@ export interface InkBridge {
   blueprint: {
     generate(projectId: string, request: BlueprintRequest): Promise<BlueprintReport>
     onProgress(listener: (message: string) => void): () => void
+    gate(projectId: string): Promise<BlueprintGateStatus>
+    confirm(projectId: string): Promise<BlueprintGateStatus>
   }
   worldbook: {
     entities(projectId: string): Promise<WorldEntity[]>
@@ -887,6 +908,7 @@ export interface InkBridge {
   }
   pipeline: {
     status(projectId: string, chapterNo: number): Promise<PipelineStatus>
+    brief(projectId: string, stage: PipelineStage): Promise<BriefInfo>
     submit(
       projectId: string,
       stage: PipelineStage,

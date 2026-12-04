@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
+  BriefInfo,
+  BlueprintGateStatus,
   ChapterPlanInput,
   ChapterRevisionSummary,
   ChapterSnapshotFile,
@@ -93,8 +95,13 @@ export interface LedgerDeltaResult {
 export class WorkspaceService {
   private readonly handles = new Map<string, ProjectHandle>()
   private readonly projects = new ProjectService()
+  private readonly resourcesDir: string
 
-  constructor(private readonly shelfPath: string) {
+  constructor(
+    private readonly shelfPath: string,
+    options: { resourcesDir?: string } = {},
+  ) {
+    this.resourcesDir = options.resourcesDir ?? resolve('resources')
     mkdirSync(dirname(shelfPath), { recursive: true })
   }
 
@@ -266,6 +273,34 @@ export class WorkspaceService {
     return { name: filename, path, createdAt }
   }
 
+  brief(rootPathInput: string, stage: PipelineStage): BriefInfo {
+    const { root } = this.handleFor(rootPathInput)
+    const project = this.projects.summary(root)
+    const path = join(this.resourcesDir, 'briefs', `${stage}.yaml`)
+    if (!existsSync(path)) {
+      throw new InkError('INK_BRIEF_STALE', `任务书模板不存在：${stage}`)
+    }
+    const parsed = parseYaml(readFileSync(path, 'utf8')) as Record<string, unknown> | null
+    if (!parsed || typeof parsed !== 'object') {
+      throw new InkError('INK_BRIEF_STALE', `任务书模板损坏：${stage}`)
+    }
+    const { digest: _digest, ...briefTemplate } = parsed
+    const rulepackVersion = RULEPACK_VERSION
+    const stylePack = project.stylePack
+    const projectSeed = `${project.id}:${project.title}`
+    const digest = `sha256:${sha256(
+      JSON.stringify({ briefTemplate, rulepackVersion, stylePack, projectSeed }),
+    )}`
+    return {
+      stage,
+      role: String(briefTemplate.role ?? ''),
+      objective: String(briefTemplate.objective ?? ''),
+      digest,
+      rulepackVersion,
+      stylePack,
+    }
+  }
+
   pipelineStatus(
     rootPathInput: string,
     chapterNo: number,
@@ -354,13 +389,26 @@ export class WorkspaceService {
     stage: PipelineStage,
     textInput?: string,
     idemKey?: string,
+    briefDigest?: string,
   ): GateReport {
+    if (briefDigest !== undefined) {
+      const expected = this.brief(rootPathInput, stage)
+      if (expected.digest !== briefDigest) {
+        throw new InkError('INK_BRIEF_STALE', '任务书 digest 不匹配，请重新领取', {
+          expected: expected.digest,
+          actual: briefDigest,
+        })
+      }
+    }
     const checkpoint = this.checkpointStatus(rootPathInput)
     if (checkpoint.pending) {
       throw new InkError(
         'INK_GATE_BLOCKED',
         `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
       )
+    }
+    if ((stage === 'P1' || stage === 'P2') && this.blueprintGate(rootPathInput).pending) {
+      throw new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图')
     }
     const { root, handle } = this.handleFor(rootPathInput)
     if (idemKey) {
@@ -1175,6 +1223,34 @@ export class WorkspaceService {
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'outline', 'blueprint.yaml', blueprint)
+  }
+
+  blueprintGate(rootPathInput: string): BlueprintGateStatus {
+    const { root } = this.handleFor(rootPathInput)
+    const blueprintPath = join(root, 'outline', 'blueprint.yaml')
+    if (!existsSync(blueprintPath)) return { exists: false, pending: false }
+    const digest = `sha256:${sha256(readFileSync(blueprintPath, 'utf8'))}`
+    const accepted = readYamlObject(join(root, 'state', 'blueprint-gate.yaml'))
+    return {
+      exists: true,
+      pending: accepted?.digest !== digest,
+      digest,
+      acceptedAt: typeof accepted?.acceptedAt === 'string' ? accepted.acceptedAt : undefined,
+    }
+  }
+
+  confirmBlueprint(rootPathInput: string): BlueprintGateStatus {
+    const { root } = this.handleFor(rootPathInput)
+    const status = this.blueprintGate(root)
+    if (!status.exists) {
+      throw new InkError('INK_GATE_BLOCKED', '蓝图尚未生成，无法通过 G-B')
+    }
+    this.writeYaml(root, 'state', 'blueprint-gate.yaml', {
+      schema: 'inkcube/g-b@1',
+      digest: status.digest,
+      acceptedAt: new Date().toISOString(),
+    })
+    return this.blueprintGate(root)
   }
 
   savePlannedChapter(rootPathInput: string, chapterNo: number, title: string): void {
