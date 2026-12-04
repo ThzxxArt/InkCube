@@ -111,7 +111,12 @@ export class WorkspaceService {
       .map((root) => {
         try {
           return this.projects.summary(root)
-        } catch {
+        } catch (error) {
+          console.error(
+            `[inkcube] project list skipped: ${root}: ${
+              error instanceof Error ? (error.stack ?? error.message) : String(error)
+            }`,
+          )
           return null
         }
       })
