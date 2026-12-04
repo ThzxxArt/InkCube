@@ -453,7 +453,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     try {
       service.applyLedgerDelta(root, 1, [
         { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'destroyed' },
-        { op: 'entity.upsert', kind: '人物', name: '沈砚', status: 'dead' },
+        { op: 'entity.upsert', kind: '人物', name: '沈砚', status: 'dead', locked: '左眼有疤' },
         {
           op: 'foreshadow.upsert',
           code: 'FS-001',
@@ -461,10 +461,14 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           plannedPayoff: 1,
         },
       ])
-      service.saveDraft(root, 2, DRAFT)
+      service.saveDraft(root, 2, `${DRAFT}\n\n沈砚的左眼在雾里发亮。`)
       const snapshot = service.ledgerSnapshot(root)
       expect(snapshot.items?.[0]).toMatchObject({ name: '账本', state: 'destroyed' })
-      expect(snapshot.entities?.[0]).toMatchObject({ name: '沈砚', status: 'dead' })
+      expect(snapshot.entities?.[0]).toMatchObject({
+        name: '沈砚',
+        status: 'dead',
+        locked: { eye: '左眼有疤' },
+      })
       expect(snapshot.foreshadows?.[0]).toMatchObject({
         code: 'FS-001',
         plannedPayoff: 1,
@@ -479,13 +483,14 @@ describe('P5/P6/P7/P8 chapter stages', () => {
 
       const conflicts = service.reconcileLedger(root, 2)
       expect(conflicts.map((item) => item.code)).toEqual(
-        expect.arrayContaining(['R-C-02', 'R-C-07']),
+        expect.arrayContaining(['R-C-02', 'R-C-03', 'R-C-07']),
       )
       expect(service.reconcileLedger(root, 3)).toEqual([])
 
       const report = new ChapterStageService(service).check(root, 2)
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)
+      expect(report.blocking.some((finding) => finding.code === 'R-C-03')).toBe(true)
     } finally {
       service.closeAll()
     }

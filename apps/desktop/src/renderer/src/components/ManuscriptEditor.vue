@@ -11,7 +11,7 @@ const props = withDefaults(
   }>(),
   { readonly: false },
 )
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; blur: [] }>()
 
 const editor = useEditor({
   content: props.modelValue,
@@ -20,6 +20,12 @@ const editor = useEditor({
   editable: !props.readonly,
   editorProps: {
     attributes: { class: 'ink-editor-content' },
+    handleDOMEvents: {
+      blur: () => {
+        emit('blur')
+        return false
+      },
+    },
   },
   onUpdate: ({ editor }) => {
     emit('update:modelValue', editor.getMarkdown())

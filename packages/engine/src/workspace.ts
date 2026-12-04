@@ -1711,15 +1711,28 @@ function parseLockedRecord(raw: string | null): Record<string, string> | undefin
   const value = parseJsonValue(raw)
   if (value === null || value === undefined) return undefined
   if (typeof value === 'object' && !Array.isArray(value)) {
-    return Object.fromEntries(
+    const record = Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [
         key,
         typeof item === 'string' ? item : String(item),
       ]),
     )
+    if (Object.keys(record).length === 1 && typeof record.detail === 'string') {
+      return classifyLocked(record.detail)
+    }
+    return record
   }
-  if (typeof value === 'string') return { detail: value }
-  return { detail: String(value) }
+  if (typeof value === 'string') return classifyLocked(value)
+  return classifyLocked(String(value))
+}
+
+function classifyLocked(value: string): Record<string, string> {
+  if (value.includes('左眼') || value.includes('右眼') || value.includes('眼睛')) {
+    return { eye: value }
+  }
+  if (value.includes('岁')) return { age: value }
+  if (value.includes('身份')) return { identity: value }
+  return { detail: value }
 }
 
 function readYamlObject(path: string): Record<string, unknown> | null {

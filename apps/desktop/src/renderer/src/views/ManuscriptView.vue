@@ -64,6 +64,8 @@ const changedHunks = computed(() =>
 )
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 let autosave: ReturnType<typeof setTimeout> | undefined
+let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
+let firstDirtyAt = 0
 const beats = [
   { id: 'B1', goal: '混入码头', turn: '用鱼筐掩护' },
   { id: 'B2', goal: '找到账本', turn: '阿棠引开' },
@@ -102,8 +104,21 @@ const issueRows = computed(() =>
 
 async function save(): Promise<void> {
   if (!projectId.value) return
+  if (autosave) clearTimeout(autosave)
+  if (autosaveDeadline) clearTimeout(autosaveDeadline)
+  firstDirtyAt = 0
   await chapterStore.save(projectId.value, chapterNo.value, text.value)
   await loadRevisions()
+}
+
+function flushAutosave(): void {
+  if (!projectId.value) return
+  if (autosave) clearTimeout(autosave)
+  if (autosaveDeadline) clearTimeout(autosaveDeadline)
+  autosave = undefined
+  autosaveDeadline = undefined
+  firstDirtyAt = 0
+  void chapterStore.save(projectId.value, chapterNo.value, text.value)
 }
 
 async function submit(): Promise<void> {
@@ -329,14 +344,18 @@ watch(
 
 watch(text, () => {
   if (!projectId.value || !ready.value || isDone.value) return
+  const now = Date.now()
+  if (!firstDirtyAt) {
+    firstDirtyAt = now
+    autosaveDeadline = setTimeout(flushAutosave, 2000)
+  }
   if (autosave) clearTimeout(autosave)
-  autosave = setTimeout(() => {
-    if (projectId.value) void chapterStore.save(projectId.value, chapterNo.value, text.value)
-  }, 800)
+  autosave = setTimeout(flushAutosave, 800)
 })
 
 onBeforeUnmount(() => {
   if (autosave) clearTimeout(autosave)
+  if (autosaveDeadline) clearTimeout(autosaveDeadline)
 })
 </script>
 
@@ -400,7 +419,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <div class="panel manuscript-center">
-        <ManuscriptEditor v-model="text" :readonly="isDone" />
+        <ManuscriptEditor v-model="text" :readonly="isDone" @blur="flushAutosave" />
         <div class="editor-footer">
           <span>引擎口径 {{ chars }} 字</span>
           <span class="ink-muted">{{
