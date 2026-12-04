@@ -11,6 +11,7 @@
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
 - **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；22 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成 + 单章生成 + P5/P6/P7/P8 + P4→P6 人工推进 + 账本对账 + 插件详情/日志），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
+- **真实 Electron 全页面链路**：真实 SQLite 种子项目 + 真实 IPC；覆盖书架/指挥台/稿件台/章卡/设定/质量/轨迹/插件/设置/开书 10 个页面 + 命令面板 + 世界对账 + 插件详情，共 13 张真实窗口截图基线；另断言项目列表、章节、revision、快照、实体、对账、伏笔、章卡、质量、轨迹、pipeline brief/submit、check、checkpoint、插件运行时与检索共 20 余项真实调用。
 - **P0–P2 生成链**：`BlueprintPipeline` 一次生成全书蓝图、人物/势力/世界规则与连续章卡；落盘 `outline/blueprint.yaml`、`plans/`、`ledger_entity`，章节推进 P2；指挥台可触发。
 - **单章生成**：稿件台“生成这一章”复用已有章卡，执行 P3–P9（初稿/评审/摘要/门控/归档），支持一次自动修订；真实模型调用并回写 review/state。
 - **P5/P6/P7/P8 人工阶段**：按 review issues 修订、P6 一致性校验、模型抽取账本 delta 并事务写入实体/物品/伏笔/时间线/势力/能力/称谓，按键落 `ledger/chNNN.delta.yaml`；P8 生成摘要卡与交接并跑 P9 门控归档。
@@ -32,6 +33,7 @@
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。
 - **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **修复打包运行**：主进程改为把 `@inkcube/*` workspace 包打进 bundle，preload 改为 sandbox 兼容的 CJS `.cjs`；真实 Electron 冒烟验证 `window.ink` 桥可用。
+- **修复原生 SQLite 打包**：`better-sqlite3` 改为 Electron 外置依赖，构建 bundle 不再内联原生模块；`.node` 与 `runner.js` 从 asar 解包，真实页面测试验证安装后能读取项目库。
 - **真实窗口截图**：Electron 冒烟用 `webContents.capturePage()` 输出截图；CI 安装中文字体，侧栏版本号改为读取 `app.info()`，不再写死。
 - **安装包冒烟**：`electron-builder --dir` 产出 `linux-unpacked`，CI 直接启动打包产物并输出 `packaged-smoke.png`，验证 asar、依赖与 native 模块。
 - **AppImage / deb 安装级 E2E**：CI 构建 AppImage 与 deb；启动 AppImage，安装 deb 后启动已安装应用、截图，再卸载并确认包已移除。
