@@ -253,6 +253,16 @@ function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     ui.commandOpen = !ui.commandOpen
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 't') {
+    event.preventDefault()
+    if (projectId.value) void router.push(`/p/${projectId.value}/trace`)
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === '.') {
+    event.preventDefault()
+    ui.toggleDrawer()
   }
 }
 </script>

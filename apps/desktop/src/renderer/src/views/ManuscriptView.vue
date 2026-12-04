@@ -536,7 +536,21 @@ function focusGateQuery(): void {
   if (target) locateIssue(target)
 }
 
+function onShortcut(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey)) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void submit()
+    return
+  }
+  if (event.shiftKey && event.key.toLowerCase() === 'r') {
+    event.preventDefault()
+    void review()
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onShortcut)
   if (!projectId.value) return
   if (!settingsStore.loaded) await settingsStore.load()
   await projectStore.loadDetail()
@@ -589,6 +603,7 @@ watch(text, () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onShortcut)
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
 })
