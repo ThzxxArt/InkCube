@@ -118,6 +118,8 @@ const api: InkBridge = {
   checkpoint: {
     status: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointStatus, projectId),
     pass: (projectId, note) => ipcRenderer.invoke(IPC_CHANNELS.checkpointPass, projectId, note),
+    sample: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.checkpointSample, projectId, chapterNo),
     settings: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointSettings, projectId),
     saveSettings: (projectId, settings) =>
       ipcRenderer.invoke(IPC_CHANNELS.checkpointSaveSettings, projectId, settings),

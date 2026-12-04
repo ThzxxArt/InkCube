@@ -469,6 +469,9 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         InkError,
       )
       expect(() =>
+        service.applyLedgerDelta(root, 1, [{ op: 'foreshadow.upsert', code: 'FS-X' }]),
+      ).toThrow(InkError)
+      expect(() =>
         service.applyLedgerDelta(root, 1, [{ op: 'foreshadow.upsert', code: '', title: '' }]),
       ).toThrow(InkError)
       expect(() =>

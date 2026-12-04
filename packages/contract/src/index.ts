@@ -451,6 +451,21 @@ export interface CheckpointStatus extends CheckpointSettings {
   note?: string
 }
 
+export interface CheckpointSample {
+  chapterNo: number
+  title: string
+  status: string
+  score: number | null
+  wordCount: number
+  summary: Record<string, unknown> | null
+  handoff: Record<string, unknown> | null
+  entities: number
+  foreshadows: number
+  timeline: number
+  items: number
+  gate: { pass: boolean; blocking: number; advisory: number } | null
+}
+
 export interface BriefInfo {
   stage: PipelineStage
   role: string
@@ -797,6 +812,7 @@ export const IPC_CHANNELS = {
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
   checkpointPass: 'ink:checkpoint:pass',
+  checkpointSample: 'ink:checkpoint:sample',
   checkpointSettings: 'ink:checkpoint:settings',
   checkpointSaveSettings: 'ink:checkpoint:save-settings',
   secretsStatus: 'ink:secrets:status',
@@ -945,6 +961,7 @@ export interface InkBridge {
   checkpoint: {
     status(projectId: string): Promise<CheckpointStatus>
     pass(projectId: string, note?: string): Promise<CheckpointStatus>
+    sample(projectId: string, chapterNo: number): Promise<CheckpointSample>
     settings(projectId: string): Promise<CheckpointSettings>
     saveSettings(projectId: string, settings: CheckpointSettings): Promise<CheckpointSettings>
   }

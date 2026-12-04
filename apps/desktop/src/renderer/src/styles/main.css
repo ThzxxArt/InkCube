@@ -443,6 +443,44 @@ kbd {
   gap: 2px;
 }
 
+.checkpoint-modal {
+  width: min(760px, calc(100vw - 32px)) !important;
+}
+
+.checkpoint-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.checkpoint-card {
+  display: grid;
+  gap: 4px;
+  max-height: 34vh;
+  overflow: auto;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-2);
+}
+
+.checkpoint-card p {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.checkpoint-card strong {
+  color: var(--ink-accent);
+}
+
 .pipeline-meta .ink-muted {
   font-family: var(--ink-font-mono);
   font-size: 10px;

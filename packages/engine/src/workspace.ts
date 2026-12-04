@@ -10,6 +10,7 @@ import type {
   ChapterSnapshotFile,
   CheckpointSettings,
   CheckpointStatus,
+  CheckpointSample,
   CreateProjectInput,
   ForeshadowLedgerRow,
   GateReport,
@@ -1048,6 +1049,59 @@ export class WorkspaceService {
       note: note?.trim() || String(raw.note ?? ''),
     })
     return this.checkpointStatus(root)
+  }
+
+  checkpointSample(rootPathInput: string, chapterNo: number): CheckpointSample {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    const summary = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
+    const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
+    const counts = handle.database.db
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM ledger_entity WHERE project_id = ?) AS entities,
+           (SELECT COUNT(*) FROM ledger_foreshadow WHERE project_id = ?) AS foreshadows,
+           (SELECT COUNT(*) FROM ledger_timeline WHERE project_id = ?) AS timeline,
+           (SELECT COUNT(*) FROM ledger_item WHERE project_id = ?) AS items`,
+      )
+      .get(handle.id, handle.id, handle.id, handle.id) as {
+      entities: number
+      foreshadows: number
+      timeline: number
+      items: number
+    }
+    const gateRow = handle.database.db
+      .prepare(
+        `SELECT pass, blocking_json, advisory_json FROM gate_result
+         WHERE project_id = ? AND chapter_no = ?
+         ORDER BY evaluated_at DESC LIMIT 1`,
+      )
+      .get(handle.id, chapterNo) as
+      { pass: number; blocking_json: string; advisory_json: string } | undefined
+    const countJson = (value: string): number => {
+      const parsed = parseJsonValue(value)
+      return Array.isArray(parsed) ? parsed.length : 0
+    }
+    return {
+      chapterNo,
+      title: chapter.title,
+      status: chapter.status,
+      score: chapter.score,
+      wordCount: chapter.wordCount,
+      summary,
+      handoff,
+      entities: counts.entities,
+      foreshadows: counts.foreshadows,
+      timeline: counts.timeline,
+      items: counts.items,
+      gate: gateRow
+        ? {
+            pass: Boolean(gateRow.pass),
+            blocking: countJson(gateRow.blocking_json),
+            advisory: countJson(gateRow.advisory_json),
+          }
+        : null,
+    }
   }
 
   private archivedCount(handle: ProjectHandle): number {

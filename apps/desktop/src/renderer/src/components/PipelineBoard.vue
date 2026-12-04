@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NInput, NInputNumber, NTag, useMessage } from 'naive-ui'
+import { NButton, NInput, NInputNumber, NModal, NTag, useMessage } from 'naive-ui'
 import type {
+  CheckpointSample,
   CheckpointStatus,
   GateReport,
   PipelineStage,
@@ -29,6 +30,10 @@ const reason = ref('')
 const note = ref('')
 const report = ref<GateReport | null>(null)
 const checkpoint = ref<CheckpointStatus | null>(null)
+const showSample = ref(false)
+const sample = ref<CheckpointSample | null>(null)
+const sampleLoading = ref(false)
+const checkpointNote = ref('')
 
 const stage = computed<Stage>(() => (status.value?.stage ?? 'idle') as Stage)
 const targets = computed(() => nextStages(stage.value).filter((target) => target !== 'idle'))
@@ -59,8 +64,13 @@ async function passCheckpoint(): Promise<void> {
   if (!window.ink || !props.projectId || busy.value) return
   busy.value = true
   try {
-    checkpoint.value = await window.ink.checkpoint.pass(props.projectId)
+    checkpoint.value = await window.ink.checkpoint.pass(
+      props.projectId,
+      checkpointNote.value.trim() || undefined,
+    )
     await load()
+    showSample.value = false
+    checkpointNote.value = ''
     note.value = 'G-C 归档抽查已通过'
     message.success(note.value)
   } catch (error) {
@@ -68,6 +78,25 @@ async function passCheckpoint(): Promise<void> {
   } finally {
     busy.value = false
   }
+}
+
+async function openCheckpointSample(): Promise<void> {
+  if (!window.ink || !props.projectId || !checkpoint.value?.chapterNo) return
+  sampleLoading.value = true
+  try {
+    sample.value = await window.ink.checkpoint.sample(props.projectId, checkpoint.value.chapterNo)
+    showSample.value = true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    sampleLoading.value = false
+  }
+}
+
+function formatSample(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join('、')
+  if (value && typeof value === 'object') return JSON.stringify(value)
+  return String(value ?? '')
 }
 
 async function generateWorldPlan(): Promise<void> {
@@ -185,9 +214,14 @@ watch(chapterNo, () => {
           >第 {{ checkpoint.chapterNo }} 章已归档；通过前不得继续下一章。</span
         >
       </div>
-      <n-button size="small" type="warning" :loading="busy" @click="passCheckpoint"
-        >通过 G-C</n-button
-      >
+      <div class="page-actions">
+        <n-button size="small" secondary :loading="sampleLoading" @click="openCheckpointSample"
+          >抽查详情</n-button
+        >
+        <n-button size="small" type="warning" :loading="busy" @click="passCheckpoint"
+          >通过 G-C</n-button
+        >
+      </div>
     </div>
 
     <div class="pipeline-meta">
@@ -261,5 +295,51 @@ watch(chapterNo, () => {
       {{ report.pass ? '门控全绿' : `阻断 ${report.blocking.length} 项` }} · 建议
       {{ report.advisory.length }} 项 · rulepack {{ report.rulepackVersion }}
     </p>
+
+    <n-modal
+      v-model:show="showSample"
+      preset="card"
+      title="G-C 归档抽查"
+      class="checkpoint-modal"
+      :bordered="false"
+    >
+      <template v-if="sample">
+        <div class="checkpoint-summary">
+          <span>第 {{ sample.chapterNo }} 章 · {{ sample.title }}</span>
+          <n-tag size="small" :bordered="false" type="info">{{ sample.status }}</n-tag>
+          <n-tag v-if="sample.score !== null" size="small" :bordered="false" type="success"
+            >{{ sample.score }} 分</n-tag
+          >
+          <span>{{ sample.wordCount }} 字</span>
+        </div>
+        <p class="ink-muted">
+          账本：实体 {{ sample.entities }} · 伏笔 {{ sample.foreshadows }} · 时间线
+          {{ sample.timeline }} · 物品 {{ sample.items }}
+        </p>
+        <p v-if="sample.gate" class="ink-muted">
+          最近门控：{{ sample.gate.pass ? '通过' : `阻断 ${sample.gate.blocking} 项` }} · 建议
+          {{ sample.gate.advisory }} 项
+        </p>
+        <div v-if="sample.summary" class="checkpoint-card">
+          <p v-for="(value, key) in sample.summary" :key="key">
+            <strong>{{ key }}</strong>
+            <span>{{ formatSample(value) }}</span>
+          </p>
+        </div>
+        <p v-else class="panel-note">该章没有摘要卡，可抽查正文与账本后再通过。</p>
+        <p v-if="sample.handoff" class="panel-note">交接：{{ formatSample(sample.handoff) }}</p>
+        <n-input
+          v-model:value="checkpointNote"
+          type="textarea"
+          :autosize="{ minRows: 2, maxRows: 4 }"
+          placeholder="抽查备注（可选，写入 checkpoint 记录）"
+        />
+      </template>
+      <p v-else class="panel-note">正在读取抽查内容…</p>
+      <div class="page-actions wrap">
+        <n-button @click="showSample = false">取消</n-button>
+        <n-button type="primary" :loading="busy" @click="passCheckpoint">通过并继续</n-button>
+      </div>
+    </n-modal>
   </section>
 </template>

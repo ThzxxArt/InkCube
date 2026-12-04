@@ -1127,6 +1127,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.checkpointPass, (_event, projectId: string, note?: string) =>
     workspace.passCheckpoint(rootFor(projectId), note),
   )
+  ipcMain.handle(IPC_CHANNELS.checkpointSample, (_event, projectId: string, chapterNo: number) =>
+    workspace.checkpointSample(rootFor(projectId), chapterNo),
+  )
   ipcMain.handle(IPC_CHANNELS.checkpointSettings, (_event, projectId: string) =>
     workspace.checkpointSettings(rootFor(projectId)),
   )

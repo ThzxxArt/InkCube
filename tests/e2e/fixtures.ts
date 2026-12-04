@@ -539,6 +539,23 @@ export const test = base.extend({
               passedAt: now,
             }
           },
+          sample: async () => ({
+            chapterNo: 3,
+            title: '第3章 雾',
+            status: 'done',
+            score: 128,
+            wordCount: 3000,
+            summary: {
+              主线推进: '沈砚拿到账本',
+              钩子: '最后一页写着自己的名字',
+            },
+            handoff: { nextChapter: 4, openThreads: ['账本名字'] },
+            entities: 4,
+            foreshadows: 2,
+            timeline: 3,
+            items: 1,
+            gate: { pass: true, blocking: 0, advisory: 1 },
+          }),
           settings: async () => ({ enabled: true, every: 10 }),
           saveSettings: async (_projectId: string, settings: { enabled: boolean; every: number }) =>
             settings,

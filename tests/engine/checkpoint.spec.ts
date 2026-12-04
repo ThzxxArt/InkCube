@@ -54,6 +54,26 @@ describe('G-C archive checkpoint', () => {
       expect(() => service.transitionStage(root, 11, 'P0')).toThrow(InkError)
       await expect(archive(service, root, 11)).rejects.toThrow(InkError)
 
+      service.saveSummary(
+        root,
+        10,
+        { 主线推进: '沈砚拿到账本', 钩子: '最后一页写着自己的名字' },
+        { nextChapter: 11, openThreads: ['账本名字'] },
+      )
+      const sample = service.checkpointSample(root, 10)
+      expect(sample).toMatchObject({
+        chapterNo: 10,
+        status: 'done',
+        score: 128,
+        summary: { 主线推进: '沈砚拿到账本' },
+        handoff: { nextChapter: 11 },
+      })
+      expect(sample.wordCount).toBeGreaterThan(0)
+      expect(sample.gate).toBeNull()
+      const bare = service.checkpointSample(root, 1)
+      expect(bare.summary).toBeNull()
+      expect(bare.handoff).toBeNull()
+
       const passed = service.passCheckpoint(root, '抽查第 10 章，摘要与账本一致')
       expect(passed.pending).toBe(false)
       expect(passed.passedAt).toBeTruthy()
