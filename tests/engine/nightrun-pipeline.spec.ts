@@ -236,6 +236,7 @@ describe('night chapter pipeline', () => {
         service.projectSettings(root),
       )
       expect(first.archived).toBe(true)
+      service.transitionStage(root, 1, 'P3', '第二次尝试：重开已归档章')
       const second = await pipeline.run(
         root,
         { project, chapterNo: 1, attempt: 2, model: fakeModel() },

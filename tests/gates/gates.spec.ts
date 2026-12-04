@@ -270,7 +270,7 @@ const fixtures: Fixture[] = [
     c.text += '\n\n苹果。'
   }),
   fixture('PG-11', '未成年人保护', 'blocking', (c) => {
-    c.text += '\n\n未成年。'
+    c.text += '\n\n未成年性描写。'
   }),
 
   fixture('PG-12', '通过', 'pass'),

@@ -36,6 +36,7 @@ export class CostService {
   constructor(
     private readonly database: InkDatabase,
     private readonly budgets: CostBudgets,
+    private readonly options: { persist?: boolean } = {},
   ) {}
 
   reserve(estimateCents: number, meta: CostMeta = {}): string {
@@ -64,6 +65,7 @@ export class CostService {
     }
     const merged = { ...reservation.meta, ...meta }
     this.spentCents += actualCents
+    if (this.options.persist === false) return
     this.database.db
       .prepare(
         `INSERT INTO cost_ledger

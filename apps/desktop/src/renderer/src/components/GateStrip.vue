@@ -1,11 +1,25 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import { useGateStore } from '@/stores/gates'
+import { useProjectStore } from '@/stores/project'
 
 const gateStore = useGateStore()
+const projectStore = useProjectStore()
+const router = useRouter()
 const gates = gateStore.gateIds
 
 function statusFor(index: number): 'pass' | 'warn' | 'fail' {
   return gateStore.statuses[gates[index] ?? ''] ?? 'pass'
+}
+
+function openGate(gate: string): void {
+  const projectId = projectStore.activeProject?.id
+  if (!projectId || statusFor(gates.indexOf(gate)) === 'pass') return
+  const chapter = Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1)
+  void router.push({
+    path: `/p/${projectId}/manuscript/${chapter}`,
+    query: { issue: gate },
+  })
 }
 </script>
 
@@ -18,6 +32,7 @@ function statusFor(index: number): 'pass' | 'warn' | 'fail' {
       :class="statusFor(index)"
       role="listitem"
       :title="`${gate} ${statusFor(index)}`"
+      @click="openGate(gate)"
     >
       {{ gate }}
     </span>

@@ -90,6 +90,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const response = await this.fetchImpl(`${this.baseUrl}/messages`, {
       method: 'POST',
       headers: this.headers(),
+      signal: request.signal,
       body: JSON.stringify(body),
     })
     if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')

@@ -1,8 +1,9 @@
-import { readdirSync } from 'node:fs'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { ProjectLock, ProjectService, ROOT_ENTRIES } from '@inkcube/engine'
+import { openDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 function input(rootPath: string) {
@@ -85,10 +86,44 @@ describe('project service (FR-PRJ-01/02)', () => {
       { stylePack: 'unknown' },
       { totalChapters: 0 },
       { wordsMin: 3000, wordsMax: 3000 },
+      { wordsMin: 1.5, wordsMax: 3000 },
       { budgetCents: 0 },
       { rootPath: '' },
     ]) {
       expect(() => service.create({ ...input(root), ...patch } as never)).toThrow(InkError)
     }
+  })
+
+  it('项目锁：占用拒绝、陈旧锁恢复与重复释放', () => {
+    const root = join(tempProject(), 'book')
+    const service = new ProjectService()
+    const handle = service.create(input(root))
+    expect(() => ProjectLock.acquire(root)).toThrow(InkError)
+    handle.close()
+
+    const stale = join(root, '.staging', '.project.lock')
+    writeFileSync(stale, JSON.stringify({ pid: 999_999_999 }), 'utf8')
+    const recovered = ProjectLock.acquire(root)
+    expect(recovered.isHeld).toBe(true)
+    recovered.release()
+    recovered.release()
+    expect(recovered.isHeld).toBe(false)
+
+    writeFileSync(stale, '{bad json', 'utf8')
+    const invalid = ProjectLock.acquire(root)
+    invalid.release()
+  })
+
+  it('打开未登记项目数据库时拒绝并释放锁', () => {
+    const root = join(tempProject(), 'book')
+    const service = new ProjectService()
+    const handle = service.create(input(root))
+    handle.close()
+    const database = openDatabase({ path: join(root, 'inkcube.db') })
+    database.db.prepare('DELETE FROM project WHERE root_path = ?').run(root)
+    database.close()
+    mkdirSync(join(root, '.staging'), { recursive: true })
+    expect(() => service.open(root)).toThrow(InkError)
+    expect(() => service.open(join(root, 'nope'))).toThrow(InkError)
   })
 })

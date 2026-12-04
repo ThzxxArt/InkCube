@@ -13,6 +13,17 @@ import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
 
+function appVersion(): string {
+  try {
+    const raw = JSON.parse(
+      readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
+    ) as { version?: unknown }
+    return typeof raw.version === 'string' ? raw.version : '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+}
+
 const HELP = `InkCube CLI (headless)
 
 用法:
@@ -153,7 +164,7 @@ async function main(): Promise<number> {
   const [command, ...args] = positionals
   switch (command) {
     case 'version':
-      process.stdout.write(`inkcube 0.4.0 (rulepack ${RULEPACK_VERSION})\n`)
+      process.stdout.write(`inkcube ${appVersion()} (rulepack ${RULEPACK_VERSION})\n`)
       return 0
     case 'rules': {
       assertRulepackIntegrity()

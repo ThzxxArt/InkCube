@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
-import type { ChapterRevisionSummary, WorldEntity } from '@inkcube/contract'
+import type {
+  ChapterArchiveComparison,
+  ChapterIssue,
+  ChapterPlanInput,
+  ChapterRevisionDetail,
+  ChapterRevisionSummary,
+  WorldEntity,
+} from '@inkcube/contract'
 import {
   applyParagraphHunks,
   countChars,
-  createAnchor,
   diffParagraphs,
   diffText,
   resolveAnchor,
@@ -16,22 +22,38 @@ import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
 import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
 import { useProjectStore } from '@/stores/project'
+import { useSettingsStore } from '@/stores/settings'
 
 const message = useMessage()
 const route = useRoute()
 const projectStore = useProjectStore()
 const chapterStore = useChapterStore()
 const gateStore = useGateStore()
+const settingsStore = useSettingsStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
-const chapterNo = computed(() => Number(route.params.chapterNo ?? 4))
-const text = ref(`# 第4章 雾里的第七码头
-
-雾把码头吃掉了，连灯都只剩一团黄。
-
-沈砚把鱼筐往上提了提，筐底压着的那本账册硌着肋骨。他数着自己的脚步，一、二、三，数到第十七步时，管事老刁的影子从雾里浮出来。`)
+const chapterNo = computed(() => Number(route.params.chapterNo ?? 1))
+const text = ref('')
+const plan = ref<ChapterPlanInput | null>(null)
+const issues = ref<ChapterIssue[]>([])
+const comparison = ref<ChapterArchiveComparison | null>(null)
+const involved = ref<WorldEntity[]>([])
+const revisions = ref<ChapterRevisionSummary[]>([])
+const selectedRevision = ref<string | null>(null)
+const revisionDetail = ref<ChapterRevisionDetail | null>(null)
+const showRevision = ref(false)
+const revisionBusy = ref(false)
 const chars = computed(() => countChars(text.value))
-const status = computed(() => chapterStore.current?.status ?? 'P4')
+const status = computed(() => chapterStore.current?.status ?? 'idle')
 const isDone = computed(() => status.value === 'done')
+const title = computed(
+  () => plan.value?.title || chapterStore.current?.title || `第${chapterNo.value}章`,
+)
+const targetMin = computed(
+  () => plan.value?.wordTarget?.min ?? projectStore.detail?.wordsMin ?? 2600,
+)
+const targetMax = computed(
+  () => plan.value?.wordTarget?.max ?? projectStore.detail?.wordsMax ?? 3400,
+)
 const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
@@ -42,12 +64,23 @@ const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
 const showSuggestion = ref(false)
 const suggestionApplying = ref(false)
-const involved = ref<WorldEntity[]>([])
-const revisions = ref<ChapterRevisionSummary[]>([])
-const selectedRevision = ref<string | null>(null)
+const showReject = ref(false)
+const rejectReason = ref('')
+const rejecting = ref(false)
 const showSnapshot = ref(false)
 const snapshotName = ref('')
 const snapshotBusy = ref(false)
+const showReopen = ref(false)
+const reopenReason = ref('')
+const reopening = ref(false)
+const showExempt = ref(false)
+const exemptTarget = ref<ChapterIssue | null>(null)
+const exemptReason = ref('')
+const exempting = ref(false)
+const reviseRounds = ref(0)
+const saveState = ref<'saved' | 'saving' | 'error'>('saved')
+const saveError = ref('')
+const editorRef = ref<{ scrollToQuote(quote: string): boolean } | null>(null)
 const revisionOptions = computed(() =>
   revisions.value.map((revision) => ({
     label: `${revision.kind} · ${revision.actor} · ${revision.createdAt.slice(5, 16).replace('T', ' ')}`,
@@ -63,74 +96,80 @@ const changedHunks = computed(() =>
   suggestionHunks.value.map((hunk, index) => ({ hunk, index })).filter((item) => item.hunk.changed),
 )
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
+const beats = computed(() => plan.value?.beats ?? [])
+const hook = computed(() => plan.value?.hook ?? '')
+const canEdit = computed(() => !isDone.value)
 let autosave: ReturnType<typeof setTimeout> | undefined
 let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0
-const beats = [
-  { id: 'B1', goal: '混入码头', turn: '用鱼筐掩护' },
-  { id: 'B2', goal: '找到账本', turn: '阿棠引开' },
-  { id: 'B3', goal: '与管事对峙', turn: '东区断电' },
-  { id: 'B4', goal: '拿到账本', turn: '最后一页的名字' },
-]
-const issues = [
-  {
-    code: 'R-P-01',
-    severity: 'blocking',
-    text: '章末钩子力度不足：末段缺少新目标或悬念。',
-    quote: '账本最后一页',
-  },
-  {
-    code: 'R-L-09',
-    severity: 'advisory',
-    text: '第 2 段偏长，建议拆成两个呼吸点。',
-    quote: '雾把码头吃掉了',
-  },
-  {
-    code: 'R-C-01',
-    severity: 'advisory',
-    text: '“老刁”与账本“刁管事”未登记别称。',
-    quote: '管事老刁',
-  },
-]
-const issueRows = computed(() =>
-  issues.map((issue) => {
-    const anchor = createAnchor(text.value, issue.quote)
-    return {
-      ...issue,
-      resolved: anchor ? resolveAnchor(text.value, anchor) : null,
-    }
-  }),
-)
 
-async function save(): Promise<void> {
-  if (!projectId.value) return
-  if (autosave) clearTimeout(autosave)
-  if (autosaveDeadline) clearTimeout(autosaveDeadline)
-  firstDirtyAt = 0
-  await chapterStore.save(projectId.value, chapterNo.value, text.value)
+async function refreshAncillary(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRounds] = await Promise.all([
+    window.ink.outline.plan(projectId.value, chapterNo.value),
+    window.ink.chapter.issues(projectId.value, chapterNo.value),
+    window.ink.chapter.compare(projectId.value, chapterNo.value),
+    window.ink.worldbook.involved(projectId.value, chapterNo.value),
+    window.ink.chapter.reviseRounds(projectId.value, chapterNo.value),
+  ])
+  plan.value = nextPlan
+  issues.value = nextIssues
+  comparison.value = nextComparison
+  involved.value = nextInvolved
+  reviseRounds.value = nextRounds
   await loadRevisions()
 }
 
-function flushAutosave(): void {
-  if (!projectId.value) return
+async function save(): Promise<void> {
+  if (!projectId.value || !canEdit.value) return
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
   autosave = undefined
   autosaveDeadline = undefined
   firstDirtyAt = 0
-  void chapterStore.save(projectId.value, chapterNo.value, text.value)
+  saveState.value = 'saving'
+  saveError.value = ''
+  const saved = await chapterStore.save(projectId.value, chapterNo.value, text.value)
+  if (saved) {
+    saveState.value = 'saved'
+    await loadRevisions()
+    if (window.ink) {
+      comparison.value = await window.ink.chapter.compare(projectId.value, chapterNo.value)
+    }
+  } else {
+    saveState.value = 'error'
+    saveError.value = chapterStore.error ?? '保存失败'
+  }
+}
+
+function flushAutosave(): void {
+  if (!projectId.value || !canEdit.value) return
+  if (autosave) clearTimeout(autosave)
+  if (autosaveDeadline) clearTimeout(autosaveDeadline)
+  autosave = undefined
+  autosaveDeadline = undefined
+  firstDirtyAt = 0
+  void save()
 }
 
 async function submit(): Promise<void> {
   if (!projectId.value || !window.ink) return
-  const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
-  const report = await window.ink.pipeline.submit(
-    projectId.value,
-    'P4',
-    { text: text.value, chapterNo: chapterNo.value, briefDigest: brief.digest },
-    crypto.randomUUID(),
-  )
-  gateStore.applyReport(report)
+  try {
+    const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
+    const report = await window.ink.pipeline.submit(
+      projectId.value,
+      'P4',
+      { text: text.value, chapterNo: chapterNo.value, briefDigest: brief.digest },
+      crypto.randomUUID(),
+    )
+    gateStore.applyReport(report)
+    message[report.pass ? 'success' : 'warning'](
+      report.pass ? 'P4 门控通过' : `P4 阻断 ${report.blocking.length} 项`,
+    )
+    await refreshAncillary()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 async function review(): Promise<void> {
@@ -143,7 +182,7 @@ async function review(): Promise<void> {
     stageMessage.value = `P4 评审 ${result.total} 分 · ${result.issues} 条 issue · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
     message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
     await chapterStore.load(projectId.value, chapterNo.value)
-    await loadRevisions()
+    await refreshAncillary()
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -172,16 +211,105 @@ async function revise(): Promise<void> {
   }
 }
 
-async function loadInvolved(): Promise<void> {
-  if (!window.ink || !projectId.value) return
-  involved.value = await window.ink.worldbook.involved(projectId.value, chapterNo.value)
-}
-
 async function loadRevisions(): Promise<void> {
   if (!window.ink || !projectId.value) return
   revisions.value = await window.ink.chapter.revisions(projectId.value, chapterNo.value)
   if (!selectedRevision.value && revisions.value[0]) {
     selectedRevision.value = revisions.value[0].id
+  }
+}
+
+async function openRevision(): Promise<void> {
+  if (!window.ink || !projectId.value || !selectedRevision.value) return
+  revisionBusy.value = true
+  try {
+    revisionDetail.value = await window.ink.chapter.revisionContent(
+      projectId.value,
+      chapterNo.value,
+      selectedRevision.value,
+    )
+    showRevision.value = true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    revisionBusy.value = false
+  }
+}
+
+function applyRevisionToEditor(): void {
+  if (!revisionDetail.value) return
+  if (isDone.value) {
+    message.warning('已归档章只读；请先重开')
+    return
+  }
+  text.value = revisionDetail.value.content
+  showRevision.value = false
+  stageMessage.value = '历史版本已载入编辑器；保存后写入新 revision'
+}
+
+async function restoreRevision(): Promise<void> {
+  if (!window.ink || !projectId.value || !selectedRevision.value) return
+  try {
+    const snapshot = await window.ink.chapter.restoreRevision(projectId.value, chapterNo.value, {
+      revisionId: selectedRevision.value,
+      reason: '稿件台从历史版本恢复',
+    })
+    text.value = snapshot.text
+    await chapterStore.load(projectId.value, chapterNo.value)
+    await refreshAncillary()
+    showRevision.value = false
+    message.success('已恢复历史版本并记录 rollback revision')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function locateIssue(issue: ChapterIssue): void {
+  const anchor = issue.anchor
+  if (!anchor) {
+    message.warning('该条问题没有可定位的正文锚点')
+    return
+  }
+  const resolved = resolveAnchor(text.value, anchor)
+  if (resolved.valid && editorRef.value?.scrollToQuote(anchor.quote)) return
+  if (editorRef.value?.scrollToQuote(anchor.quote)) {
+    message.warning('原锚点已失效，已在正文中按引文重新定位')
+    return
+  }
+  message.warning('锚点失效：正文中已找不到引文，请人工核对')
+}
+
+function anchorState(issue: ChapterIssue): '有效' | '失效' | '无锚点' {
+  if (!issue.anchor) return '无锚点'
+  return resolveAnchor(text.value, issue.anchor).valid ? '有效' : '失效'
+}
+
+function openExempt(issue: ChapterIssue): void {
+  exemptTarget.value = issue
+  exemptReason.value = ''
+  showExempt.value = true
+}
+
+async function confirmExempt(): Promise<void> {
+  if (!window.ink || !projectId.value || !exemptTarget.value || exempting.value) return
+  if (exemptReason.value.trim().length < 10) {
+    message.warning('豁免理由至少 10 个字')
+    return
+  }
+  exempting.value = true
+  try {
+    await window.ink.chapter.exempt(projectId.value, {
+      chapterNo: chapterNo.value,
+      code: exemptTarget.value.code,
+      reason: exemptReason.value.trim(),
+    })
+    showExempt.value = false
+    await refreshAncillary()
+    message.success('已记录单条豁免；下次提交时生效并计入审计')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    exempting.value = false
   }
 }
 
@@ -229,8 +357,7 @@ async function acceptSuggestion(): Promise<void> {
     )
     text.value = snapshot.text
     await chapterStore.load(projectId.value, chapterNo.value)
-    await loadInvolved()
-    await loadRevisions()
+    await refreshAncillary()
     showSuggestion.value = false
     stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
     message.success('修订建议已写入草稿')
@@ -242,9 +369,33 @@ async function acceptSuggestion(): Promise<void> {
 }
 
 function rejectSuggestion(): void {
-  showSuggestion.value = false
-  stageMessage.value = 'P5 修订建议已全部拒绝，正文未改动'
-  message.info('已保留原文')
+  rejectReason.value = ''
+  showReject.value = true
+}
+
+async function confirmReject(): Promise<void> {
+  if (!window.ink || !projectId.value || rejecting.value) return
+  if (rejectReason.value.trim().length < 5) {
+    message.warning('拒绝理由至少 5 个字')
+    return
+  }
+  rejecting.value = true
+  try {
+    await window.ink.chapter.rejectSuggestion(
+      projectId.value,
+      chapterNo.value,
+      rejectReason.value.trim(),
+    )
+    showReject.value = false
+    showSuggestion.value = false
+    stageMessage.value = 'P5 修订建议已全部拒绝，正文未改动'
+    message.info('已保留原文并记录拒绝理由')
+    await refreshAncillary()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    rejecting.value = false
+  }
 }
 
 async function check(): Promise<void> {
@@ -256,6 +407,7 @@ async function check(): Promise<void> {
     gateStore.applyReport(report)
     stageMessage.value = report.pass ? 'P6 通过' : `P6 阻断 ${report.blocking.length} 项`
     message[report.pass ? 'success' : 'warning'](stageMessage.value)
+    await refreshAncillary()
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -276,6 +428,7 @@ async function semanticCheck(): Promise<void> {
         ? 'P6 语义 5 项通过'
         : `P6 语义 ${result.issues} 项失败 · ${result.report.pass ? '已修复阻断' : `阻断 ${result.report.blocking.length} 项`}`
     message[result.issues === 0 ? 'success' : 'warning'](stageMessage.value)
+    await refreshAncillary()
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -293,6 +446,7 @@ async function syncLedger(): Promise<void> {
     gateStore.applyReport(result.report)
     stageMessage.value = `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
     message.success('账本已同步')
+    await refreshAncillary()
   } catch (error) {
     stageMessage.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -310,6 +464,7 @@ async function finalize(): Promise<void> {
     gateStore.applyReport(result.report)
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
+    await refreshAncillary()
     stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`
     message.success('本章已定稿归档')
   } catch (error) {
@@ -321,7 +476,7 @@ async function finalize(): Promise<void> {
 }
 
 async function generate(): Promise<void> {
-  if (!projectId.value || !window.ink || generating.value) return
+  if (!projectId.value || !window.ink || generating.value || isDone.value) return
   generating.value = true
   generationProgress.value = '准备生成…'
   const unsubscribe = window.ink.chapter.onGenerateProgress((progress) => {
@@ -329,11 +484,12 @@ async function generate(): Promise<void> {
   })
   try {
     const report = await window.ink.chapter.generate(projectId.value, chapterNo.value, {
-      minScore: 120,
+      minScore: projectStore.detail?.minScore ?? 120,
       autoRevise: true,
     })
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
+    await refreshAncillary()
     generationProgress.value = report.archived
       ? `已归档 · ${report.score} 分`
       : `未归档 · ${report.score} 分 / ${report.blocking} 个阻断项`
@@ -347,24 +503,71 @@ async function generate(): Promise<void> {
   }
 }
 
+async function confirmReopen(): Promise<void> {
+  if (!window.ink || !projectId.value || reopening.value) return
+  if (reopenReason.value.trim().length < 5) {
+    message.warning('重开原因至少 5 个字')
+    return
+  }
+  reopening.value = true
+  try {
+    await window.ink.pipeline.transition(
+      projectId.value,
+      chapterNo.value,
+      'P3',
+      reopenReason.value.trim(),
+    )
+    showReopen.value = false
+    await chapterStore.load(projectId.value, chapterNo.value)
+    if (chapterStore.current?.text) text.value = chapterStore.current.text
+    await refreshAncillary()
+    message.success('已重开为 P3，可继续修订')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    reopening.value = false
+  }
+}
+
+function focusGateQuery(): void {
+  const gate = typeof route.query.issue === 'string' ? route.query.issue : ''
+  if (!gate) return
+  const target = issues.value.find((issue) => issue.gate === gate || issue.code === gate)
+  if (target) locateIssue(target)
+}
+
 onMounted(async () => {
   if (!projectId.value) return
+  if (!settingsStore.loaded) await settingsStore.load()
+  await projectStore.loadDetail()
   await chapterStore.load(projectId.value, chapterNo.value)
   if (chapterStore.current?.text) text.value = chapterStore.current.text
-  await loadInvolved()
-  await loadRevisions()
+  await refreshAncillary()
   ready.value = true
+  await nextTick()
+  focusGateQuery()
 })
 
 watch(
   () => chapterStore.current,
   (chapter) => {
-    if (chapter?.text) text.value = chapter.text
+    if (chapter?.text && chapter.text !== text.value) text.value = chapter.text
+  },
+)
+
+watch(
+  () => route.params.chapterNo,
+  async () => {
+    if (!projectId.value) return
+    await chapterStore.load(projectId.value, chapterNo.value)
+    text.value = chapterStore.current?.text ?? ''
+    await refreshAncillary()
   },
 )
 
 watch(text, () => {
   if (!projectId.value || !ready.value || isDone.value) return
+  if (!settingsStore.appSettings.autoSave) return
   const now = Date.now()
   if (!firstDirtyAt) {
     firstDirtyAt = now
@@ -385,11 +588,19 @@ onBeforeUnmount(() => {
     <header class="page-header">
       <div>
         <p class="eyebrow">Manuscript · 第 {{ chapterNo }} 章</p>
-        <h1>雾里的第七码头</h1>
-        <p class="ink-muted">状态 {{ status }} · 章节 {{ chapterNo }} · 与上次归档对比 12 处</p>
+        <h1>{{ title }}</h1>
+        <p class="ink-muted">
+          状态 {{ status }} · 与上次归档对比
+          {{
+            comparison?.hasArchivedVersion ? `${comparison.changedCharacters} 字符` : '无归档版本'
+          }}
+          · 修订 {{ reviseRounds }}/3 轮
+        </p>
       </div>
       <div class="page-actions">
-        <n-tag :bordered="false" type="warning">{{ chars }} 字 / 2600–3400</n-tag>
+        <n-tag :bordered="false" type="warning"
+          >{{ chars }} 字 / {{ targetMin }}–{{ targetMax }}</n-tag
+        >
         <n-select
           v-model:value="selectedRevision"
           :options="revisionOptions"
@@ -397,27 +608,51 @@ onBeforeUnmount(() => {
           class="revision-select"
           placeholder="版本"
         />
+        <n-button secondary :loading="revisionBusy" @click="openRevision">查看版本</n-button>
         <n-button secondary @click="openSnapshot">另存快照</n-button>
         <n-button secondary @click="showDiff = !showDiff">{{
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
-        <n-button :loading="chapterStore.saving" @click="save">保存草稿</n-button>
-        <n-button :loading="generating" secondary @click="generate">生成这一章</n-button>
-        <n-button type="primary" @click="submit">提交 P4 评审</n-button>
+        <n-button v-if="isDone" type="warning" secondary @click="showReopen = true"
+          >重开（P3）</n-button
+        >
+        <n-button v-else :loading="saveState === 'saving'" @click="save">保存草稿</n-button>
+        <n-button v-if="!isDone" :loading="generating" secondary @click="generate"
+          >生成这一章</n-button
+        >
+        <n-button v-if="!isDone" type="primary" @click="submit">提交 P4 评审</n-button>
       </div>
     </header>
     <p v-if="generationProgress" class="panel-note generation-progress">{{ generationProgress }}</p>
     <div class="stage-toolbar panel">
-      <n-button size="small" :loading="stageBusy === 'review'" @click="review">评审 P4</n-button>
-      <n-button size="small" :loading="stageBusy === 'revise'" @click="revise">修订 P5</n-button>
-      <n-button size="small" :loading="stageBusy === 'check'" @click="check">一致性 P6</n-button>
-      <n-button size="small" :loading="stageBusy === 'semantic'" @click="semanticCheck"
+      <n-button size="small" :disabled="isDone" :loading="stageBusy === 'review'" @click="review"
+        >评审 P4</n-button
+      >
+      <n-button size="small" :disabled="isDone" :loading="stageBusy === 'revise'" @click="revise"
+        >修订 P5</n-button
+      >
+      <n-button size="small" :disabled="isDone" :loading="stageBusy === 'check'" @click="check"
+        >一致性 P6</n-button
+      >
+      <n-button
+        size="small"
+        :disabled="isDone"
+        :loading="stageBusy === 'semantic'"
+        @click="semanticCheck"
         >语义 P6</n-button
       >
-      <n-button size="small" :loading="stageBusy === 'ledger'" @click="syncLedger"
+      <n-button
+        size="small"
+        :disabled="isDone"
+        :loading="stageBusy === 'ledger'"
+        @click="syncLedger"
         >同步账本 P7</n-button
       >
-      <n-button size="small" :loading="stageBusy === 'finalize'" @click="finalize"
+      <n-button
+        size="small"
+        :disabled="isDone"
+        :loading="stageBusy === 'finalize'"
+        @click="finalize"
         >定稿 P8</n-button
       >
       <n-button v-if="changedHunks.length" size="small" @click="showSuggestion = true"
@@ -430,25 +665,36 @@ onBeforeUnmount(() => {
       <aside class="panel manuscript-left">
         <div class="panel-head">
           <h2>本章章卡</h2>
-          <span class="ink-muted">6 节拍</span>
+          <span class="ink-muted">{{ beats.length }} 节拍</span>
         </div>
-        <div v-for="beat in beats" :key="beat.id" class="beat-card">
-          <div class="beat-id">{{ beat.id }}</div>
-          <div>
-            <strong>{{ beat.goal }}</strong>
-            <p class="ink-muted">{{ beat.turn }}</p>
+        <template v-if="beats.length">
+          <div v-for="(beat, index) in beats" :key="index" class="beat-card">
+            <div class="beat-id">B{{ index + 1 }}</div>
+            <div>
+              <strong>{{ beat.goal }}</strong>
+              <p class="ink-muted">{{ beat.obstacle }} → {{ beat.turn }}</p>
+            </div>
           </div>
-        </div>
-        <div class="panel-note">章末钩子：账本最后一页写着他自己的名字。</div>
+        </template>
+        <p v-else class="panel-note">本章还没有章卡；请到章卡表创建 5–8 个节拍后再生成正文。</p>
+        <div v-if="hook" class="panel-note">章末钩子：{{ hook }}</div>
       </aside>
 
       <div class="panel manuscript-center">
-        <ManuscriptEditor v-model="text" :readonly="isDone" @blur="flushAutosave" />
+        <ManuscriptEditor ref="editorRef" v-model="text" :readonly="isDone" @blur="flushAutosave" />
         <div class="editor-footer">
           <span>引擎口径 {{ chars }} 字</span>
-          <span class="ink-muted">{{
-            chapterStore.saving ? '保存中…' : isDone ? '已归档 · 只读' : '草稿已载入'
-          }}</span>
+          <span :class="{ 'ink-danger': saveState === 'error' }" class="ink-muted">
+            {{
+              isDone
+                ? '已归档 · 只读'
+                : saveState === 'saving'
+                  ? '保存中…'
+                  : saveState === 'error'
+                    ? `保存失败：${saveError}`
+                    : '已保存'
+            }}
+          </span>
         </div>
       </div>
 
@@ -466,23 +712,50 @@ onBeforeUnmount(() => {
 
         <div class="panel-head">
           <h2>批注 / 问题</h2>
-          <n-tag size="small" :bordered="false" type="error">1 阻断</n-tag>
+          <n-tag
+            size="small"
+            :bordered="false"
+            :type="
+              issues.some((item) => item.severity === 'blocking' && !item.exempted)
+                ? 'error'
+                : 'warning'
+            "
+          >
+            {{ issues.filter((item) => item.severity === 'blocking' && !item.exempted).length }}
+            阻断
+          </n-tag>
         </div>
         <div
-          v-for="issue in issueRows"
-          :key="issue.code"
+          v-for="issue in issues"
+          :key="`${issue.code}-${issue.message}`"
           class="issue-card"
           :class="issue.severity"
         >
-          <div class="issue-code">{{ issue.code }}</div>
-          <p>{{ issue.text }}</p>
-          <div class="entity-chip-row">
-            <span class="ink-chip" :class="issue.resolved?.valid ? 'ok' : 'danger'">
-              {{ issue.resolved?.valid ? '锚点有效' : '锚点失效' }}
-            </span>
-            <n-button size="tiny" text>定位 / 重新定位</n-button>
+          <div class="issue-code">
+            {{ issue.code }}
+            <span v-if="issue.gate" class="ink-muted">· {{ issue.gate }}</span>
           </div>
+          <p>{{ issue.message }}</p>
+          <div class="entity-chip-row">
+            <span class="ink-chip" :class="anchorState(issue) === '有效' ? 'ok' : 'danger'">
+              锚点{{ anchorState(issue) }}
+            </span>
+            <span v-if="issue.exempted" class="ink-chip warn">已豁免</span>
+            <n-button size="tiny" text @click="locateIssue(issue)">定位 / 重新定位</n-button>
+            <n-button
+              v-if="issue.exempt && !issue.exempted"
+              size="tiny"
+              text
+              type="warning"
+              @click="openExempt(issue)"
+              >申请豁免</n-button
+            >
+          </div>
+          <p v-if="issue.exempted" class="panel-note">豁免理由：{{ issue.exemptionReason }}</p>
         </div>
+        <p v-if="issues.length === 0" class="panel-note">
+          暂无门控问题；提交 P4/P6 后这里会显示全部阻塞与建议项。
+        </p>
         <div class="panel-note">正文改动后锚点失配会显示“锚点失效”，不静默移动。</div>
         <div v-if="showDiff" class="diff-box">
           <div class="panel-head"><h2>与已保存版本的 diff</h2></div>
@@ -553,6 +826,93 @@ onBeforeUnmount(() => {
           @click="acceptSuggestion"
           >接受所选（{{ acceptedChanges }} 段）</n-button
         >
+      </div>
+    </n-modal>
+    <n-modal
+      v-model:show="showRevision"
+      preset="card"
+      title="历史版本"
+      class="revision-modal"
+      :bordered="false"
+    >
+      <template v-if="revisionDetail">
+        <p class="ink-muted">
+          {{ revisionDetail.kind }} · {{ revisionDetail.actor }} ·
+          {{ revisionDetail.createdAt.replace('T', ' ').slice(0, 19) }} · hash
+          {{ revisionDetail.contentHash.slice(0, 12) }}
+        </p>
+        <pre class="revision-content">{{ revisionDetail.content }}</pre>
+      </template>
+      <div class="page-actions wrap">
+        <n-button @click="showRevision = false">关闭</n-button>
+        <n-button v-if="!isDone" secondary @click="applyRevisionToEditor"
+          >载入编辑器（不保存）</n-button
+        >
+        <n-button type="warning" :disabled="isDone" @click="restoreRevision"
+          >恢复为当前草稿</n-button
+        >
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showReopen"
+      preset="card"
+      title="重开已归档章（G-D）"
+      class="snapshot-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">
+        重开会回到 P3，并保留归档记录与历史 revision；后续章摘要与账本可能失效，请人工复核。
+      </p>
+      <label class="field">
+        <span>重开原因（必填，写入 journal）</span>
+        <n-input v-model:value="reopenReason" type="textarea" :rows="3" />
+      </label>
+      <div class="page-actions wrap">
+        <n-button @click="showReopen = false">取消</n-button>
+        <n-button type="warning" :loading="reopening" @click="confirmReopen">确认重开</n-button>
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showReject"
+      preset="card"
+      title="拒绝 P5 修订建议"
+      class="snapshot-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">拒绝会保留原文，并把理由写入 revision 审计记录。</p>
+      <label class="field">
+        <span>拒绝理由（至少 5 个字）</span>
+        <n-input v-model:value="rejectReason" type="textarea" :rows="3" />
+      </label>
+      <div class="page-actions wrap">
+        <n-button @click="showReject = false">取消</n-button>
+        <n-button type="error" :loading="rejecting" @click="confirmReject">确认拒绝</n-button>
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showExempt"
+      preset="card"
+      title="单条门控豁免"
+      class="snapshot-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">
+        仅对规则包声明可豁免的码生效；豁免会写入 state/exemptions.yaml 并计入审计。PG-07
+        分数门槛不可豁免。
+      </p>
+      <p class="panel-note">
+        <strong>{{ exemptTarget?.code }}</strong> · {{ exemptTarget?.message }}
+      </p>
+      <label class="field">
+        <span>豁免理由（至少 10 个字）</span>
+        <n-input v-model:value="exemptReason" type="textarea" :rows="3" />
+      </label>
+      <div class="page-actions wrap">
+        <n-button @click="showExempt = false">取消</n-button>
+        <n-button type="warning" :loading="exempting" @click="confirmExempt">记录豁免</n-button>
       </div>
     </n-modal>
   </section>

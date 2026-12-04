@@ -83,6 +83,14 @@ describe('rules lint branches', () => {
     expect(codesByGroup('S')).toHaveLength(8)
   })
 
+  it('场景分隔符 *** 不算 Markdown 残留', () => {
+    const text = '# 第1章 雾\n\n第一场。\n\n***\n\n第二场。'
+    expect(lintText(text).filter((finding) => finding.code === 'R-F-01')).toHaveLength(0)
+    expect(lintText('# 第1章 雾\n\n**粗体**').some((finding) => finding.code === 'R-F-01')).toBe(
+      true,
+    )
+  })
+
   it('规则包完整性错误分支全部可诊断', () => {
     const base = inspectRulepackIntegrity()
     const variants = [

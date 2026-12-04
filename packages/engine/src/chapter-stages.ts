@@ -106,6 +106,9 @@ export class ChapterStageService {
   ): Promise<ReviseReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
+    if (this.workspace.revisionRounds(root, chapterNo) >= 3) {
+      throw new InkError('INK_STAGE_REVISE_LIMIT', '本章修订已满 3 轮，请人工接管或回滚')
+    }
     const review = this.workspace.readReview(root, chapterNo)
     if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
     const issues = Array.isArray(review.issues) ? review.issues : []
@@ -138,7 +141,11 @@ ${chapter.text}`,
 
   applyRevision(root: string, chapterNo: number, text: string): ChapterSnapshot {
     if (!text.trim()) throw new InkError('INK_GATE_BLOCKED', '修订建议不能为空')
-    const snapshot = this.workspace.saveDraft(root, chapterNo, text)
+    if (this.workspace.revisionRounds(root, chapterNo) >= 3) {
+      throw new InkError('INK_STAGE_REVISE_LIMIT', '本章修订已满 3 轮，请人工接管或回滚')
+    }
+    const snapshot = this.workspace.saveDraft(root, chapterNo, text, 'agent:drafter', 'revise')
+    this.workspace.incrementRevisionRound(root, chapterNo)
     this.workspace.markStage(root, chapterNo, 'P5')
     return snapshot
   }
@@ -188,7 +195,13 @@ ${chapter.text}`,
     })
     const report = this.workspace.submitStage(root, chapterNo, 'P4', chapter.text)
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P4')
-    return { total, issues: review.issues.length, costCents: response.costCents, report }
+    const finalDetail = this.workspace.reviewDetail(root, chapterNo)
+    return {
+      total: finalDetail?.total ?? total,
+      issues: review.issues.length,
+      costCents: response.costCents,
+      report,
+    }
   }
 
   async worldPlan(

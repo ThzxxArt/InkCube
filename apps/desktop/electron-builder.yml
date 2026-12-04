@@ -10,6 +10,8 @@ files:
   - out/**/*
   - package.json
 extraResources:
+  - from: ../../migrations
+    to: migrations
   - from: ../../resources
     to: resources
   - from: ../../plugins

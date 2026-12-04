@@ -8,9 +8,20 @@ const message = useMessage()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const rows = ref<OutlineRow[]>([])
+const query = ref('')
 const show = ref(false)
 const saving = ref(false)
 const chapterNo = ref(1)
+const filteredRows = computed(() => {
+  const keyword = query.value.trim()
+  return rows.value.filter(
+    (row) =>
+      !keyword ||
+      row.title.includes(keyword) ||
+      String(row.chapterNo).includes(keyword) ||
+      row.status.includes(keyword),
+  )
+})
 const form = reactive<ChapterPlanInput>({
   title: '',
   pov: '',
@@ -43,6 +54,13 @@ function emptyPlan(title: string): ChapterPlanInput {
     beats: Array.from({ length: 6 }, () => ({ goal: '', obstacle: '', turn: '' })),
     wordTarget: { min: 2600, max: 3400 },
   }
+}
+
+function openNew(): void {
+  const next = rows.value.reduce((max, row) => Math.max(max, row.chapterNo), 0) + 1
+  chapterNo.value = next
+  Object.assign(form, emptyPlan(`第${next}章`))
+  show.value = true
 }
 
 async function openEdit(row: OutlineRow): Promise<void> {
@@ -97,7 +115,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page outline-page">
     <header class="page-header">
       <div>
         <p class="eyebrow">Outline</p>
@@ -106,6 +124,8 @@ onMounted(() => {
       </div>
       <div class="page-actions">
         <n-tag :bordered="false" type="info">{{ rows.length }} 章</n-tag>
+        <n-input v-model:value="query" clearable placeholder="按标题 / 章号 / 状态筛选" />
+        <n-button type="primary" @click="openNew">新建章卡</n-button>
       </div>
     </header>
 
@@ -123,7 +143,7 @@ onMounted(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="chapter in rows" :key="chapter.chapterNo">
+          <tr v-for="chapter in filteredRows" :key="chapter.chapterNo">
             <td class="mono">#{{ String(chapter.chapterNo).padStart(3, '0') }}</td>
             <td>{{ chapter.title }}</td>
             <td>
@@ -136,8 +156,8 @@ onMounted(() => {
             <td class="mono">{{ chapter.beats || '—' }}</td>
             <td><n-button size="tiny" text @click="openEdit(chapter)">编辑章卡</n-button></td>
           </tr>
-          <tr v-if="rows.length === 0">
-            <td colspan="7" class="ink-muted">暂无章节；保存草稿或生成章卡后出现。</td>
+          <tr v-if="filteredRows.length === 0">
+            <td colspan="7" class="ink-muted">没有符合条件的章卡；可点击“新建章卡”。</td>
           </tr>
         </tbody>
       </table>

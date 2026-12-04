@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { NButton, useMessage } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
+import { NButton, useMessage } from 'naive-ui'
 import { useRouter } from 'vue-router'
-import type { BlueprintGateStatus, ForeshadowLedgerRow } from '@inkcube/contract'
+import type { BlueprintGateStatus, ForeshadowLedgerRow, QualityRow } from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
 import PipelineBoard from '@/components/PipelineBoard.vue'
@@ -15,30 +15,49 @@ const nightOpen = ref(false)
 const blueprintLoading = ref(false)
 const blueprintProgress = ref('')
 const blueprintResult = ref('')
-const projectId = computed(() => store.activeProject?.id ?? 'demo-wugang')
+const projectId = computed(() => store.activeProject?.id ?? '')
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
+const qualityRows = ref<QualityRow[]>([])
 const blueprintGate = ref<BlueprintGateStatus | null>(null)
 const confirmingBlueprint = ref(false)
 const pendingForeshadows = computed(() =>
   foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
 )
-const overdueForeshadows = computed(() => {
-  const archived = store.activeProject?.archivedChapters ?? 0
-  return pendingForeshadows.value.filter(
-    (item) => item.plannedPayoff !== null && item.plannedPayoff < archived,
+const archived = computed(() => store.activeProject?.archivedChapters ?? 0)
+const nextChapter = computed(() =>
+  Math.max(1, Math.min(store.activeProject?.totalChapters ?? 1, archived.value + 1)),
+)
+const overdueForeshadows = computed(() =>
+  pendingForeshadows.value.filter(
+    (item) => item.plannedPayoff !== null && item.plannedPayoff < archived.value,
+  ),
+)
+const recentScores = computed(() =>
+  qualityRows.value
+    .filter((row) => row.score !== null)
+    .slice(-10)
+    .map((row) => ({ chapterNo: row.chapterNo, score: row.score ?? 0, words: row.wordCount })),
+)
+const maxScore = computed(() => Math.max(150, ...recentScores.value.map((item) => item.score)))
+const averageRecent = computed(() => {
+  if (recentScores.value.length === 0) return null
+  return Math.round(
+    recentScores.value.reduce((sum, item) => sum + item.score, 0) / recentScores.value.length,
   )
 })
-const bars = [118, 124, 121, 130, 127, 132, 129, 135, 131, 128]
-const maxBar = Math.max(...bars)
+const totalWords = computed(() => store.detail?.totalWords ?? 0)
 
-async function loadForeshadows(): Promise<void> {
+async function loadData(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  foreshadows.value = await window.ink.worldbook.foreshadows(projectId.value)
-}
-
-async function loadBlueprintGate(): Promise<void> {
-  if (!window.ink || !projectId.value) return
-  blueprintGate.value = await window.ink.blueprint.gate(projectId.value)
+  const [nextForeshadows, gate, rows] = await Promise.all([
+    window.ink.worldbook.foreshadows(projectId.value),
+    window.ink.blueprint.gate(projectId.value),
+    window.ink.quality.list(projectId.value),
+  ])
+  foreshadows.value = nextForeshadows
+  blueprintGate.value = gate
+  qualityRows.value = rows
+  await store.loadDetail()
 }
 
 async function acceptBlueprint(): Promise<void> {
@@ -69,8 +88,7 @@ async function generateBlueprint(): Promise<void> {
     blueprintProgress.value = '蓝图与章卡已生成'
     message.success('蓝图与章卡已生成，可在章卡表查看')
     await store.load()
-    await loadForeshadows()
-    await loadBlueprintGate()
+    await loadData()
   } catch (error) {
     blueprintProgress.value = ''
     message.error(error instanceof Error ? error.message : String(error))
@@ -81,8 +99,7 @@ async function generateBlueprint(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadForeshadows()
-  void loadBlueprintGate()
+  void loadData()
 })
 </script>
 
@@ -126,13 +143,13 @@ onMounted(() => {
       </div>
       <div class="stat-card">
         <span class="stat-label">总字数</span>
-        <strong>18.6 万</strong>
-        <span class="ink-muted">目标 60 万</span>
+        <strong>{{ (totalWords / 10000).toFixed(1) }} 万</strong>
+        <span class="ink-muted">全项目 {{ totalWords.toLocaleString() }} 字</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">平均分</span>
         <strong>{{ store.activeProject?.averageScore ?? '—' }}</strong>
-        <span class="ink-muted">门槛 120 / 150</span>
+        <span class="ink-muted">门槛 {{ store.detail?.minScore ?? 120 }} / 150</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">未回收伏笔</span>
@@ -151,17 +168,23 @@ onMounted(() => {
       <section class="panel">
         <div class="panel-head">
           <h2>最近 10 章评分</h2>
-          <span class="ink-muted">均分 128</span>
+          <span class="ink-muted">均分 {{ averageRecent ?? '—' }}</span>
         </div>
-        <div class="bar-chart" role="img" aria-label="最近 10 章评分柱状图">
+        <div
+          v-if="recentScores.length"
+          class="bar-chart"
+          role="img"
+          aria-label="最近 10 章评分柱状图"
+        >
           <div
-            v-for="(value, index) in bars"
-            :key="index"
+            v-for="item in recentScores"
+            :key="item.chapterNo"
             class="bar"
-            :style="{ height: `${(value / maxBar) * 100}%` }"
-            :title="`第 ${index + 1} 章：${value}`"
+            :style="{ height: `${(item.score / maxScore) * 100}%` }"
+            :title="`第 ${item.chapterNo} 章：${item.score}`"
           />
         </div>
+        <div v-else class="empty-panel">尚无已评分章节；完成 P4 评审后出现柱状图。</div>
       </section>
     </div>
 
@@ -178,13 +201,14 @@ onMounted(() => {
         <span class="eyebrow">Next</span>
         <h2>下一章从 P0 立项走到 P9 归档</h2>
         <p class="ink-muted">
-          上方流水线可逐阶段提交门控、迁移、回退与归档；也可在稿件台直接生成整章。
+          上方流水线可逐阶段提交门控、迁移、回退与归档；也可在稿件台直接生成整章。当前下一章为第
+          {{ nextChapter }} 章。
         </p>
         <p v-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
         <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>
       </div>
-      <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/4`)">
-        打开稿件台
+      <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/${nextChapter}`)">
+        打开第 {{ nextChapter }} 章稿件台
       </n-button>
     </section>
     <night-run-panel v-model:show="nightOpen" :project-id="projectId" />

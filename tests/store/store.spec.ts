@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { openDatabase } from '@inkcube/store'
+import { defaultMigrationsDir, openDatabase } from '@inkcube/store'
 
 function migrationDir(sql: string): string {
   const directory = mkdtempSync(join(tmpdir(), 'inkcube-schema-'))
@@ -96,6 +96,35 @@ describe('store branches', () => {
       expect(database.db.prepare('SELECT count(*) c FROM plugin_audit').get()).toEqual({ c: 1 })
     } finally {
       database.close()
+    }
+  })
+
+  it('默认迁移目录支持环境变量与打包 resourcesPath', () => {
+    const previous = process.env['INKCUBE_MIGRATIONS_DIR']
+    const fromEnv = migrationDir('CREATE TABLE env_only (id INTEGER PRIMARY KEY);')
+    try {
+      process.env['INKCUBE_MIGRATIONS_DIR'] = fromEnv
+      expect(defaultMigrationsDir()).toBe(fromEnv)
+
+      delete process.env['INKCUBE_MIGRATIONS_DIR']
+      const base = mkdtempSync(join(tmpdir(), 'inkcube-resources-'))
+      const resourcesMigrations = join(base, 'migrations')
+      mkdirSync(resourcesMigrations, { recursive: true })
+      writeFileSync(join(resourcesMigrations, '0001_init.sql'), 'SELECT 1;', 'utf8')
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+      Object.defineProperty(process, 'resourcesPath', {
+        configurable: true,
+        value: base,
+      })
+      try {
+        expect(defaultMigrationsDir()).toBe(resourcesMigrations)
+      } finally {
+        if (descriptor) Object.defineProperty(process, 'resourcesPath', descriptor)
+        else Reflect.deleteProperty(process, 'resourcesPath')
+      }
+    } finally {
+      if (previous === undefined) delete process.env['INKCUBE_MIGRATIONS_DIR']
+      else process.env['INKCUBE_MIGRATIONS_DIR'] = previous
     }
   })
 

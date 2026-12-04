@@ -48,6 +48,28 @@ watch(
   },
 )
 
+function scrollToQuote(quote: string): boolean {
+  if (!editor.value || !quote) return false
+  const text = editor.value.getText()
+  if (!text.includes(quote)) return false
+  const doc = editor.value.state.doc
+  let from = -1
+  let to = -1
+  doc.descendants((node, pos) => {
+    if (from >= 0 || !node.isText || !node.text) return
+    const local = node.text.indexOf(quote)
+    if (local >= 0) {
+      from = pos + local
+      to = from + quote.length
+    }
+  })
+  if (from < 0) return false
+  editor.value.chain().focus().setTextSelection({ from, to }).scrollIntoView().run()
+  return true
+}
+
+defineExpose({ scrollToQuote })
+
 onBeforeUnmount(() => {
   editor.value?.destroy()
 })

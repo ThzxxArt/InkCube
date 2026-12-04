@@ -194,11 +194,15 @@ export class SandboxRuntime {
     }
     for (const ui of contributions.ui) {
       this.disposers.push(
-        options.registry.registerUi(ui.slot, {
-          id: ui.id,
-          title: ui.title,
-          component: undefined,
-        }),
+        options.registry.registerUi(
+          ui.slot,
+          {
+            id: ui.id,
+            title: ui.title,
+            component: undefined,
+          },
+          this.manifest.id,
+        ),
       )
     }
   }

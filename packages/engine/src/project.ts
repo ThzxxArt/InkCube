@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { InkError, GENRES, PLATFORMS, STYLE_PACKS } from '@inkcube/contract'
 import type { CreateProjectInput, ProjectSummary } from '@inkcube/contract'
@@ -36,11 +36,32 @@ export class ProjectLock {
     const lock = new ProjectLock(rootPath)
     mkdirSync(join(rootPath, '.staging'), { recursive: true })
     if (existsSync(lock.path)) {
-      throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`)
+      if (!lock.isStale()) {
+        throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
+      }
+      unlinkSync(lock.path)
     }
     writeFileSync(lock.path, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }))
     lock.held = true
     return lock
+  }
+
+  private isStale(): boolean {
+    try {
+      const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { pid?: unknown; at?: unknown }
+      const pid = typeof raw.pid === 'number' ? raw.pid : null
+      if (pid !== null) {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code === 'EPERM' ? false : true
+        }
+      }
+      return true
+    } catch {
+      return true
+    }
   }
 
   release(): void {
@@ -175,6 +196,15 @@ export class ProjectService {
       const average = database.db
         .prepare('SELECT avg(score) AS avg FROM chapter WHERE project_id = ? AND score IS NOT NULL')
         .get(row.id) as { avg: number | null }
+      const activity = database.db
+        .prepare(
+          `SELECT MAX(value) AS value FROM (
+             SELECT created_at AS value FROM revision WHERE project_id = ?
+             UNION ALL SELECT archived_at FROM chapter WHERE project_id = ? AND archived_at IS NOT NULL
+             UNION ALL SELECT started_at FROM run WHERE project_id = ?
+           )`,
+        )
+        .get(row.id, row.id, row.id) as { value: string | null }
       return {
         id: row.id,
         title: row.title,
@@ -184,7 +214,9 @@ export class ProjectService {
         archivedChapters: chapters.count,
         totalChapters: row.total_chapters,
         averageScore: average.avg === null ? null : Math.round(average.avg),
-        updatedAt: row.created_at,
+        updatedAt: activity.value ?? row.created_at,
+        createdAt: row.created_at,
+        status: chapters.count >= row.total_chapters ? 'completed' : 'writing',
         rootPath: row.root_path,
       }
     } finally {

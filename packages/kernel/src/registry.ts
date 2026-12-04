@@ -20,7 +20,7 @@ export class ContributionRegistry {
   private readonly agents = new Map<string, AgentDefinitionLike>()
   private readonly gates = new Map<string, GateDefinitionLike>()
   private readonly stages = new Map<string, StageDefinitionLike>()
-  private readonly ui = new Map<string, { slot: UiSlot; contribution: UiContribution }>()
+  readonly ui = new Map<string, { slot: UiSlot; contribution: UiContribution; pluginId: string }>()
   private readonly disposers: Array<() => void> = []
 
   registerTool(tool: ToolDefinition): () => void {
@@ -39,10 +39,10 @@ export class ContributionRegistry {
     return this.registerUnique(this.stages, stage.id, stage, `stage ${stage.id}`)
   }
 
-  registerUi(slot: UiSlot, contribution: UiContribution): () => void {
-    const key = `${slot}:${contribution.id}`
+  registerUi(slot: UiSlot, contribution: UiContribution, pluginId = 'unknown'): () => void {
+    const key = `${pluginId}:${slot}:${contribution.id}`
     if (this.ui.has(key)) throw new Error(`UI 贡献点重复：${key}`)
-    this.ui.set(key, { slot, contribution })
+    this.ui.set(key, { slot, contribution, pluginId })
     const disposer = (): void => {
       this.ui.delete(key)
     }
@@ -70,6 +70,20 @@ export class ContributionRegistry {
     return [...this.ui.values()]
       .filter((entry) => slot === undefined || entry.slot === slot)
       .map((entry) => entry.contribution)
+  }
+
+  listUiDetailed(slot?: UiSlot): Array<{
+    pluginId: string
+    slot: UiSlot
+    contribution: UiContribution
+  }> {
+    return [...this.ui.values()]
+      .filter((entry) => slot === undefined || entry.slot === slot)
+      .map((entry) => ({
+        pluginId: entry.pluginId,
+        slot: entry.slot,
+        contribution: entry.contribution,
+      }))
   }
 
   snapshot(): ContributionSnapshot {

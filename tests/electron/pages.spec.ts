@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
@@ -13,6 +13,11 @@ const meta = JSON.parse(readFileSync(join(pageRoot, 'meta.json'), 'utf8')) as {
 }
 
 test('真实 Electron 全页面截图与 IPC 主链路', async () => {
+  writeFileSync(
+    join(pageRoot, 'import-fixture.txt'),
+    ['第一章 雾', '雾里有人。', '', '第二章 灯', '灯灭了。'].join('\n'),
+    'utf8',
+  )
   const app = await electron.launch({
     args: [
       '--disable-gpu',
@@ -95,6 +100,10 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.manuscript-right')).toContainText('沈砚')
     await expect(page.locator('.revision-select')).toBeVisible()
     await screenshot('03-manuscript')
+    await page.getByRole('button', { name: '查看版本' }).click()
+    await page.waitForSelector('.revision-modal')
+    await screenshot('14-manuscript-revision')
+    await page.locator('.revision-modal').getByRole('button', { name: '关闭' }).click()
 
     await go(`/p/${meta.projectId}/outline`)
     await expect(page.locator('.data-table')).toContainText('#004')
@@ -106,10 +115,22 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await page.getByRole('button', { name: '扫描冲突' }).click()
     await expect(page.locator('.reconcile-panel').getByText(/R-C-|未发现连续性冲突/u)).toBeVisible()
     await screenshot('12-world-reconcile')
+    await page
+      .locator('.n-message')
+      .first()
+      .waitFor({ state: 'hidden', timeout: 5000 })
+      .catch(() => undefined)
 
     await go(`/p/${meta.projectId}/quality`)
     await expect(page.locator('.data-table')).toContainText('#004')
     await screenshot('06-quality')
+    await page.getByRole('button', { name: '生成投稿包' }).first().click()
+    await page.waitForSelector('.submission-modal')
+    await screenshot('15-submission-modal')
+    await page.locator('.submission-modal').getByRole('button', { name: '生成投稿包' }).click()
+    await expect(page.locator('.submit-summary')).toContainText('/19')
+    await screenshot('16-submission-report')
+    await page.locator('.submission-modal').getByRole('button', { name: '关闭' }).click()
 
     await go(`/p/${meta.projectId}/trace`)
     await expect(page.locator('.run-row').first()).toBeVisible()
@@ -142,7 +163,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('11-command-palette')
 
     const chain = await page.evaluate(
-      async ({ projectId }) => {
+      async ({ projectId, userData, pageRoot: fixtureRoot }) => {
         const ink = (
           globalThis as unknown as {
             ink: InkBridge
@@ -186,6 +207,40 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           apiKey: 'sk-e2e-12345678',
         })
         const search = await ink.search.query(projectId, '码头', 10)
+        const projectDetail = await ink.project.detail(projectId)
+        const issues = await ink.chapter.issues(projectId, 4)
+        const compare = await ink.chapter.compare(projectId, 3)
+        const reviseRounds = await ink.chapter.reviseRounds(projectId, 4)
+        const ledger = await ink.worldbook.ledger(projectId)
+        const cost = await ink.cost.summary(projectId)
+        const settings = await ink.settings.get()
+        const contributions = await ink.plugins.contributions()
+        const copy = await ink.project.copy({
+          projectId,
+          title: '雾港档案·副本',
+          rootPath: `${userData}/copy`,
+        })
+        const importPreview = await ink.import.preview(`${fixtureRoot}/import-fixture.txt`)
+        const imported = await ink.import.commit(copy.id, {
+          chapters: importPreview.chapters,
+          source: importPreview.filePath,
+        })
+        const exported = await ink.export.project(projectId, { format: 'md' })
+        const submission = await ink.export.project(projectId, {
+          format: 'submission',
+          submission: {
+            synopsis:
+              '雾港的巡夜人沈砚替人跑码头，却在账本最后一页看见自己的名字。他必须在码头公会封锁全城之前，查清妹妹失踪与这本账的关系。',
+            tags: ['悬疑', '雾港', '长篇'],
+            updatePlan: '每周更新 3 章',
+            copyright: '作者保留全部版权',
+            aiAssisted: true,
+            notes: '本书使用 AI 辅助，最终由作者审核。',
+            hooksVerified: true,
+            coverCompliant: true,
+          },
+        })
+        await ink.project.delete({ projectId: copy.id, confirmTitle: '雾港档案·副本' })
         return {
           projects,
           chapter,
@@ -199,6 +254,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           plan,
           quality,
           detail,
+          projectDetail,
           runs,
           events,
           pipeline,
@@ -211,9 +267,25 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           llm,
           llmSaved,
           search,
+          issues,
+          compare,
+          reviseRounds,
+          ledger,
+          cost,
+          settings,
+          contributions,
+          copy,
+          importPreview,
+          imported,
+          exported,
+          submission,
         }
       },
-      { projectId: meta.projectId },
+      {
+        projectId: meta.projectId,
+        userData: meta.userData,
+        pageRoot,
+      },
     )
 
     expect(chain.projects).toHaveLength(1)
@@ -251,6 +323,21 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.llmSaved.configured).toBe(true)
     expect(chain.llmSaved.keyTail).toBe('5678')
     expect(chain.search.length).toBeGreaterThan(0)
+    expect(chain.projectDetail.totalWords).toBeGreaterThan(0)
+    expect(chain.projectDetail.wordsMin).toBeGreaterThan(0)
+    expect(chain.issues.length).toBeGreaterThanOrEqual(0)
+    expect(chain.compare.hasArchivedVersion).toBe(true)
+    expect(chain.reviseRounds).toBe(0)
+    expect(chain.ledger.foreshadows[0]!.code).toBe('FS-001')
+    expect(chain.ledger.timeline.length).toBeGreaterThan(0)
+    expect(chain.cost.budgetCents).toBeGreaterThan(0)
+    expect(chain.settings.theme).toBe('dark')
+    expect(Array.isArray(chain.contributions)).toBe(true)
+    expect(chain.copy.title).toBe('雾港档案·副本')
+    expect(chain.importPreview.chapters.length).toBe(2)
+    expect(chain.imported.length).toBe(2)
+    expect(chain.exported.bytes).toBeGreaterThan(0)
+    expect(chain.submission.submissionReport).toBeTruthy()
   } finally {
     await app.close()
   }

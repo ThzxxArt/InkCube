@@ -40,7 +40,12 @@ const targets = computed(() => nextStages(stage.value).filter((target) => target
 const needsReason = computed(
   () =>
     stage.value === 'done' ||
-    targets.value.some((target) => STAGE_INDEX[stage.value] - STAGE_INDEX[target] > 1),
+    targets.value.some(
+      (target) =>
+        STAGE_INDEX[target] < STAGE_INDEX[stage.value] &&
+        !(stage.value === 'P5' && target === 'P4') &&
+        !(stage.value === 'P6' && target === 'P5'),
+    ),
 )
 const canSubmit = computed(() => stage.value !== 'idle' && stage.value !== 'done')
 
@@ -142,7 +147,10 @@ async function submitCurrent(): Promise<void> {
 async function transitionTo(target: Stage): Promise<void> {
   if (!window.ink || !props.projectId || busy.value) return
   const requiresReason =
-    stage.value === 'done' || STAGE_INDEX[stage.value] - STAGE_INDEX[target] > 1
+    stage.value === 'done' ||
+    (STAGE_INDEX[target] < STAGE_INDEX[stage.value] &&
+      !(stage.value === 'P5' && target === 'P4') &&
+      !(stage.value === 'P6' && target === 'P5'))
   if (requiresReason && !reason.value.trim()) {
     message.warning('跨阶段回退或重开必须填写原因')
     return

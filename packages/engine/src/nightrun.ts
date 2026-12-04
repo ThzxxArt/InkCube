@@ -3,6 +3,8 @@ import type { CostService } from './cost.js'
 
 export interface NightRunOptions {
   chapters: number
+  /** 夜航从哪一章开始；缺省为 1 */
+  startChapter?: number
   budgetCents: number
   minScore: number
   autoRevise: boolean
@@ -61,7 +63,8 @@ export class NightRunService {
       records: [],
     }
 
-    for (let chapterNo = 1; chapterNo <= options.chapters; chapterNo += 1) {
+    for (let offset = 0; offset < options.chapters; offset += 1) {
+      const chapterNo = (options.startChapter ?? 1) + offset
       let reservation: string
       try {
         reservation = this.cost.reserve(estimate, { agentId: 'nightrun' })
@@ -76,13 +79,11 @@ export class NightRunService {
       try {
         let result = await runChapter(chapterNo, 1)
         let attempts = 1
-        if (
-          options.autoRevise &&
-          (result.score < options.minScore || result.gatePass === false) &&
-          attempts < 2
-        ) {
-          attempts += 1
-          result = await runChapter(chapterNo, attempts)
+        if (options.autoRevise) {
+          while (attempts < 3 && (result.score < options.minScore || result.gatePass === false)) {
+            attempts += 1
+            result = await runChapter(chapterNo, attempts)
+          }
         }
         this.cost.settle(reservation, result.costCents, { agentId: 'nightrun' })
         report.costCents += result.costCents

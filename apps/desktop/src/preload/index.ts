@@ -10,6 +10,14 @@ const api: InkBridge = {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.projectList),
     create: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCreate, input),
     open: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectOpen, id),
+    detail: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectDetail, id),
+    update: (id, settings) => ipcRenderer.invoke(IPC_CHANNELS.projectUpdate, id, settings),
+    delete: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectDelete, input),
+    copy: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCopy, input),
+    createSample: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectSample, input),
+    confirmStyle: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectConfirmStyle, id),
+    reconciliation: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectRecovery, id),
+    acknowledgeRecovery: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectAcknowledgeRecovery, id),
   },
   chapter: {
     read: (projectId, chapterNo) =>
@@ -35,8 +43,23 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterSuggest, projectId, chapterNo, request),
     applyRevision: (projectId, chapterNo, text) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterApplyRevision, projectId, chapterNo, text),
+    rejectSuggestion: (projectId, chapterNo, reason) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRejectSuggestion, projectId, chapterNo, reason),
     revisions: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterRevisions, projectId, chapterNo),
+    revisionContent: (projectId, chapterNo, revisionId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRevisionContent, projectId, chapterNo, revisionId),
+    restoreRevision: (projectId, chapterNo, input) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRestoreRevision, projectId, chapterNo, input),
+    compare: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterCompare, projectId, chapterNo),
+    issues: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterIssues, projectId, chapterNo),
+    exemptions: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterExemptions, projectId, chapterNo),
+    exempt: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.chapterExempt, projectId, input),
+    reviseRounds: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterReviseRounds, projectId, chapterNo),
     snapshot: (projectId, chapterNo, revisionId, name) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSnapshot, projectId, chapterNo, revisionId, name),
     check: (projectId, chapterNo) =>
@@ -67,17 +90,38 @@ const api: InkBridge = {
     involved: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.worldbookInvolved, projectId, chapterNo),
     foreshadows: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookForeshadows, projectId),
+    ledger: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worldbookLedger, projectId),
   },
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),
     events: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceEvents, projectId, runId),
-    replay: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceReplay, projectId, runId),
-    fork: (projectId, runId, atSeq) =>
-      ipcRenderer.invoke(IPC_CHANNELS.traceFork, projectId, runId, atSeq),
+    replay: (projectId, runId, model) =>
+      ipcRenderer.invoke(IPC_CHANNELS.traceReplay, projectId, runId, model),
+    fork: (projectId, runId, atSeq, model) =>
+      ipcRenderer.invoke(IPC_CHANNELS.traceFork, projectId, runId, atSeq, model),
     report: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceReport, projectId, runId),
+    verify: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceVerify, projectId, runId),
   },
   fs: {
     pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.fsPickDirectory),
+    pickFile: (filters) => ipcRenderer.invoke(IPC_CHANNELS.fsPickFile, filters),
+    reveal: (path) => ipcRenderer.invoke(IPC_CHANNELS.fsReveal, path),
+  },
+  import: {
+    preview: (filePath, chapterRegex, includePreamble) =>
+      ipcRenderer.invoke(IPC_CHANNELS.importPreview, filePath, chapterRegex, includePreamble),
+    commit: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.importCommit, projectId, input),
+  },
+  export: {
+    project: (projectId, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.exportProject, projectId, request),
+  },
+  cost: {
+    summary: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.costSummary, projectId),
+  },
+  settings: {
+    get: () => ipcRenderer.invoke(IPC_CHANNELS.settingsGet),
+    save: (settings) => ipcRenderer.invoke(IPC_CHANNELS.settingsSave, settings),
   },
   pipeline: {
     status: (projectId, chapterNo) =>
@@ -97,7 +141,8 @@ const api: InkBridge = {
     replay: (runId, model) => ipcRenderer.invoke(IPC_CHANNELS.runReplay, runId, model),
   },
   events: {
-    subscribe: (since) => ipcRenderer.invoke(IPC_CHANNELS.eventsSubscribe, since),
+    subscribe: (projectId, since) =>
+      ipcRenderer.invoke(IPC_CHANNELS.eventsSubscribe, projectId, since),
   },
   plugins: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsList),
@@ -108,6 +153,7 @@ const api: InkBridge = {
     uninstall: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsUninstall, id),
     audit: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsAudit, id),
     runtime: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsRuntime),
+    contributions: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsContributions),
   },
   nightRun: {
     start: (projectId, request) =>

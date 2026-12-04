@@ -1,15 +1,35 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import type { AppSettings, ThemeMode } from '@inkcube/contract'
 
 export const useUiStore = defineStore('ui', () => {
   const drawerOpen = ref(true)
-  const isDark = ref(true)
+  const themeMode = ref<ThemeMode>('dark')
+  const systemDark = ref(true)
+  const fontScale = ref(100)
+  const reducedMotion = ref(false)
+  const language = ref<'zh-CN' | 'en-US'>('zh-CN')
   const commandOpen = ref(false)
+  const nightRunRunning = ref(false)
+
+  const isDark = computed(
+    () => themeMode.value === 'dark' || (themeMode.value === 'system' && systemDark.value),
+  )
 
   function applyTheme(): void {
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
-    }
+    if (typeof document === 'undefined') return
+    document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
+    document.documentElement.dataset.motion = reducedMotion.value ? 'reduced' : 'full'
+    document.documentElement.lang = language.value
+    document.documentElement.style.setProperty('--ink-font-scale', String(fontScale.value / 100))
+  }
+
+  function applySettings(settings: AppSettings): void {
+    themeMode.value = settings.theme
+    fontScale.value = settings.fontScale
+    reducedMotion.value = settings.reducedMotion
+    language.value = settings.language
+    applyTheme()
   }
 
   function toggleDrawer(): void {
@@ -17,10 +37,36 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function toggleTheme(): void {
-    isDark.value = !isDark.value
+    themeMode.value = isDark.value ? 'light' : 'dark'
+    applyTheme()
   }
 
-  watch(isDark, applyTheme, { immediate: true })
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    systemDark.value = media.matches
+    media.addEventListener('change', (event) => {
+      systemDark.value = event.matches
+      applyTheme()
+    })
+  }
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (media.matches) reducedMotion.value = true
+  }
 
-  return { drawerOpen, isDark, commandOpen, toggleDrawer, toggleTheme }
+  watch([themeMode, fontScale, reducedMotion, language], applyTheme, { immediate: true })
+
+  return {
+    drawerOpen,
+    themeMode,
+    isDark,
+    fontScale,
+    reducedMotion,
+    language,
+    commandOpen,
+    nightRunRunning,
+    applySettings,
+    toggleDrawer,
+    toggleTheme,
+  }
 })

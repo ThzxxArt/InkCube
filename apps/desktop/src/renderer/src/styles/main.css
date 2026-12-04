@@ -1570,3 +1570,252 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* 2026-12 真实链路补全：书架 / 导入 / 账本 / 质量 / 轨迹 / 版本         */
+/* ------------------------------------------------------------------ */
+:root {
+  --ink-font-scale: 1;
+}
+
+html {
+  font-size: calc(14px * var(--ink-font-scale, 1));
+}
+
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+.shelf-toolbar,
+.quality-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(140px, 1fr) minmax(130px, 1fr) minmax(130px, 1fr);
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.quality-toolbar {
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+}
+
+.shelf-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink-line);
+}
+
+.import-modal {
+  width: min(980px, calc(100vw - 48px));
+}
+
+.import-preview {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 12px;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+}
+
+.import-preview .data-table {
+  margin: 0;
+}
+
+.recovery-banner {
+  margin-bottom: 18px;
+  border-color: rgba(217, 162, 59, 0.55);
+}
+
+.ledger-panel {
+  margin-top: 18px;
+}
+
+.ledger-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ledger-tab {
+  border: 1px solid var(--ink-line);
+  background: transparent;
+  color: var(--ink-text-2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ledger-tab span {
+  opacity: 0.7;
+  margin-left: 4px;
+}
+
+.ledger-tab.active {
+  color: var(--ink-bg-0);
+  background: var(--ink-accent);
+  border-color: var(--ink-accent);
+}
+
+.contribution-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.contribution-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.trend-chart {
+  width: 100%;
+  height: 140px;
+  overflow: visible;
+}
+
+.trend-line {
+  fill: none;
+  stroke: var(--ink-accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.trend-threshold {
+  stroke: var(--ink-danger);
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.data-table tbody tr.selected {
+  background: rgba(200, 161, 90, 0.12);
+}
+
+.data-table tbody tr {
+  cursor: pointer;
+}
+
+.issue-stack {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.payload-view,
+.revision-content {
+  margin: 0;
+  max-height: 460px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-bg-0);
+  color: var(--ink-text-2);
+  font-family: var(--ink-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.revision-modal {
+  width: min(900px, calc(100vw - 48px));
+}
+
+.submission-modal {
+  width: min(980px, calc(100vw - 48px));
+}
+
+.submit-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 10px;
+}
+
+.event-row.selected {
+  background: rgba(200, 161, 90, 0.12);
+}
+
+@media (max-width: 1080px) {
+  .shelf-toolbar,
+  .quality-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.shelf-actions .n-button {
+  border: 1px solid var(--ink-line) !important;
+  background: var(--ink-bg-2) !important;
+  padding: 0 10px;
+}
+
+.manuscript-page .page-header {
+  align-items: flex-start;
+}
+
+.manuscript-page .page-header h1 {
+  white-space: nowrap;
+  font-size: 26px;
+}
+
+.manuscript-page .page-header .page-actions {
+  max-width: 640px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.outline-page .page-header .page-actions {
+  min-width: 420px;
+}
+
+.shelf-action {
+  border: 1px solid var(--ink-line);
+  background: var(--ink-bg-2);
+  color: var(--ink-text-2);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.shelf-action:hover {
+  border-color: var(--ink-accent);
+  color: var(--ink-text-1);
+}
+
+.shelf-action.danger {
+  color: var(--ink-danger);
+}
+
+.submission-report {
+  max-height: 380px;
+  overflow: auto;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+}
+
+.submission-report .data-table {
+  margin: 0;
+}
+
+.submission-modal .n-card__content {
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+}
+
+.gate-pill {
+  cursor: pointer;
+}

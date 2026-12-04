@@ -185,6 +185,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(service.readChapter(root, 1).text).toBe(report.text)
       expect(service.readChapter(root, 1).status).toBe('P5')
       expect(service.pipelineStatus(root, 1).stage).toBe('P5')
+      service.markStage(root, 1, 'P4')
       expect(() => new ChapterStageService(service).check(root, 1)).not.toThrow()
       expect(service.readChapter(root, 1).status).toBe('P6')
     } finally {
@@ -233,6 +234,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     const { service, root, project } = setup()
     try {
       const stages = new ChapterStageService(service)
+      service.markStage(root, 1, 'P0')
       const world = await stages.worldPlan(root, project, 1, fakeModel({ world: worldPayload }))
       expect(world.rules).toBe(1)
       expect(world.report.pass).toBe(true)
@@ -247,6 +249,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       )
       expect(minimal.rules).toBe(1)
 
+      service.markStage(root, 1, 'P4')
       const semantic = await stages.semanticCheck(
         root,
         project,
@@ -288,6 +291,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
   it('P7 账本 delta 事务写入七类表并落盘', async () => {
     const { service, root, project } = setup()
     try {
+      service.markStage(root, 1, 'P6')
       const result = await new ChapterStageService(service).syncLedger(
         root,
         project,
@@ -316,6 +320,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
   it('P8 摘要卡与交接写入并归档', async () => {
     const { service, root, project } = setup()
     try {
+      service.markStage(root, 1, 'P7')
       const result = await new ChapterStageService(service).finalize(
         root,
         project,
@@ -560,6 +565,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       )
       expect(service.reconcileLedger(root, 3)).toEqual([])
 
+      service.markStage(root, 2, 'P4')
       const report = new ChapterStageService(service).check(root, 2)
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)

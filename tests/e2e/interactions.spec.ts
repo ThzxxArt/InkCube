@@ -128,3 +128,35 @@ test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   const download = await downloadPromise
   expect(download.suggestedFilename()).toContain('审稿报告')
 })
+
+test('书架导入既有稿：选择文件后预览章节边界', async ({ page }) => {
+  await page.goto('/#/')
+  await page.waitForSelector('.project-card')
+  await page.getByRole('button', { name: '导入既有稿件' }).click()
+  await page.waitForSelector('.import-modal')
+  await page.locator('.import-modal').getByRole('button', { name: '选择' }).first().click()
+  await expect(page.locator('.import-preview')).toContainText('第一章 雾')
+  await expect(page.locator('.import-preview')).toContainText('第二章 灯')
+})
+
+test('质量台生成投稿包并展示 13 项自查', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/quality')
+  await page.waitForSelector('.data-table')
+  await page.getByRole('button', { name: '生成投稿包' }).click()
+  await page.waitForSelector('.submission-modal')
+  await page.locator('.submission-modal').getByRole('button', { name: '生成投稿包' }).click()
+  await expect(page.locator('.submit-summary')).toContainText('19/19')
+  await expect(page.locator('.submission-modal')).toContainText('SC-01')
+})
+
+test('稿件台历史版本与豁免弹窗可打开', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.getByRole('button', { name: '查看版本' }).click()
+  await page.waitForSelector('.revision-modal')
+  await expect(page.locator('.revision-content')).toContainText('雾把码头吃掉了')
+  await page.locator('.revision-modal').getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '申请豁免' }).click()
+  await page.waitForSelector('.snapshot-modal')
+  await expect(page.locator('.snapshot-modal')).toContainText('R-F-06')
+})

@@ -1,16 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
-import type { LlmProviderId, OpenCodeFamily } from '@inkcube/contract'
+import { NButton, NInput, NInputNumber, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
+import type {
+  AppInfo,
+  AppSettings,
+  LlmProviderId,
+  OpenCodeFamily,
+  ProjectDetail,
+  ThemeMode,
+} from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
-import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
+import { useUiStore } from '@/stores/ui'
 
 const message = useMessage()
 const ui = useUiStore()
 const settingsStore = useSettingsStore()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id)
+const appInfo = ref<AppInfo | null>(null)
+const saving = ref(false)
 const apiKey = ref('')
 const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
@@ -25,21 +34,22 @@ const llmDrafter = ref('deepseek-v4-flash')
 const llmReviewer = ref('deepseek-v4-pro')
 const llmTesting = ref(false)
 const llmTestMessage = ref('')
-const budget = computed({
-  get: () => settingsStore.budget,
-  set: (value: number | null) => (settingsStore.budget = value ?? 0),
+const projectSettings = ref({
+  budgetYuan: 30,
+  minScore: 120,
+  totalChapters: 120,
+  wordsMin: 2600,
+  wordsMax: 3400,
 })
-const nightRun = computed({
-  get: () => settingsStore.nightRun,
-  set: (value: boolean) => (settingsStore.nightRun = value),
-})
-const autoSave = computed({
-  get: () => settingsStore.autoSave,
-  set: (value: boolean) => (settingsStore.autoSave = value),
-})
-const isDark = computed({
-  get: () => ui.isDark,
-  set: () => ui.toggleTheme(),
+const appSettings = ref<AppSettings>({
+  theme: 'dark',
+  fontScale: 100,
+  reducedMotion: false,
+  language: 'zh-CN',
+  autoSave: true,
+  pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+  devMode: false,
+  backupRetention: 5,
 })
 
 const providerOptions: Array<{ label: string; value: LlmProviderId }> = [
@@ -56,6 +66,15 @@ const opencodeFamilyOptions = [
   { label: 'OpenAI Chat', value: 'openai' },
   { label: 'OpenAI Responses', value: 'openai-responses' },
   { label: 'Anthropic Messages', value: 'anthropic' },
+]
+const themeOptions = [
+  { label: '暗色', value: 'dark' },
+  { label: '亮色', value: 'light' },
+  { label: '跟随系统', value: 'system' },
+]
+const languageOptions = [
+  { label: '简体中文', value: 'zh-CN' },
+  { label: 'English（骨架）', value: 'en-US' },
 ]
 const providerDefaults: Record<
   LlmProviderId,
@@ -110,6 +129,7 @@ async function testLlm(): Promise<void> {
   if (!window.ink || llmTesting.value) return
   llmTesting.value = true
   try {
+    await save()
     const result = await window.ink.llm.test()
     llmTestMessage.value = result.ok
       ? `连接成功 · ${result.models.length} 个模型`
@@ -120,15 +140,42 @@ async function testLlm(): Promise<void> {
   }
 }
 
-async function loadCheckpoint(): Promise<void> {
+async function clearKey(): Promise<void> {
+  if (!window.ink) return
+  await window.ink.secrets.clear()
+  keyConfigured.value = false
+  keyTail.value = null
+  message.success('已清除系统钥匙串中的 API Key')
+}
+
+async function loadProject(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  const checkpointSettings = await window.ink.checkpoint.settings(projectId.value)
-  checkpointEnabled.value = checkpointSettings.enabled
-  checkpointEvery.value = checkpointSettings.every
+  const [detail, checkpoint] = await Promise.all([
+    window.ink.project.detail(projectId.value),
+    window.ink.checkpoint.settings(projectId.value),
+  ])
+  applyProjectDetail(detail)
+  checkpointEnabled.value = checkpoint.enabled
+  checkpointEvery.value = checkpoint.every
+}
+
+function applyProjectDetail(detail: ProjectDetail): void {
+  projectSettings.value.budgetYuan = detail.budgetCents / 100
+  projectSettings.value.minScore = detail.minScore
+  projectSettings.value.totalChapters = detail.totalChapters
+  projectSettings.value.wordsMin = detail.wordsMin
+  projectSettings.value.wordsMax = detail.wordsMax
+}
+
+async function loadSettings(): Promise<void> {
+  await settingsStore.load()
+  Object.assign(appSettings.value, settingsStore.appSettings)
+  ui.applySettings(settingsStore.appSettings)
 }
 
 async function save(): Promise<void> {
-  if (!window.ink) return
+  if (!window.ink || saving.value) return
+  saving.value = true
   try {
     const status = await window.ink.llm.save({
       provider: llmProvider.value,
@@ -142,22 +189,29 @@ async function save(): Promise<void> {
     keyConfigured.value = status.configured
     keyTail.value = status.keyTail
     apiKey.value = ''
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-    return
-  }
-  if (projectId.value) {
-    try {
+    if (projectId.value) {
       await window.ink.checkpoint.saveSettings(projectId.value, {
         enabled: checkpointEnabled.value,
         every: checkpointEvery.value,
       })
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : String(error))
-      return
+      await window.ink.project.update(projectId.value, {
+        budgetCents: Math.round(projectSettings.value.budgetYuan * 100),
+        minScore: projectSettings.value.minScore,
+        totalChapters: projectSettings.value.totalChapters,
+        wordsMin: projectSettings.value.wordsMin,
+        wordsMax: projectSettings.value.wordsMax,
+      })
+      await projectStore.load()
     }
+    const saved = await settingsStore.save({ ...appSettings.value })
+    Object.assign(appSettings.value, saved)
+    ui.applySettings(saved)
+    message.success('设置已保存')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
   }
-  message.success('设置已保存')
 }
 
 async function backup(): Promise<void> {
@@ -174,42 +228,47 @@ async function backup(): Promise<void> {
 }
 
 async function openDataDirectory(): Promise<void> {
-  if (!window.ink) return
   try {
-    await window.ink.data.openDirectory()
+    await window.ink?.data.openDirectory()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
 async function exportAll(): Promise<void> {
-  if (!window.ink) return
   try {
-    const path = await window.ink.data.exportAll()
-    message.success(`全部数据：${path}`)
+    const path = await window.ink?.data.exportAll()
+    if (path) message.success(`全部数据：${path}`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
 async function diagnostic(): Promise<void> {
-  if (!window.ink) return
   try {
-    const path = await window.ink.data.diagnostic(projectId.value)
-    message.success(`诊断包：${path}`)
+    const path = await window.ink?.data.diagnostic(projectId.value)
+    if (path) message.success(`诊断包：${path}`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
-onMounted(() => {
-  void loadLlm()
-  void loadCheckpoint()
+onMounted(async () => {
+  appInfo.value = (await window.ink?.app.info()) ?? null
+  await Promise.all([loadLlm(), loadProject(), loadSettings()])
 })
 
 watch(projectId, () => {
-  void loadCheckpoint()
+  void loadProject()
 })
+
+watch(
+  appSettings,
+  (value) => {
+    ui.applySettings(value)
+  },
+  { deep: true },
+)
 </script>
 
 <template>
@@ -218,9 +277,11 @@ watch(projectId, () => {
       <div>
         <p class="eyebrow">Settings</p>
         <h1>设置</h1>
-        <p class="ink-muted">模型、密钥、预算、外观、数据与诊断。</p>
+        <p class="ink-muted">模型、密钥、预算、外观、插件源、数据与诊断。</p>
       </div>
-      <div class="page-actions"><n-button type="primary" @click="save">保存</n-button></div>
+      <div class="page-actions">
+        <n-button type="primary" :loading="saving" @click="save">保存全部设置</n-button>
+      </div>
     </header>
 
     <div class="settings-grid">
@@ -286,18 +347,38 @@ watch(projectId, () => {
         /></label>
         <div class="page-actions wrap">
           <n-button secondary :loading="llmTesting" @click="testLlm">测试连接</n-button>
+          <n-button v-if="keyConfigured" secondary type="error" @click="clearKey"
+            >清除 Key</n-button
+          >
           <span v-if="llmTestMessage" class="ink-muted">{{ llmTestMessage }}</span>
         </div>
         <p class="panel-note">存系统钥匙串；不落明文到项目目录、日志或轨迹。</p>
       </section>
 
       <section class="panel">
-        <div class="panel-head"><h2>预算</h2></div>
+        <div class="panel-head">
+          <h2>项目预算与质量门槛</h2>
+          <span class="ink-muted">当前项目</span>
+        </div>
         <label class="field"
-          ><span>单本预算（元）</span><n-input-number v-model:value="budget" :min="0" :step="5"
+          ><span>单本预算（元）</span
+          ><n-input-number v-model:value="projectSettings.budgetYuan" :min="1" :step="5"
         /></label>
-        <div class="switch-row"><span>夜航自动挂起</span><n-switch v-model:value="nightRun" /></div>
-        <div class="switch-row"><span>正文自动保存</span><n-switch v-model:value="autoSave" /></div>
+        <label class="field"
+          ><span>评分门槛</span
+          ><n-input-number v-model:value="projectSettings.minScore" :min="90" :max="140"
+        /></label>
+        <label class="field"
+          ><span>目标章数</span
+          ><n-input-number v-model:value="projectSettings.totalChapters" :min="1" :max="2000"
+        /></label>
+        <label class="field">
+          <span>单章字数区间</span>
+          <div style="display: flex; gap: 8px">
+            <n-input-number v-model:value="projectSettings.wordsMin" :min="1" />
+            <n-input-number v-model:value="projectSettings.wordsMax" :min="2" />
+          </div>
+        </label>
         <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
       </section>
 
@@ -318,26 +399,76 @@ watch(projectId, () => {
       </section>
 
       <section class="panel">
-        <div class="panel-head"><h2>外观</h2></div>
-        <div class="switch-row"><span>暗色主题</span><n-switch v-model:value="isDark" /></div>
-        <p class="panel-note">正文对比度 ≥ 7:1；尊重 prefers-reduced-motion。</p>
+        <div class="panel-head"><h2>外观与语言</h2></div>
+        <label class="field">
+          <span>主题</span>
+          <n-select
+            :value="appSettings.theme"
+            :options="themeOptions"
+            @update:value="(value: ThemeMode) => (appSettings.theme = value)"
+          />
+        </label>
+        <label class="field"
+          ><span>界面字号（{{ appSettings.fontScale }}%）</span
+          ><n-input-number v-model:value="appSettings.fontScale" :min="90" :max="140" :step="5"
+        /></label>
+        <div class="switch-row">
+          <span>减少动效</span>
+          <n-switch v-model:value="appSettings.reducedMotion" />
+        </div>
+        <div class="switch-row">
+          <span>正文自动保存</span>
+          <n-switch v-model:value="appSettings.autoSave" />
+        </div>
+        <label class="field">
+          <span>语言</span>
+          <n-select v-model:value="appSettings.language" :options="languageOptions" />
+        </label>
+        <p class="panel-note">尊重 prefers-reduced-motion；错误码与规则码不翻译。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>插件源与开发模式</h2>
+          <span class="ink-muted">可换镜像 / 本地开发目录</span>
+        </div>
+        <label class="field">
+          <span>市场索引 URL</span>
+          <n-input v-model:value="appSettings.pluginRegistryUrl" />
+        </label>
+        <div class="switch-row">
+          <span>开发者模式（--unsafe-dev 等价）</span>
+          <n-switch v-model:value="appSettings.devMode" />
+        </div>
+        <label class="field">
+          <span>备份保留份数</span>
+          <n-input-number v-model:value="appSettings.backupRetention" :min="1" :max="50" />
+        </label>
+        <p class="panel-note">切换开发模式会重启插件运行时；示例插件仅开发模式装载。</p>
       </section>
 
       <section class="panel">
         <div class="panel-head"><h2>数据</h2></div>
         <div class="page-actions wrap">
-          <n-button secondary @click="backup">立即备份</n-button>
+          <n-button secondary :disabled="!projectId" @click="backup">立即备份</n-button>
           <n-button secondary @click="openDataDirectory">打开数据目录</n-button>
           <n-button secondary @click="exportAll">导出全部数据</n-button>
           <n-button secondary @click="diagnostic">生成诊断包</n-button>
         </div>
-        <p class="panel-note">项目即目录；删除进入 backups/deleted-&lt;ts&gt;/，不直接销毁。</p>
+        <p class="panel-note">项目即目录；删除进入 backups/deleted-*/，不直接销毁。</p>
       </section>
 
       <section class="panel">
         <div class="panel-head"><h2>诊断</h2></div>
-        <p class="ink-muted">版本 0.1.0 · Electron 45.5.0 · Node 24.9+ · rulepack 1.0.0</p>
-        <p class="panel-note">诊断包脱敏：去掉密钥与绝对路径，保留 hash。</p>
+        <div class="entity-chip-row">
+          <n-tag :bordered="false">InkCube {{ appInfo?.version ?? '—' }}</n-tag>
+          <n-tag :bordered="false">Electron {{ appInfo?.electron ?? '—' }}</n-tag>
+          <n-tag :bordered="false">Node {{ appInfo?.node ?? '—' }}</n-tag>
+          <n-tag :bordered="false" type="warning">rulepack 1.0.0</n-tag>
+        </div>
+        <p class="panel-note">
+          诊断包脱敏：去掉密钥与绝对路径，保留 hash 与最近事件元数据，不含正文。
+        </p>
       </section>
     </div>
   </section>

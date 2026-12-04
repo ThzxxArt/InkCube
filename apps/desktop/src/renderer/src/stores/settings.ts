@@ -1,42 +1,61 @@
-import { reactive, watch } from 'vue'
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
+import type { AppSettings } from '@inkcube/contract'
 
-export interface InkSettings {
-  drafterModel: string
-  reviewerModel: string
-  budget: number
-  autoSave: boolean
-  nightRun: boolean
-}
-
-const STORAGE_KEY = 'inkcube.settings.v1'
-const defaults: InkSettings = {
-  drafterModel: 'deepseek-v4-flash',
-  reviewerModel: 'deepseek-v4-pro',
-  budget: 30,
+const FALLBACK: AppSettings = {
+  theme: 'dark',
+  fontScale: 100,
+  reducedMotion: false,
+  language: 'zh-CN',
   autoSave: true,
-  nightRun: true,
+  pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+  devMode: false,
+  backupRetention: 5,
 }
 
-function load(): InkSettings {
-  if (typeof localStorage === 'undefined') return { ...defaults }
+const STORAGE_KEY = 'inkcube.app-settings.v1'
+
+export const useSettingsStore = defineStore('settings', () => {
+  const appSettings = ref<AppSettings>({ ...FALLBACK })
+  const loaded = ref(false)
+
+  async function load(): Promise<void> {
+    if (typeof window !== 'undefined' && window.ink) {
+      try {
+        appSettings.value = await window.ink.settings.get()
+      } catch {
+        appSettings.value = readLocal()
+      }
+    } else {
+      appSettings.value = readLocal()
+    }
+    loaded.value = true
+  }
+
+  async function save(patch: Partial<AppSettings>): Promise<AppSettings> {
+    const next = { ...appSettings.value, ...patch }
+    if (typeof window !== 'undefined' && window.ink) {
+      appSettings.value = await window.ink.settings.save(next)
+    } else {
+      appSettings.value = next
+      writeLocal(next)
+    }
+    return appSettings.value
+  }
+
+  return { appSettings, loaded, load, save }
+})
+
+function readLocal(): AppSettings {
+  if (typeof localStorage === 'undefined') return { ...FALLBACK }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? { ...defaults, ...(JSON.parse(raw) as Partial<InkSettings>) } : { ...defaults }
+    return raw ? { ...FALLBACK, ...(JSON.parse(raw) as Partial<AppSettings>) } : { ...FALLBACK }
   } catch {
-    return { ...defaults }
+    return { ...FALLBACK }
   }
 }
 
-export const useSettingsStore = defineStore('settings', () => {
-  const settings = reactive<InkSettings>(load())
-  watch(
-    settings,
-    (value) => {
-      if (typeof localStorage !== 'undefined')
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
-    },
-    { deep: true },
-  )
-  return settings
-})
+function writeLocal(value: AppSettings): void {
+  if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
+}

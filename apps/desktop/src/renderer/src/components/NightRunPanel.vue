@@ -12,6 +12,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import type { NightRunReport } from '@inkcube/contract'
+import { useUiStore } from '@/stores/ui'
 
 const props = defineProps<{
   projectId: string
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const message = useMessage()
+const ui = useUiStore()
 const visible = computed({
   get: () => props.show,
   set: (value) => emit('update:show', value),
@@ -70,10 +72,11 @@ async function saveKey(): Promise<void> {
 async function start(): Promise<void> {
   if (!window.ink || !props.projectId || running.value) return
   if (!keyConfigured.value) {
-    message.warning('请先配置 DeepSeek API Key')
+    message.warning('请先在设置中配置模型 API Key')
     return
   }
   running.value = true
+  ui.nightRunRunning = true
   report.value = null
   progress.value = '准备夜航…'
   const unsubscribe = window.ink.nightRun.onProgress((text) => {
@@ -94,6 +97,7 @@ async function start(): Promise<void> {
   } finally {
     unsubscribe()
     running.value = false
+    ui.nightRunRunning = false
   }
 }
 
@@ -146,7 +150,7 @@ watch(
     </div>
 
     <n-alert v-if="!keyConfigured" type="warning" :bordered="false" class="nightrun-alert">
-      尚未配置 DeepSeek API Key。密钥只写入系统钥匙串，不落项目目录、日志或轨迹。
+      尚未配置模型 API Key。密钥只写入系统钥匙串，不落项目目录、日志或轨迹。
       <div class="key-row">
         <n-input
           v-model:value="keyInput"

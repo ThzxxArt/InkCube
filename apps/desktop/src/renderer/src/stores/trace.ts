@@ -31,16 +31,21 @@ export const useTraceStore = defineStore('trace', () => {
     if (window.ink) events.value = await window.ink.trace.events(projectId, runId)
   }
 
-  async function replay(projectId: string, runId: string): Promise<string | null> {
+  async function replay(projectId: string, runId: string, model?: string): Promise<string | null> {
     if (!window.ink) return null
-    const next = await window.ink.trace.replay(projectId, runId)
+    const next = await window.ink.trace.replay(projectId, runId, model)
     await load(projectId)
     return next
   }
 
-  async function fork(projectId: string, runId: string, atSeq: number): Promise<string | null> {
+  async function fork(
+    projectId: string,
+    runId: string,
+    atSeq: number,
+    model?: string,
+  ): Promise<string | null> {
     if (!window.ink) return null
-    const next = await window.ink.trace.fork(projectId, runId, atSeq)
+    const next = await window.ink.trace.fork(projectId, runId, atSeq, model)
     await load(projectId)
     return next
   }

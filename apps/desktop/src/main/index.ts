@@ -8,38 +8,53 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   watch,
   writeFileSync,
   type FSWatcher,
 } from 'node:fs'
 import JSZip from 'jszip'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
   IPC_CHANNELS,
   InkError,
   type AppInfo,
+  type AppSettings,
   type ArchiveReceipt,
   type BlueprintReport,
   type BlueprintRequest,
+  type ChapterArchiveComparison,
   type ChapterGenerateReport,
   type ChapterGenerateRequest,
   type ChapterFinalizeReport,
   type ChapterFinalizeRequest,
+  type ChapterIssue,
   type ChapterLedgerReport,
   type ChapterLedgerRequest,
   type ChapterPlanInput,
+  type ChapterRestoreInput,
   type ChapterReviewReport,
   type ChapterReviewRequest,
+  type ChapterRevisionDetail,
   type ChapterReviseReport,
   type ChapterReviseRequest,
   type ChapterSemanticReport,
   type ChapterSemanticRequest,
+  type ChapterSnapshot,
   type ChapterWorldPlanReport,
   type ChapterWorldPlanRequest,
   type CheckpointSettings,
+  type CostSummary,
   type CreateProjectInput,
+  type ExportRequest,
+  type ExportResult,
+  type GateExemption,
+  type GateExemptionInput,
   type GateReport,
+  type ImportCommitInput,
+  type ImportPreviewResult,
   type LlmSaveRequest,
   type LlmSettings,
   type LlmStatus,
@@ -50,10 +65,17 @@ import {
   type PipelineStage,
   type PipelineStatus,
   type PluginSummary,
+  type PluginUiContribution,
   type PluginLifecycleEntry,
   type PluginRuntimeInfo,
   type PluginRuntimeSnapshot,
+  type ProjectCopyInput,
+  type ProjectDeleteInput,
+  type ProjectDetail,
+  type ProjectSampleInput,
+  type ProjectSettingsInput,
   type ProjectSummary,
+  type RecoveryStatus,
   type RunEvent,
   type SecretStatus,
   type Stage,
@@ -67,13 +89,18 @@ import {
   WorkspaceService,
   createDiagnosticBundle,
   createProjectBundle,
+  createSubmissionPackage,
   fetchMarketIndex,
   parseMarketIndex,
+  readProjectExport,
+  splitManuscript,
   verifyMarketArtifact,
   type BlueprintModel,
   type NightModel,
+  type NightModelRequest,
   type StageModel,
 } from '@inkcube/engine'
+import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
 import {
   createKernel,
@@ -83,6 +110,8 @@ import {
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
 import { createLlmProvider, loadLlmSettings, saveLlmSettings, LLM_SECRET_REF } from './llm-config'
+import { loadAppSettings, saveAppSettings } from './settings'
+import { validateIpcArgs } from './ipc-validation'
 
 let workspace: WorkspaceService
 let secrets: SecretService
@@ -97,7 +126,13 @@ const pluginWatchers: FSWatcher[] = []
 let pluginKernel: InkKernel | null = null
 let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
 let pluginDevMode = false
+let appSettings: AppSettings
+const activeAbortControllers = new Map<string, AbortController>()
 const SECRET_REF = 'keychain://inkcube/deepseek'
+
+function settingsPath(): string {
+  return join(app.getPath('userData'), 'settings.json')
+}
 
 function llmSettingsPath(): string {
   return join(app.getPath('userData'), 'llm.json')
@@ -178,7 +213,11 @@ function readPluginAudit(pluginId?: string): PluginLifecycleEntry[] {
 }
 
 function pluginDevModeEnabled(): boolean {
-  return process.env['INKCUBE_UNSAFE_DEV'] === '1' || process.argv.includes('--unsafe-dev')
+  return (
+    appSettings?.devMode === true ||
+    process.env['INKCUBE_UNSAFE_DEV'] === '1' ||
+    process.argv.includes('--unsafe-dev')
+  )
 }
 
 async function initPluginRuntime(): Promise<void> {
@@ -669,7 +708,10 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
 }
 
 async function marketEntries(): Promise<MarketPlugin[]> {
-  const url = process.env['INKCUBE_PLUGIN_REGISTRY'] ?? 'https://plugins.inkcube.app/index/v1.json'
+  const url =
+    process.env['INKCUBE_PLUGIN_REGISTRY'] ??
+    appSettings?.pluginRegistryUrl ??
+    'https://plugins.inkcube.app/index/v1.json'
   try {
     return await fetchMarketIndex(url)
   } catch {
@@ -798,7 +840,33 @@ function secretStatus(): SecretStatus {
   return { configured: Boolean(key), tail: key ? key.slice(-4) : null }
 }
 
-function createNightModel(apiKey: string, request: NightRunRequest): NightModel {
+interface ModelTraceContext {
+  projectId: string
+  chapterNo?: number
+  stage?: string
+  agentId?: string
+}
+
+function stageForPurpose(purpose: string): string {
+  if (purpose === 'plan') return 'P2'
+  if (purpose === 'draft') return 'P3'
+  if (purpose === 'review') return 'P4'
+  if (purpose === 'summary') return 'P8'
+  return 'P3'
+}
+
+function agentForPurpose(purpose: string, modelRole: NightModelRequest['modelRole']): string {
+  if (purpose === 'plan') return 'outliner'
+  if (purpose === 'review') return 'reviewer'
+  if (purpose === 'summary') return 'showrunner'
+  return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
+}
+
+function createNightModel(
+  apiKey: string,
+  request: NightRunRequest,
+  trace?: ModelTraceContext,
+): NightModel {
   const settings = loadLlmSettings(llmSettingsPath())
   const provider = createLlmProvider(settings, apiKey)
   const prices = modelPrices()
@@ -807,26 +875,77 @@ function createNightModel(apiKey: string, request: NightRunRequest): NightModel 
   return {
     async complete(prompt) {
       const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
-      const response = await provider.complete({
-        model,
-        messages: [
-          { role: 'system', content: prompt.system },
-          { role: 'user', content: prompt.prompt },
-        ],
-        temperature: prompt.temperature,
-        maxTokens: prompt.maxTokens,
-      })
-      const price = prices.get(model) ?? FALLBACK_PRICE
-      const input = response.usage?.promptTokens ?? 0
-      const output = response.usage?.completionTokens ?? 0
-      const costCents = Math.ceil(
-        ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
-      )
-      return {
-        text: response.text,
-        costCents,
-        tokensIn: input,
-        tokensOut: output,
+      const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
+      const stage = trace?.stage ?? stageForPurpose(prompt.purpose)
+      const chapterNo = trace?.chapterNo ?? prompt.chapterNo
+      const run = trace
+        ? workspace.traceStart(trace.projectId, {
+            projectId: trace.projectId,
+            chapterNo,
+            agentId,
+            stage,
+            model,
+          })
+        : null
+      const controller = run ? new AbortController() : null
+      if (run && controller) activeAbortControllers.set(run.id, controller)
+      const messages = [
+        { role: 'system' as const, content: prompt.system },
+        { role: 'user' as const, content: prompt.prompt },
+      ]
+      if (run) {
+        workspace.traceRequest(trace!.projectId, run.id, {
+          messages,
+          model,
+          temperature: prompt.temperature,
+          maxOutputTokens: prompt.maxTokens,
+        })
+      }
+      try {
+        const response = await provider.complete({
+          model,
+          messages,
+          temperature: prompt.temperature,
+          maxTokens: prompt.maxTokens,
+          signal: controller?.signal,
+        })
+        const price = prices.get(model) ?? FALLBACK_PRICE
+        const input = response.usage?.promptTokens ?? 0
+        const output = response.usage?.completionTokens ?? 0
+        const costCents = Math.ceil(
+          ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
+        )
+        if (run) {
+          workspace.traceAppend(trace!.projectId, run.id, 'assistant', { content: response.text })
+          workspace.traceFinish(trace!.projectId, run.id, 'ok', {
+            tokensIn: input,
+            tokensOut: output,
+            costCents,
+          })
+          workspace.recordCost(trace!.projectId, {
+            agentId,
+            model,
+            tokensIn: input,
+            tokensOut: output,
+            costCents,
+          })
+        }
+        return {
+          text: response.text,
+          costCents,
+          tokensIn: input,
+          tokensOut: output,
+        }
+      } catch (error) {
+        if (run) {
+          workspace.traceAppend(trace!.projectId, run.id, 'error', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+          workspace.traceFinish(trace!.projectId, run.id, 'failed')
+        }
+        throw error
+      } finally {
+        if (run) activeAbortControllers.delete(run.id)
       }
     },
   }
@@ -837,21 +956,28 @@ async function runBlueprint(
   request: BlueprintRequest,
 ): Promise<BlueprintReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (blueprintActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有蓝图任务在运行')
   blueprintActive = true
   try {
     const root = rootFor(projectId)
+    if (!existsSync(join(root, 'state', 'style-gate.yaml'))) {
+      throw new InkError('INK_GATE_BLOCKED', 'G-A 风格包尚未确认，不能生成蓝图')
+    }
     const project = requireProject(projectId)
     const settings = workspace.projectSettings(root)
-    const nightModel = createNightModel(apiKey, {
-      chapters: 1,
-      budgetCents: 800,
-      minScore: settings.minScore,
-      autoRevise: false,
-      onError: 'pause',
-      drafterModel: request.drafterModel,
-    })
+    const nightModel = createNightModel(
+      apiKey,
+      {
+        chapters: 1,
+        budgetCents: 800,
+        minScore: settings.minScore,
+        autoRevise: false,
+        onError: 'pause',
+        drafterModel: request.drafterModel,
+      },
+      { projectId, chapterNo: 1 },
+    )
     const model: BlueprintModel = {
       async complete(prompt) {
         const response = await nightModel.complete({
@@ -884,7 +1010,7 @@ async function generateChapter(
   request: ChapterGenerateRequest,
 ): Promise<ChapterGenerateReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterGenerationActive) {
     throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有章节生成任务在运行')
   }
@@ -893,16 +1019,42 @@ async function generateChapter(
     const root = rootFor(projectId)
     requireCheckpointClear(root)
     const project = requireProject(projectId)
+    const current = workspace.readChapter(root, chapterNo)
+    if (current.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开（P3）再生成')
+    }
     const settings = workspace.projectSettings(root)
-    const model = createNightModel(apiKey, {
-      chapters: 1,
-      budgetCents: settings.budgetCents,
-      minScore: request.minScore,
-      autoRevise: request.autoRevise,
-      onError: 'pause',
-      drafterModel: request.drafterModel,
-      reviewerModel: request.reviewerModel,
+    const costSummary = workspace.costSummary(root)
+    const remaining = Math.max(0, costSummary.budgetCents - costSummary.projectCents)
+    if (remaining <= 0) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
+    }
+    const cost = workspace.costService(
+      root,
+      {
+        projectCents: remaining,
+        chapterCents: remaining,
+        dayCents: remaining,
+      },
+      false,
+    )
+    const reservation = cost.reserve(Math.max(1, Math.ceil(remaining / 10)), {
+      agentId: 'drafter',
+      projectId,
     })
+    const model = createNightModel(
+      apiKey,
+      {
+        chapters: 1,
+        budgetCents: settings.budgetCents,
+        minScore: request.minScore,
+        autoRevise: request.autoRevise,
+        onError: 'pause',
+        drafterModel: request.drafterModel,
+        reviewerModel: request.reviewerModel,
+      },
+      { projectId, chapterNo },
+    )
     const pipeline = new NightChapterPipeline(workspace)
     const plan = workspace.readChapterPlan(root, chapterNo) ?? undefined
     let outcome = await pipeline.run(
@@ -937,6 +1089,7 @@ async function generateChapter(
       )
       costCents += outcome.costCents
     }
+    cost.settle(reservation, costCents, { agentId: 'drafter', projectId })
     return {
       chapterNo,
       score: outcome.score,
@@ -951,6 +1104,55 @@ async function generateChapter(
   }
 }
 
+function previewImport(
+  filePath: string,
+  chapterRegex?: string,
+  includePreamble = true,
+): ImportPreviewResult {
+  const resolved = resolve(filePath)
+  if (!existsSync(resolved)) {
+    throw new InkError('INK_PROJECT_NOT_FOUND', `文件不存在：${resolved}`)
+  }
+  const size = statSync(resolved).size
+  if (size > 20 * 1024 * 1024) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '导入文件超过 20MB，请先拆分')
+  }
+  let pattern: RegExp | undefined
+  if (chapterRegex?.trim()) {
+    try {
+      pattern = new RegExp(chapterRegex, 'u')
+    } catch (error) {
+      throw new InkError(
+        'INK_PROJECT_INVALID_FIELD',
+        `章节标题正则无效：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+  const chapters = splitManuscript(readFileSync(resolved, 'utf8'), {
+    headingPattern: pattern,
+    includePreamble,
+  })
+  return { filePath: resolved, chapters }
+}
+
+function commitImport(projectId: string, input: ImportCommitInput): ChapterSnapshot[] {
+  if (!Array.isArray(input.chapters) || input.chapters.length === 0) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '没有可导入的章节')
+  }
+  if (input.chapters.length > 2000) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '单次导入最多 2000 章')
+  }
+  return workspace.importChapters(
+    rootFor(projectId),
+    input.chapters.map((chapter, index) => ({
+      title: String(chapter.title || `第${index + 1}章`),
+      content: String(chapter.content ?? ''),
+      startLine: Number(chapter.startLine ?? index + 1),
+      chars: Number(chapter.chars ?? 0),
+    })),
+    input.source,
+  )
+}
 function requireCheckpointClear(root: string): void {
   const checkpoint = workspace.checkpointStatus(root)
   if (checkpoint.pending) {
@@ -961,15 +1163,174 @@ function requireCheckpointClear(root: string): void {
   }
 }
 
-function createStageModel(apiKey: string, drafterModel?: string): StageModel {
-  const nightModel = createNightModel(apiKey, {
-    chapters: 1,
-    budgetCents: 800,
-    minScore: 120,
-    autoRevise: false,
-    onError: 'pause',
-    drafterModel,
+async function replayTraceRun(
+  projectId: string,
+  runId: string,
+  atSeq?: number,
+  modelOverride?: string,
+): Promise<string> {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 API Key，无法回放模型请求')
+  const root = rootFor(projectId)
+  const replay = workspace.traceReplayRequest(root, runId, atSeq)
+  if (replay.messages.length === 0) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '该 run 没有可用于回放的请求消息')
+  }
+  const settings = loadLlmSettings(llmSettingsPath())
+  const model = modelOverride?.trim() || replay.model || settings.models.drafter
+  const provider = createLlmProvider(settings, apiKey)
+  const run = workspace.traceStart(root, {
+    projectId,
+    chapterNo: replay.run.chapterNo,
+    agentId: replay.run.agentId,
+    stage: modelOverride ? `${replay.run.stage ?? 'P3'}:fork` : replay.run.stage,
+    model,
   })
+  workspace.traceRequest(root, run.id, {
+    messages: replay.messages,
+    model,
+    temperature: replay.temperature,
+    maxOutputTokens: replay.maxOutputTokens,
+  })
+  const controller = new AbortController()
+  activeAbortControllers.set(run.id, controller)
+  try {
+    const response = await provider.complete({
+      model,
+      messages: replay.messages.map((message) => ({
+        role: message.role === 'tool' ? 'assistant' : message.role,
+        content: message.content,
+      })),
+      temperature: replay.temperature,
+      maxTokens: replay.maxOutputTokens,
+      signal: controller.signal,
+    })
+    const price = modelPrices().get(model) ?? FALLBACK_PRICE
+    const input = response.usage?.promptTokens ?? 0
+    const output = response.usage?.completionTokens ?? 0
+    const costCents = Math.ceil(
+      ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
+    )
+    workspace.traceAppend(root, run.id, 'assistant', { content: response.text })
+    workspace.traceFinish(root, run.id, 'ok', {
+      tokensIn: input,
+      tokensOut: output,
+      costCents,
+    })
+    workspace.recordCost(root, {
+      agentId: replay.run.agentId,
+      model,
+      tokensIn: input,
+      tokensOut: output,
+      costCents,
+    })
+    return run.id
+  } catch (error) {
+    workspace.traceAppend(root, run.id, 'error', {
+      message: error instanceof Error ? error.message : String(error),
+    })
+    workspace.traceFinish(root, run.id, 'failed')
+    throw error
+  } finally {
+    activeAbortControllers.delete(run.id)
+  }
+}
+
+async function exportProjectPackage(
+  projectId: string,
+  request: ExportRequest,
+): Promise<ExportResult> {
+  const root = rootFor(projectId)
+  const data = readProjectExport(root)
+  const directory = join(root, 'exports')
+  mkdirSync(directory, { recursive: true })
+  const slug =
+    data.project.title
+      .trim()
+      .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+      .replace(/^-+|-+$/gu, '')
+      .slice(0, 40) || 'inkcube-book'
+  if (request.format === 'bundle') {
+    const target = join(directory, `${slug}.inkproject`)
+    await createProjectBundle(root, target)
+    return { path: target, bytes: statSync(target).size, format: 'bundle' }
+  }
+  if (request.format === 'submission') {
+    const submission = request.submission ?? {
+      synopsis: '',
+      tags: [data.project.genre, data.project.platform, '长篇'],
+      updatePlan: '每周更新 3 章',
+      copyright: '作者保留全部版权',
+      aiAssisted: true,
+      notes: '本书使用 AI 辅助，最终由作者审核。',
+    }
+    const { buffer, report } = await createSubmissionPackage({
+      project: data.project,
+      chapters: data.chapters,
+      synopsis: submission.synopsis,
+      tags: submission.tags,
+      updatePlan: submission.updatePlan,
+      copyright: submission.copyright,
+      aiAssisted: submission.aiAssisted,
+      notes: submission.notes,
+      wordsMin: data.settings.wordsMin,
+      wordsMax: data.settings.wordsMax,
+      minScore: data.settings.minScore,
+      hookScore: submission.hookScore,
+      hooksVerified: submission.hooksVerified,
+      coverCompliant: submission.coverCompliant,
+      forbiddenWords: submission.forbiddenWords,
+    })
+    const target = join(directory, `${slug}-submission.zip`)
+    writeFileSync(target, buffer)
+    return {
+      path: target,
+      bytes: buffer.byteLength,
+      format: 'submission',
+      submissionReport: report,
+    }
+  }
+  const target = join(directory, `${slug}.${request.format}`)
+  switch (request.format) {
+    case 'md':
+      writeFileSync(
+        target,
+        toMarkdown(data.project, data.chapters, { includeToc: request.includeToc ?? true }),
+        'utf8',
+      )
+      break
+    case 'txt':
+      writeFileSync(target, toPlainText(data.chapters), 'utf8')
+      break
+    case 'docx':
+      writeFileSync(target, await exportDocx(data.project, data.chapters))
+      break
+    case 'epub':
+      writeFileSync(target, await exportEpub(data.project, data.chapters))
+      break
+    default:
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `未知导出格式：${String(request.format)}`)
+  }
+  return { path: target, bytes: statSync(target).size, format: request.format }
+}
+
+function createStageModel(
+  apiKey: string,
+  drafterModel: string | undefined,
+  context: ModelTraceContext,
+): StageModel {
+  const nightModel = createNightModel(
+    apiKey,
+    {
+      chapters: 1,
+      budgetCents: 800,
+      minScore: 120,
+      autoRevise: false,
+      onError: 'pause',
+      drafterModel,
+    },
+    context,
+  )
   return {
     async complete(prompt) {
       const response = await nightModel.complete({
@@ -983,7 +1344,7 @@ function createStageModel(apiKey: string, drafterModel?: string): StageModel {
                 : prompt.purpose === 'review' || prompt.purpose === 'semantic'
                   ? 'review'
                   : 'summary',
-        chapterNo: 1,
+        chapterNo: context.chapterNo ?? 1,
         modelRole: prompt.purpose === 'review' ? 'reviewer' : 'drafter',
         system: prompt.system,
         prompt: prompt.prompt,
@@ -1001,7 +1362,7 @@ async function reviseChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1011,7 +1372,12 @@ async function reviseChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel),
+      createStageModel(apiKey, request.drafterModel, {
+        projectId,
+        chapterNo,
+        stage: 'P5',
+        agentId: 'drafter',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1024,7 +1390,7 @@ async function suggestChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1034,7 +1400,12 @@ async function suggestChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel),
+      createStageModel(apiKey, request.drafterModel, {
+        projectId,
+        chapterNo,
+        stage: 'P5',
+        agentId: 'drafter',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1047,7 +1418,7 @@ async function reviewChapter(
   request: ChapterReviewRequest,
 ): Promise<ChapterReviewReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1058,7 +1429,12 @@ async function reviewChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.reviewerModel),
+      createStageModel(apiKey, request.reviewerModel, {
+        projectId,
+        chapterNo,
+        stage: 'P4',
+        agentId: 'reviewer',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1071,7 +1447,7 @@ async function worldPlanChapter(
   request: ChapterWorldPlanRequest,
 ): Promise<ChapterWorldPlanReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1082,7 +1458,12 @@ async function worldPlanChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel),
+      createStageModel(apiKey, request.drafterModel, {
+        projectId,
+        chapterNo,
+        stage: 'P1',
+        agentId: 'worldsmith',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1095,7 +1476,7 @@ async function semanticCheckChapter(
   request: ChapterSemanticRequest,
 ): Promise<ChapterSemanticReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1106,7 +1487,12 @@ async function semanticCheckChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.reviewerModel),
+      createStageModel(apiKey, request.reviewerModel, {
+        projectId,
+        chapterNo,
+        stage: 'P6',
+        agentId: 'continuity',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1139,7 +1525,7 @@ async function syncChapterLedger(
   request: ChapterLedgerRequest,
 ): Promise<ChapterLedgerReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1150,7 +1536,12 @@ async function syncChapterLedger(
       project,
       workspace.projectSettings(root),
       chapterNo,
-      createStageModel(apiKey, request.drafterModel),
+      createStageModel(apiKey, request.drafterModel, {
+        projectId,
+        chapterNo,
+        stage: 'P7',
+        agentId: 'showrunner',
+      }),
     )
     return result
   } finally {
@@ -1164,7 +1555,7 @@ async function finalizeChapter(
   request: ChapterFinalizeRequest,
 ): Promise<ChapterFinalizeReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
   chapterStageActive = true
   try {
@@ -1174,7 +1565,12 @@ async function finalizeChapter(
       root,
       project,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel),
+      createStageModel(apiKey, request.drafterModel, {
+        projectId,
+        chapterNo,
+        stage: 'P8',
+        agentId: 'showrunner',
+      }),
     )
   } finally {
     chapterStageActive = false
@@ -1183,7 +1579,7 @@ async function finalizeChapter(
 
 async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
   const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 DeepSeek API Key')
+  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (request.chapters < 1) throw new InkError('INK_PROJECT_INVALID_FIELD', '夜航章数必须 ≥ 1')
   if (request.budgetCents <= 0) {
     throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
@@ -1195,26 +1591,38 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     const root = rootFor(projectId)
     requireCheckpointClear(root)
     const project = requireProject(projectId)
-    const settings = {
-      ...workspace.projectSettings(root),
-      minScore: request.minScore,
-      budgetCents: request.budgetCents,
+    const projectSettings = workspace.projectSettings(root)
+    const costSummary = workspace.costSummary(root)
+    const remaining = Math.max(0, projectSettings.budgetCents - costSummary.projectCents)
+    if (remaining <= 0) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
     }
-    const estimate = Math.max(1, Math.ceil(request.budgetCents / request.chapters))
-    const cost = workspace.costService(root, {
-      projectCents: Math.max(request.budgetCents, settings.budgetCents),
-      chapterCents: estimate,
-      dayCents: request.budgetCents,
-      nightCents: request.budgetCents,
-    })
+    const nightBudget = Math.min(request.budgetCents, remaining)
+    const settings = {
+      ...projectSettings,
+      minScore: request.minScore,
+      budgetCents: projectSettings.budgetCents,
+    }
+    const estimate = Math.max(1, Math.ceil(nightBudget / request.chapters))
+    const cost = workspace.costService(
+      root,
+      {
+        projectCents: remaining,
+        chapterCents: estimate,
+        dayCents: nightBudget,
+        nightCents: nightBudget,
+      },
+      false,
+    )
     const night = new NightRunService(cost)
     const pipeline = new NightChapterPipeline(workspace)
-    const model = createNightModel(apiKey, request)
+    const model = createNightModel(apiKey, request, { projectId })
 
     const report = await night.run(
       {
         chapters: request.chapters,
-        budgetCents: request.budgetCents,
+        startChapter: workspace.nextChapterNo(root),
+        budgetCents: nightBudget,
         minScore: request.minScore,
         autoRevise: request.autoRevise,
         onError: request.onError,
@@ -1245,7 +1653,19 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
 }
 
 function registerIpc(): void {
-  ipcMain.handle(IPC_CHANNELS.appInfo, (): AppInfo => ({
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const handle = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: any[]) => any,
+  ): void => {
+    ipcMain.handle(channel, (event, ...args) => {
+      validateIpcArgs(channel, args)
+      return listener(event, ...args)
+    })
+  }
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+
+  handle(IPC_CHANNELS.appInfo, (): AppInfo => ({
     name: 'InkCube',
     version: app.getVersion(),
     electron: process.versions.electron ?? '',
@@ -1253,138 +1673,214 @@ function registerIpc(): void {
     platform: process.platform,
   }))
 
-  ipcMain.handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
+  handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
     const items = workspace.list()
     smokeLog(`project list: ${items.length}`)
     return items
   })
-  ipcMain.handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
+  handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
     const summary = workspace.create(input)
     return { id: summary.id }
   })
-  ipcMain.handle(IPC_CHANNELS.projectOpen, (_event, id: string) => {
+  handle(IPC_CHANNELS.projectOpen, (_event, id: string) => {
     workspace.openByProjectId(id)
   })
+  handle(IPC_CHANNELS.projectDetail, (_event, id: string): ProjectDetail => {
+    return workspace.detail(rootFor(id))
+  })
+  handle(
+    IPC_CHANNELS.projectUpdate,
+    (_event, id: string, settings: ProjectSettingsInput): ProjectDetail => {
+      return workspace.updateProject(rootFor(id), settings)
+    },
+  )
+  handle(IPC_CHANNELS.projectDelete, (_event, input: ProjectDeleteInput): { movedTo: string } =>
+    workspace.deleteProject(input),
+  )
+  handle(IPC_CHANNELS.projectCopy, (_event, input: ProjectCopyInput): ProjectSummary =>
+    workspace.copyProject(input),
+  )
+  handle(
+    IPC_CHANNELS.projectSample,
+    (_event, input?: ProjectSampleInput): Promise<ProjectSummary> =>
+      workspace.createSampleProject(input?.rootPath),
+  )
+  handle(IPC_CHANNELS.projectConfirmStyle, (_event, id: string) =>
+    workspace.confirmStyle(rootFor(id)),
+  )
+  handle(IPC_CHANNELS.projectRecovery, (_event, id: string): RecoveryStatus =>
+    workspace.recoveryStatus(rootFor(id)),
+  )
+  handle(IPC_CHANNELS.projectAcknowledgeRecovery, (_event, id: string): RecoveryStatus =>
+    workspace.acknowledgeRecovery(rootFor(id)),
+  )
 
-  ipcMain.handle(IPC_CHANNELS.chapterRead, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.chapterRead, (_event, projectId: string, chapterNo: number) =>
     workspace.readChapter(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterSaveDraft,
     (_event, projectId: string, chapterNo: number, text: string) =>
       workspace.saveDraft(rootFor(projectId), chapterNo, text),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterGenerate,
     (_event, projectId: string, chapterNo: number, request: ChapterGenerateRequest) =>
       generateChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterRevise,
     (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
       reviseChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterReview,
     (_event, projectId: string, chapterNo: number, request: ChapterReviewRequest) =>
       reviewChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterWorldPlan,
     (_event, projectId: string, chapterNo: number, request: ChapterWorldPlanRequest) =>
       worldPlanChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterSemanticCheck,
     (_event, projectId: string, chapterNo: number, request: ChapterSemanticRequest) =>
       semanticCheckChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterSuggest,
     (_event, projectId: string, chapterNo: number, request: ChapterReviseRequest) =>
       suggestChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterApplyRevision,
     (_event, projectId: string, chapterNo: number, text: string) =>
       applyChapterRevision(projectId, chapterNo, text),
   )
-  ipcMain.handle(IPC_CHANNELS.chapterRevisions, (_event, projectId: string, chapterNo: number) =>
+  handle(
+    IPC_CHANNELS.chapterRejectSuggestion,
+    (_event, projectId: string, chapterNo: number, reason: string) =>
+      workspace.recordSuggestionRejection(rootFor(projectId), chapterNo, reason),
+  )
+  handle(IPC_CHANNELS.chapterRevisions, (_event, projectId: string, chapterNo: number) =>
     workspace.revisions(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(
+  handle(
+    IPC_CHANNELS.chapterRevisionContent,
+    (_event, projectId: string, chapterNo: number, revisionId: string): ChapterRevisionDetail =>
+      workspace.revisionContent(rootFor(projectId), chapterNo, revisionId),
+  )
+  handle(
+    IPC_CHANNELS.chapterRestoreRevision,
+    (_event, projectId: string, chapterNo: number, input: ChapterRestoreInput) =>
+      workspace.restoreRevision(
+        rootFor(projectId),
+        chapterNo,
+        input.revisionId,
+        input.reason ?? '',
+      ),
+  )
+  handle(
+    IPC_CHANNELS.chapterCompare,
+    (_event, projectId: string, chapterNo: number): ChapterArchiveComparison =>
+      workspace.compareWithArchive(rootFor(projectId), chapterNo),
+  )
+  handle(
+    IPC_CHANNELS.chapterIssues,
+    (_event, projectId: string, chapterNo: number): ChapterIssue[] =>
+      workspace.issues(rootFor(projectId), chapterNo),
+  )
+  handle(
+    IPC_CHANNELS.chapterExemptions,
+    (_event, projectId: string, chapterNo: number): GateExemption[] =>
+      workspace.exemptions(rootFor(projectId), chapterNo),
+  )
+  handle(
+    IPC_CHANNELS.chapterExempt,
+    (_event, projectId: string, input: GateExemptionInput): GateExemption =>
+      workspace.saveExemption(rootFor(projectId), input),
+  )
+  handle(IPC_CHANNELS.chapterReviseRounds, (_event, projectId: string, chapterNo: number) =>
+    workspace.revisionRounds(rootFor(projectId), chapterNo),
+  )
+  handle(
     IPC_CHANNELS.chapterSnapshot,
     (_event, projectId: string, chapterNo: number, revisionId: string, name: string) =>
       workspace.snapshotRevision(rootFor(projectId), chapterNo, revisionId, name),
   )
-  ipcMain.handle(IPC_CHANNELS.chapterCheck, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.chapterCheck, (_event, projectId: string, chapterNo: number) =>
     checkChapter(projectId, chapterNo),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterSyncLedger,
     (_event, projectId: string, chapterNo: number, request: ChapterLedgerRequest) =>
       syncChapterLedger(projectId, chapterNo, request),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.chapterFinalize,
     (_event, projectId: string, chapterNo: number, request: ChapterFinalizeRequest) =>
       finalizeChapter(projectId, chapterNo, request),
   )
-  ipcMain.handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.qualityList, (_event, projectId: string) =>
     workspace.quality(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.qualityDetail, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.qualityDetail, (_event, projectId: string, chapterNo: number) =>
     workspace.reviewDetail(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(IPC_CHANNELS.qualityReport, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.qualityReport, (_event, projectId: string) =>
     workspace.qualityReport(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.outlineList, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.outlineList, (_event, projectId: string) =>
     workspace.outline(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.outlinePlan, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.outlinePlan, (_event, projectId: string, chapterNo: number) =>
     workspace.readChapterPlan(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.outlineSavePlan,
     (_event, projectId: string, chapterNo: number, plan: ChapterPlanInput) =>
       workspace.saveChapterPlan(rootFor(projectId), chapterNo, plan),
   )
-  ipcMain.handle(IPC_CHANNELS.worldbookEntities, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.worldbookEntities, (_event, projectId: string) =>
     workspace.entities(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.worldbookSave, (_event, projectId: string, input: WorldEntityInput) =>
+  handle(IPC_CHANNELS.worldbookSave, (_event, projectId: string, input: WorldEntityInput) =>
     workspace.saveEntity(rootFor(projectId), input),
   )
-  ipcMain.handle(IPC_CHANNELS.worldbookReconcile, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.worldbookReconcile, (_event, projectId: string, chapterNo: number) =>
     workspace.reconcileLedger(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(IPC_CHANNELS.worldbookInvolved, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.worldbookInvolved, (_event, projectId: string, chapterNo: number) =>
     workspace.involvedEntities(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(IPC_CHANNELS.worldbookForeshadows, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.worldbookForeshadows, (_event, projectId: string) =>
     workspace.foreshadows(rootFor(projectId)),
   )
-
-  ipcMain.handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) =>
-    workspace.runs(rootFor(projectId)),
+  handle(IPC_CHANNELS.worldbookLedger, (_event, projectId: string) =>
+    workspace.ledgerOverview(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.traceEvents, (_event, projectId: string, runId: string) =>
+
+  handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) => workspace.runs(rootFor(projectId)))
+  handle(IPC_CHANNELS.traceEvents, (_event, projectId: string, runId: string) =>
     workspace.events(rootFor(projectId), runId),
   )
-  ipcMain.handle(IPC_CHANNELS.traceReplay, (_event, projectId: string, runId: string) =>
-    workspace.replay(rootFor(projectId), runId),
+  handle(IPC_CHANNELS.traceReplay, (_event, projectId: string, runId: string, model?: string) =>
+    replayTraceRun(projectId, runId, undefined, model),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.traceFork,
-    (_event, projectId: string, runId: string, atSeq: number) =>
-      workspace.fork(rootFor(projectId), runId, atSeq),
+    (_event, projectId: string, runId: string, atSeq: number, model?: string) =>
+      replayTraceRun(projectId, runId, atSeq, model),
   )
-  ipcMain.handle(IPC_CHANNELS.traceReport, (_event, projectId: string, runId: string) =>
+  handle(IPC_CHANNELS.traceReport, (_event, projectId: string, runId: string) =>
     workspace.traceReport(rootFor(projectId), runId),
   )
+  handle(IPC_CHANNELS.traceVerify, (_event, projectId: string, runId: string) =>
+    workspace.verifyTrace(rootFor(projectId), runId),
+  )
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.pipelineStatus,
     (_event, projectId: string, chapterNo: number): PipelineStatus => {
       const status = workspace.pipelineStatus(rootFor(projectId), chapterNo)
@@ -1399,11 +1895,11 @@ function registerIpc(): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.pipelineBrief, (_event, projectId: string, stage: PipelineStage) =>
+  handle(IPC_CHANNELS.pipelineBrief, (_event, projectId: string, stage: PipelineStage) =>
     workspace.brief(rootFor(projectId), stage),
   )
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.pipelineSubmit,
     (_event, projectId: string, stage: string, payload: unknown, idemKey?: string): GateReport => {
       const request = payload as
@@ -1423,42 +1919,54 @@ function registerIpc(): void {
     },
   )
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.pipelineArchive,
     async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> =>
       workspace.archiveChapter(rootFor(projectId), chapterNo),
   )
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.pipelineTransition,
     (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) =>
       workspace.transitionStage(rootFor(projectId), chapterNo, to, reason),
   )
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.pipelineRollback,
     (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
       workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
     },
   )
-  ipcMain.handle(IPC_CHANNELS.runCancel, () => undefined)
-  ipcMain.handle(IPC_CHANNELS.runReplay, (_event, runId: string) => runId)
-  ipcMain.handle(IPC_CHANNELS.eventsSubscribe, (): { events: RunEvent[] } => ({ events: [] }))
+  handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {
+    activeAbortControllers.get(runId)?.abort()
+    activeAbortControllers.delete(runId)
+  })
+  handle(IPC_CHANNELS.runReplay, async (_event, runId: string, model?: string) => {
+    const projectId = workspace.projectIdForRun(runId)
+    if (!projectId) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不属于任何项目：${runId}`)
+    return replayTraceRun(projectId, runId, undefined, model)
+  })
+  handle(
+    IPC_CHANNELS.eventsSubscribe,
+    (_event, projectId: string, since: number): { events: RunEvent[] } => ({
+      events: workspace.eventsSince(rootFor(projectId), since),
+    }),
+  )
 
-  ipcMain.handle(IPC_CHANNELS.pluginsList, (): PluginSummary[] => listPlugins())
-  ipcMain.handle(IPC_CHANNELS.pluginsToggle, async (_event, id: string) => {
+  handle(IPC_CHANNELS.pluginsList, (): PluginSummary[] => listPlugins())
+  handle(IPC_CHANNELS.pluginsToggle, async (_event, id: string) => {
     if (disabledPlugins.has(id)) disabledPlugins.delete(id)
     else disabledPlugins.add(id)
     persistDisabledPlugins()
     appendPluginAudit(disabledPlugins.has(id) ? 'disable' : 'enable', id)
     await syncPluginRuntime()
   })
-  ipcMain.handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
-  ipcMain.handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
-  ipcMain.handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
-  ipcMain.handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
-  ipcMain.handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))
-  ipcMain.handle(IPC_CHANNELS.pluginsRuntime, (): PluginRuntimeSnapshot => ({
+  handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
+  handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
+  handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
+  handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
+  handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))
+  handle(IPC_CHANNELS.pluginsRuntime, (): PluginRuntimeSnapshot => ({
     plugins: [...pluginRuntimeInfo.values()],
     contributions: pluginKernel?.registry.snapshot() ?? {
       tools: 0,
@@ -1469,39 +1977,46 @@ function registerIpc(): void {
     },
     devMode: pluginDevMode,
   }))
-  ipcMain.handle(
-    IPC_CHANNELS.blueprintGenerate,
-    (_event, projectId: string, request: BlueprintRequest) => runBlueprint(projectId, request),
+  handle(IPC_CHANNELS.pluginsContributions, (): PluginUiContribution[] => {
+    if (!pluginKernel) return []
+    return pluginKernel.registry.listUiDetailed().map((entry) => ({
+      pluginId: entry.pluginId,
+      slot: entry.slot,
+      id: entry.contribution.id,
+      title: entry.contribution.title,
+    }))
+  })
+  handle(IPC_CHANNELS.blueprintGenerate, (_event, projectId: string, request: BlueprintRequest) =>
+    runBlueprint(projectId, request),
   )
-  ipcMain.handle(IPC_CHANNELS.blueprintGate, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.blueprintGate, (_event, projectId: string) =>
     workspace.blueprintGate(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.blueprintConfirm, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.blueprintConfirm, (_event, projectId: string) =>
     workspace.confirmBlueprint(rootFor(projectId)),
   )
-  ipcMain.handle(
-    IPC_CHANNELS.nightRunStart,
-    (_event, projectId: string, request: NightRunRequest) => runNightRun(projectId, request),
+  handle(IPC_CHANNELS.nightRunStart, (_event, projectId: string, request: NightRunRequest) =>
+    runNightRun(projectId, request),
   )
-  ipcMain.handle(IPC_CHANNELS.checkpointStatus, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.checkpointStatus, (_event, projectId: string) =>
     workspace.checkpointStatus(rootFor(projectId)),
   )
-  ipcMain.handle(IPC_CHANNELS.checkpointPass, (_event, projectId: string, note?: string) =>
+  handle(IPC_CHANNELS.checkpointPass, (_event, projectId: string, note?: string) =>
     workspace.passCheckpoint(rootFor(projectId), note),
   )
-  ipcMain.handle(IPC_CHANNELS.checkpointSample, (_event, projectId: string, chapterNo: number) =>
+  handle(IPC_CHANNELS.checkpointSample, (_event, projectId: string, chapterNo: number) =>
     workspace.checkpointSample(rootFor(projectId), chapterNo),
   )
-  ipcMain.handle(IPC_CHANNELS.checkpointSettings, (_event, projectId: string) =>
+  handle(IPC_CHANNELS.checkpointSettings, (_event, projectId: string) =>
     workspace.checkpointSettings(rootFor(projectId)),
   )
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.checkpointSaveSettings,
     (_event, projectId: string, settings: CheckpointSettings) =>
       workspace.saveCheckpointSettings(rootFor(projectId), settings),
   )
-  ipcMain.handle(IPC_CHANNELS.secretsStatus, (): SecretStatus => secretStatus())
-  ipcMain.handle(IPC_CHANNELS.secretsSave, (_event, value: string): SecretStatus => {
+  handle(IPC_CHANNELS.secretsStatus, (): SecretStatus => secretStatus())
+  handle(IPC_CHANNELS.secretsSave, (_event, value: string): SecretStatus => {
     const trimmed = value.trim()
     if (trimmed.length < 8) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
@@ -1509,11 +2024,11 @@ function registerIpc(): void {
     secrets.set(SECRET_REF, trimmed)
     return secretStatus()
   })
-  ipcMain.handle(IPC_CHANNELS.secretsClear, () => {
+  handle(IPC_CHANNELS.secretsClear, () => {
     secrets.delete(SECRET_REF)
   })
-  ipcMain.handle(IPC_CHANNELS.llmStatus, (): LlmStatus => llmStatus())
-  ipcMain.handle(IPC_CHANNELS.llmSave, (_event, request: LlmSaveRequest): LlmStatus => {
+  handle(IPC_CHANNELS.llmStatus, (): LlmStatus => llmStatus())
+  handle(IPC_CHANNELS.llmSave, (_event, request: LlmSaveRequest): LlmStatus => {
     const { apiKey, ...settings } = request
     saveLlmSettings(llmSettingsPath(), settings as LlmSettings)
     if (apiKey?.trim()) {
@@ -1524,7 +2039,7 @@ function registerIpc(): void {
     }
     return llmStatus()
   })
-  ipcMain.handle(IPC_CHANNELS.llmTest, async (): Promise<LlmTestResult> => {
+  handle(IPC_CHANNELS.llmTest, async (): Promise<LlmTestResult> => {
     const apiKey = getApiKey()
     if (!apiKey) return { ok: false, models: [], error: '未配置 API Key' }
     try {
@@ -1539,10 +2054,10 @@ function registerIpc(): void {
       }
     }
   })
-  ipcMain.handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
-    workspace.backup(rootFor(projectId)),
+  handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
+    workspace.backup(rootFor(projectId), undefined, appSettings.backupRetention),
   )
-  ipcMain.handle(IPC_CHANNELS.dataExportAll, async (): Promise<string> => {
+  handle(IPC_CHANNELS.dataExportAll, async (): Promise<string> => {
     const userData = app.getPath('userData')
     const directory = join(userData, 'exports')
     const temporary = join(userData, '.export-tmp')
@@ -1574,45 +2089,88 @@ function registerIpc(): void {
     writeFileSync(target, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
     return target
   })
-  ipcMain.handle(IPC_CHANNELS.dataOpenDirectory, async () => {
+  handle(IPC_CHANNELS.dataOpenDirectory, async () => {
     const error = await shell.openPath(app.getPath('userData'))
     if (error) throw new Error(error)
   })
-  ipcMain.handle(
-    IPC_CHANNELS.diagnosticCreate,
-    async (_event, projectId?: string): Promise<string> => {
-      const directory = join(app.getPath('userData'), 'diagnostics')
-      mkdirSync(directory, { recursive: true })
-      const projectRoot = projectId ? rootFor(projectId) : undefined
-      const buffer = await createDiagnosticBundle({
-        app: {
-          name: 'InkCube',
-          version: app.getVersion(),
-          electron: process.versions.electron ?? '',
-          node: process.versions.node,
-          platform: process.platform,
-        },
-        plugins: listPlugins(),
-        projectRoot,
-      })
-      const target = join(
-        directory,
-        `inkcube-diagnostic-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
-      )
-      writeFileSync(target, buffer)
-      return target
-    },
+  handle(IPC_CHANNELS.diagnosticCreate, async (_event, projectId?: string): Promise<string> => {
+    const directory = join(app.getPath('userData'), 'diagnostics')
+    mkdirSync(directory, { recursive: true })
+    const projectRoot = projectId ? rootFor(projectId) : undefined
+    const buffer = await createDiagnosticBundle({
+      app: {
+        name: 'InkCube',
+        version: app.getVersion(),
+        electron: process.versions.electron ?? '',
+        node: process.versions.node,
+        platform: process.platform,
+      },
+      plugins: listPlugins(),
+      projectRoot,
+    })
+    const target = join(
+      directory,
+      `inkcube-diagnostic-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
+    )
+    writeFileSync(target, buffer)
+    return target
+  })
+  handle(IPC_CHANNELS.searchQuery, (_event, projectId: string, query: string, limit?: number) =>
+    workspace.search(rootFor(projectId), query, limit),
   )
-  ipcMain.handle(
-    IPC_CHANNELS.searchQuery,
-    (_event, projectId: string, query: string, limit?: number) =>
-      workspace.search(rootFor(projectId), query, limit),
-  )
-  ipcMain.handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
+  handle(IPC_CHANNELS.fsPickDirectory, async (): Promise<string | null> => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
     })
     return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+  handle(
+    IPC_CHANNELS.fsPickFile,
+    async (
+      _event,
+      filters?: Array<{ name: string; extensions: string[] }>,
+    ): Promise<string | null> => {
+      const result = await dialog.showOpenDialog({
+        properties: ['openFile'],
+        filters: filters ?? [
+          { name: '文本 / Markdown', extensions: ['txt', 'md', 'markdown'] },
+          { name: '全部文件', extensions: ['*'] },
+        ],
+      })
+      return result.canceled ? null : (result.filePaths[0] ?? null)
+    },
+  )
+  handle(IPC_CHANNELS.fsReveal, (_event, path: string) => {
+    shell.showItemInFolder(resolve(path))
+  })
+  handle(
+    IPC_CHANNELS.importPreview,
+    (_event, filePath: string, chapterRegex?: string, includePreamble?: boolean) =>
+      previewImport(filePath, chapterRegex, includePreamble ?? true),
+  )
+  handle(IPC_CHANNELS.importCommit, (_event, projectId: string, input: ImportCommitInput) =>
+    commitImport(projectId, input),
+  )
+  handle(
+    IPC_CHANNELS.exportProject,
+    (_event, projectId: string, request: ExportRequest): Promise<ExportResult> =>
+      exportProjectPackage(projectId, request),
+  )
+  handle(IPC_CHANNELS.costSummary, (_event, projectId: string): CostSummary =>
+    workspace.costSummary(rootFor(projectId)),
+  )
+  handle(IPC_CHANNELS.settingsGet, (): AppSettings => ({ ...appSettings }))
+  handle(IPC_CHANNELS.settingsSave, async (_event, settings: AppSettings): Promise<AppSettings> => {
+    const previous = appSettings
+    const saved = saveAppSettings(settingsPath(), settings)
+    appSettings = saved
+    if (previous.devMode !== saved.devMode) {
+      closePluginRuntime()
+      await initPluginRuntime().catch((error) => {
+        smokeLog(`plugin runtime restart failed: ${String(error)}`)
+      })
+    }
+    return saved
   })
 }
 
@@ -1628,6 +2186,11 @@ app
     })
     smokeLog(`workspace shelf: ${join(app.getPath('userData'), 'shelf.json')}`)
     smokeLog('workspace ready')
+    appSettings = loadAppSettings(settingsPath())
+    smokeLog(`settings loaded: devMode=${appSettings.devMode}`)
+    const recovery = workspace.recoverAll()
+    const partial = recovery.filter((item) => item.needsHumanReview)
+    if (partial.length > 0) smokeLog(`recovery needs review: ${partial.length}`)
     const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
       ? null
       : createSafeStorageKeychain()

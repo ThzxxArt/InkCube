@@ -10,12 +10,24 @@
 
 ### Added
 
+- **真实工作台全链路补全**：书架排序/筛选/复制项目/删除回收区/示例项目《雾港档案》/真实 `createdAt` 与状态；项目详情、项目预算/门槛/字数设置；同一项目锁陈旧恢复；启动扫描 journal 并对 `partial` 写 `state/recovery.json` 与 UI 复核横幅。
+- **真实导入 / 导出 / 投稿包入口**：书架选择 `.txt/.md` 预览章节边界并可新建或导入现有项目；Markdown / TXT / DOCX / EPUB 3 / `.inkproject` / 13 项投稿包全部可从 UI 真实导出；导出写入项目 `exports/` 并可打开所在目录。
+- **真实稿件台**：标题/章卡 beats/目标字数/章节状态读取真实数据；issue 来自最新 `gate_result` 或 `review.yaml`，带锚点定位、豁免理由与机检/自评信息；历史 revision 可查看、载入或恢复；归档章后端强制只读，重开走 G-D 原因；拒绝 P5 建议写入审计理由；修订 3 轮硬闸；自动保存尊重设置。
+- **真实门控与评分**：机检 5 维覆盖模型自评并写 `machine_score`；PG-08 读取真实修订轮次/前次分数；门控按规则书绑定阶段；单条豁免写 `state/exemptions.yaml`；`idemKey` 10 分钟过期；G-A 风格确认落 `state/style-gate.yaml`；G-B/G-C 硬闸保持。
+- **真实轨迹**：每次模型调用写 `run` + `system/user/assistant/error`；阶段提交写 `gate`、归档写 `tx`；回放/分叉真实重发模型请求并生成新 runId；轨迹台可校验 INV-TRACE / INV-SEQ、查看完整 payload、导出 run 报告与诊断包。
+- **八类账本 UI**：设定集展示实体、伏笔、时间线、势力、能力、物品、称谓、禁忌；实体可编辑，账本对账可逐章扫描。
+- **真实质量台**：15 维雷达、最近 20 章趋势、全书均分、排序/筛选、自评/机检列、自评背离与“过线仍有阻断”异常章、当前章 issue、审稿报告与 13 项投稿包。
+- **真实设置**：Provider/Key/预算/门槛/G-C/主题/字号/减少动效/语言/插件源/开发模式/备份保留份数持久化到 `settings.json`；切换开发模式重启插件运行时。
+- **夜航修正**：从下一未完成章开始；项目剩余预算硬闸；自动修订最多 3 次；归档后同步 `pipeline_state=done`。
+- **IPC 与打包**：全部 IPC 通道在主进程用 zod 校验（`INK_IPC_INVALID` / `INK_IPC_FORBIDDEN_CHANNEL`）；迁移目录支持 env / 打包 `resources/migrations`；electron-builder 补打包 `migrations/`。
+- **测试基线**：364 个 Vitest / 55 文件；25 个 Chromium E2E（13 交互 + 12 视觉）；真实 Electron 2 个测试（16 张 1440×900 页面基线 + IPC 主链路）；覆盖率语句 97.16% / 分支 90.22% / 函数 97.70% / 行 97.79%。
+
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
 - **阶段迁移**：`transitionStage` 校验合法边、回滚/重开必填 reason，同步 `pipeline_state` 与章节状态。
 - **归档硬闸**：`archiveChapter` 必须通过 P9 门控；空章、缺摘要/交接、低分一律拒绝写 `done`。
-- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；22 个 E2E（书架/指挥台/稿件台/质量台/章卡/设定/轨迹/插件/设置/开书 + 命令面板 + 搜索跳章 + 设定/章卡保存 + 审稿报告下载 + 蓝图生成 + 单章生成 + P5/P6/P7/P8 + P4→P6 人工推进 + 账本对账 + 插件详情/日志），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
-- **真实 Electron 全页面链路**：真实 SQLite 种子项目 + 真实 IPC；覆盖书架/指挥台/稿件台/章卡/设定/质量/轨迹/插件/设置/开书 10 个页面 + 命令面板 + 世界对账 + 插件详情，共 13 张真实窗口截图基线；另断言项目列表、章节、revision、快照、实体、对账、伏笔、章卡、质量、轨迹、pipeline brief/submit、check、checkpoint、插件运行时与检索共 20 余项真实调用。
+- **E2E / 视觉回归**：Playwright 1.65.2 + Chromium，静态服务真实构建产物，注入 IPC mock；25 个 E2E（13 交互 + 12 视觉，覆盖书架导入、投稿包、历史版本/豁免、命令面板、保存、生成、P5–P8、对账、插件日志等），11 张截图基线；CI 独立 Visual job 上传截图与 trace。
+- **真实 Electron 全页面链路**：真实 SQLite 种子项目 + 真实 IPC；覆盖书架/指挥台/稿件台/章卡/设定/质量/轨迹/插件/设置/开书 10 个页面 + 命令面板 + 世界对账 + 插件详情 + 历史版本 + 投稿包共 16 张真实窗口截图基线；另断言项目列表、章节、revision、快照、实体、对账、伏笔、章卡、质量、轨迹、pipeline brief/submit、check、checkpoint、插件运行时、导入、复制/删除项目、导出与检索等真实调用。
 - **P0–P2 生成链**：`BlueprintPipeline` 一次生成全书蓝图、人物/势力/世界规则与连续章卡；落盘 `outline/blueprint.yaml`、`plans/`、`ledger_entity`，章节推进 P2；指挥台可触发。
 - **单章生成**：稿件台“生成这一章”复用已有章卡，执行 P3–P9（初稿/评审/摘要/门控/归档），支持一次自动修订；真实模型调用并回写 review/state。
 - **P5/P6/P7/P8 人工阶段**：按 review issues 修订、P6 一致性校验、模型抽取账本 delta 并事务写入实体/物品/伏笔/时间线/势力/能力/称谓，按键落 `ledger/chNNN.delta.yaml`；P8 生成摘要卡与交接并跑 P9 门控归档。
@@ -34,7 +46,7 @@
 - **插件运行时**：主进程通过 Cordis 沙箱装载启用插件，注册 gate/agent/tool/stage/ui 贡献点；`--unsafe-dev` / `INKCUBE_UNSAFE_DEV=1` 加载示例插件并监听目录热重载；安装包携带 `plugins/`、`examples/plugins/`、SDK 与 `runner.js`（asar.unpacked）。
 - **多 Provider**：新增 OpenAI-compatible（Chat Completions / Responses）、Anthropic-compatible（Messages API 2026-10-21，默认不发 temperature）、OpenCode Inference（OpenAI / Responses / Anthropic 三种接口族，自动携带 `x-opencode-session` 稳定会话头）；设置页可配 Base URL、模型、Key 并测试连接。
 - **市场扩充**：官方市场新增 3 个社区插件（视角守卫、对话节奏、势力关系提醒），市场索引共 6 条可直接安装。
-- **E2E 扩展**：22 个 Playwright 测试，新增蓝图生成、单章生成、P5/P6/P7/P8 阶段按钮、P4→P6 人工推进、账本对账与插件详情/日志交互。
+- **E2E 扩展**：25 个 Playwright 测试，新增蓝图生成、单章生成、P5/P6/P7/P8 阶段按钮、P4→P6 人工推进、账本对账、插件详情/日志、书架导入预览、投稿包与历史版本交互。
 - **轨迹报告**：`trace.report` 导出 run 元数据 + 完整事件表，轨迹台可下载 Markdown。
 - **Electron 冒烟**：Playwright `_electron` 启动真实主进程/preload/窗口，校验 `window.ink.app.info()` 并输出真实窗口截图；CI 独立 Linux job 重建 native ABI 后运行。
 - **修复打包运行**：主进程改为把 `@inkcube/*` workspace 包打进 bundle，preload 改为 sandbox 兼容的 CJS `.cjs`；真实 Electron 冒烟验证 `window.ink` 桥可用。

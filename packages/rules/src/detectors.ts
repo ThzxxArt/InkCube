@@ -34,6 +34,7 @@ export interface LedgerSnapshot {
 export interface ChapterPlanSnapshot {
   beats?: Array<{ goal: string; obstacle: string; turn: string }>
   pov?: string
+  goal?: string
   hook?: string
 }
 
@@ -337,13 +338,30 @@ function detectLanguage(text: string, _context: DetectionContext): DetectionFind
   const longParagraph = paragraphs(text).find((paragraph) => countChars(paragraph) > 260)
   if (longParagraph) out.push(finding('R-L-09', '段落过长', longParagraph.slice(0, 20)))
   if (sixShortParagraphs(text)) out.push(finding('R-L-10', '段落过短刷屏'))
-  if (text.includes('我') && text.includes('他') && text.includes('她')) {
-    out.push(finding('R-L-11', '视角跳变'))
-  }
+  if (povSwitches(text)) out.push(finding('R-L-11', '视角跳变'))
   if (TYPOS.some((typo) => text.includes(typo))) out.push(finding('R-L-12', '错别字/生造词'))
   if (TRANSLATIONESE.some((phrase) => text.includes(phrase))) out.push(finding('R-L-13', '翻译腔'))
   if (CONNECTORS.some((word) => ratio(text, word) > 5)) out.push(finding('R-L-14', '冗余连接词'))
   return out
+}
+
+/**
+ * 视角跳变只统计“段落起句人称”在两个以上场景/段落间的反复切换。
+ * 正文里出现“我/他/她”本身不是问题：对话与转述都会自然包含。
+ */
+function povSwitches(text: string): boolean {
+  const sequence: Array<'first' | 'third'> = []
+  for (const paragraph of paragraphs(text)) {
+    if (paragraph === '***') continue
+    const start = paragraph.trimStart()
+    if (start.startsWith('我')) sequence.push('first')
+    else if (start.startsWith('他') || start.startsWith('她')) sequence.push('third')
+  }
+  let switches = 0
+  for (let index = 1; index < sequence.length; index += 1) {
+    if (sequence[index] !== sequence[index - 1]) switches += 1
+  }
+  return sequence.length >= 4 && sequence.some((item) => item === 'first') && switches >= 3
 }
 
 function sixShortParagraphs(text: string): boolean {
@@ -359,9 +377,20 @@ function sixShortParagraphs(text: string): boolean {
 function detectPlot(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const last = paragraphs(text).at(-1) ?? ''
-  if (!HOOK_WORDS.some((word) => last.includes(word))) out.push(finding('R-P-01', '章末无钩子'))
-  if (paragraphs(text).length < 2) out.push(finding('R-P-02', '场景数不足'))
-  if (!GOAL_WORDS.some((word) => text.includes(word))) out.push(finding('R-P-03', '主线零推进'))
+  const hook = context.plan?.hook?.trim()
+  const hasHook =
+    (hook &&
+      hook.length >= 2 &&
+      (last.includes(hook.slice(0, 4)) || text.slice(-300).includes(hook.slice(0, 4)))) ||
+    HOOK_WORDS.some((word) => last.includes(word))
+  if (!hasHook) out.push(finding('R-P-01', '章末无钩子'))
+  const sceneCount = text.split(/\n\s*\*\*\*\s*\n/u).length
+  if (sceneCount < 2) out.push(finding('R-P-02', '场景数不足'))
+  const goal = context.plan?.goal?.trim()
+  const hasGoal =
+    (goal && goal.length >= 2 && text.includes(goal.slice(0, 4))) ||
+    GOAL_WORDS.some((word) => text.includes(word))
+  if (!hasGoal) out.push(finding('R-P-03', '主线零推进'))
   if (!CONFLICT_WORDS.some((word) => text.includes(word))) out.push(finding('R-P-04', '冲突缺失'))
   const beats = context.plan?.beats ?? []
   if (beats.length > 0) {
@@ -376,7 +405,7 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
   )
   if (dump) out.push(finding('R-P-06', '信息倾倒', dump.slice(0, 20)))
   if (COINCIDENCE_WORDS.some((word) => text.includes(word))) out.push(finding('R-P-07', '巧合解围'))
-  if (!GOAL_WORDS.some((word) => text.includes(word))) out.push(finding('R-P-08', '主角目标缺失'))
+  if (!hasGoal) out.push(finding('R-P-08', '主角目标缺失'))
   if (context.prevChapterText) {
     const similarity = jaccard(text, context.prevChapterText)
     if (similarity > 0.85) out.push(finding('R-P-09', '与近章高度重复'))
@@ -422,6 +451,7 @@ function emotionVariance(text: string): number {
 function detectContinuity(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const entities = context.ledger?.entities ?? []
+  const paragraphList = paragraphs(text)
   for (const entity of entities) {
     if (
       entity.status &&
@@ -430,6 +460,8 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     ) {
       out.push(finding('R-C-02', `人物状态冲突：${entity.name}`))
     }
+    const mentionsEntity = paragraphList.some((paragraph) => paragraph.includes(entity.name))
+    if (!mentionsEntity) continue
     for (const [field, value] of Object.entries(entity.locked ?? {})) {
       const fieldWords: Record<string, string[]> = {
         eye: ['左眼', '右眼', '眼睛'],
@@ -437,7 +469,11 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
         identity: ['身份', '是'],
       }
       const words = fieldWords[field] ?? [field]
-      if (words.some((word) => text.includes(word)) && !text.includes(value)) {
+      const related = paragraphList.filter(
+        (paragraph) =>
+          paragraph.includes(entity.name) && words.some((word) => paragraph.includes(word)),
+      )
+      if (related.length > 0 && !related.some((paragraph) => paragraph.includes(value))) {
         out.push(finding('R-C-03', `锁定字段漂移：${entity.name}.${field}`, value))
       }
     }
@@ -463,14 +499,20 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   }
   for (const item of context.ledger?.items ?? []) {
     const earlier = !item.chapterNo || !context.chapterNo || item.chapterNo < context.chapterNo
-    if (['destroyed', 'transferred'].includes(item.state) && text.includes(item.name) && earlier) {
+    if (item.state === 'destroyed' && text.includes(item.name) && earlier) {
       out.push(finding('R-C-07', `物品状态冲突：${item.name}`))
     }
   }
   for (const power of context.ledger?.powers ?? []) {
-    if (power.name && text.includes(power.name) && power.level && power.level.length > 3) {
-      out.push(finding('R-C-04', `能力越界：${power.name}`))
-    }
+    if (!power.name || !text.includes(power.name) || !power.level) continue
+    const levelMatch = /([一二三四五六七八九十]+)阶/u.exec(power.level)
+    if (!levelMatch) continue
+    const levels = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+    const current = levels.indexOf(levelMatch[1] ?? '')
+    const mentioned = levels.filter(
+      (level) => current >= 0 && levels.indexOf(level) > current && text.includes(`${level}阶`),
+    )
+    if (mentioned.length > 0) out.push(finding('R-C-04', `能力越界：${power.name}`))
   }
   for (const faction of context.ledger?.factions ?? []) {
     if (
@@ -492,11 +534,16 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
       out.push(finding('R-C-10', `世界硬规则违背：${taboo.rule}`))
   }
   const known = new Set(entities.flatMap((entity) => [entity.name, ...(entity.aliases ?? [])]))
-  const names = [...text.matchAll(/([\u4e00-\u9fa5]{2,4}?)(?=说道|说|道|问)/gu)].map(
-    (match) => match[1] ?? '',
-  )
+  const names = [
+    ...text.matchAll(
+      /(?:^|[\s，。！？；：“”"'「」])([\u4e00-\u9fa5]{2,3})(?=说道|问道|低声道|冷声道|沉声道|笑道|答道)/gu,
+    ),
+  ].map((match) => match[1] ?? '')
   const unknown = names.find(
-    (name) => name && !known.has(name) && !['他们', '我们', '你们', '自己'].includes(name),
+    (name) =>
+      name &&
+      !known.has(name) &&
+      !['他们', '我们', '你们', '自己', '有人', '众人', '那人', '此人'].includes(name),
   )
   if (unknown) out.push(finding('R-C-11', `引用未登记实体：${unknown}`, unknown))
   const numbers = [...text.matchAll(/([0-9一二三四五六七八九十百]+)\s*(米|人|岁|元|里|年)/gu)]
@@ -522,7 +569,12 @@ function detectCompliance(text: string, _context: DetectionContext): DetectionFi
   if (BRANDS.some((word) => text.includes(word))) out.push(finding('R-X-03', '侵权风险'))
   if (/(QQ|微信|二维码)[:：]?\s*\d{5,}/u.test(text)) out.push(finding('R-X-04', '联系方式/广告'))
   if (REAL_PLACES.some((word) => text.includes(word))) out.push(finding('R-X-05', '真实地名敏感'))
-  if (/未成年|高中生|初中生|小学生/u.test(text)) out.push(finding('R-X-06', '未成年人保护'))
+  if (
+    /未成年|高中生|初中生|小学生/u.test(text) &&
+    /(性|裸|床|强暴|情色|血腥|虐待|暴力)/u.test(text)
+  ) {
+    out.push(finding('R-X-06', '未成年人保护'))
+  }
   if (/服用.+可治愈|包治百病|法律建议/u.test(text)) out.push(finding('R-X-07', '医疗/法律建议口吻'))
   if (/AI 生成|人工智能生成|版权声明/u.test(text)) out.push(finding('R-X-08', '版权/AI 标识'))
   if (/https?:\/\/|www\./u.test(text)) out.push(finding('R-X-09', '外链'))

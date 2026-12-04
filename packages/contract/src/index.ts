@@ -139,6 +139,7 @@ export interface GateReport {
   evaluatedAt: string
   rulepackVersion: string
   idempotent?: boolean
+  exemptions?: GateExemption[]
 }
 
 export interface ScoreDimension {
@@ -190,7 +191,53 @@ export interface ProjectSummary {
   totalChapters: number
   averageScore: number | null
   updatedAt: string
+  createdAt?: string
+  status?: ProjectStatus
   rootPath: string
+}
+
+export type ProjectHealth = 'green' | 'yellow' | 'red'
+export type ProjectStatus = 'writing' | 'completed'
+
+export interface RecoveryStatus {
+  needsHumanReview: boolean
+  partial: string[]
+  at?: string
+  note?: string
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  wordsMin: number
+  wordsMax: number
+  minScore: number
+  budgetCents: number
+  totalWords: number
+  scoredChapters: number
+  health: ProjectHealth
+  recovery: RecoveryStatus
+}
+
+export interface ProjectSettingsInput {
+  wordsMin?: number
+  wordsMax?: number
+  minScore?: number
+  budgetCents?: number
+  totalChapters?: number
+}
+
+export interface ProjectCopyInput {
+  projectId: string
+  title: string
+  rootPath: string
+}
+
+export interface ProjectDeleteInput {
+  projectId: string
+  confirmTitle: string
+}
+
+export interface ProjectSampleInput {
+  rootPath?: string
 }
 
 export interface ChapterSnapshot {
@@ -211,6 +258,55 @@ export interface ChapterRevisionSummary {
   createdAt: string
   contentHash: string
   preview: string
+}
+
+export interface ChapterRevisionDetail extends ChapterRevisionSummary {
+  content: string
+}
+
+export interface ChapterIssue {
+  code: string
+  severity: GateSeverity
+  message: string
+  gate?: GateId
+  anchor?: Anchor
+  fixHint?: string
+  exempted?: boolean
+  exempt?: boolean
+  exemptionReason?: string
+}
+
+export interface ChapterArchiveComparison {
+  chapterNo: number
+  archivedAt: string | null
+  archivedRevisionId: string | null
+  changedCharacters: number
+  insertedCharacters: number
+  deletedCharacters: number
+  changedParagraphs: number
+  hasArchivedVersion: boolean
+}
+
+export interface ChapterRestoreInput {
+  revisionId: string
+  reason?: string
+}
+
+export interface GateExemption {
+  id: string
+  projectId: string
+  chapterNo: number
+  code: string
+  reason: string
+  actor: string
+  createdAt: string
+  expiresAt?: string
+}
+
+export interface GateExemptionInput {
+  chapterNo: number
+  code: string
+  reason: string
 }
 
 export interface ChapterSnapshotFile {
@@ -319,6 +415,8 @@ export interface QualityRow {
   wordCount: number
   score: number | null
   blockingCount: number
+  modelScore?: number | null
+  machineTotal?: number | null
 }
 
 export interface ReviewDetail {
@@ -438,6 +536,63 @@ export interface ForeshadowLedgerRow {
   weight: number
 }
 
+export interface WorldTimelineRow {
+  chapterNo: number
+  storyTime: string
+  summary: string
+  location: string
+  cast: string[]
+}
+
+export interface WorldFactionRow {
+  a: string
+  b: string
+  relation: string
+  since: number
+  evidence: string
+}
+
+export interface WorldPowerRow {
+  owner: string
+  name: string
+  level: string
+  cost: string
+  limits: string
+  evidence: string
+}
+
+export interface WorldItemRow {
+  name: string
+  owner: string
+  state: string
+  chapterNo: number
+  evidence: string
+}
+
+export interface WorldAddressRow {
+  from: string
+  to: string
+  term: string
+  context: string
+  evidence: string
+}
+
+export interface WorldTabooRow {
+  scope: string
+  rule: string
+  penalty: string
+}
+
+export interface WorldLedgerOverview {
+  foreshadows: ForeshadowLedgerRow[]
+  timeline: WorldTimelineRow[]
+  factions: WorldFactionRow[]
+  powers: WorldPowerRow[]
+  items: WorldItemRow[]
+  addresses: WorldAddressRow[]
+  taboos: WorldTabooRow[]
+}
+
 export interface CheckpointSettings {
   enabled: boolean
   every: number
@@ -540,6 +695,114 @@ export interface AppInfo {
   electron: string
   node: string
   platform: string
+}
+
+/* ------------------------------------------------------------------ */
+/* 导入 / 导出 / 投稿包                                                */
+/* ------------------------------------------------------------------ */
+
+export interface ImportedChapter {
+  title: string
+  content: string
+  startLine: number
+  chars: number
+}
+
+export interface ImportPreviewResult {
+  filePath: string
+  chapters: ImportedChapter[]
+}
+
+export interface ImportCommitInput {
+  chapters: ImportedChapter[]
+  source?: string
+}
+
+export type ExportFormat = 'md' | 'txt' | 'docx' | 'epub' | 'bundle' | 'submission'
+
+export interface ExportRequest {
+  format: ExportFormat
+  includeToc?: boolean
+  submission?: SubmissionRequest
+}
+
+export interface ExportResult {
+  path: string
+  bytes: number
+  format: ExportFormat
+  submissionReport?: SubmissionReport
+}
+
+export interface SubmissionRequest {
+  synopsis: string
+  tags: string[]
+  updatePlan: string
+  copyright: string
+  aiAssisted: boolean
+  notes: string
+  hookScore?: number
+  hooksVerified?: boolean
+  coverCompliant?: boolean
+  forbiddenWords?: string[]
+}
+
+export type SubmissionCheckSource = 'machine' | 'hybrid' | 'model'
+
+export interface SubmissionCheck {
+  id: `SC-${string}`
+  name: string
+  source: SubmissionCheckSource
+  weight: number
+  passed: boolean
+  note: string
+}
+
+export interface SubmissionReport {
+  checks: SubmissionCheck[]
+  weightedScore: number
+  maxScore: number
+  passed: boolean
+  machinePassed: boolean
+  missing: string[]
+}
+
+export interface CostChapterUsage {
+  chapterNo: number
+  costCents: number
+  tokensIn: number
+  tokensOut: number
+}
+
+export interface CostSummary {
+  projectCents: number
+  todayCents: number
+  totalCents: number
+  tokensIn: number
+  tokensOut: number
+  chapterUsage: CostChapterUsage[]
+  budgetCents: number
+}
+
+export type ThemeMode = 'dark' | 'light' | 'system'
+
+export interface AppSettings {
+  theme: ThemeMode
+  fontScale: number
+  reducedMotion: boolean
+  language: 'zh-CN' | 'en-US'
+  autoSave: boolean
+  pluginRegistryUrl: string
+  devMode: boolean
+  backupRetention: number
+}
+
+export interface PluginUiContribution {
+  pluginId: string
+  slot: UiSlot
+  id: string
+  title: string
+  description?: string
+  kind?: string
 }
 
 export interface ModelCapability {
@@ -812,6 +1075,14 @@ export const IPC_CHANNELS = {
   projectList: 'ink:project:list',
   projectCreate: 'ink:project:create',
   projectOpen: 'ink:project:open',
+  projectDetail: 'ink:project:detail',
+  projectUpdate: 'ink:project:update',
+  projectDelete: 'ink:project:delete',
+  projectCopy: 'ink:project:copy',
+  projectSample: 'ink:project:sample',
+  projectConfirmStyle: 'ink:project:confirm-style',
+  projectRecovery: 'ink:project:recovery',
+  projectAcknowledgeRecovery: 'ink:project:acknowledge-recovery',
   chapterRead: 'ink:chapter:read',
   chapterSaveDraft: 'ink:chapter:save-draft',
   chapterGenerate: 'ink:chapter:generate',
@@ -822,7 +1093,15 @@ export const IPC_CHANNELS = {
   chapterSemanticCheck: 'ink:chapter:semantic-check',
   chapterSuggest: 'ink:chapter:suggest',
   chapterApplyRevision: 'ink:chapter:apply-revision',
+  chapterRejectSuggestion: 'ink:chapter:reject-suggestion',
   chapterRevisions: 'ink:chapter:revisions',
+  chapterRevisionContent: 'ink:chapter:revision-content',
+  chapterRestoreRevision: 'ink:chapter:restore-revision',
+  chapterCompare: 'ink:chapter:compare',
+  chapterIssues: 'ink:chapter:issues',
+  chapterExempt: 'ink:chapter:exempt',
+  chapterExemptions: 'ink:chapter:exemptions',
+  chapterReviseRounds: 'ink:chapter:revise-rounds',
   chapterSnapshot: 'ink:chapter:snapshot',
   chapterCheck: 'ink:chapter:check',
   chapterSyncLedger: 'ink:chapter:sync-ledger',
@@ -842,12 +1121,23 @@ export const IPC_CHANNELS = {
   worldbookReconcile: 'ink:worldbook:reconcile',
   worldbookInvolved: 'ink:worldbook:involved',
   worldbookForeshadows: 'ink:worldbook:foreshadows',
+  worldbookLedger: 'ink:worldbook:ledger',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
   traceReplay: 'ink:trace:replay',
   traceFork: 'ink:trace:fork',
   traceReport: 'ink:trace:report',
+  traceVerify: 'ink:trace:verify',
   fsPickDirectory: 'ink:fs:pick-directory',
+  fsPickFile: 'ink:fs:pick-file',
+  fsReveal: 'ink:fs:reveal',
+  importPreview: 'ink:import:preview',
+  importCommit: 'ink:import:commit',
+  exportProject: 'ink:export:project',
+  exportBundle: 'ink:export:bundle',
+  costSummary: 'ink:cost:summary',
+  settingsGet: 'ink:settings:get',
+  settingsSave: 'ink:settings:save',
   pipelineStatus: 'ink:pipeline:status',
   pipelineBrief: 'ink:pipeline:brief',
   pipelineSubmit: 'ink:pipeline:submit',
@@ -865,6 +1155,7 @@ export const IPC_CHANNELS = {
   pluginsUninstall: 'ink:plugins:uninstall',
   pluginsAudit: 'ink:plugins:audit',
   pluginsRuntime: 'ink:plugins:runtime',
+  pluginsContributions: 'ink:plugins:contributions',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
@@ -894,6 +1185,14 @@ export interface InkBridge {
     list(): Promise<ProjectSummary[]>
     create(input: CreateProjectInput): Promise<{ id: string }>
     open(id: string): Promise<void>
+    detail(id: string): Promise<ProjectDetail>
+    update(id: string, settings: ProjectSettingsInput): Promise<ProjectDetail>
+    delete(input: ProjectDeleteInput): Promise<{ movedTo: string }>
+    copy(input: ProjectCopyInput): Promise<ProjectSummary>
+    createSample(input?: ProjectSampleInput): Promise<ProjectSummary>
+    confirmStyle(id: string): Promise<{ stylePack: StylePackId; confirmedAt: string }>
+    reconciliation(id: string): Promise<RecoveryStatus>
+    acknowledgeRecovery(id: string): Promise<RecoveryStatus>
   }
   chapter: {
     read(projectId: string, chapterNo: number): Promise<ChapterSnapshot>
@@ -930,7 +1229,23 @@ export interface InkBridge {
       request: ChapterReviseRequest,
     ): Promise<ChapterReviseReport>
     applyRevision(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
+    rejectSuggestion(projectId: string, chapterNo: number, reason: string): Promise<void>
     revisions(projectId: string, chapterNo: number): Promise<ChapterRevisionSummary[]>
+    revisionContent(
+      projectId: string,
+      chapterNo: number,
+      revisionId: string,
+    ): Promise<ChapterRevisionDetail>
+    restoreRevision(
+      projectId: string,
+      chapterNo: number,
+      input: ChapterRestoreInput,
+    ): Promise<ChapterSnapshot>
+    compare(projectId: string, chapterNo: number): Promise<ChapterArchiveComparison>
+    issues(projectId: string, chapterNo: number): Promise<ChapterIssue[]>
+    exemptions(projectId: string, chapterNo: number): Promise<GateExemption[]>
+    exempt(projectId: string, input: GateExemptionInput): Promise<GateExemption>
+    reviseRounds(projectId: string, chapterNo: number): Promise<number>
     snapshot(
       projectId: string,
       chapterNo: number,
@@ -971,16 +1286,41 @@ export interface InkBridge {
     reconcile(projectId: string, chapterNo: number): Promise<LedgerConflict[]>
     involved(projectId: string, chapterNo: number): Promise<WorldEntity[]>
     foreshadows(projectId: string): Promise<ForeshadowLedgerRow[]>
+    ledger(projectId: string): Promise<WorldLedgerOverview>
   }
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>
     events(projectId: string, runId: string): Promise<RunEvent[]>
-    replay(projectId: string, runId: string): Promise<string>
-    fork(projectId: string, runId: string, atSeq: number): Promise<string>
+    replay(projectId: string, runId: string, model?: string): Promise<string>
+    fork(projectId: string, runId: string, atSeq: number, model?: string): Promise<string>
     report(projectId: string, runId: string): Promise<string>
+    verify(
+      projectId: string,
+      runId: string,
+    ): Promise<{ trace: boolean; sequence: boolean; error?: string }>
   }
   fs: {
     pickDirectory(): Promise<string | null>
+    pickFile(filters?: Array<{ name: string; extensions: string[] }>): Promise<string | null>
+    reveal(path: string): Promise<void>
+  }
+  import: {
+    preview(
+      filePath: string,
+      chapterRegex?: string,
+      includePreamble?: boolean,
+    ): Promise<ImportPreviewResult>
+    commit(projectId: string, input: ImportCommitInput): Promise<ChapterSnapshot[]>
+  }
+  export: {
+    project(projectId: string, request: ExportRequest): Promise<ExportResult>
+  }
+  cost: {
+    summary(projectId: string): Promise<CostSummary>
+  }
+  settings: {
+    get(): Promise<AppSettings>
+    save(settings: AppSettings): Promise<AppSettings>
   }
   pipeline: {
     status(projectId: string, chapterNo: number): Promise<PipelineStatus>
@@ -1005,7 +1345,7 @@ export interface InkBridge {
     replay(runId: string, model?: string): Promise<string>
   }
   events: {
-    subscribe(since: number): Promise<{ events: RunEvent[] }>
+    subscribe(projectId: string, since: number): Promise<{ events: RunEvent[] }>
   }
   plugins: {
     list(): Promise<PluginSummary[]>
@@ -1016,6 +1356,7 @@ export interface InkBridge {
     uninstall(id: string): Promise<PluginSummary[]>
     audit(id?: string): Promise<PluginLifecycleEntry[]>
     runtime(): Promise<PluginRuntimeSnapshot>
+    contributions(): Promise<PluginUiContribution[]>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>

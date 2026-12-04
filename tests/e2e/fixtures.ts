@@ -14,6 +14,8 @@ export const test = base.extend({
         totalChapters: 120,
         averageScore: 128,
         updatedAt: now,
+        createdAt: now,
+        status: 'writing',
         rootPath: '/tmp/inkcube-demo',
       }
       const chapter = (no: number) => ({
@@ -126,6 +128,35 @@ export const test = base.extend({
           list: async () => [project],
           create: async () => ({ id: project.id }),
           open: async () => undefined,
+          detail: async () => ({
+            ...project,
+            wordsMin: 2600,
+            wordsMax: 3400,
+            minScore: 120,
+            budgetCents: 3000,
+            totalWords: 186000,
+            scoredChapters: 4,
+            health: 'green',
+            recovery: { needsHumanReview: false, partial: [] },
+          }),
+          update: async (_id: string, settings: Record<string, unknown>) => ({
+            ...project,
+            wordsMin: 2600,
+            wordsMax: 3400,
+            minScore: 120,
+            budgetCents: 3000,
+            totalWords: 186000,
+            scoredChapters: 4,
+            health: 'green',
+            recovery: { needsHumanReview: false, partial: [] },
+            ...settings,
+          }),
+          delete: async () => ({ movedTo: '/tmp/inkcube-demo/backups/deleted-demo' }),
+          copy: async () => ({ ...project, id: 'demo-copy', title: '雾港档案·副本' }),
+          createSample: async () => project,
+          confirmStyle: async () => ({ stylePack: project.stylePack, confirmedAt: now }),
+          reconciliation: async () => ({ needsHumanReview: false, partial: [] }),
+          acknowledgeRecovery: async () => ({ needsHumanReview: false, partial: [] }),
         },
         chapter: {
           read: async (_projectId: string, no: number) => chapter(no),
@@ -220,6 +251,56 @@ export const test = base.extend({
               preview: chapter(no).text.slice(0, 40),
             },
           ],
+          revisionContent: async (_projectId: string, no: number) => ({
+            id: 'rev-2',
+            kind: 'draft',
+            actor: 'human:editor',
+            createdAt: now,
+            contentHash: 'hash-2',
+            preview: chapter(no).text.slice(0, 40),
+            content: chapter(no).text,
+          }),
+          restoreRevision: async (_projectId: string, no: number) => chapter(no),
+          compare: async (_projectId: string, no: number) => ({
+            chapterNo: no,
+            archivedAt: now,
+            archivedRevisionId: 'rev-1',
+            changedCharacters: 12,
+            insertedCharacters: 12,
+            deletedCharacters: 0,
+            changedParagraphs: 1,
+            hasArchivedVersion: true,
+          }),
+          issues: async () => [
+            {
+              code: 'R-P-01',
+              severity: 'blocking',
+              message: '章末钩子力度不足',
+              gate: 'PG-05',
+              anchor: { paragraph: 4, offsetFrom: 0, offsetTo: 6, quote: '账本最后一页' },
+              exempt: false,
+            },
+            {
+              code: 'R-F-06',
+              severity: 'advisory',
+              message: '段首空格',
+              gate: 'PG-04',
+              anchor: { paragraph: 0, offsetFrom: 0, offsetTo: 2, quote: '# 第4章' },
+              exempt: true,
+            },
+          ],
+          exemptions: async () => [],
+          exempt: async (_projectId: string, input: Record<string, unknown>) => ({
+            id: 'exempt-1',
+            projectId: project.id,
+            chapterNo: 4,
+            code: String(input.code),
+            reason: String(input.reason),
+            actor: 'human:author',
+            createdAt: now,
+          }),
+          reviseRounds: async () => 1,
+          rejectSuggestion: async () => undefined,
           snapshot: async (_projectId: string, no: number, _revisionId: string, name: string) => ({
             name: `ch00${no}-${name}.md`,
             path: `/tmp/inkcube-demo/snapshots/ch00${no}-${name}.md`,
@@ -410,6 +491,67 @@ export const test = base.extend({
               weight: 1,
             },
           ],
+          ledger: async () => ({
+            foreshadows: [
+              {
+                code: 'FS-001',
+                title: '账本名字',
+                state: 'advanced',
+                plantedChapter: 1,
+                plannedPayoff: 2,
+                paidChapter: null,
+                weight: 1,
+              },
+              {
+                code: 'FS-002',
+                title: '阿棠船票',
+                state: 'planted',
+                plantedChapter: 2,
+                plannedPayoff: 9,
+                paidChapter: null,
+                weight: 1,
+              },
+            ],
+            timeline: [
+              {
+                chapterNo: 1,
+                storyTime: '雾港夜-01',
+                summary: '沈砚拿到账本',
+                location: '第七码头',
+                cast: ['沈砚', '阿棠'],
+              },
+            ],
+            factions: [{ a: '沈砚', b: '老刁', relation: '敌对', since: 1, evidence: '码头对峙' }],
+            powers: [
+              {
+                owner: '沈砚',
+                name: '心眼',
+                level: '一阶',
+                cost: '记忆',
+                limits: '每日一次',
+                evidence: '看穿谎话',
+              },
+            ],
+            items: [
+              {
+                name: '账本',
+                owner: '沈砚',
+                state: 'holding',
+                chapterNo: 3,
+                evidence: '最后一页',
+              },
+            ],
+            addresses: [
+              {
+                from: '阿棠',
+                to: '沈砚',
+                term: '砚哥',
+                context: '私下',
+                evidence: '雾里相认',
+              },
+            ],
+            taboos: [{ scope: 'world', rule: '雾中不得点燃明火', penalty: '触发巡夜人追捕' }],
+          }),
         },
         trace: {
           runs: async () => [
@@ -462,6 +604,8 @@ export const test = base.extend({
           ],
           replay: async () => 'run-replay',
           fork: async () => 'run-fork',
+          report: async () => '# Run 报告\n',
+          verify: async () => ({ trace: true, sequence: true }),
         },
         plugins: {
           list: async () => plugins,
@@ -486,6 +630,14 @@ export const test = base.extend({
             contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 1 },
             devMode: false,
           }),
+          contributions: async () => [
+            {
+              pluginId: 'ink-plugin-gatepack-webnovel',
+              slot: 'quality.column',
+              id: 'gatepack-quality',
+              title: '禁词与平台合规',
+            },
+          ],
         },
         pipeline: {
           status: async () => ({
@@ -523,7 +675,72 @@ export const test = base.extend({
         },
         run: { cancel: async () => undefined, replay: async () => 'run' },
         events: { subscribe: async () => ({ events: [] }) },
-        fs: { pickDirectory: async () => '/tmp/inkcube-demo' },
+        fs: {
+          pickDirectory: async () => '/tmp/inkcube-demo',
+          pickFile: async () => '/tmp/inkcube-demo/import.txt',
+          reveal: async () => undefined,
+        },
+        import: {
+          preview: async () => ({
+            filePath: '/tmp/inkcube-demo/import.txt',
+            chapters: [
+              { title: '第一章 雾', content: '雾里有人。', startLine: 1, chars: 6 },
+              { title: '第二章 灯', content: '灯灭了。', startLine: 4, chars: 5 },
+            ],
+          }),
+          commit: async () => [chapter(1), chapter(2)],
+        },
+        export: {
+          project: async (_projectId: string, request: { format: string }) => ({
+            path: `/tmp/inkcube-demo/exports/book.${request.format}`,
+            bytes: 1024,
+            format: request.format,
+            submissionReport:
+              request.format === 'submission'
+                ? {
+                    checks: [
+                      {
+                        id: 'SC-01',
+                        name: '书名与标签',
+                        source: 'hybrid',
+                        weight: 2,
+                        passed: true,
+                        note: '书名 4 字，标签 3 个',
+                      },
+                    ],
+                    weightedScore: 19,
+                    maxScore: 19,
+                    passed: true,
+                    machinePassed: true,
+                    missing: [],
+                  }
+                : undefined,
+          }),
+        },
+        cost: {
+          summary: async () => ({
+            projectCents: 126,
+            todayCents: 42,
+            totalCents: 126,
+            tokensIn: 120000,
+            tokensOut: 48000,
+            chapterUsage: [{ chapterNo: 4, costCents: 42, tokensIn: 40000, tokensOut: 16000 }],
+            budgetCents: 3000,
+          }),
+        },
+        settings: {
+          get: async () => ({
+            theme: 'dark',
+            fontScale: 100,
+            reducedMotion: false,
+            language: 'zh-CN',
+            autoSave: true,
+            pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+            devMode: false,
+            backupRetention: 5,
+          }),
+          save: async (settings: Record<string, unknown>) => settings,
+        },
         nightRun: {
           start: async () => ({
             chapters: 1,

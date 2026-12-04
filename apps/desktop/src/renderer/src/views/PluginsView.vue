@@ -6,6 +6,7 @@ import type {
   PluginLifecycleEntry,
   PluginRuntimeSnapshot,
   PluginSummary,
+  PluginUiContribution,
 } from '@inkcube/contract'
 
 const message = useMessage()
@@ -52,11 +53,13 @@ const logsPlugin = ref<PluginSummary | null>(null)
 const logs = ref<PluginLifecycleEntry[]>([])
 const logsLoading = ref(false)
 const runtime = ref<PluginRuntimeSnapshot | null>(null)
+const contributions = ref<PluginUiContribution[]>([])
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     plugins.value = await window.ink.plugins.list()
     runtime.value = await window.ink.plugins.runtime()
+    contributions.value = await window.ink.plugins.contributions()
   } else {
     plugins.value = fallback
   }
@@ -184,6 +187,20 @@ onMounted(() => {
         <span class="ink-chip">stages {{ runtime.contributions.stages }}</span>
         <span class="ink-chip">ui {{ runtime.contributions.ui }}</span>
       </div>
+      <div v-if="contributions.length" class="contribution-list">
+        <div
+          v-for="entry in contributions"
+          :key="`${entry.pluginId}-${entry.id}`"
+          class="contribution-row"
+        >
+          <span class="mono ink-chip">{{ entry.slot }}</span>
+          <strong>{{ entry.title }}</strong>
+          <span class="ink-muted">{{ entry.pluginId }}</span>
+        </div>
+      </div>
+      <p v-else-if="runtime.contributions.ui > 0" class="panel-note">
+        UI 贡献点在插件运行时中已注册，等待渲染侧挂载。
+      </p>
       <div v-if="runtime.plugins.length" class="runtime-list">
         <div v-for="info in runtime.plugins" :key="info.id" class="runtime-row">
           <span class="mono">{{ info.id }}</span>

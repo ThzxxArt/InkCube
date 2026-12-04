@@ -8,6 +8,7 @@ export interface CompletionRequest {
   messages: ChatMessage[]
   temperature?: number
   maxTokens?: number
+  signal?: AbortSignal
 }
 
 export interface CompletionResponse {

@@ -494,7 +494,7 @@ const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const HALF_WIDTH_PUNCT = /[\u4e00-\u9fff][,.?!:;][\u4e00-\u9fff]/u
 const ZERO_WIDTH = /[\u200B-\u200F\uFEFF]/u
 const HTML_TAG = /<[a-zA-Z/][^>]*>/u
-const MARKDOWN_RESIDUE = /(\*\*|__|```|^\s*[-+*]\s)/mu
+const MARKDOWN_RESIDUE = /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s)/mu
 const CHAPTER_TITLE = /^# 第[0-9]+章\s+.+/u
 
 function finding(code: string, message: string, quote?: string): LintFinding {

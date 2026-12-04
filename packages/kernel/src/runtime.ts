@@ -89,7 +89,7 @@ export class PluginContextImpl implements PluginContext {
     slot: Parameters<PluginContext['registerUi']>[0],
     contribution: Parameters<PluginContext['registerUi']>[1],
   ): void {
-    this.cordis.effect(() => this.registry.registerUi(slot, contribution))
+    this.cordis.effect(() => this.registry.registerUi(slot, contribution, this.manifest.id))
   }
 
   async invokeTool(

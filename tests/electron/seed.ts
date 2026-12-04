@@ -47,6 +47,7 @@ try {
     budgetCents: 3000,
     rootPath: root,
   })
+  service.confirmStyle(root)
 
   for (let chapterNo = 1; chapterNo <= 6; chapterNo += 1) {
     service.saveChapterPlan(root, chapterNo, {

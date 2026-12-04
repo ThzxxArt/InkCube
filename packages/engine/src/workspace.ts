@@ -1,36 +1,63 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
 import type {
   BriefInfo,
   BlueprintGateStatus,
+  ChapterArchiveComparison,
+  ChapterIssue,
   ChapterPlanInput,
+  ChapterRevisionDetail,
   ChapterRevisionSummary,
   ChapterSnapshotFile,
   CheckpointSettings,
   CheckpointStatus,
   CheckpointSample,
+  CostSummary,
   CreateProjectInput,
   ForeshadowLedgerRow,
+  GateExemption,
+  GateExemptionInput,
   GateReport,
   LedgerConflict,
   OutlineRow,
   PipelineStage,
+  ProjectCopyInput,
+  ProjectDeleteInput,
+  ProjectDetail,
+  ProjectSettingsInput,
   ProjectSummary,
+  RecoveryStatus,
   ReviewDetail,
+  RunEvent,
   Stage,
   WorldEntity,
   WorldEntityInput,
+  WorldLedgerOverview,
 } from '@inkcube/contract'
 import {
   assertLegalTransition,
   countChars,
   computeScore,
+  createAnchor,
+  diffParagraphs,
+  diffText,
   extractChapterTitle,
+  isLegalTransition,
   STAGE_INDEX,
 } from '@inkcube/domain'
-import { detectAll, type LedgerSnapshot } from '@inkcube/rules'
+import { detectAll, RULE_CODE_MAP, type LedgerSnapshot } from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
@@ -61,6 +88,8 @@ export interface QualityRow {
   wordCount: number
   score: number | null
   blockingCount: number
+  modelScore?: number | null
+  machineTotal?: number | null
 }
 
 export interface ProjectSettings {
@@ -160,6 +189,349 @@ export class WorkspaceService {
     return root
   }
 
+  detail(rootPathInput: string): ProjectDetail {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const summary = this.projects.summary(root)
+    const settings = this.projectSettings(root)
+    const totals = handle.database.db
+      .prepare(
+        `SELECT COALESCE(SUM(word_count), 0) AS words,
+                COALESCE(SUM(CASE WHEN score IS NOT NULL THEN 1 ELSE 0 END), 0) AS scored
+         FROM chapter WHERE project_id = ?`,
+      )
+      .get(handle.id) as { words: number; scored: number }
+    const health =
+      summary.averageScore === null
+        ? 'green'
+        : summary.averageScore >= settings.minScore
+          ? 'green'
+          : summary.averageScore >= settings.minScore - 15
+            ? 'yellow'
+            : 'red'
+    return {
+      ...summary,
+      ...settings,
+      totalWords: totals.words,
+      scoredChapters: totals.scored,
+      health,
+      recovery: this.recoveryStatus(root),
+    }
+  }
+
+  updateProject(rootPathInput: string, input: ProjectSettingsInput): ProjectDetail {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const current = this.projectSettings(root)
+    const next = {
+      wordsMin: input.wordsMin ?? current.wordsMin,
+      wordsMax: input.wordsMax ?? current.wordsMax,
+      minScore: input.minScore ?? current.minScore,
+      budgetCents: input.budgetCents ?? current.budgetCents,
+      totalChapters:
+        input.totalChapters ??
+        (
+          handle.database.db
+            .prepare('SELECT total_chapters FROM project WHERE id = ?')
+            .get(handle.id) as { total_chapters: number }
+        ).total_chapters,
+    }
+    if (!Number.isInteger(next.wordsMin) || next.wordsMin <= 0) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最少字数必须是正整数')
+    }
+    if (!Number.isInteger(next.wordsMax) || next.wordsMax <= next.wordsMin) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最多字数必须大于最少字数')
+    }
+    if (!Number.isInteger(next.minScore) || next.minScore < 90 || next.minScore > 140) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '评分门槛必须在 [90,140]')
+    }
+    if (!Number.isInteger(next.budgetCents) || next.budgetCents <= 0) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '项目预算必须大于 0')
+    }
+    if (!Number.isInteger(next.totalChapters) || next.totalChapters < 1) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '目标章数必须 ≥ 1')
+    }
+    handle.database.db
+      .prepare(
+        `UPDATE project SET words_min = ?, words_max = ?, min_score = ?,
+         budget_cents = ?, total_chapters = ? WHERE id = ?`,
+      )
+      .run(
+        next.wordsMin,
+        next.wordsMax,
+        next.minScore,
+        next.budgetCents,
+        next.totalChapters,
+        handle.id,
+      )
+    return this.detail(root)
+  }
+
+  deleteProject(input: ProjectDeleteInput): { movedTo: string } {
+    const root = this.rootFor(input.projectId)
+    if (!root) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${input.projectId}`)
+    const summary = this.projects.summary(root)
+    if (input.confirmTitle.trim() !== summary.title) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '删除确认书名不一致')
+    }
+    this.close(root)
+    const backupRoot = join(dirname(this.shelfPath), 'backups')
+    mkdirSync(backupRoot, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const target = join(backupRoot, `deleted-${stamp}-${summary.id.slice(0, 8)}`)
+    try {
+      renameSync(root, target)
+    } catch {
+      cpSync(root, target, { recursive: true })
+      rmSync(root, { recursive: true, force: true })
+    }
+    this.removeFromShelf(root)
+    return { movedTo: target }
+  }
+
+  copyProject(input: ProjectCopyInput): ProjectSummary {
+    const sourceRoot = this.rootFor(input.projectId)
+    if (!sourceRoot) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${input.projectId}`)
+    const source = this.projects.summary(sourceRoot)
+    const settings = this.projectSettings(sourceRoot)
+    if (!input.title.trim()) throw new InkError('INK_PROJECT_INVALID_FIELD', '书名不能为空')
+    if (!input.rootPath.trim()) throw new InkError('INK_PROJECT_INVALID_FIELD', '目标目录不能为空')
+    const destination = resolve(input.rootPath)
+    if (
+      destination === resolve(sourceRoot) ||
+      destination.startsWith(`${resolve(sourceRoot)}${sep}`)
+    ) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', '复制目标不能位于源项目目录内')
+    }
+    const handle = this.projects.create({
+      title: input.title.trim(),
+      genre: source.genre,
+      platform: source.platform,
+      stylePack: source.stylePack,
+      totalChapters: source.totalChapters,
+      wordsMin: settings.wordsMin,
+      wordsMax: settings.wordsMax,
+      budgetCents: settings.budgetCents,
+      rootPath: input.rootPath,
+    })
+    this.handles.set(handle.rootPath, handle)
+    this.register(handle.rootPath)
+    this.confirmStyle(handle.rootPath)
+    for (const directory of ['outline', 'ledger']) {
+      const from = join(sourceRoot, directory)
+      if (existsSync(from)) cpSync(from, join(handle.rootPath, directory), { recursive: true })
+    }
+    this.copyLedgerTables(handle, sourceRoot, source.id)
+    return this.projects.summary(handle.rootPath)
+  }
+
+  /**
+   * 内置示例项目：3 章已归档 + 完整设定集 + 第 4 章章卡。
+   * 全部由真实 ArchiveService 写盘，而不是静态夹具阅读器。
+   */
+  async createSampleProject(rootPathInput?: string): Promise<ProjectSummary> {
+    const root = resolve(
+      rootPathInput?.trim() || join(dirname(this.shelfPath), 'samples', 'wugang-archive'),
+    )
+    if (existsSync(join(root, 'inkcube.db'))) {
+      const summary = this.open(root)
+      return summary
+    }
+    const handle = this.projects.create({
+      title: '雾港档案',
+      genre: '悬疑',
+      platform: 'fanqie',
+      stylePack: 'cold-suspense',
+      totalChapters: 12,
+      wordsMin: 120,
+      wordsMax: 3000,
+      budgetCents: 3000,
+      rootPath: root,
+    })
+    this.handles.set(handle.rootPath, handle)
+    this.register(handle.rootPath)
+    const project = this.projects.summary(root)
+    this.confirmStyle(root)
+    const blueprint = {
+      schema: 'inkcube/blueprint@1',
+      generatedAt: new Date().toISOString(),
+      projectId: project.id,
+      logline: '一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。',
+      themes: ['身份', '债务', '雾港'],
+      worldRules: [
+        { title: '雾中视觉半径', detail: '浓雾里视觉半径不足五米，听觉比视觉可靠。' },
+        { title: '东区断电', detail: '第七码头东区入夜后固定断电，只能靠煤油灯。' },
+      ],
+      factions: [{ name: '码头公会', goal: '垄断雾港夜间货运' }],
+      characters: [
+        { name: '沈砚', role: '主角', motivation: '查清妹妹失踪', locked: '左眼有疤' },
+        { name: '阿棠', role: '引路人', motivation: '赎回旧船', locked: '旧船票编号 0713' },
+      ],
+      volumes: [{ title: '第一卷 雾港夜航', chapters: 6, arc: '从替人跑腿到发现账本秘密' }],
+      foreshadows: [{ code: 'FS-001', title: '账本最后一页的名字', payoffChapter: 9 }],
+    }
+    this.writeYaml(root, 'outline', 'blueprint.yaml', blueprint)
+    const digest = `sha256:${sha256(readFileSync(join(root, 'outline', 'blueprint.yaml'), 'utf8'))}`
+    this.writeYaml(root, 'state', 'blueprint-gate.yaml', {
+      schema: 'inkcube/g-b@1',
+      digest,
+      acceptedAt: new Date().toISOString(),
+    })
+    for (let chapterNo = 1; chapterNo <= 4; chapterNo += 1) {
+      const plan = samplePlan(chapterNo)
+      this.saveChapterPlan(root, chapterNo, plan)
+      this.savePlannedChapter(root, chapterNo, plan.title)
+    }
+    const scores = Object.fromEntries(
+      Object.entries(sampleScores()).map(([id, score]) => [id, score]),
+    )
+    for (let chapterNo = 1; chapterNo <= 3; chapterNo += 1) {
+      const text = sampleChapterText(chapterNo)
+      this.saveDraft(root, chapterNo, text, 'human:sample')
+      this.saveReview(root, chapterNo, {
+        schema: 'inkcube/review@1',
+        chapter: chapterNo,
+        subjectHash: sha256(text),
+        scores,
+        total: 128,
+        issues: [],
+        proofs: sampleProofs(),
+      })
+      this.saveSummary(root, chapterNo, sampleSummary(chapterNo), {
+        nextChapter: chapterNo + 1,
+        openThreads: ['账本最后一页的名字'],
+        notes: '继续沿账本追查',
+      })
+      await new ArchiveService(root, handle.database).archive({
+        projectId: project.id,
+        chapterNo,
+        title: samplePlan(chapterNo).title,
+        content: text,
+        score: 128,
+      })
+      this.markStage(root, chapterNo, 'done')
+    }
+    this.applyLedgerDelta(root, 3, sampleLedger())
+    handle.database.db
+      .prepare(
+        `INSERT INTO ledger_taboo (id, project_id, scope, rule, penalty)
+         VALUES (?, ?, 'world', '雾中不得点燃明火', '触发巡夜人追捕')`,
+      )
+      .run(randomUUID(), project.id)
+    const trace = new TraceService(handle.database)
+    const run = trace.startRun({
+      projectId: project.id,
+      chapterNo: 4,
+      agentId: 'outliner',
+      stage: 'P2',
+      model: 'deepseek-v4-flash',
+    })
+    trace.appendRequest(run.id, {
+      messages: [
+        { role: 'system', content: '你是 InkCube 的章卡策划。' },
+        { role: 'user', content: '为《雾港档案》设计第 4 章章卡。' },
+      ],
+      model: 'deepseek-v4-flash',
+      temperature: 0.9,
+      maxOutputTokens: 1800,
+    })
+    trace.append(run.id, 'assistant', {
+      content: JSON.stringify(samplePlan(4)),
+    })
+    trace.finishRun(run.id, 'ok')
+    this.markStage(root, 4, 'P2')
+    return this.projects.summary(root)
+  }
+
+  confirmStyle(rootPathInput: string): {
+    stylePack: ProjectSummary['stylePack']
+    confirmedAt: string
+  } {
+    const { root } = this.handleFor(rootPathInput)
+    const project = this.projects.summary(root)
+    const confirmedAt = new Date().toISOString()
+    this.writeYaml(root, 'state', 'style-gate.yaml', {
+      schema: 'inkcube/g-a@1',
+      stylePack: project.stylePack,
+      confirmedAt,
+    })
+    return { stylePack: project.stylePack, confirmedAt }
+  }
+
+  nextChapterNo(rootPathInput: string): number {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare('SELECT no, status FROM chapter WHERE project_id = ? ORDER BY no')
+      .all(handle.id) as Array<{ no: number; status: string }>
+    const unfinished = rows.find((row) => row.status !== 'done')
+    if (unfinished) return unfinished.no
+    const max = rows.reduce((value, row) => Math.max(value, row.no), 0)
+    return max + 1
+  }
+
+  recoveryStatus(rootPathInput: string): RecoveryStatus {
+    const { root } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'state', 'recovery.json'))
+    if (!raw || raw.acknowledgedAt) {
+      return {
+        needsHumanReview: false,
+        partial: Array.isArray(raw?.partial) ? raw.partial.map(String) : [],
+      }
+    }
+    const partial = Array.isArray(raw.partial) ? raw.partial.map(String) : []
+    return {
+      needsHumanReview: partial.length > 0,
+      partial,
+      at: typeof raw.at === 'string' ? raw.at : undefined,
+      note: typeof raw.note === 'string' ? raw.note : undefined,
+    }
+  }
+
+  acknowledgeRecovery(rootPathInput: string): RecoveryStatus {
+    const { root } = this.handleFor(rootPathInput)
+    const current = this.recoveryStatus(root)
+    if (current.partial.length === 0) return current
+    this.writeYaml(root, 'state', 'recovery.json', {
+      schema: 'inkcube/recovery@1',
+      partial: current.partial,
+      at: current.at ?? new Date().toISOString(),
+      acknowledgedAt: new Date().toISOString(),
+      note: current.note ?? '',
+    })
+    return this.recoveryStatus(root)
+  }
+
+  /**
+   * 启动恢复：扫描所有书架项目的 journal.jsonl，补写 complete 或回滚 partial。
+   * partial 项目写 state/recovery.json，供 UI 显示人工复核横幅。
+   */
+  recoverAll(): RecoveryStatus[] {
+    const results: RecoveryStatus[] = []
+    for (const root of this.shelfRoots()) {
+      const wasOpen = this.handles.has(resolve(root))
+      try {
+        const { handle } = this.handleFor(root)
+        const report = new ArchiveService(root, handle.database).recover()
+        if (report.partial.length > 0) {
+          this.writeYaml(root, 'state', 'recovery.json', {
+            schema: 'inkcube/recovery@1',
+            partial: report.partial,
+            at: new Date().toISOString(),
+            note: '崩溃恢复检测到半归档，已用备份回滚；请人工复核章节。',
+          })
+        }
+        results.push(this.recoveryStatus(root))
+      } catch (error) {
+        results.push({
+          needsHumanReview: true,
+          partial: [root],
+          note: error instanceof Error ? error.message : String(error),
+        })
+      } finally {
+        if (!wasOpen) this.close(root)
+      }
+    }
+    return results
+  }
+
   readChapter(rootPathInput: string, chapterNo: number): ChapterSnapshot {
     const { root, handle } = this.handleFor(rootPathInput)
     const row = handle.database.db
@@ -193,8 +565,15 @@ export class WorkspaceService {
     chapterNo: number,
     text: string,
     actor = 'human:editor',
+    kind: 'draft' | 'revise' | 'patch' | 'reopen' | 'rollback' = 'draft',
   ): ChapterSnapshot {
     const { root, handle } = this.handleFor(rootPathInput)
+    const existing = handle.database.db
+      .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = ?')
+      .get(handle.id, chapterNo) as { status: string } | undefined
+    if (existing?.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开（P3）再保存')
+    }
     const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text, 'utf8')
@@ -213,9 +592,9 @@ export class WorkspaceService {
       handle.database.db
         .prepare(
           `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
-           VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
         )
-        .run(randomUUID(), handle.id, chapterNo, text, hash, new Date().toISOString(), actor)
+        .run(randomUUID(), handle.id, chapterNo, kind, text, hash, new Date().toISOString(), actor)
     })
     return this.readChapter(root, chapterNo)
   }
@@ -248,6 +627,262 @@ export class WorkspaceService {
       contentHash: row.content_hash,
       preview: row.preview.replace(/\s+/gu, ' ').trim(),
     }))
+  }
+
+  revisionContent(
+    rootPathInput: string,
+    chapterNo: number,
+    revisionId: string,
+  ): ChapterRevisionDetail {
+    const { handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare(
+        `SELECT id, kind, actor, created_at, content_hash, content
+         FROM revision WHERE id = ? AND project_id = ? AND chapter_no = ?`,
+      )
+      .get(revisionId, handle.id, chapterNo) as
+      | {
+          id: string
+          kind: string
+          actor: string
+          created_at: string
+          content_hash: string
+          content: string
+        }
+      | undefined
+    if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', '修订版本不存在')
+    return {
+      id: row.id,
+      kind: row.kind,
+      actor: row.actor,
+      createdAt: row.created_at,
+      contentHash: row.content_hash,
+      preview: row.content.replace(/\s+/gu, ' ').trim().slice(0, 160),
+      content: row.content,
+    }
+  }
+
+  restoreRevision(
+    rootPathInput: string,
+    chapterNo: number,
+    revisionId: string,
+    reason = '',
+  ): ChapterSnapshot {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    if (chapter.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章需先重开（P3）才能恢复历史版本')
+    }
+    const detail = this.revisionContent(root, chapterNo, revisionId)
+    const path = join(root, 'chapters', `chapter-${padded(chapterNo)}.md`)
+    const hash = sha256(detail.content)
+    const title = extractChapterTitle(detail.content, chapter.title)
+    handle.database.transaction(() => {
+      writeFileSync(path, detail.content, 'utf8')
+      handle.database.db
+        .prepare(
+          `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+           VALUES (?, ?, ?, 'rollback', ?, ?, ?, ?, 'human:restore')`,
+        )
+        .run(
+          randomUUID(),
+          handle.id,
+          chapterNo,
+          detail.content,
+          hash,
+          chapter.contentHash,
+          new Date().toISOString(),
+        )
+      handle.database.db
+        .prepare(
+          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
+           ON CONFLICT(project_id, no) DO UPDATE SET
+             title = excluded.title, status = 'P3', word_count = excluded.word_count,
+             content_hash = excluded.content_hash, archived_at = NULL`,
+        )
+        .run(handle.id, chapterNo, title, countChars(detail.content), hash)
+      this.writeRevisionNote(root, chapterNo, reason || '恢复历史版本', handle.id)
+    })
+    return this.readChapter(root, chapterNo)
+  }
+
+  compareWithArchive(rootPathInput: string, chapterNo: number): ChapterArchiveComparison {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    const archived = handle.database.db
+      .prepare(
+        `SELECT id, content, created_at FROM revision
+         WHERE project_id = ? AND chapter_no = ? AND actor = 'engine'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(handle.id, chapterNo) as { id: string; content: string; created_at: string } | undefined
+    if (!archived) {
+      return {
+        chapterNo,
+        archivedAt: null,
+        archivedRevisionId: null,
+        changedCharacters: 0,
+        insertedCharacters: 0,
+        deletedCharacters: 0,
+        changedParagraphs: 0,
+        hasArchivedVersion: false,
+      }
+    }
+    const operations = diffText(archived.content, chapter.text)
+    const inserted = operations
+      .filter((item) => item.type === 'insert')
+      .reduce((sum, item) => sum + [...item.value].length, 0)
+    const deleted = operations
+      .filter((item) => item.type === 'delete')
+      .reduce((sum, item) => sum + [...item.value].length, 0)
+    const hunks = diffParagraphs(archived.content, chapter.text)
+    return {
+      chapterNo,
+      archivedAt: archived.created_at,
+      archivedRevisionId: archived.id,
+      changedCharacters: inserted + deleted,
+      insertedCharacters: inserted,
+      deletedCharacters: deleted,
+      changedParagraphs: hunks.filter((hunk) => hunk.changed).length,
+      hasArchivedVersion: true,
+    }
+  }
+
+  issues(rootPathInput: string, chapterNo: number): ChapterIssue[] {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const text = this.readChapter(root, chapterNo).text
+    const exemptions = new Map(
+      this.exemptions(root, chapterNo).map((item) => [item.code, item.reason]),
+    )
+    const row = handle.database.db
+      .prepare(
+        `SELECT stage, blocking_json, advisory_json FROM gate_result
+         WHERE project_id = ? AND chapter_no = ?
+         ORDER BY evaluated_at DESC LIMIT 1`,
+      )
+      .get(handle.id, chapterNo) as
+      { stage: string; blocking_json: string; advisory_json: string } | undefined
+    const issues: ChapterIssue[] = []
+    const add = (value: unknown, severity: 'blocking' | 'advisory' | 'report'): void => {
+      if (!value || typeof value !== 'object') return
+      const item = value as Record<string, unknown>
+      const quote =
+        item.anchor && typeof item.anchor === 'object'
+          ? String((item.anchor as { quote?: unknown }).quote ?? '')
+          : typeof item.quote === 'string'
+            ? item.quote
+            : ''
+      const anchor = quote ? createAnchor(text, quote) : null
+      const code = String(item.code ?? 'R-X-00')
+      const reason = exemptions.get(code)
+      issues.push({
+        code,
+        severity: item.severity === 'blocking' ? 'blocking' : severity,
+        message: String(item.message ?? ''),
+        gate:
+          typeof item.gate === 'string' && /^(PG|XG)-/u.test(item.gate)
+            ? (item.gate as ChapterIssue['gate'])
+            : undefined,
+        anchor: anchor ?? undefined,
+        fixHint: typeof item.fixHint === 'string' ? item.fixHint : undefined,
+        exempted: reason !== undefined,
+        exempt: RULE_CODE_MAP.get(code)?.exempt === true,
+        exemptionReason: reason,
+      })
+    }
+    if (row) {
+      for (const item of parseJsonArray(row.blocking_json)) add(item, 'blocking')
+      for (const item of parseJsonArray(row.advisory_json)) add(item, 'advisory')
+    } else {
+      const review = this.readReview(root, chapterNo)
+      const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
+      for (const item of reviewIssues) add(item, 'advisory')
+    }
+    return issues
+  }
+
+  exemptions(rootPathInput: string, chapterNo?: number): GateExemption[] {
+    const { root } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'state', 'exemptions.yaml'))
+    const list = Array.isArray(raw?.items) ? raw.items : []
+    const now = Date.now()
+    return list
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        id: String(item.id ?? ''),
+        projectId: String(item.projectId ?? ''),
+        chapterNo: Number(item.chapterNo ?? 0),
+        code: String(item.code ?? ''),
+        reason: String(item.reason ?? ''),
+        actor: String(item.actor ?? 'human:author'),
+        createdAt: String(item.createdAt ?? ''),
+        expiresAt: typeof item.expiresAt === 'string' ? item.expiresAt : undefined,
+      }))
+      .filter(
+        (item) =>
+          (chapterNo === undefined || item.chapterNo === chapterNo) &&
+          (!item.expiresAt || Date.parse(item.expiresAt) > now),
+      )
+  }
+
+  saveExemption(rootPathInput: string, input: GateExemptionInput): GateExemption {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const definition = RULE_CODE_MAP.get(input.code)
+    if (!definition || !definition.exempt) {
+      throw new InkError(
+        'INK_GATE_EXEMPTION_DENIED',
+        `${input.code} 不允许豁免；只能修改正文或先解锁设定`,
+      )
+    }
+    if (input.reason.trim().length < 10) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '豁免理由至少 10 个字')
+    }
+    const items = this.exemptions(root)
+    const exemption: GateExemption = {
+      id: randomUUID(),
+      projectId: handle.id,
+      chapterNo: input.chapterNo,
+      code: input.code,
+      reason: input.reason.trim(),
+      actor: 'human:author',
+      createdAt: new Date().toISOString(),
+    }
+    const next = [
+      ...items.filter((item) => !(item.chapterNo === input.chapterNo && item.code === input.code)),
+      exemption,
+    ]
+    this.writeYaml(root, 'state', 'exemptions.yaml', {
+      schema: 'inkcube/exemptions@1',
+      items: next,
+    })
+    return exemption
+  }
+
+  recordSuggestionRejection(rootPathInput: string, chapterNo: number, reason: string): void {
+    if (reason.trim().length < 5) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '拒绝理由至少 5 个字')
+    }
+    const { root, handle } = this.handleFor(rootPathInput)
+    this.writeRevisionNote(root, chapterNo, `拒绝 P5 建议：${reason.trim()}`, handle.id)
+  }
+
+  revisionRounds(rootPathInput: string, chapterNo: number): number {
+    const { root } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'state', `revise-${padded(chapterNo)}.json`))
+    return typeof raw?.rounds === 'number' && Number.isFinite(raw.rounds) ? raw.rounds : 0
+  }
+
+  incrementRevisionRound(rootPathInput: string, chapterNo: number): number {
+    const { root } = this.handleFor(rootPathInput)
+    const rounds = this.revisionRounds(root, chapterNo) + 1
+    this.writeYaml(root, 'state', `revise-${padded(chapterNo)}.json`, {
+      schema: 'inkcube/revise-rounds@1',
+      chapterNo,
+      rounds,
+      updatedAt: new Date().toISOString(),
+    })
+    return rounds
   }
 
   snapshotRevision(
@@ -353,12 +988,16 @@ export class WorkspaceService {
         `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
       )
     }
-    const { handle } = this.handleFor(rootPathInput)
+    const { root, handle } = this.handleFor(rootPathInput)
     const current = this.pipelineStatus(rootPathInput, chapterNo).stage as Stage
     assertLegalTransition(current, to)
     const crossRollback = STAGE_INDEX[current] - STAGE_INDEX[to] > 1
+    const backward =
+      STAGE_INDEX[to] < STAGE_INDEX[current] &&
+      !(current === 'P5' && to === 'P4') &&
+      !(current === 'P6' && to === 'P5')
     if (
-      (to === 'idle' || (current === 'done' && to === 'P3') || crossRollback) &&
+      (to === 'idle' || (current === 'done' && to === 'P3') || crossRollback || backward) &&
       !reason?.trim()
     ) {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', '该阶段迁移必须填写 reason', {
@@ -382,6 +1021,9 @@ export class WorkspaceService {
           .run(to, handle.id, chapterNo)
       }
     })
+    if (to === 'P3') {
+      rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
+    }
     return { stage: to, updatedAt: new Date(now).toISOString() }
   }
 
@@ -413,13 +1055,24 @@ export class WorkspaceService {
       throw new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图')
     }
     const { root, handle } = this.handleFor(rootPathInput)
+    const currentStage = this.pipelineStatus(root, chapterNo).stage as Stage
+    if (currentStage !== stage) {
+      if (!isLegalTransition(currentStage, stage)) {
+        throw new InkError(
+          'INK_STAGE_ILLEGAL_TRANSITION',
+          `当前阶段 ${currentStage} 不能提交 ${stage}`,
+          { from: currentStage, to: stage },
+        )
+      }
+    }
     if (idemKey) {
       const cached = handle.database.db
-        .prepare('SELECT result_json FROM idem_key WHERE key = ?')
-        .get(idemKey) as { result_json: string | null } | undefined
-      if (cached?.result_json) {
+        .prepare('SELECT result_json, created_at FROM idem_key WHERE key = ?')
+        .get(idemKey) as { result_json: string | null; created_at: number } | undefined
+      if (cached?.result_json && Date.now() - cached.created_at <= 10 * 60 * 1000) {
         return { ...(JSON.parse(cached.result_json) as GateReport), idempotent: true }
       }
+      if (cached) handle.database.db.prepare('DELETE FROM idem_key WHERE key = ?').run(idemKey)
     }
     const project = this.projects.summary(root)
     const settings = this.projectSettings(root)
@@ -427,7 +1080,6 @@ export class WorkspaceService {
     const text = textInput ?? chapter.text
     const subjectHash = sha256(text)
     const reviewRaw = this.readReview(root, chapterNo)
-    const review = toGateReview(reviewRaw, subjectHash)
     const plan = this.readChapterPlan(root, chapterNo)
     const summaryCard = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
     const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
@@ -443,16 +1095,44 @@ export class WorkspaceService {
             note: typeof item.note === 'string' ? item.note : undefined,
           }))
       : []
+    const ledger = this.ledgerSnapshot(root)
+    const entityNames = (ledger.entities ?? []).flatMap((entity) => [
+      entity.name,
+      ...(entity.aliases ?? []),
+    ])
     const machine = scoreMachine(text, {
       genre: project.genre,
       wordsMin: settings.wordsMin,
       wordsMax: settings.wordsMax,
+      entityNames,
+      semantic,
     })
+    const mergedReview: Record<string, unknown> | null = reviewRaw
+      ? {
+          ...reviewRaw,
+          modelScores: reviewRaw.modelScores ?? reviewRaw.scores,
+          scores: mergeMachineScores(reviewRaw.scores, machine.dimensions),
+          machine: { dimensions: machine.dimensions, hits: machine.hits },
+          machineScoredAt: new Date().toISOString(),
+        }
+      : null
+    const review = toGateReview(mergedReview, subjectHash)
+    if (mergedReview) {
+      if (review?.scores) mergedReview.total = computeScore(chapterNo, review.scores).total
+      this.saveReview(root, chapterNo, mergedReview)
+    }
+    const previousRow = handle.database.db
+      .prepare(
+        'SELECT score, blocking_count FROM pipeline_state WHERE project_id = ? AND chapter_no = ?',
+      )
+      .get(handle.id, chapterNo) as { score: number | null; blocking_count: number } | undefined
+    const previousScore = previousRow?.score ?? chapter.score ?? undefined
+    const rounds = this.revisionRounds(root, chapterNo)
     const artifact = (schema: string): { schema: string; hash: string } => ({
       schema,
       hash: subjectHash,
     })
-    const report = evaluateGates({
+    const rawReport = evaluateGates({
       stage,
       chapterNo,
       projectId: project.id,
@@ -474,9 +1154,9 @@ export class WorkspaceService {
       check: {
         subjectHash,
         machine: {
-          hits: machine.hits.map((hit) => ({
-            code: hit.code,
-            severity: 'advisory',
+          hits: machine.findings.map((finding) => ({
+            code: finding.code,
+            severity: finding.severity,
             count: 1,
           })),
         },
@@ -496,15 +1176,17 @@ export class WorkspaceService {
       },
       summaryCard: summaryCard ?? undefined,
       handoff: handoff ?? undefined,
-      ledger: this.ledgerSnapshot(root),
+      ledger,
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
-      rounds: 0,
+      previousScore,
+      rounds,
       maxReviseRounds: 3,
       stylePack: project.stylePack,
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,
     })
+    const report = this.applyExemptions(root, chapterNo, rawReport)
     const now = Date.now()
     handle.database.transaction(() => {
       handle.database.db
@@ -525,6 +1207,34 @@ export class WorkspaceService {
           report.evaluatedAt,
         )
       handle.database.db
+        .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
+        .run(project.id, chapterNo)
+      const machineScores = [
+        ['R-W-08', 8],
+        ['R-W-10', 6],
+        ['R-W-13', 6],
+        ['R-W-14', 5],
+        ['R-W-15', 4],
+      ] as const
+      for (const [dimension, max] of machineScores) {
+        const effective = machine.dimensions[dimension]
+        handle.database.db
+          .prepare(
+            `INSERT INTO machine_score (id, project_id, chapter_no, dimension, max, deduction, effective, hits_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            randomUUID(),
+            project.id,
+            chapterNo,
+            dimension,
+            max,
+            Math.max(0, max - effective),
+            effective,
+            JSON.stringify(machine.hits.filter((hit) => hit.dimension === dimension)),
+          )
+      }
+      handle.database.db
         .prepare(
           `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
            VALUES (?, ?, ?, ?, ?, ?)
@@ -542,6 +1252,9 @@ export class WorkspaceService {
         )
       if (idemKey) {
         handle.database.db
+          .prepare('DELETE FROM idem_key WHERE created_at < ?')
+          .run(now - 10 * 60 * 1000)
+        handle.database.db
           .prepare(
             `INSERT INTO idem_key (key, caller, result_json, created_at)
              VALUES (?, ?, ?, ?)
@@ -550,11 +1263,42 @@ export class WorkspaceService {
           .run(idemKey, `pipeline.submit:${stage}:${chapterNo}`, JSON.stringify(report), now)
       }
     })
+    this.traceGate(handle, project.id, chapterNo, stage, report)
     return { ...report, idempotent: false }
   }
 
+  private traceGate(
+    handle: ProjectHandle,
+    projectId: string,
+    chapterNo: number,
+    stage: PipelineStage,
+    report: GateReport,
+  ): void {
+    try {
+      const trace = new TraceService(handle.database)
+      const run = trace.startRun({
+        projectId,
+        chapterNo,
+        agentId: 'engine',
+        stage,
+        model: 'machine',
+      })
+      trace.append(run.id, 'gate', {
+        pass: report.pass,
+        stage,
+        blocking: report.blocking,
+        advisory: report.advisory,
+        rulepackVersion: report.rulepackVersion,
+        exemptions: report.exemptions ?? [],
+      })
+      trace.finishRun(run.id, 'ok')
+    } catch {
+      // 轨迹写入失败不影响门控主流程；下一次提交或 run 仍可审计
+    }
+  }
+
   quality(rootPathInput: string): QualityRow[] {
-    const { handle } = this.handleFor(rootPathInput)
+    const { root, handle } = this.handleFor(rootPathInput)
     const rows = handle.database.db
       .prepare(
         `SELECT c.no, c.title, c.status, c.word_count, c.score, COALESCE(p.blocking_count, 0) AS blocking_count
@@ -569,14 +1313,31 @@ export class WorkspaceService {
       score: number | null
       blocking_count: number
     }>
-    return rows.map((row) => ({
-      chapterNo: row.no,
-      title: row.title,
-      status: row.status,
-      wordCount: row.word_count,
-      score: row.score,
-      blockingCount: row.blocking_count,
-    }))
+    return rows.map((row) => {
+      const review = this.readReview(root, row.no)
+      const modelValues = recordScores(
+        review?.modelScores && typeof review.modelScores === 'object'
+          ? review.modelScores
+          : review?.scores,
+      )
+      const machine = review?.machine as { dimensions?: Record<string, unknown> } | undefined
+      const machineTotal = machine?.dimensions
+        ? Object.values(machine.dimensions).reduce<number>(
+            (sum, value) => sum + (typeof value === 'number' ? value : 0),
+            0,
+          )
+        : null
+      return {
+        chapterNo: row.no,
+        title: row.title,
+        status: row.status,
+        wordCount: row.word_count,
+        score: row.score,
+        blockingCount: row.blocking_count,
+        modelScore: review ? computeScore(row.no, modelValues).total : null,
+        machineTotal,
+      }
+    })
   }
 
   outline(rootPathInput: string): OutlineRow[] {
@@ -809,6 +1570,130 @@ export class WorkspaceService {
     }))
   }
 
+  ledgerOverview(rootPathInput: string): WorldLedgerOverview {
+    const { handle } = this.handleFor(rootPathInput)
+    const db = handle.database.db
+    const timeline = (
+      db
+        .prepare(
+          `SELECT chapter_no, story_time, summary, location, cast_json FROM ledger_timeline
+           WHERE project_id = ? ORDER BY seq`,
+        )
+        .all(handle.id) as Array<{
+        chapter_no: number
+        story_time: string
+        summary: string
+        location: string | null
+        cast_json: string | null
+      }>
+    ).map((row) => ({
+      chapterNo: row.chapter_no,
+      storyTime: row.story_time,
+      summary: row.summary,
+      location: row.location ?? '',
+      cast: parseStringArray(row.cast_json),
+    }))
+    const factions = (
+      db
+        .prepare(
+          `SELECT a, b, relation, since, evidence FROM ledger_faction
+           WHERE project_id = ? ORDER BY a, b`,
+        )
+        .all(handle.id) as Array<{
+        a: string
+        b: string
+        relation: string
+        since: number
+        evidence: string | null
+      }>
+    ).map((row) => ({
+      a: row.a,
+      b: row.b,
+      relation: row.relation,
+      since: row.since,
+      evidence: row.evidence ?? '',
+    }))
+    const powers = (
+      db
+        .prepare(
+          `SELECT owner, name, level, cost, limits, evidence FROM ledger_power
+           WHERE project_id = ? ORDER BY owner, name`,
+        )
+        .all(handle.id) as Array<{
+        owner: string
+        name: string
+        level: string | null
+        cost: string | null
+        limits: string | null
+        evidence: string | null
+      }>
+    ).map((row) => ({
+      owner: row.owner,
+      name: row.name,
+      level: row.level ?? '',
+      cost: row.cost ?? '',
+      limits: row.limits ?? '',
+      evidence: row.evidence ?? '',
+    }))
+    const items = (
+      db
+        .prepare(
+          `SELECT name, owner, state, chapter_no, evidence FROM ledger_item
+           WHERE project_id = ? ORDER BY name`,
+        )
+        .all(handle.id) as Array<{
+        name: string
+        owner: string | null
+        state: string
+        chapter_no: number
+        evidence: string | null
+      }>
+    ).map((row) => ({
+      name: row.name,
+      owner: row.owner ?? '',
+      state: row.state,
+      chapterNo: row.chapter_no,
+      evidence: row.evidence ?? '',
+    }))
+    const addresses = (
+      db
+        .prepare(
+          `SELECT from_entity, to_entity, term, context, evidence FROM ledger_address
+           WHERE project_id = ? ORDER BY from_entity, to_entity, term`,
+        )
+        .all(handle.id) as Array<{
+        from_entity: string
+        to_entity: string
+        term: string
+        context: string | null
+        evidence: string | null
+      }>
+    ).map((row) => ({
+      from: row.from_entity,
+      to: row.to_entity,
+      term: row.term,
+      context: row.context ?? '',
+      evidence: row.evidence ?? '',
+    }))
+    const taboos = (
+      db
+        .prepare(
+          `SELECT scope, rule, penalty FROM ledger_taboo
+           WHERE project_id = ? ORDER BY scope, rule`,
+        )
+        .all(handle.id) as Array<{ scope: string; rule: string; penalty: string | null }>
+    ).map((row) => ({ scope: row.scope, rule: row.rule, penalty: row.penalty ?? '' }))
+    return {
+      foreshadows: this.foreshadows(rootPathInput),
+      timeline,
+      factions,
+      powers,
+      items,
+      addresses,
+      taboos,
+    }
+  }
+
   saveEntity(rootPathInput: string, input: WorldEntityInput): WorldEntity {
     const { handle } = this.handleFor(rootPathInput)
     const kind = input.kind.trim()
@@ -886,10 +1771,19 @@ export class WorkspaceService {
     if (!existsSync(path)) return null
     try {
       const raw = parseYaml(readFileSync(path, 'utf8')) as
-        { scores?: Record<string, { score?: number }> } | undefined
+        { scores?: Record<string, number | { score?: number }> } | undefined
       if (!raw?.scores) return null
       const values = Object.fromEntries(
-        Object.entries(raw.scores).map(([id, value]) => [id, value.score ?? 0]),
+        Object.entries(raw.scores).map(([id, value]) => [
+          id,
+          typeof value === 'number'
+            ? value
+            : value &&
+                typeof value === 'object' &&
+                typeof (value as { score?: unknown }).score === 'number'
+              ? (value as { score: number }).score
+              : 0,
+        ]),
       )
       const score = computeScore(chapterNo, values)
       return {
@@ -928,8 +1822,31 @@ export class WorkspaceService {
       content: text,
       score,
     })
+    this.traceTx(handle, handle.id, chapterNo, receipt)
     this.maybeCreateCheckpoint(root, chapterNo)
     return receipt
+  }
+
+  private traceTx(
+    handle: ProjectHandle,
+    projectId: string,
+    chapterNo: number,
+    receipt: { txid: string; idempotent: boolean; committedAt: string },
+  ): void {
+    try {
+      const trace = new TraceService(handle.database)
+      const run = trace.startRun({
+        projectId,
+        chapterNo,
+        agentId: 'engine',
+        stage: 'P9',
+        model: 'transaction',
+      })
+      trace.append(run.id, 'tx', receipt)
+      trace.finishRun(run.id, 'ok')
+    } catch {
+      // 同上：事务审计失败不回滚归档
+    }
   }
 
   async archiveChapter(rootPathInput: string, chapterNo: number) {
@@ -967,6 +1884,33 @@ export class WorkspaceService {
     return new TraceService(handle.database).events(runId)
   }
 
+  eventsSince(rootPathInput: string, since: number, limit = 500): TraceEvent[] {
+    const { handle } = this.handleFor(rootPathInput)
+    const rows = handle.database.db
+      .prepare(
+        `SELECT e.seq, e.run_id, e.trace_id, e.at, e.kind, e.payload_json
+         FROM run_event e JOIN run r ON r.id = e.run_id
+         WHERE r.project_id = ? AND e.seq > ?
+         ORDER BY e.seq LIMIT ?`,
+      )
+      .all(handle.id, since, limit) as Array<{
+      seq: number
+      run_id: string
+      trace_id: string
+      at: string
+      kind: RunEvent['kind']
+      payload_json: string
+    }>
+    return rows.map((row) => ({
+      seq: row.seq,
+      runId: row.run_id,
+      traceId: row.trace_id,
+      at: row.at,
+      kind: row.kind,
+      payload: JSON.parse(row.payload_json) as unknown,
+    }))
+  }
+
   replay(rootPathInput: string, runId: string): string {
     const { handle } = this.handleFor(rootPathInput)
     return new TraceService(handle.database).replay(runId)
@@ -980,6 +1924,140 @@ export class WorkspaceService {
   traceReport(rootPathInput: string, runId: string): string {
     const { handle } = this.handleFor(rootPathInput)
     return new TraceService(handle.database).report(runId)
+  }
+
+  verifyTrace(
+    rootPathInput: string,
+    runId: string,
+  ): { trace: boolean; sequence: boolean; error?: string } {
+    const { handle } = this.handleFor(rootPathInput)
+    const trace = new TraceService(handle.database)
+    let traceOk = true
+    let sequenceOk = true
+    let error: string | undefined
+    try {
+      trace.assertInvariant(runId)
+    } catch (cause) {
+      traceOk = false
+      error = cause instanceof Error ? cause.message : String(cause)
+    }
+    try {
+      trace.assertSequence()
+    } catch (cause) {
+      sequenceOk = false
+      error = error ?? (cause instanceof Error ? cause.message : String(cause))
+    }
+    return { trace: traceOk, sequence: sequenceOk, error }
+  }
+
+  traceStart(
+    rootPathInput: string,
+    input: {
+      projectId?: string | null
+      chapterNo?: number | null
+      agentId: string
+      stage?: string | null
+      model: string
+    },
+  ): TraceRun {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).startRun(input)
+  }
+
+  traceAppend(rootPathInput: string, runId: string, kind: RunEvent['kind'], payload: unknown) {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).append(runId, kind, payload)
+  }
+
+  traceRequest(
+    rootPathInput: string,
+    runId: string,
+    request: {
+      messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }>
+      model?: string
+      temperature?: number
+      maxOutputTokens?: number
+    },
+  ): void {
+    const { handle } = this.handleFor(rootPathInput)
+    new TraceService(handle.database).appendRequest(runId, request)
+  }
+
+  traceFinish(
+    rootPathInput: string,
+    runId: string,
+    status: 'ok' | 'failed' | 'aborted',
+    usage?: { tokensIn?: number; tokensOut?: number; cacheHitTokens?: number; costCents?: number },
+  ): void {
+    const { handle } = this.handleFor(rootPathInput)
+    new TraceService(handle.database).finishRun(runId, status, usage)
+  }
+
+  traceRetargetModel(rootPathInput: string, runId: string, model: string): void {
+    const { handle } = this.handleFor(rootPathInput)
+    new TraceService(handle.database).retargetModel(runId, model)
+  }
+
+  projectIdForRun(runId: string): string | undefined {
+    for (const root of this.shelfRoots()) {
+      try {
+        const { handle } = this.handleFor(root)
+        const row = handle.database.db
+          .prepare('SELECT project_id FROM run WHERE id = ?')
+          .get(runId) as { project_id: string | null } | undefined
+        if (row?.project_id) return row.project_id
+      } catch {
+        continue
+      }
+    }
+    return undefined
+  }
+
+  traceReplayRequest(
+    rootPathInput: string,
+    runId: string,
+    atSeq?: number,
+  ): {
+    run: TraceRun
+    messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }>
+    model?: string
+    temperature?: number
+    maxOutputTokens?: number
+  } {
+    const { handle } = this.handleFor(rootPathInput)
+    const trace = new TraceService(handle.database)
+    const run = trace.getRun(runId)
+    if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
+    const events = trace.events(runId).filter((event) => atSeq === undefined || event.seq <= atSeq)
+    const requestIndex = events.findLastIndex(
+      (event) =>
+        event.kind === 'inject' && (event.payload as { kind?: string })?.kind === 'request',
+    )
+    const scoped = requestIndex >= 0 ? events.slice(0, requestIndex + 1) : events
+    const messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }> = []
+    for (const event of scoped) {
+      if (
+        event.kind === 'system' ||
+        event.kind === 'user' ||
+        event.kind === 'assistant' ||
+        event.kind === 'tool'
+      ) {
+        const content = (event.payload as { content?: string } | undefined)?.content
+        if (typeof content === 'string' && content.length > 0) {
+          messages.push({ role: event.kind, content })
+        }
+      }
+    }
+    const requestEvent = scoped.filter((event) => event.kind === 'inject').at(-1)
+    const meta = requestEvent?.payload as
+      { model?: string; temperature?: number; maxOutputTokens?: number } | undefined
+    return {
+      run,
+      messages,
+      model: meta?.model ?? run.model,
+      temperature: meta?.temperature,
+      maxOutputTokens: meta?.maxOutputTokens,
+    }
   }
 
   projectSettings(rootPathInput: string): ProjectSettings {
@@ -1127,9 +2205,87 @@ export class WorkspaceService {
     })
   }
 
-  costService(rootPathInput: string, budgets: CostBudgets): CostService {
+  costService(rootPathInput: string, budgets: CostBudgets, persist = true): CostService {
     const { handle } = this.handleFor(rootPathInput)
-    return new CostService(handle.database, budgets)
+    return new CostService(handle.database, budgets, { persist })
+  }
+
+  recordCost(
+    rootPathInput: string,
+    entry: {
+      agentId: string
+      model: string
+      tokensIn: number
+      tokensOut: number
+      cacheHitTokens?: number
+      costCents: number
+    },
+  ): void {
+    const { handle } = this.handleFor(rootPathInput)
+    handle.database.db
+      .prepare(
+        `INSERT INTO cost_ledger
+         (id, project_id, day, agent_id, model, tokens_in, tokens_out, cache_hit_tokens, cost_cents, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        handle.id,
+        new Date().toISOString().slice(0, 10),
+        entry.agentId,
+        entry.model,
+        entry.tokensIn,
+        entry.tokensOut,
+        entry.cacheHitTokens ?? 0,
+        Math.round(entry.costCents),
+        new Date().toISOString(),
+      )
+  }
+
+  costSummary(rootPathInput: string): CostSummary {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const settings = this.projectSettings(root)
+    const totals = handle.database.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_cents), 0) AS total,
+                COALESCE(SUM(tokens_in), 0) AS tokens_in,
+                COALESCE(SUM(tokens_out), 0) AS tokens_out
+         FROM cost_ledger WHERE project_id = ?`,
+      )
+      .get(handle.id) as { total: number; tokens_in: number; tokens_out: number }
+    const today = handle.database.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_cents), 0) AS total FROM cost_ledger
+         WHERE project_id = ? AND day = ?`,
+      )
+      .get(handle.id, new Date().toISOString().slice(0, 10)) as { total: number }
+    const chapterRows = handle.database.db
+      .prepare(
+        `SELECT chapter_no, SUM(cost_cents) AS cost, SUM(tokens_in) AS tokens_in,
+                SUM(tokens_out) AS tokens_out
+         FROM run WHERE project_id = ? AND chapter_no IS NOT NULL
+         GROUP BY chapter_no ORDER BY chapter_no`,
+      )
+      .all(handle.id) as Array<{
+      chapter_no: number
+      cost: number
+      tokens_in: number
+      tokens_out: number
+    }>
+    return {
+      projectCents: totals.total,
+      todayCents: today.total,
+      totalCents: totals.total,
+      tokensIn: totals.tokens_in,
+      tokensOut: totals.tokens_out,
+      chapterUsage: chapterRows.map((row) => ({
+        chapterNo: row.chapter_no,
+        costCents: row.cost,
+        tokensIn: row.tokens_in,
+        tokensOut: row.tokens_out,
+      })),
+      budgetCents: settings.budgetCents,
+    }
   }
 
   search(rootPathInput: string, query: string, limit = 30): SearchHit[] {
@@ -1164,6 +2320,19 @@ export class WorkspaceService {
       rows,
       details,
       issues,
+      overdue: this.foreshadows(root)
+        .filter(
+          (item) =>
+            (item.state === 'planted' || item.state === 'advanced') &&
+            item.plannedPayoff !== null &&
+            item.plannedPayoff < Math.max(1, project.archivedChapters),
+        )
+        .map((item) => ({
+          id: item.code,
+          title: item.title,
+          dueChapter: item.plannedPayoff ?? 0,
+          currentChapter: project.archivedChapters,
+        })),
       minScore: this.projectSettings(root).minScore,
     })
   }
@@ -1177,14 +2346,21 @@ export class WorkspaceService {
     const dir = destinationDir ?? join(root, 'backups')
     mkdirSync(dir, { recursive: true })
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const target = join(dir, `inkcube-${stamp}-${randomUUID().slice(0, 8)}.db`)
+    const target = join(
+      dir,
+      `inkcube-${stamp}-${process.hrtime.bigint()}-${randomUUID().slice(0, 8)}.db`,
+    )
     handle.database.db.prepare('VACUUM INTO ?').run(target)
     if (retain > 0) {
       const backups = readdirSync(dir)
         .filter((name) => /^inkcube-.*\.db$/u.test(name))
-        .sort()
-      for (const name of backups.slice(0, Math.max(0, backups.length - retain))) {
-        rmSync(join(dir, name), { force: true })
+        .map((name) => {
+          const path = join(dir, name)
+          return { name, mtime: statSync(path).mtimeMs }
+        })
+        .sort((left, right) => left.mtime - right.mtime || left.name.localeCompare(right.name))
+      for (const item of backups.slice(0, Math.max(0, backups.length - retain))) {
+        rmSync(join(dir, item.name), { force: true })
       }
     }
     return target
@@ -1251,6 +2427,7 @@ export class WorkspaceService {
       })),
       wordTarget: plan.wordTarget ?? { min: 2600, max: 3400 },
     })
+    this.savePlannedChapter(rootPathInput, chapterNo, plan.title.trim())
   }
 
   saveNightRunReport(rootPathInput: string, report: NightRunReport): string {
@@ -1311,6 +2488,10 @@ export class WorkspaceService {
   savePlannedChapter(rootPathInput: string, chapterNo: number, title: string): void {
     const { handle } = this.handleFor(rootPathInput)
     const now = Date.now()
+    const existing = handle.database.db
+      .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = ?')
+      .get(handle.id, chapterNo) as { status: string } | undefined
+    const stage = existing && existing.status !== 'idle' ? existing.status : 'P2'
     handle.database.transaction(() => {
       handle.database.db
         .prepare(
@@ -1324,12 +2505,12 @@ export class WorkspaceService {
       handle.database.db
         .prepare(
           `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
-           VALUES (?, ?, 'P2', NULL, 0, ?)
+           VALUES (?, ?, ?, NULL, 0, ?)
            ON CONFLICT(project_id, chapter_no) DO UPDATE SET
-             stage = CASE WHEN pipeline_state.stage = 'idle' THEN 'P2' ELSE pipeline_state.stage END,
+             stage = CASE WHEN pipeline_state.stage = 'idle' THEN excluded.stage ELSE pipeline_state.stage END,
              updated_at = excluded.updated_at`,
         )
-        .run(handle.id, chapterNo, now)
+        .run(handle.id, chapterNo, stage, now)
     })
   }
 
@@ -1770,6 +2951,93 @@ export class WorkspaceService {
     }
   }
 
+  private copyLedgerTables(
+    handle: ProjectHandle,
+    sourceRoot: string,
+    sourceProjectId: string,
+  ): void {
+    const sourceDatabase = join(sourceRoot, 'inkcube.db')
+    if (!existsSync(sourceDatabase)) return
+    const db = handle.database.db
+    db.prepare('ATTACH DATABASE ? AS ink_source').run(sourceDatabase)
+    try {
+      const tables = [
+        'ledger_entity',
+        'ledger_foreshadow',
+        'ledger_timeline',
+        'ledger_faction',
+        'ledger_power',
+        'ledger_item',
+        'ledger_address',
+        'ledger_taboo',
+      ]
+      for (const table of tables) {
+        const columns = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
+        const names = columns.map((column) => column.name)
+        if (names.length === 0) continue
+        const selects = names.map((name) => (name === 'project_id' ? '?' : `"${name}"`)).join(', ')
+        db.prepare(
+          `INSERT OR IGNORE INTO "${table}" (${names.map((name) => `"${name}"`).join(', ')})
+           SELECT ${selects} FROM ink_source."${table}" WHERE project_id = ?`,
+        ).run(handle.id, sourceProjectId)
+      }
+    } finally {
+      db.prepare('DETACH DATABASE ink_source').run()
+    }
+  }
+
+  private applyExemptions(root: string, chapterNo: number, report: GateReport): GateReport {
+    const exemptions = this.exemptions(root, chapterNo)
+    if (exemptions.length === 0) return report
+    const blocking: GateReport['blocking'] = []
+    const advisory = [...report.advisory]
+    const used: GateExemption[] = []
+    for (const finding of report.blocking) {
+      const exemption = exemptions.find((item) => item.code === finding.code)
+      const definition = RULE_CODE_MAP.get(finding.code)
+      if (exemption && definition?.exempt) {
+        used.push(exemption)
+        advisory.push({
+          ...finding,
+          severity: 'advisory',
+          message: `${finding.message}（已豁免：${exemption.reason}）`,
+        })
+      } else {
+        blocking.push(finding)
+      }
+    }
+    return {
+      ...report,
+      pass: blocking.length === 0,
+      blocking,
+      advisory,
+      exemptions: used,
+    }
+  }
+
+  private writeRevisionNote(
+    root: string,
+    chapterNo: number,
+    reason: string,
+    projectId: string,
+  ): void {
+    const path = join(root, 'state', 'revision-notes.yaml')
+    const raw = readYamlObject(path)
+    const items = Array.isArray(raw?.items) ? raw.items : []
+    this.writeYaml(root, 'state', 'revision-notes.yaml', {
+      schema: 'inkcube/revision-notes@1',
+      items: [
+        ...items,
+        {
+          chapterNo,
+          projectId,
+          reason,
+          at: new Date().toISOString(),
+        },
+      ],
+    })
+  }
+
   private writeYaml(
     root: string,
     directory: string,
@@ -1801,6 +3069,11 @@ export class WorkspaceService {
     }
   }
 
+  private removeFromShelf(rootPath: string): void {
+    const roots = this.shelfRoots().filter((item) => resolve(item) !== resolve(rootPath))
+    writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
+  }
+
   private shelfRoots(): string[] {
     if (!existsSync(this.shelfPath)) return []
     try {
@@ -1816,6 +3089,229 @@ export class WorkspaceService {
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function mergeMachineScores(
+  raw: unknown,
+  dimensions: Record<string, number>,
+): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const scores = { ...(raw as Record<string, unknown>) }
+  for (const [id, value] of Object.entries(dimensions)) {
+    const current = scores[id]
+    if (current && typeof current === 'object' && !Array.isArray(current)) {
+      scores[id] = { ...(current as Record<string, unknown>), score: value, machine: true }
+    } else {
+      scores[id] = { score: value, machine: true }
+    }
+  }
+  return scores
+}
+
+function parseJsonArray(value: string): unknown[] {
+  try {
+    const parsed = JSON.parse(value) as unknown
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function recordScores(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .map(([id, score]) => {
+        if (typeof score === 'number') return [id, score] as const
+        if (
+          score &&
+          typeof score === 'object' &&
+          typeof (score as { score?: unknown }).score === 'number'
+        ) {
+          return [id, (score as { score: number }).score] as const
+        }
+        return null
+      })
+      .filter((entry): entry is readonly [string, number] => entry !== null),
+  )
+}
+
+function samplePlan(chapterNo: number) {
+  return {
+    title: ['雾港夜航', '旧船票', '第七码头', '账本末页'][chapterNo - 1] ?? `第${chapterNo}章`,
+    pov: '沈砚',
+    goal: '找到账本',
+    obstacle: '管事老刁阻拦',
+    hook: '账本最后一页写着他自己的名字。',
+    beats: [
+      { goal: '混入码头', obstacle: '宵禁盘查', turn: '用鱼筐掩护' },
+      { goal: '找到账本', obstacle: '管事在场', turn: '阿棠引开' },
+      { goal: '与老刁对峙', obstacle: '对方人多', turn: '东区断电' },
+      { goal: '拿到账本', obstacle: '账本上锁', turn: '用旧船票撬开' },
+      { goal: '离开雾港', obstacle: '追兵封路', turn: '翻上货船' },
+      { goal: '看清名字', obstacle: '雾太浓', turn: '最后一页' },
+    ],
+    wordTarget: { min: 120, max: 3000 },
+  }
+}
+
+function sampleChapterText(chapterNo: number): string {
+  const quote = '雾把码头吃掉了，连灯都只剩一团黄。'
+  const hook = '账本最后一页写着他自己的名字。'
+  const paragraphs = [
+    `# 第${chapterNo}章 ${samplePlan(chapterNo).title}`,
+    quote,
+    '沈砚把鱼筐往上提了提，筐底压着那本账册。他数着自己的脚步，一、二、三，数到第十七步时，管事老刁的影子从雾里浮出来。',
+    '沈砚想要找到账本，却听见身后有人喊他。阿棠从雾里走出来，把一张旧船票塞进他手里。',
+    '管事老刁拦住了路。沈砚必须做出选择，他向前一步，雾更浓了。',
+    '***',
+    '东区的灯忽然灭了。黑暗里只剩煤油灯的一小团黄，沈砚听见铁链拖过石板的声音。',
+    '阿棠低声说，旧船票只能开一次门。沈砚把票按在账本锁扣上，铜簧轻轻一响。',
+    '老刁在雾里喊他的名字。沈砚没有回头，他翻开账本，纸页上全是潮湿的盐味。',
+    '第一页是货单，第二页是欠款，第三页只有一行被水泡开的字。',
+    '沈砚把灯凑近，看见自己的名字写在最后一页。他忽然明白，这本账不是记货的。',
+    hook,
+  ]
+  return `${paragraphs.join('\n\n')}\n`
+}
+
+function sampleScores(): Record<string, number> {
+  return {
+    'R-W-01': 13,
+    'R-W-02': 12,
+    'R-W-03': 13,
+    'R-W-04': 12,
+    'R-W-05': 12,
+    'R-W-06': 11,
+    'R-W-07': 8,
+    'R-W-08': 6,
+    'R-W-09': 7,
+    'R-W-10': 5,
+    'R-W-11': 5,
+    'R-W-12': 4,
+    'R-W-13': 5,
+    'R-W-14': 4,
+    'R-W-15': 3,
+  }
+}
+
+function sampleProofs() {
+  return [
+    { kind: 'strength', quote: '雾把码头吃掉了，连灯都只剩一团黄。' },
+    { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+    { kind: 'risk', quote: '账本最后一页写着他自己的名字。' },
+  ]
+}
+
+function sampleSummary(chapterNo: number): Record<string, unknown> {
+  return {
+    主线推进: `第 ${chapterNo} 章：沈砚继续追查账本`,
+    场景: '第七码头',
+    cast: ['沈砚', '阿棠', '老刁'],
+    道具变动: '账本易手',
+    时间跨度: '一夜',
+    伏笔动作: '账本名字推进',
+    情绪曲线: '紧张到震动',
+    钩子: '账本最后一页写着他自己的名字。',
+    风险: '老刁可能追来',
+    下章接口: '沈砚离开码头',
+  }
+}
+
+function sampleLedger(): LedgerDeltaOperation[] {
+  return [
+    {
+      op: 'entity.upsert',
+      kind: '人物',
+      name: '沈砚',
+      aliases: ['阿砚'],
+      summary: '主角，前巡夜人，现替人跑码头。',
+      locked: '左眼有疤',
+      status: 'active',
+    },
+    {
+      op: 'entity.upsert',
+      kind: '人物',
+      name: '阿棠',
+      aliases: [],
+      summary: '码头引路人，说话总留半句。',
+      locked: '旧船票编号 0713',
+      status: 'active',
+    },
+    {
+      op: 'entity.upsert',
+      kind: '人物',
+      name: '老刁',
+      aliases: ['管事老刁'],
+      summary: '第七码头管事。',
+      locked: '',
+      status: 'active',
+    },
+    {
+      op: 'entity.upsert',
+      kind: '地点',
+      name: '第七码头',
+      aliases: ['老码头'],
+      summary: '常年浓雾，东区入夜断电。',
+      locked: '分东西两区',
+      status: 'active',
+    },
+    {
+      op: 'entity.upsert',
+      kind: '势力',
+      name: '码头公会',
+      aliases: [],
+      summary: '垄断雾港夜间货运。',
+      locked: '',
+      status: 'active',
+    },
+    {
+      op: 'item.upsert',
+      name: '账本',
+      owner: '沈砚',
+      state: 'holding',
+      evidence: '最后一页',
+    },
+    {
+      op: 'foreshadow.upsert',
+      code: 'FS-001',
+      title: '账本最后一页的名字',
+      state: 'advanced',
+      plannedPayoff: 9,
+    },
+    {
+      op: 'timeline.add',
+      storyTime: '雾港夜-01',
+      summary: '沈砚拿到账本',
+      location: '第七码头',
+      cast: ['沈砚', '阿棠'],
+    },
+    {
+      op: 'faction.upsert',
+      a: '沈砚',
+      b: '老刁',
+      relation: '敌对',
+      since: 1,
+      evidence: '码头对峙',
+    },
+    {
+      op: 'power.upsert',
+      owner: '沈砚',
+      name: '心眼',
+      level: '一阶',
+      cost: '记忆',
+      limits: '每日一次',
+      evidence: '看穿谎话',
+    },
+    {
+      op: 'address.upsert',
+      from: '阿棠',
+      to: '沈砚',
+      term: '砚哥',
+      context: '私下',
+      evidence: '雾里相认',
+    },
+  ]
 }
 
 function padded(chapterNo: number): string {

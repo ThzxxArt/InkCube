@@ -462,7 +462,7 @@ describe('workspace service', () => {
       expect(service.pipelineStatus(root, 1).stage).toBe('P4')
       expect(service.readChapter(root, 1).status).toBe('P4')
       expect(() => service.transitionStage(root, 1, 'P7')).toThrow(InkError)
-      expect(service.transitionStage(root, 1, 'P3').stage).toBe('P3')
+      expect(service.transitionStage(root, 1, 'P3', '回到初稿重写').stage).toBe('P3')
       expect(() => service.transitionStage(root, 1, 'P5')).toThrow(InkError)
 
       service.saveDraft(root, 2, text)
@@ -554,6 +554,7 @@ ${[
         'utf8',
       )
       writeFileSync(join(root, 'handoff/ch001.yaml'), 'nextChapter: 2\n', 'utf8')
+      service.markStage(root, 1, 'P8')
       const receipt = await service.archiveChapter(root, 1)
       expect(receipt.idempotent).toBe(false)
       expect(service.readChapter(root, 1).status).toBe('done')
@@ -584,6 +585,7 @@ ${[
       expect(() => service.submitStage(root, 1, 'P1')).toThrow(InkError)
       expect(() => service.submitStage(root, 1, 'P2')).toThrow(InkError)
       expect(service.confirmBlueprint(root).pending).toBe(false)
+      service.markStage(root, 1, 'P0')
       expect(() => service.submitStage(root, 1, 'P1')).not.toThrow()
       expect(() => service.confirmBlueprint(root)).not.toThrow()
     } finally {
@@ -675,7 +677,7 @@ ${[
       expect(service.pipelineStatus(root, 1)).toMatchObject({
         stage: 'P4',
         blockingCount: 0,
-        score: 150,
+        score: 145,
       })
       service.saveDraft(root, 2, text)
       service.submitStage(root, 2, 'P4', text)

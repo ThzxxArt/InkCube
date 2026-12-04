@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
-import { InkError, RULEPACK_VERSION, type GateReport, type ProjectSummary } from '@inkcube/contract'
+import {
+  InkError,
+  RULEPACK_VERSION,
+  type GateReport,
+  type PipelineStage,
+  type ProjectSummary,
+} from '@inkcube/contract'
 import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
-import { evaluateGates, type GateContext } from './gates.js'
+import { evaluateGates } from './gates.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
@@ -192,49 +198,91 @@ export class NightChapterPipeline {
         ? previousReview.total
         : undefined
 
-    const context: GateContext = {
-      stage: 'P9',
-      chapterNo,
-      projectId: project.id,
-      text: draft,
-      project: {
-        genre: project.genre,
-        platform: project.platform,
+    const artifact = (schema: string): { schema: string; hash: string } => ({
+      schema,
+      hash: subjectHash,
+    })
+    const artifacts = {
+      project: artifact('inkcube/project@1'),
+      world_plan: artifact('inkcube/world-plan@1'),
+      chapter_plan: artifact('inkcube/chapter-plan@1'),
+      draft: artifact('inkcube/draft@1'),
+      review: artifact('inkcube/review@1'),
+      check: artifact('inkcube/check@1'),
+      ledger: artifact('inkcube/ledger@1'),
+      final: artifact('inkcube/final@1'),
+      summary: artifact('inkcube/summary@1'),
+      handoff: artifact('inkcube/handoff@1'),
+    }
+    const gateStages: PipelineStage[] =
+      input.attempt > 1 ? ['P3', 'P4', 'P5', 'P6', 'P8', 'P9'] : ['P3', 'P4', 'P6', 'P8', 'P9']
+    const blocking: GateReport['blocking'] = []
+    const advisory: GateReport['advisory'] = []
+    for (const gateStage of gateStages) {
+      const stageReport = evaluateGates({
+        stage: gateStage,
+        chapterNo,
+        projectId: project.id,
+        text: draft,
+        project: {
+          genre: project.genre,
+          platform: project.platform,
+          stylePack: project.stylePack,
+          wordsMin: settings.wordsMin,
+          wordsMax: settings.wordsMax,
+          totalChapters: project.totalChapters,
+          minScore: settings.minScore,
+          budgetCents: settings.budgetCents,
+          rootPath: project.rootPath,
+          schemaVersion: 1,
+        },
+        plan,
+        review: {
+          subjectHash,
+          scores,
+          issues: review.issues,
+          proofs: review.proofs,
+        },
+        check: {
+          subjectHash,
+          machine: {
+            hits: machine.findings.map((finding) => ({
+              code: finding.code,
+              severity: finding.severity,
+              count: 1,
+            })),
+          },
+          semantic: [],
+        },
+        artifacts,
+        summaryCard: summary.summary,
+        handoff: summary.handoff,
+        ledger: this.workspace.ledgerSnapshot(root),
+        prevChapterText:
+          chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
+        previousScore,
+        rounds: input.attempt - 1,
+        maxReviseRounds: 3,
         stylePack: project.stylePack,
-        wordsMin: settings.wordsMin,
-        wordsMax: settings.wordsMax,
-        totalChapters: project.totalChapters,
         minScore: settings.minScore,
-        budgetCents: settings.budgetCents,
-        rootPath: project.rootPath,
-        schemaVersion: 1,
-      },
-      plan,
-      review: {
+        rulepackVersion: RULEPACK_VERSION,
         subjectHash,
-        scores,
-        issues: review.issues,
-        proofs: review.proofs,
-      },
-      artifacts: {
-        summary: { schema: 'inkcube/summary@1', hash: subjectHash },
-        handoff: { schema: 'inkcube/handoff@1', hash: subjectHash },
-      },
-      summaryCard: summary.summary,
-      handoff: summary.handoff,
-      subjectHash,
-      previousScore,
-      rounds: input.attempt - 1,
-      maxReviseRounds: 3,
-      stylePack: project.stylePack,
-      minScore: settings.minScore,
+      })
+      blocking.push(...stageReport.blocking)
+      advisory.push(...stageReport.advisory)
+    }
+    const report: GateReport = {
+      pass: blocking.length === 0,
+      blocking,
+      advisory,
+      evaluatedAt: new Date().toISOString(),
       rulepackVersion: RULEPACK_VERSION,
     }
-    const report = evaluateGates(context)
     const passed = report.pass && score.total >= settings.minScore
     if (passed) {
       progress(`第 ${chapterNo} 章：门控通过，归档`)
       await this.workspace.archive(root, chapterNo, plan.title, draft, score.total)
+      this.workspace.markStage(root, chapterNo, 'done')
     } else {
       progress(`第 ${chapterNo} 章：门控未通过，保留草稿待人工`)
     }

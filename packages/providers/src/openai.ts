@@ -83,6 +83,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: this.headers(),
+      signal: request.signal,
       body: JSON.stringify({
         model: request.model,
         messages: request.messages,
@@ -114,6 +115,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     const response = await this.fetchImpl(`${this.baseUrl}/responses`, {
       method: 'POST',
       headers: this.headers(),
+      signal: request.signal,
       body: JSON.stringify({
         model: request.model,
         input: request.messages.map((message) => ({

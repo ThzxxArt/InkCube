@@ -1,43 +1,112 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { NButton, NTag, useMessage } from 'naive-ui'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  NButton,
+  NCheckbox,
+  NInput,
+  NInputNumber,
+  NModal,
+  NSelect,
+  NTag,
+  useMessage,
+} from 'naive-ui'
+import type { SubmissionReport } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
 import ScoreRadar from '@/components/ScoreRadar.vue'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
 
 const message = useMessage()
+const router = useRouter()
 const projectStore = useProjectStore()
 const qualityStore = useQualityStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const rows = computed(() => qualityStore.rows)
-const fallback: Record<string, number> = {
-  'R-W-01': 13,
-  'R-W-02': 12,
-  'R-W-03': 12,
-  'R-W-04': 13,
-  'R-W-05': 12,
-  'R-W-06': 11,
-  'R-W-07': 8,
-  'R-W-08': 6,
-  'R-W-09': 7,
-  'R-W-10': 5,
-  'R-W-11': 5,
-  'R-W-12': 4,
-  'R-W-13': 5,
-  'R-W-14': 4,
-  'R-W-15': 3,
-}
-const values = computed(() => qualityStore.detail?.dimensions ?? fallback)
-const detail = computed(() => computeScore(qualityStore.detail?.chapterNo ?? 4, values.value))
+const minScore = computed(() => projectStore.detail?.minScore ?? 120)
+const sortBy = ref<'chapter' | 'score' | 'words' | 'blocking'>('chapter')
+const sortDirection = ref<'asc' | 'desc'>('asc')
+const statusFilter = ref<'all' | 'done' | 'draft' | 'below'>('all')
+
+const values = computed(() => qualityStore.detail?.dimensions ?? {})
+const detail = computed(() => computeScore(qualityStore.selectedChapter ?? 0, values.value))
 const radarMax = computed(() =>
   Object.fromEntries(SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max])),
+)
+const filteredRows = computed(() => {
+  const filtered = rows.value.filter((row) => {
+    if (statusFilter.value === 'all') return true
+    if (statusFilter.value === 'done') return row.status === 'done'
+    if (statusFilter.value === 'draft') return row.status !== 'done'
+    return row.score !== null && row.score < minScore.value
+  })
+  return filtered.sort((left, right) => {
+    let result = 0
+    if (sortBy.value === 'score') result = (left.score ?? -1) - (right.score ?? -1)
+    else if (sortBy.value === 'words') result = left.wordCount - right.wordCount
+    else if (sortBy.value === 'blocking') result = left.blockingCount - right.blockingCount
+    else result = left.chapterNo - right.chapterNo
+    return sortDirection.value === 'asc' ? result : -result
+  })
+})
+const trendRows = computed(() => rows.value.filter((row) => row.score !== null).slice(-20))
+const trendPoints = computed(() => {
+  if (trendRows.value.length === 0) return ''
+  const width = 600
+  const height = 100
+  return trendRows.value
+    .map((row, index) => {
+      const x =
+        trendRows.value.length === 1 ? width / 2 : (index / (trendRows.value.length - 1)) * width
+      const y = height - ((row.score ?? 0) / 150) * height
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+})
+const average = computed(() => {
+  const scored = rows.value.filter((row) => row.score !== null)
+  if (scored.length === 0) return null
+  return Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
+})
+const anomalies = computed(() =>
+  rows.value.filter(
+    (row) =>
+      row.modelScore !== null &&
+      row.modelScore !== undefined &&
+      row.score !== null &&
+      Math.abs(row.modelScore - row.score) > 10,
+  ),
+)
+const highScoreBlocked = computed(() =>
+  rows.value.filter(
+    (row) => row.score !== null && row.score >= minScore.value && row.blockingCount > 0,
+  ),
+)
+const blockingIssues = computed(() =>
+  qualityStore.issues.filter((issue) => issue.severity === 'blocking' && !issue.exempted),
+)
+const advisoryIssues = computed(() =>
+  qualityStore.issues.filter((issue) => issue.severity !== 'blocking' || issue.exempted),
 )
 
 function groupTag(group: 'A' | 'B' | 'C'): 'info' | 'warning' | 'default' {
   if (group === 'A') return 'info'
   if (group === 'B') return 'warning'
   return 'default'
+}
+
+function toggleSort(field: typeof sortBy.value): void {
+  if (sortBy.value === field) {
+    sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc'
+    return
+  }
+  sortBy.value = field
+  sortDirection.value = field === 'chapter' ? 'asc' : 'desc'
+}
+
+async function selectChapter(chapterNo: number): Promise<void> {
+  if (!projectId.value) return
+  await qualityStore.select(projectId.value, chapterNo)
 }
 
 async function exportReport(): Promise<void> {
@@ -54,6 +123,69 @@ async function exportReport(): Promise<void> {
     message.success('审稿报告已生成')
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/* ---------------------------- 投稿包 ---------------------------- */
+const showSubmission = ref(false)
+const submissionBusy = ref(false)
+const submissionPath = ref('')
+const submissionReport = ref<SubmissionReport | null>(null)
+const submission = reactive({
+  synopsis: '',
+  tags: '悬疑,雾港,长篇',
+  updatePlan: '每周更新 3 章',
+  copyright: '作者保留全部版权',
+  notes: '本书使用 AI 辅助，最终由作者审核。',
+  aiAssisted: true,
+  hooksVerified: false,
+  coverCompliant: false,
+  hookScore: 0,
+})
+
+function openSubmission(): void {
+  submission.synopsis =
+    submission.synopsis ||
+    '雾港的巡夜人沈砚替人跑码头，却在账本最后一页看见自己的名字。他必须在码头公会封锁全城之前，查清妹妹失踪与这本账的关系。码头的雾一年比一年重，东区断电的夜里，旧船票、失踪名单与欠款账页把他推向更深的水面。沈砚必须在天亮前决定：交出账本，还是把自己的名字写进最后一页。他知道，名字一旦被写进账本，就再也擦不掉。'
+  submissionPath.value = ''
+  submissionReport.value = null
+  showSubmission.value = true
+}
+
+async function revealSubmission(): Promise<void> {
+  if (submissionPath.value) await window.ink?.fs.reveal(submissionPath.value)
+}
+
+async function createSubmission(): Promise<void> {
+  if (!window.ink || !projectId.value || submissionBusy.value) return
+  submissionBusy.value = true
+  try {
+    const result = await window.ink.export.project(projectId.value, {
+      format: 'submission',
+      submission: {
+        synopsis: submission.synopsis,
+        tags: submission.tags
+          .split(/[,，、]/u)
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+        updatePlan: submission.updatePlan,
+        copyright: submission.copyright,
+        aiAssisted: submission.aiAssisted,
+        notes: submission.notes,
+        hookScore: submission.hookScore,
+        hooksVerified: submission.hooksVerified,
+        coverCompliant: submission.coverCompliant,
+      },
+    })
+    submissionPath.value = result.path
+    submissionReport.value = result.submissionReport ?? null
+    message[submissionReport.value?.passed ? 'success' : 'warning'](
+      submissionReport.value?.passed ? '投稿包已生成并通过自查' : '投稿包已生成，仍有自查项待修复',
+    )
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    submissionBusy.value = false
   }
 }
 
@@ -76,6 +208,7 @@ onMounted(() => {
         >
         <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
         <n-button secondary @click="exportReport">导出审稿报告</n-button>
+        <n-button type="primary" @click="openSubmission">生成投稿包</n-button>
       </div>
     </header>
 
@@ -85,12 +218,13 @@ onMounted(() => {
         ><span class="ink-muted">含草稿</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">当前章总分</span><strong>{{ detail.total }}</strong
-        ><span class="ink-muted">/ 150</span>
+        <span class="stat-label">全书均分</span><strong>{{ average ?? '—' }}</strong
+        ><span class="ink-muted">门槛 {{ minScore }}</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">A 组</span><strong>{{ detail.groupA }}</strong
-        ><span class="ink-muted">/ 90</span>
+        <span class="stat-label">当前章总分</span
+        ><strong>{{ qualityStore.detail ? detail.total : '—' }}</strong
+        ><span class="ink-muted">/ 150</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">阻断项</span
@@ -99,73 +233,280 @@ onMounted(() => {
       </div>
     </div>
 
+    <div class="panel quality-toolbar">
+      <n-select
+        v-model:value="statusFilter"
+        :options="[
+          { label: '全部章节', value: 'all' },
+          { label: '已归档', value: 'done' },
+          { label: '草稿', value: 'draft' },
+          { label: '低于门槛', value: 'below' },
+        ]"
+      />
+      <span class="ink-muted">点击行查看 15 维详情与 issue</span>
+    </div>
+
     <div class="panel-grid">
       <section class="panel">
         <div class="panel-head">
           <h2>15 维雷达</h2>
-          <span class="ink-muted">来自 reviews/chNNN.review.yaml</span>
+          <span class="ink-muted">
+            {{ qualityStore.selectedChapter ? `第 ${qualityStore.selectedChapter} 章` : '未选章' }}
+          </span>
         </div>
-        <score-radar :values="values" :max="radarMax" />
+        <score-radar v-if="qualityStore.detail" :values="values" :max="radarMax" />
+        <div v-else class="empty-panel">该章还没有 review.yaml；完成 P4 评审后出现。</div>
       </section>
       <section class="panel">
         <div class="panel-head">
-          <h2>章节质量</h2>
-          <span class="ink-muted">真实数据来自 SQLite</span>
+          <h2>评分趋势</h2>
+          <span class="ink-muted">最近 {{ trendRows.length }} 个已评分章</span>
         </div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>章</th>
-              <th>状态</th>
-              <th>字数</th>
-              <th>总分</th>
-              <th>阻断</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in rows" :key="row.chapterNo">
-              <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
-              <td>
-                <n-tag
-                  size="small"
-                  :bordered="false"
-                  :type="row.status === 'done' ? 'success' : 'warning'"
-                  >{{ row.status }}</n-tag
-                >
-              </td>
-              <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
-              <td class="mono">{{ row.score ?? '—' }}</td>
-              <td class="mono">{{ row.blockingCount }}</td>
-            </tr>
-            <tr v-if="rows.length === 0">
-              <td colspan="5" class="ink-muted">暂无章节数据；打开项目并保存草稿后出现。</td>
-            </tr>
-          </tbody>
-        </table>
+        <svg
+          v-if="trendPoints"
+          class="trend-chart"
+          viewBox="0 0 600 100"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="最近 20 章评分趋势"
+        >
+          <line x1="0" y1="20" x2="600" y2="20" class="trend-threshold" />
+          <polyline :points="trendPoints" class="trend-line" />
+        </svg>
+        <div v-else class="empty-panel">暂无评分趋势。</div>
       </section>
     </div>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>15 维详情</h2>
-        <span class="ink-muted"
-          >A {{ detail.groupA }} / B {{ detail.groupB }} / C {{ detail.groupC }}</span
-        >
+        <h2>章节质量</h2>
+        <span class="ink-muted">真实数据来自 SQLite / review.yaml</span>
       </div>
-      <div class="dimension-list">
-        <div v-for="dimension in SCORE_DIMENSIONS" :key="dimension.id" class="dimension-row">
-          <span class="mono dim-id">{{ dimension.id }}</span>
-          <span class="dim-name">{{ dimension.name }}</span>
-          <n-tag size="tiny" :bordered="false" :type="groupTag(dimension.group)">{{
-            dimension.group
-          }}</n-tag>
-          <span class="mono dim-score">{{ values[dimension.id] ?? 0 }} / {{ dimension.max }}</span>
-          <div class="dim-bar">
-            <span :style="{ width: `${((values[dimension.id] ?? 0) / dimension.max) * 100}%` }" />
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th @click="toggleSort('chapter')">章</th>
+            <th>标题</th>
+            <th>状态</th>
+            <th @click="toggleSort('words')">字数</th>
+            <th @click="toggleSort('score')">总分</th>
+            <th>A / B / C</th>
+            <th>自评 / 机检</th>
+            <th @click="toggleSort('blocking')">阻断</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in filteredRows"
+            :key="row.chapterNo"
+            :class="{ selected: qualityStore.selectedChapter === row.chapterNo }"
+            @click="selectChapter(row.chapterNo)"
+          >
+            <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
+            <td>{{ row.title }}</td>
+            <td>
+              <n-tag
+                size="small"
+                :bordered="false"
+                :type="row.status === 'done' ? 'success' : 'warning'"
+                >{{ row.status }}</n-tag
+              >
+            </td>
+            <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
+            <td class="mono" :class="{ 'ink-danger': row.score !== null && row.score < minScore }">
+              {{ row.score ?? '—' }}
+            </td>
+            <td class="mono">
+              {{
+                qualityStore.selectedChapter === row.chapterNo && qualityStore.detail
+                  ? `${detail.groupA} / ${detail.groupB} / ${detail.groupC}`
+                  : '—'
+              }}
+            </td>
+            <td class="mono">{{ row.modelScore ?? '—' }} / {{ row.machineTotal ?? '—' }}</td>
+            <td class="mono">{{ row.blockingCount }}</td>
+          </tr>
+          <tr v-if="filteredRows.length === 0">
+            <td colspan="8" class="ink-muted">没有符合筛选条件的章节。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="panel-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>当前章 issue</h2>
+          <span class="ink-muted"
+            >阻断 {{ blockingIssues.length }} · 建议 {{ advisoryIssues.length }}</span
+          >
+        </div>
+        <div v-if="qualityStore.issues.length" class="issue-stack">
+          <article
+            v-for="issue in qualityStore.issues"
+            :key="`${issue.code}-${issue.message}`"
+            class="issue-card"
+            :class="issue.severity"
+          >
+            <div class="issue-code">
+              {{ issue.code }}
+              <span v-if="issue.gate" class="ink-muted">· {{ issue.gate }}</span>
+              <span v-if="issue.exempted" class="ink-chip warn">已豁免</span>
+            </div>
+            <p>{{ issue.message }}</p>
+            <p v-if="issue.anchor" class="ink-muted">“{{ issue.anchor.quote }}”</p>
+            <n-button
+              size="tiny"
+              text
+              @click="router.push(`/p/${projectId}/manuscript/${qualityStore.selectedChapter}`)"
+              >到稿件台定位</n-button
+            >
+          </article>
+        </div>
+        <p v-else class="panel-note">当前章没有未解决 issue。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>异常章</h2>
+          <span class="ink-muted">自评与机检背离 &gt; 10 分，或分数过线仍有阻断</span>
+        </div>
+        <div v-if="anomalies.length || highScoreBlocked.length" class="issue-stack">
+          <article
+            v-for="row in anomalies"
+            :key="`anomaly-${row.chapterNo}`"
+            class="issue-card advisory"
+            @click="selectChapter(row.chapterNo)"
+          >
+            <div class="issue-code">#{{ row.chapterNo }} · 自评 {{ row.modelScore }}</div>
+            <p>最终分 {{ row.score }}，自评与机检背离超过 10 分，需人工复核。</p>
+          </article>
+          <article
+            v-for="row in highScoreBlocked"
+            :key="`blocked-${row.chapterNo}`"
+            class="issue-card advisory"
+            @click="selectChapter(row.chapterNo)"
+          >
+            <div class="issue-code">#{{ row.chapterNo }} · {{ row.score }} 分</div>
+            <p>评分过线，但门控仍有 {{ row.blockingCount }} 个阻断项。</p>
+          </article>
+        </div>
+        <p v-else class="panel-note">没有发现自评/机检背离或“分数过线但阻断未清零”的异常章。</p>
+
+        <div class="panel-head" style="margin-top: 20px">
+          <h2>15 维详情</h2>
+          <span class="ink-muted"
+            >A {{ detail.groupA }} / B {{ detail.groupB }} / C {{ detail.groupC }}</span
+          >
+        </div>
+        <div class="dimension-list">
+          <div v-for="dimension in SCORE_DIMENSIONS" :key="dimension.id" class="dimension-row">
+            <span class="mono dim-id">{{ dimension.id }}</span>
+            <span class="dim-name">{{ dimension.name }}</span>
+            <n-tag size="tiny" :bordered="false" :type="groupTag(dimension.group)">{{
+              dimension.group
+            }}</n-tag>
+            <span class="mono dim-score"
+              >{{ values[dimension.id] ?? 0 }} / {{ dimension.max }}</span
+            >
+            <div class="dim-bar">
+              <span
+                :style="{
+                  width: `${((values[dimension.id] ?? 0) / dimension.max) * 100}%`,
+                }"
+              />
+            </div>
+            <span class="ink-muted dim-source">{{ dimension.source }}</span>
           </div>
-          <span class="ink-muted dim-source">{{ dimension.source }}</span>
+        </div>
+      </section>
+    </div>
+
+    <n-modal
+      v-model:show="showSubmission"
+      preset="card"
+      title="平台投稿包"
+      class="submission-modal"
+      :bordered="false"
+    >
+      <div class="nightrun-form">
+        <label class="field">
+          <span>简介 / 导语（150–300 字）</span>
+          <n-input v-model:value="submission.synopsis" type="textarea" :rows="5" />
+        </label>
+        <label class="field">
+          <span>标签（3–5 个，逗号分隔）</span>
+          <n-input v-model:value="submission.tags" />
+        </label>
+        <label class="field">
+          <span>更新节奏</span>
+          <n-input v-model:value="submission.updatePlan" />
+        </label>
+        <label class="field">
+          <span>版权声明</span>
+          <n-input v-model:value="submission.copyright" />
+        </label>
+        <label class="field">
+          <span>备注 / AI 说明</span>
+          <n-input v-model:value="submission.notes" type="textarea" :rows="3" />
+        </label>
+        <div class="switch-row">
+          <span>AI 参与</span>
+          <n-checkbox v-model:checked="submission.aiAssisted">本书使用 AI 辅助</n-checkbox>
+        </div>
+        <div class="switch-row">
+          <span>第 1 章开篇钩子分</span>
+          <n-input-number v-model:value="submission.hookScore" :min="0" :max="15" />
+        </div>
+        <div class="switch-row">
+          <span>已抽检章末钩子</span>
+          <n-checkbox v-model:checked="submission.hooksVerified">SC-11 已完成抽检</n-checkbox>
+        </div>
+        <div class="switch-row">
+          <span>封面素材已确认</span>
+          <n-checkbox v-model:checked="submission.coverCompliant">SC-12 素材已确认</n-checkbox>
         </div>
       </div>
-    </section>
+      <template v-if="submissionReport">
+        <div class="submit-summary">
+          <strong>{{ submissionReport.weightedScore }}/{{ submissionReport.maxScore }}</strong>
+          <n-tag :bordered="false" :type="submissionReport.passed ? 'success' : 'error'">
+            {{ submissionReport.passed ? '可投稿' : '待修复' }}
+          </n-tag>
+          <span class="ink-muted">{{ submissionPath }}</span>
+        </div>
+        <div class="submission-report">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>编号</th>
+                <th>自查项</th>
+                <th>来源</th>
+                <th>结果</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="check in submissionReport.checks" :key="check.id">
+                <td class="mono">{{ check.id }}</td>
+                <td>{{ check.name }}</td>
+                <td>{{ check.source }}</td>
+                <td>{{ check.passed ? '√' : '×' }}</td>
+                <td class="ink-muted">{{ check.note }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <div class="page-actions wrap">
+        <n-button @click="showSubmission = false">关闭</n-button>
+        <n-button v-if="submissionPath" secondary @click="revealSubmission"
+          >打开所在文件夹</n-button
+        >
+        <n-button type="primary" :loading="submissionBusy" @click="createSubmission"
+          >生成投稿包</n-button
+        >
+      </div>
+    </n-modal>
   </section>
 </template>

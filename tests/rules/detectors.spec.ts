@@ -39,7 +39,7 @@ describe('67 条机检码逐码夹具', () => {
       ['R-L-08', `${title}他走了。他停了。他笑了。他哭了。他睡了。`],
       ['R-L-09', `${title}${'长'.repeat(300)}`],
       ['R-L-10', `${title}a\n\nb\n\nc\n\nd\n\ne\n\nf`],
-      ['R-L-11', `${title}我说他走了，她又来了。`],
+      ['R-L-11', `${title}我走进码头。\n\n他抬起头。\n\n我后退一步。\n\n她笑了。`],
       ['R-L-12', `${title}的地得`],
       ['R-L-13', `${title}使得他进行了一个动作。`],
       ['R-L-14', `${title}然后然后然后然后然后然后。`],
@@ -89,8 +89,8 @@ describe('67 条机检码逐码夹具', () => {
       ['R-C-03', { ledger: { entities } }, `${title}沈砚右眼有一道疤。`],
       [
         'R-C-04',
-        { ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '大宗师巅峰' }] } },
-        `${title}天雷诀。`,
+        { ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '一阶' }] } },
+        `${title}天雷诀突破到二阶。`,
       ],
       [
         'R-C-05',
@@ -142,7 +142,7 @@ describe('67 条机检码逐码夹具', () => {
       ['R-X-03', `${title}苹果`],
       ['R-X-04', `${title}微信：123456`],
       ['R-X-05', `${title}北京`],
-      ['R-X-06', `${title}未成年`],
+      ['R-X-06', `${title}未成年性描写`],
       ['R-X-07', `${title}服用灵药可治愈`],
       ['R-X-08', `${title}AI 生成`],
       ['R-X-09', `${title}https://example.com`],
@@ -170,7 +170,7 @@ describe('67 条机检码逐码夹具', () => {
 
   it('干净文本不产生 blocking', () => {
     const text =
-      '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'
+      '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n***\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'
     const findings = detectAll(text, { chapterNo: 1, plan: { pov: '沈砚' } })
     expect(findings.filter((finding) => finding.severity === 'blocking')).toEqual([])
   })

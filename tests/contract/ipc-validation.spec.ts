@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { InkError, IPC_CHANNELS } from '@inkcube/contract'
+import { validateIpcArgs } from '../../apps/desktop/src/main/ipc-validation.js'
+
+const projectId = 'project-1'
+
+describe('IPC 参数校验', () => {
+  it('接收合法项目 / 章节 / 阶段参数', () => {
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.projectCreate, [
+        {
+          title: '雾港档案',
+          genre: '悬疑',
+          platform: 'fanqie',
+          stylePack: 'cold-suspense',
+          totalChapters: 120,
+          wordsMin: 2600,
+          wordsMax: 3400,
+          budgetCents: 3000,
+          rootPath: '/tmp/book',
+        },
+      ]),
+    ).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.chapterRead, [projectId, 4])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P4'])).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pipelineSubmit, [projectId, 'P4', { chapterNo: 1 }, 'idem-1']),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.settingsSave, [
+        {
+          theme: 'dark',
+          fontScale: 100,
+          reducedMotion: false,
+          language: 'zh-CN',
+          autoSave: true,
+          pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+          devMode: false,
+          backupRetention: 5,
+        },
+      ]),
+    ).not.toThrow()
+  })
+
+  it('拒绝非法字段 / 未知通道 / 类型错误', () => {
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.projectCreate, [
+        {
+          title: '',
+          genre: '不存在的题材',
+          platform: 'fanqie',
+          stylePack: 'cold-suspense',
+          totalChapters: 0,
+          wordsMin: 3400,
+          wordsMax: 2600,
+          budgetCents: 0,
+          rootPath: '',
+        },
+      ]),
+    ).toThrow(InkError)
+    expect(() => validateIpcArgs('ink:unknown', [])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.chapterRead, [projectId, 0])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P99'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appInfo, ['unexpected'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.settingsSave, [{ theme: 'neon' }])).toThrow(InkError)
+  })
+
+  it('可选尾参缺失时按 undefined 处理', () => {
+    expect(() => validateIpcArgs(IPC_CHANNELS.projectSample, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.pluginsAudit, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.traceReplay, [projectId, 'run-1'])).not.toThrow()
+  })
+})

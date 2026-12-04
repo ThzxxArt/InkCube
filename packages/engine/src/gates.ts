@@ -72,6 +72,8 @@ export interface GateContext {
   journal?: Array<{ txid: string; state: string; manifestHash?: string }>
   runEvents?: Array<{ seq: number }>
   subjectHash?: string
+  /** 单门控夹具直接调用 evaluateGate 时绕过阶段适用范围 */
+  forceGate?: boolean
 }
 
 const REQUIRED_ARTIFACTS: Record<PipelineStage, string[]> = {
@@ -95,6 +97,10 @@ function finding(
   fixHint?: string,
 ): GateFinding {
   return { gate, code, severity, message, fixHint }
+}
+
+function applies(context: GateContext, stages: readonly PipelineStage[]): boolean {
+  return context.forceGate === true || stages.includes(context.stage)
 }
 
 function blockingCodes(context: GateContext): GateFinding[] {
@@ -158,6 +164,7 @@ function gate01(context: GateContext): GateFinding[] {
 }
 
 function gate02(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P0'])) return []
   const project = context.project
   if (!project) return [finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '缺少项目元数据')]
   const findings: GateFinding[] = []
@@ -192,6 +199,7 @@ function gate02(context: GateContext): GateFinding[] {
 }
 
 function gate03(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P3', 'P5'])) return []
   const min = context.project?.wordsMin ?? context.plan?.wordTarget?.min ?? 0
   const max = context.project?.wordsMax ?? context.plan?.wordTarget?.max ?? 0
   const findings: GateFinding[] = []
@@ -219,12 +227,14 @@ function gate03(context: GateContext): GateFinding[] {
 }
 
 function gate04(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P3', 'P5'])) return []
   return detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-F-') && item.severity === 'blocking')
     .map((item) => finding('PG-04', item.code, 'blocking', item.message))
 }
 
 function gate05(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P1', 'P2', 'P5'])) return []
   const findings: GateFinding[] = []
   const beats = context.plan?.beats ?? []
   if (beats.length < 5 || beats.length > 8) {
@@ -252,6 +262,7 @@ function gate05(context: GateContext): GateFinding[] {
 }
 
 function gate06(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P6'])) return []
   const findings = detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-C-') && item.severity === 'blocking')
     .map((item) => finding('PG-06', item.code, 'blocking', item.message, '对账或改正文'))
@@ -266,6 +277,7 @@ function gate06(context: GateContext): GateFinding[] {
 }
 
 function gate07(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P4'])) return []
   const review = context.review
   if (!review?.scores) {
     return [finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', '缺少评审分数')]
@@ -299,6 +311,7 @@ function gate07(context: GateContext): GateFinding[] {
 }
 
 function gate08(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P5'])) return []
   const findings: GateFinding[] = []
   const rounds = context.rounds ?? 0
   const max = context.maxReviseRounds ?? 3
@@ -340,6 +353,7 @@ function gate08(context: GateContext): GateFinding[] {
 }
 
 function gate09(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P4'])) return []
   const findings: GateFinding[] = []
   const review = context.review
   if (!review?.scores) return [finding('PG-09', 'INK_PROOF_MISSING', 'blocking', '缺少评分')]
@@ -379,18 +393,21 @@ function gate09(context: GateContext): GateFinding[] {
 }
 
 function gate10(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P1', 'P6'])) return []
   return detectAll(context.text, detectionContext(context))
     .filter((item) => item.code === 'R-C-11' && item.severity === 'blocking')
     .map((item) => finding('PG-10', 'R-C-11', 'blocking', item.message))
 }
 
 function gate11(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P3', 'P5'])) return []
   return detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-X-') && item.severity === 'blocking')
     .map((item) => finding('PG-11', item.code, 'blocking', item.message))
 }
 
 function gate12(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P7', 'P8', 'P9'])) return []
   const findings: GateFinding[] = []
   const hashes = [
     context.subjectHash,
@@ -472,6 +489,7 @@ function gate13(context: GateContext): GateFinding[] {
 }
 
 function gate14(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P3'])) return []
   if (!context.stylePack || context.stylePack === 'none') return []
   const findings = detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-S-'))
@@ -489,6 +507,7 @@ function gate14(context: GateContext): GateFinding[] {
 }
 
 function gate15(context: GateContext): GateFinding[] {
+  if (!applies(context, ['P6'])) return []
   const findings = blockingCodes(context)
   const machine = context.check?.machine?.hits ?? []
   for (const hit of machine) {
@@ -534,5 +553,5 @@ export function evaluateGate(gate: GateFinding['gate'], context: GateContext): G
   const index = Number(gate.slice(3)) - 1
   const handler = GATES[index]
   if (!handler) throw new Error(`未知门控：${gate}`)
-  return handler(context).filter((item) => item.gate === gate)
+  return handler({ ...context, forceGate: true }).filter((item) => item.gate === gate)
 }

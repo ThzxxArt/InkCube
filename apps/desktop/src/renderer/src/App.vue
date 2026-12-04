@@ -1,26 +1,59 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 import { NButton, NConfigProvider, NMessageProvider, NTag, darkTheme } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import type {
+  CostSummary,
+  ForeshadowLedgerRow,
+  PipelineStatus,
+  PluginUiContribution,
+} from '@inkcube/contract'
 import CommandPalette from './components/CommandPalette.vue'
 import GateStrip from './components/GateStrip.vue'
 import NextStepCard from './components/NextStepCard.vue'
 import StageRail from './components/StageRail.vue'
 import { useProjectStore } from './stores/project'
+import { useGateStore } from './stores/gates'
+import { useSettingsStore } from './stores/settings'
 import { useUiStore } from './stores/ui'
 import { themeOverrides } from './theme'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const projectStore = useProjectStore()
+const gateStore = useGateStore()
+const settingsStore = useSettingsStore()
 const ui = useUiStore()
 const appVersion = ref('0.1.0')
+const stage = ref('idle')
+const cost = ref<CostSummary | null>(null)
+const foreshadows = ref<ForeshadowLedgerRow[]>([])
+const involved = ref<Array<{ id: string; name: string; kind: string }>>([])
+const qualityAverage = ref<number | null>(null)
+const contributions = ref<PluginUiContribution[]>([])
+const acknowledged = ref(false)
 
-const projectId = computed(() => projectStore.activeProject?.id ?? 'demo-wugang')
+const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const manuscriptChapter = computed(() => {
+  if (route.name === 'manuscript') return Number(route.params.chapterNo ?? 1)
+  return Math.max(
+    1,
+    Math.min(
+      projectStore.activeProject?.totalChapters ?? 1,
+      (projectStore.activeProject?.archivedChapters ?? 0) + 1,
+    ),
+  )
+})
 const navItems = computed(() => [
   { key: 'shelf', labelKey: 'nav.shelf', to: '/' },
   { key: 'command', labelKey: 'nav.command', to: `/p/${projectId.value}/command` },
-  { key: 'manuscript', labelKey: 'nav.manuscript', to: `/p/${projectId.value}/manuscript/4` },
+  {
+    key: 'manuscript',
+    labelKey: 'nav.manuscript',
+    to: `/p/${projectId.value}/manuscript/${manuscriptChapter.value}`,
+  },
   { key: 'outline', labelKey: 'nav.outline', to: `/p/${projectId.value}/outline` },
   { key: 'world', labelKey: 'nav.world', to: `/p/${projectId.value}/world` },
   { key: 'quality', labelKey: 'nav.quality', to: `/p/${projectId.value}/quality` },
@@ -28,15 +61,193 @@ const navItems = computed(() => [
   { key: 'plugins', labelKey: 'nav.plugins', to: '/plugins' },
   { key: 'settings', labelKey: 'nav.settings', to: '/settings' },
 ])
-
-onMounted(() => {
-  void projectStore.load()
-  if (window.ink) {
-    void window.ink.app.info().then((info) => {
-      appVersion.value = info.version
+const activeForeshadows = computed(() =>
+  foreshadows.value
+    .filter((item) => item.state === 'planted' || item.state === 'advanced')
+    .sort((left, right) => {
+      const leftOverdue =
+        left.plannedPayoff !== null &&
+        left.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
+      const rightOverdue =
+        right.plannedPayoff !== null &&
+        right.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
+      if (leftOverdue !== rightOverdue) return leftOverdue ? -1 : 1
+      return (left.plannedPayoff ?? 999) - (right.plannedPayoff ?? 999)
     })
+    .slice(0, 5),
+)
+const overdueCount = computed(
+  () =>
+    activeForeshadows.value.filter(
+      (item) =>
+        item.plannedPayoff !== null &&
+        item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
+    ).length,
+)
+const drawerCards = computed(() =>
+  contributions.value.filter((entry) => entry.slot === 'drawer.cards'),
+)
+const nextStep = computed(() => {
+  const chapter = manuscriptChapter.value
+  switch (stage.value) {
+    case 'idle':
+      return {
+        title: '开始 P0 立项检查',
+        description: '检查预算、规则包与目录可写；失败在花费 token 之前发生。',
+        actionLabel: '打开指挥台',
+        to: `/p/${projectId.value}/command`,
+      }
+    case 'P0':
+      return {
+        title: '提交 P0 门控',
+        description: '立项完备性通过后进入 P1 世界观约束。',
+        actionLabel: '提交 P0',
+        to: `/p/${projectId.value}/command`,
+      }
+    case 'P1':
+      return {
+        title: '生成第 ' + chapter + ' 章世界规则',
+        description: '从账本切片生成本章硬规则、地点与禁止项。',
+        actionLabel: '打开流水线',
+        to: `/p/${projectId.value}/command`,
+      }
+    case 'P2':
+      return {
+        title: '确认章卡节拍',
+        description: '章卡必须 5–8 拍，每拍含 goal / obstacle / turn。',
+        actionLabel: '打开章卡表',
+        to: `/p/${projectId.value}/outline`,
+      }
+    case 'P3':
+      return {
+        title: '写第 ' + chapter + ' 章初稿',
+        description: '可手动编辑，或由执笔智能体按章卡生成后自动过门控。',
+        actionLabel: '打开稿件台',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P4':
+      return {
+        title: '评审第 ' + chapter + ' 章',
+        description: '15 维评分 + 3 段阅读证明；机检覆盖模型自评。',
+        actionLabel: '去评审',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P5':
+      return {
+        title: '处理修订建议',
+        description: '逐段接受或拒绝；修订最多 3 轮，之后必须人工接管。',
+        actionLabel: '打开修订',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P6':
+      return {
+        title: '一致性校验第 ' + chapter + ' 章',
+        description: '67 条机检 + 5 项语义检查，阻断清零后才能同步账本。',
+        actionLabel: '去校验',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P7':
+      return {
+        title: '同步八类账本',
+        description: '实体、伏笔、时间线、势力、能力、物品、称谓、禁忌。',
+        actionLabel: '同步账本',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P8':
+      return {
+        title: '终审并生成摘要卡',
+        description: 'P8 定稿 10 字段摘要卡与 handoff，P9 只落盘。',
+        actionLabel: '定稿',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'P9':
+      return {
+        title: '归档第 ' + chapter + ' 章',
+        description: '七步事务提交；G-C 抽查通过后才能继续下一章。',
+        actionLabel: '归档',
+        to: `/p/${projectId.value}/manuscript/${chapter}`,
+      }
+    case 'done':
+      return {
+        title: '第 ' + chapter + ' 章已归档',
+        description: '继续下一章，或到质量台查看趋势与异常章。',
+        actionLabel: '打开质量台',
+        to: `/p/${projectId.value}/quality`,
+      }
+    default:
+      return {
+        title: '打开指挥台',
+        description: '查看阶段轨、门控灯带与下一步。',
+        actionLabel: '打开',
+        to: `/p/${projectId.value}/command`,
+      }
   }
 })
+
+async function loadShell(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  const chapter = manuscriptChapter.value
+  const [nextCost, nextForeshadows, nextInvolved, rows, status, nextContributions, issues] =
+    await Promise.all([
+      window.ink.cost.summary(projectId.value),
+      window.ink.worldbook.foreshadows(projectId.value),
+      window.ink.worldbook.involved(projectId.value, chapter),
+      window.ink.quality.list(projectId.value),
+      window.ink.pipeline.status(projectId.value, chapter),
+      window.ink.plugins.contributions(),
+      window.ink.chapter.issues(projectId.value, chapter),
+    ])
+  cost.value = nextCost
+  foreshadows.value = nextForeshadows
+  involved.value = nextInvolved
+  gateStore.applyIssues(issues)
+  const scored = rows.filter((row) => row.score !== null)
+  qualityAverage.value =
+    scored.length === 0
+      ? null
+      : Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
+  stage.value = (status as PipelineStatus).stage
+  contributions.value = nextContributions
+  acknowledged.value = projectStore.detail?.recovery.needsHumanReview === false
+}
+
+async function acknowledgeRecovery(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  await window.ink.project.acknowledgeRecovery(projectId.value)
+  acknowledged.value = true
+  await projectStore.loadDetail()
+}
+
+async function loadSettings(): Promise<void> {
+  await settingsStore.load()
+  ui.applySettings(settingsStore.appSettings)
+}
+
+onMounted(() => {
+  void projectStore.load().then(loadShell)
+  void window.ink?.app.info().then((info) => {
+    appVersion.value = info.version
+  })
+  void loadSettings()
+  window.addEventListener('keydown', onKeydown)
+  timer = setInterval(() => {
+    void loadShell()
+  }, 20_000)
+})
+
+let timer: ReturnType<typeof setInterval> | undefined
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (timer) clearInterval(timer)
+})
+
+watch(
+  () => [projectId.value, route.name, route.params.chapterNo],
+  () => {
+    void loadShell()
+  },
+)
 
 function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -44,9 +255,6 @@ function onKeydown(event: KeyboardEvent): void {
     ui.commandOpen = !ui.commandOpen
   }
 }
-
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
@@ -73,8 +281,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <n-button quaternary size="small" @click="ui.commandOpen = !ui.commandOpen">
               {{ t('app.command') }} <kbd>Ctrl K</kbd>
             </n-button>
-            <span class="cost-chip">¥ 0.00 / ¥ 30.00</span>
-            <n-tag size="small" :bordered="false" type="success">夜航待机</n-tag>
+            <span class="cost-chip">
+              ¥ {{ ((cost?.projectCents ?? 0) / 100).toFixed(2) }} / ¥
+              {{ ((cost?.budgetCents ?? 0) / 100).toFixed(2) }}
+            </span>
+            <n-tag
+              size="small"
+              :bordered="false"
+              :type="ui.nightRunRunning ? 'warning' : 'success'"
+            >
+              {{ ui.nightRunRunning ? '夜航运行中' : '夜航待机' }}
+            </n-tag>
             <n-button quaternary size="small" @click="ui.toggleTheme()">
               {{ ui.isDark ? '亮色' : '暗色' }}
             </n-button>
@@ -113,6 +330,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </aside>
 
         <main class="main-stage">
+          <section
+            v-if="projectStore.detail?.recovery.needsHumanReview && !acknowledged"
+            class="panel checkpoint-banner recovery-banner"
+          >
+            <div>
+              <strong>半归档恢复 · 需要人工复核</strong>
+              <span class="ink-muted">
+                检测到 {{ projectStore.detail.recovery.partial.length }} 个 partial
+                事务，已用备份回滚。
+              </span>
+            </div>
+            <n-button size="small" type="warning" @click="acknowledgeRecovery">已复核</n-button>
+          </section>
           <router-view />
         </main>
 
@@ -122,34 +352,68 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <span class="ink-muted">随主舞台联动</span>
           </div>
           <section class="drawer-card">
-            <div class="drawer-card-title">活跃线索 <span class="badge-warn">2 逾期</span></div>
-            <ul class="clue-list">
-              <li><span class="clue-dot danger" />FS-004 · 账本最后一页的名字</li>
-              <li><span class="clue-dot warn" />FS-007 · 东区断电的真相</li>
-              <li><span class="clue-dot ok" />FS-002 · 阿棠的旧船票</li>
+            <div class="drawer-card-title">
+              活跃线索
+              <span v-if="overdueCount" class="badge-warn">{{ overdueCount }} 逾期</span>
+            </div>
+            <ul v-if="activeForeshadows.length" class="clue-list">
+              <li
+                v-for="item in activeForeshadows"
+                :key="item.code"
+                @click="router.push(`/p/${projectId}/world`)"
+              >
+                <span
+                  class="clue-dot"
+                  :class="
+                    item.plannedPayoff !== null &&
+                    item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
+                      ? 'danger'
+                      : 'warn'
+                  "
+                />
+                {{ item.code }} · {{ item.title }}
+              </li>
             </ul>
+            <p v-else class="panel-note">暂无活跃伏笔；P7 同步后出现。</p>
           </section>
           <section class="drawer-card">
             <div class="drawer-card-title">本章实体</div>
-            <div class="entity-chip-row">
-              <span class="ink-chip">沈砚 · 主角</span>
-              <span class="ink-chip">阿棠 · 配角</span>
-              <span class="ink-chip">老刁 · 管事</span>
-              <span class="ink-chip">第七码头 · 地点</span>
+            <div v-if="involved.length" class="entity-chip-row">
+              <span
+                v-for="entity in involved"
+                :key="entity.id"
+                class="ink-chip"
+                @click="router.push(`/p/${projectId}/world`)"
+              >
+                {{ entity.name }} · {{ entity.kind }}
+              </span>
             </div>
+            <p v-else class="panel-note">本章还没有匹配到账本实体。</p>
           </section>
           <section class="drawer-card">
             <div class="drawer-card-title">质量摘要</div>
-            <p class="ink-muted">最近 10 章均分 128，A 组 72/90；第 3 章「锚点失效」待复核。</p>
+            <p class="ink-muted">
+              全项目均分 {{ qualityAverage ?? '—' }}；当前第 {{ manuscriptChapter }} 章阶段
+              {{ stage }}。
+            </p>
+            <n-button size="tiny" secondary @click="router.push(`/p/${projectId}/quality`)"
+              >打开质量台</n-button
+            >
+          </section>
+          <section v-for="card in drawerCards" :key="card.pluginId + card.id" class="drawer-card">
+            <div class="drawer-card-title">{{ card.title }}</div>
+            <p class="ink-muted">{{ card.pluginId }}</p>
           </section>
         </aside>
 
         <footer class="dock">
-          <stage-rail current="P4" />
+          <stage-rail :current="stage" />
           <gate-strip />
           <next-step-card
-            title="领取 P3 任务书并生成初稿"
-            @action="$router.push(`/p/${projectId}/manuscript/4`)"
+            :title="nextStep.title"
+            :description="nextStep.description"
+            :action-label="nextStep.actionLabel"
+            @action="router.push(nextStep.to)"
           />
         </footer>
         <command-palette />

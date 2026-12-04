@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { InkError } from '@inkcube/contract'
@@ -23,8 +24,25 @@ export interface OpenDatabaseOptions {
   migrationsDir?: string
 }
 
-const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../../migrations', import.meta.url))
+const SOURCE_MIGRATIONS_DIR = fileURLToPath(new URL('../../../migrations', import.meta.url))
 const SCHEMA_VERSION = 1
+
+function defaultMigrationsDir(): string {
+  const resourcesPath = (process as unknown as { resourcesPath?: string }).resourcesPath
+  const candidates = [
+    process.env['INKCUBE_MIGRATIONS_DIR'],
+    resourcesPath ? resolve(resourcesPath, 'migrations') : undefined,
+    resourcesPath ? resolve(resourcesPath, '../../migrations') : undefined,
+    resolve(process.cwd(), 'migrations'),
+    SOURCE_MIGRATIONS_DIR,
+  ].filter((value): value is string => Boolean(value))
+  return (
+    candidates.find((directory) => existsSync(`${directory}/0001_init.sql`)) ??
+    SOURCE_MIGRATIONS_DIR
+  )
+}
+
+export { defaultMigrationsDir }
 
 /**
  * SQLite 访问层（架构书 §2 / §9）。
@@ -45,7 +63,7 @@ export class InkDatabase {
     this.db.pragma('synchronous = NORMAL')
     const version = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
     if (version < SCHEMA_VERSION) {
-      this.migrate(options.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
+      this.migrate(options.migrationsDir ?? defaultMigrationsDir())
     }
   }
 

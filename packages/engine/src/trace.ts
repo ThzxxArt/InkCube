@@ -81,10 +81,30 @@ export class TraceService {
     }
   }
 
-  finishRun(runId: string, status: 'ok' | 'failed' | 'aborted'): void {
+  finishRun(
+    runId: string,
+    status: 'ok' | 'failed' | 'aborted',
+    usage?: { tokensIn?: number; tokensOut?: number; cacheHitTokens?: number; costCents?: number },
+  ): void {
     this.database.db
-      .prepare('UPDATE run SET status = ?, ended_at = ? WHERE id = ?')
-      .run(status, new Date().toISOString(), runId)
+      .prepare(
+        `UPDATE run SET status = ?, ended_at = ?, tokens_in = COALESCE(?, tokens_in),
+         tokens_out = COALESCE(?, tokens_out), cache_hit_tokens = COALESCE(?, cache_hit_tokens),
+         cost_cents = COALESCE(?, cost_cents) WHERE id = ?`,
+      )
+      .run(
+        status,
+        new Date().toISOString(),
+        usage?.tokensIn ?? null,
+        usage?.tokensOut ?? null,
+        usage?.cacheHitTokens ?? null,
+        usage?.costCents ?? null,
+        runId,
+      )
+  }
+
+  retargetModel(runId: string, model: string): void {
+    this.database.db.prepare('UPDATE run SET model = ? WHERE id = ?').run(model, runId)
   }
 
   append(runId: string, kind: RunEventKind, payload: unknown): TraceEvent {
@@ -194,8 +214,13 @@ export class TraceService {
 
   rebuildRequest(runId: string): RequestSnapshot {
     const events = this.eventsFor(runId)
+    const requestIndex = events.findLastIndex(
+      (event) =>
+        event.kind === 'inject' && (event.payload as { kind?: string })?.kind === 'request',
+    )
+    const scoped = requestIndex >= 0 ? events.slice(0, requestIndex + 1) : events
     const messages: ChatMessageSnapshot[] = []
-    for (const event of events) {
+    for (const event of scoped) {
       if (
         event.kind === 'system' ||
         event.kind === 'user' ||
@@ -206,7 +231,7 @@ export class TraceService {
         if (content) messages.push({ role: event.kind, content })
       }
     }
-    const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
+    const requestEvent = scoped.filter((event) => event.kind === 'inject').at(-1)
     const meta = requestEvent?.payload as
       { model?: string; temperature?: number; maxOutputTokens?: number } | undefined
     return {
