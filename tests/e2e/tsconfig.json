@@ -5,7 +5,13 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "types": ["node", "@playwright/test"]
+    "types": ["node", "@playwright/test"],
+    "paths": {
+      "@inkcube/contract": ["../../packages/contract/src/index.ts"],
+      "@inkcube/domain": ["../../packages/domain/src/index.ts"],
+      "@inkcube/store": ["../../packages/store/src/index.ts"],
+      "@inkcube/engine": ["../../packages/engine/src/index.ts"]
+    }
   },
   "include": [
     "./**/*.ts",
