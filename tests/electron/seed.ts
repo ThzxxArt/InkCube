@@ -222,6 +222,15 @@ try {
   trace.append(run.id, 'assistant', { content: '第 4 章初稿已生成。' })
   trace.finishRun(run.id, 'ok')
 
+  const fixedAt = '2026-12-03T09:00:00.000Z'
+  const fixedMs = Date.parse(fixedAt)
+  handle.database.db.prepare('UPDATE revision SET created_at = ?').run(fixedAt)
+  handle.database.db
+    .prepare("UPDATE chapter SET archived_at = ? WHERE status = 'done'")
+    .run(fixedAt)
+  handle.database.db.prepare('UPDATE run SET started_at = ?, ended_at = ?').run(fixedAt, fixedAt)
+  handle.database.db.prepare('UPDATE pipeline_state SET updated_at = ?').run(fixedMs)
+
   writeFileSync(
     metaPath,
     JSON.stringify(

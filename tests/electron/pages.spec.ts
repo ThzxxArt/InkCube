@@ -115,6 +115,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('05-worldbook')
     await page.getByRole('button', { name: '扫描冲突' }).click()
     await expect(page.locator('.reconcile-panel').getByText(/R-C-|未发现连续性冲突/u)).toBeVisible()
+    await page
+      .locator('.n-message')
+      .first()
+      .waitFor({ state: 'hidden', timeout: 5000 })
+      .catch(() => undefined)
     await screenshot('12-world-reconcile')
     await page
       .locator('.n-message')
@@ -130,6 +135,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('15-submission-modal')
     await page.locator('.submission-modal').getByRole('button', { name: '生成投稿包' }).click()
     await expect(page.locator('.submit-summary')).toContainText('/19')
+    await page
+      .locator('.n-message')
+      .first()
+      .waitFor({ state: 'hidden', timeout: 5000 })
+      .catch(() => undefined)
     await screenshot('16-submission-report')
     await page.locator('.submission-modal').getByRole('button', { name: '关闭' }).click()
 

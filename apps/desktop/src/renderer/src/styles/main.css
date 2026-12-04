@@ -1819,3 +1819,7 @@ html {
 .gate-pill {
   cursor: pointer;
 }
+
+.shelf-page .page-header .page-actions {
+  flex-shrink: 0;
+}

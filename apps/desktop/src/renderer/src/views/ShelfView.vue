@@ -352,7 +352,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page shelf-page">
     <header class="page-header">
       <div>
         <p class="eyebrow">Shelf</p>
