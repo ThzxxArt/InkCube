@@ -562,6 +562,17 @@ watch(
     await chapterStore.load(projectId.value, chapterNo.value)
     text.value = chapterStore.current?.text ?? ''
     await refreshAncillary()
+    await nextTick()
+    focusGateQuery()
+  },
+)
+
+watch(
+  () => route.query.issue,
+  async () => {
+    if (!ready.value) return
+    await nextTick()
+    focusGateQuery()
   },
 )
 

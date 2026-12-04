@@ -358,7 +358,12 @@ onMounted(() => {
             <n-button
               size="tiny"
               text
-              @click="router.push(`/p/${projectId}/manuscript/${qualityStore.selectedChapter}`)"
+              @click="
+                router.push({
+                  path: `/p/${projectId}/manuscript/${qualityStore.selectedChapter}`,
+                  query: { issue: issue.code },
+                })
+              "
               >到稿件台定位</n-button
             >
           </article>

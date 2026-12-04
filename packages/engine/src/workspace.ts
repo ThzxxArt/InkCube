@@ -775,11 +775,13 @@ export class WorkspaceService {
             : ''
       const anchor = quote ? createAnchor(text, quote) : null
       const code = String(item.code ?? 'R-X-00')
+      const message = String(item.message ?? '')
+      if (issues.some((entry) => entry.code === code && entry.message === message)) return
       const reason = exemptions.get(code)
       issues.push({
         code,
         severity: item.severity === 'blocking' ? 'blocking' : severity,
-        message: String(item.message ?? ''),
+        message,
         gate:
           typeof item.gate === 'string' && /^(PG|XG)-/u.test(item.gate)
             ? (item.gate as ChapterIssue['gate'])
@@ -794,11 +796,10 @@ export class WorkspaceService {
     if (row) {
       for (const item of parseJsonArray(row.blocking_json)) add(item, 'blocking')
       for (const item of parseJsonArray(row.advisory_json)) add(item, 'advisory')
-    } else {
-      const review = this.readReview(root, chapterNo)
-      const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
-      for (const item of reviewIssues) add(item, 'advisory')
     }
+    const review = this.readReview(root, chapterNo)
+    const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
+    for (const item of reviewIssues) add(item, 'advisory')
     return issues
   }
 
@@ -3177,10 +3178,10 @@ function sampleChapterText(chapterNo: number): string {
 
 function sampleScores(): Record<string, number> {
   return {
-    'R-W-01': 13,
-    'R-W-02': 12,
-    'R-W-03': 13,
-    'R-W-04': 12,
+    'R-W-01': 15,
+    'R-W-02': 14,
+    'R-W-03': 15,
+    'R-W-04': 14,
     'R-W-05': 12,
     'R-W-06': 11,
     'R-W-07': 8,

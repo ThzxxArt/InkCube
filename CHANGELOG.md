@@ -20,7 +20,7 @@
 - **真实设置**：Provider/Key/预算/门槛/G-C/主题/字号/减少动效/语言/插件源/开发模式/备份保留份数持久化到 `settings.json`；切换开发模式重启插件运行时。
 - **夜航修正**：从下一未完成章开始；项目剩余预算硬闸；自动修订最多 3 次；归档后同步 `pipeline_state=done`。
 - **IPC 与打包**：全部 IPC 通道在主进程用 zod 校验（`INK_IPC_INVALID` / `INK_IPC_FORBIDDEN_CHANNEL`）；迁移目录支持 env / 打包 `resources/migrations`；electron-builder 补打包 `migrations/`。
-- **测试基线**：364 个 Vitest / 55 文件；25 个 Chromium E2E（13 交互 + 12 视觉）；真实 Electron 2 个测试（16 张 1440×900 页面基线 + IPC 主链路）；覆盖率语句 97.16% / 分支 90.22% / 函数 97.70% / 行 97.79%。
+- **测试基线**：364 个 Vitest / 55 文件；25 个 Chromium E2E（13 交互 + 12 视觉）；真实 Electron 2 个测试（16 张 1440×900 页面基线 + IPC 主链路）；覆盖率语句 97.14% / 分支 90.20% / 函数 97.70% / 行 97.79%。
 
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。
