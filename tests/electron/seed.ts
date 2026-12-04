@@ -68,7 +68,7 @@ try {
   }
 
   const scores = Object.fromEntries(
-    SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+    SCORE_DIMENSIONS.map((dimension) => [dimension.id, { score: dimension.max }]),
   )
   for (let chapterNo = 1; chapterNo <= 4; chapterNo += 1) {
     service.saveReview(root, chapterNo, {
