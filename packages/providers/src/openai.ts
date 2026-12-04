@@ -321,6 +321,8 @@ function reasoningEffort(thinking: LlmThinkingSettings | undefined): string | un
   if (!thinking) return undefined
   if (thinking.mode === 'off') return 'none'
   if (thinking.effort !== 'default') return thinking.effort
+  // 兼容只认 reasoning_effort、不认 thinking 对象的 OpenAI 兼容网关。
+  if (thinking.mode === 'on') return 'high'
   return undefined
 }
 
