@@ -18,6 +18,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       '--disable-gpu',
       '--disable-gpu-compositing',
       '--disable-dev-shm-usage',
+      `--user-data-dir=${meta.userData}`,
       join(root, 'tests/electron/wrapper'),
     ],
     chromiumSandbox: false,

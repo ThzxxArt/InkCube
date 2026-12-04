@@ -1546,6 +1546,7 @@ app
         ? join(process.resourcesPath, 'resources')
         : resolve(__dirname, '../../../..', 'resources'),
     })
+    smokeLog(`workspace shelf: ${join(app.getPath('userData'), 'shelf.json')}`)
     smokeLog('workspace ready')
     const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
       ? null
