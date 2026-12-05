@@ -1,13 +1,14 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
+import { parseModelCatalogPayload } from './catalog.js'
 import {
   consumeSse,
-  modelIds,
   trimBaseUrl,
   type BaseProviderOptions,
   type ChatMessage,
   type CompletionRequest,
   type CompletionResponse,
+  type ProviderModelInfo,
   type ProviderTransport,
 } from './types.js'
 
@@ -63,14 +64,40 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
   }
 
   async listModels(): Promise<string[]> {
-    const response = await this.fetchImpl(`${this.baseUrl}/models`, {
+    return (await this.listModelCatalog()).map((model) => model.id)
+  }
+
+  async listModelCatalog(): Promise<ProviderModelInfo[]> {
+    const models: ProviderModelInfo[] = []
+    let url = `${this.baseUrl}/models`
+    const seenPages = new Set<string>()
+    for (let page = 0; page < 20; page += 1) {
+      const payload = await this.fetchModelsPayload(url)
+      models.push(...parseModelCatalogPayload(payload))
+      const record =
+        payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+      const lastId = typeof record.last_id === 'string' ? record.last_id : undefined
+      if (record.has_more !== true || !lastId || seenPages.has(lastId)) break
+      seenPages.add(lastId)
+      url = `${this.baseUrl}/models?after_id=${encodeURIComponent(lastId)}`
+    }
+    const seen = new Set<string>()
+    return models.filter((model) => {
+      if (seen.has(model.id)) return false
+      seen.add(model.id)
+      return true
+    })
+  }
+
+  private async fetchModelsPayload(url: string): Promise<unknown> {
+    const response = await this.fetchImpl(url, {
       headers: this.headers(),
     })
     if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
     }
-    return modelIds(await response.json())
+    return response.json()
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {

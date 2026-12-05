@@ -1,4 +1,5 @@
 export * from './types.js'
+export * from './catalog.js'
 export * from './openai.js'
 export * from './anthropic.js'
 export * from './opencode.js'

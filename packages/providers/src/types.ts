@@ -39,8 +39,26 @@ export interface CompletionResponse {
   }
 }
 
+export interface ProviderModelInfo {
+  id: string
+  type?: string
+  context?: number
+  maxOutput?: number
+  supportsTools?: boolean
+  supportsJson?: boolean
+  supportsThinking?: boolean
+  reasoningEfforts?: string[]
+  price?: {
+    inputPerMTok: number
+    outputPerMTok: number
+    cacheHitPerMTok: number
+  }
+}
+
 export interface ProviderTransport {
   listModels(): Promise<string[]>
+  /** 可选的实时能力目录；无法从 /models 获取时为 undefined */
+  listModelCatalog?(): Promise<ProviderModelInfo[]>
   complete(request: CompletionRequest): Promise<CompletionResponse>
 }
 

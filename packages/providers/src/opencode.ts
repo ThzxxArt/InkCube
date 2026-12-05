@@ -1,5 +1,6 @@
 import { InkError } from '@inkcube/contract'
 import { AnthropicCompatibleProvider } from './anthropic.js'
+import { parseModelCatalogPayload } from './catalog.js'
 import { OpenAICompatibleProvider } from './openai.js'
 import {
   modelIds,
@@ -7,6 +8,7 @@ import {
   type BaseProviderOptions,
   type CompletionRequest,
   type CompletionResponse,
+  type ProviderModelInfo,
   type ProviderTransport,
 } from './types.js'
 
@@ -38,7 +40,8 @@ const DEFAULT_BASE_URLS: Record<OpenCodeFamily, string> = {
  * - openai: /inference/openai/v1/chat/completions
  * - openai-responses: /inference/openai/v1/responses
  * - anthropic: /inference/anthropic/v1/messages
- * 模型列表统一走 /inference/v1/models。
+ * - Go: /inference/go/{openai,anthropic}/v1/...
+ * 模型列表从 Base URL 推导：Go 走 /inference/go/v1/models，普通推理走 /inference/v1/models。
  */
 export class OpenCodeProvider implements ProviderTransport {
   readonly family: OpenCodeFamily
@@ -53,13 +56,13 @@ export class OpenCodeProvider implements ProviderTransport {
     this.family = options.family ?? 'openai'
     this.apiKey = options.apiKey
     this.fetchImpl = options.fetchImpl ?? fetch
-    this.modelsUrl = trimBaseUrl(options.modelsUrl ?? 'https://opencode.ai/inference/v1/models')
     this.sessionId = options.sessionId ?? createSessionId()
     this.extraHeaders = {
       ...options.headers,
       'x-opencode-session': this.sessionId,
     }
     const baseUrl = trimBaseUrl(options.baseUrl ?? DEFAULT_BASE_URLS[this.family])
+    this.modelsUrl = trimBaseUrl(options.modelsUrl ?? deriveModelsUrl(baseUrl))
     this.delegate =
       this.family === 'anthropic'
         ? new AnthropicCompatibleProvider({
@@ -81,6 +84,19 @@ export class OpenCodeProvider implements ProviderTransport {
   }
 
   async listModels(): Promise<string[]> {
+    return modelIds(await this.fetchModelsPayload())
+  }
+
+  /** 读取 /models 的实时能力元数据；无法解析时抛出，由调用方回退到 listModels。 */
+  async listModelCatalog(): Promise<ProviderModelInfo[]> {
+    return parseModelCatalogPayload(await this.fetchModelsPayload())
+  }
+
+  complete(request: CompletionRequest): Promise<CompletionResponse> {
+    return this.delegate.complete(request)
+  }
+
+  private async fetchModelsPayload(): Promise<unknown> {
     const response = await this.fetchImpl(this.modelsUrl, {
       headers: {
         authorization: `Bearer ${this.apiKey}`,
@@ -91,14 +107,38 @@ export class OpenCodeProvider implements ProviderTransport {
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
     }
-    return modelIds(await response.json())
-  }
-
-  complete(request: CompletionRequest): Promise<CompletionResponse> {
-    return this.delegate.complete(request)
+    return response.json()
   }
 }
 
 export function createOpenCodeProvider(options: OpenCodeProviderOptions): OpenCodeProvider {
   return new OpenCodeProvider(options)
+}
+
+/** 从 OpenAI/Anthropic 接口族的 Base URL 推导模型目录地址。 */
+export function deriveModelsUrl(baseUrl: string): string {
+  const trimmed = trimBaseUrl(baseUrl)
+  try {
+    const url = new URL(trimmed)
+    if (
+      url.hostname === 'opencode.ai' &&
+      /\/inference\/(?:go\/)?(?:openai|anthropic)\/v1$/u.test(url.pathname)
+    ) {
+      url.pathname = url.pathname.replace(
+        /\/inference\/(go\/)?(?:openai|anthropic)\/v1$/u,
+        '/inference/$1v1/models',
+      )
+      url.search = ''
+      url.hash = ''
+      return url.toString()
+    }
+    if (!/\/models$/u.test(url.pathname)) {
+      url.pathname = `${url.pathname.replace(/\/+$/u, '')}/models`
+    }
+    url.search = ''
+    url.hash = ''
+    return url.toString()
+  } catch {
+    return `${trimmed}/models`
+  }
 }

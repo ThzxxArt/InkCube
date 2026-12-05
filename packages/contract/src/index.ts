@@ -918,6 +918,9 @@ export interface ModelCapabilitySnapshot {
   defaults: Record<string, string>
   models: ModelCapability[]
   source: 'config' | 'probe'
+  /** 探测所属 Provider；避免切换 Provider 后误用旧目录 */
+  provider?: LlmProviderId
+  baseUrl?: string
   probedAt?: string
   available?: string[]
 }

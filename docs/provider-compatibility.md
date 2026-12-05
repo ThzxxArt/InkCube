@@ -100,7 +100,39 @@
 
 > 以上仅代表 OpenCode Go 在实测日的行为；模型目录中的上下文/输出上限与实际网关可能变化，InkCube 以设置页/能力表为准。
 
-## 6. 结论边界
+## 6. 模型目录与推理能力发现（2026-12-05）
+
+四类 Provider 的“可用模型”都来自实时 `GET /models`，不再写死：
+
+| Provider | 模型目录 | 能力元数据 | 推理强度来源 |
+| --- | --- | --- | --- |
+| DeepSeek | `GET {baseUrl}/models` | `context_window`、`max_output_tokens`、`effort.supported_levels` | 实时目录；缺失时回退 `models.yaml` |
+| OpenAI 兼容 | `GET {baseUrl}/models` | 解析目录返回的 `context_window` / `max_output_tokens` / `capabilities` 等字段 | 实时目录；未返回时回退 `models.yaml` |
+| Anthropic | `GET {baseUrl}/models` + `has_more` / `last_id` 自动翻页 | `max_input_tokens`、`max_tokens`、`capabilities.effort`、`capabilities.thinking`、`capabilities.structured_outputs` | 实时目录；缺失时回退 `models.yaml` |
+| OpenCode Go | `GET /inference/go/v1/models` | `limit`、`cost`、`capabilities.tools`、`capabilities.structured_output`、`capabilities.reasoning.effort` | 实时目录；缺失时回退 `models.yaml` |
+
+合并规则：
+
+- 实时目录决定模型是否存在、是否支持思考、支持哪些 effort 档位。
+- 本地 `models.yaml` 作为上限：真实目录的上下文/输出不能突破本地配置，避免预算失控。
+- 目录没有返回的能力字段才回退本地配置；未知模型使用保守默认值。
+- 请求前按最终能力快照裁剪 `reasoning_effort`：只有“支持思考且有强度分级”的模型才发送档位；只有开/关的模型不发送 `low/high/max`。
+
+Anthropic 的真实 `capabilities.effort` 形如：
+
+```json
+{ "supported": true, "low": { "supported": true }, "high": { "supported": true }, "max": { "supported": true } }
+```
+
+DeepSeek 的真实模型对象形如：
+
+```json
+{ "context_window": 1000000, "max_output_tokens": 384000, "effort": { "supported_levels": ["low", "high", "max"] } }
+```
+
+> DeepSeek / Anthropic 的结构来自 2026-12-05 官方 API 文档；OpenCode Go 来自当日真实 Key 实测。OpenAI 官方 `/models` 文档在当日不可访问，因此 OpenAI 只按实际返回字段解析，未返回的能力不猜测，回退本地模型表。官方 DeepSeek / OpenAI / Anthropic 端点尚未用真实 Key 做补全实测。
+
+## 7. 结论边界
 
 - 以上只代表该网关在实测日的行为，不代表 DeepSeek / OpenAI / Anthropic 官方端点。
 - 官方端点各自有模型级能力差异，例如部分 GPT-6.1 Sol 不支持 `none/minimal`，部分 Claude 5.5 不接受 `thinking.disabled`。

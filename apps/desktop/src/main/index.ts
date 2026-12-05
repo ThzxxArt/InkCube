@@ -109,6 +109,7 @@ import {
   type StageModel,
 } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
+import { mergeModelCatalog, supportsReasoningEffort } from '@inkcube/providers'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
 import {
   createKernel,
@@ -806,9 +807,16 @@ function loadModelConfig(): ModelsConfig | null {
 }
 
 function modelPrices(): Map<string, ModelPrice> {
-  const config = loadModelConfig()
   const prices = new Map<string, ModelPrice>()
+  const config = loadModelConfig()
   for (const model of config?.models ?? []) {
+    prices.set(model.id, {
+      inputPerMTok: model.price.inputPerMTok,
+      outputPerMTok: model.price.outputPerMTok,
+    })
+  }
+  // 实时探测到的价格优先于本地配置。
+  for (const model of storedCapabilities()?.models ?? []) {
     prices.set(model.id, {
       inputPerMTok: model.price.inputPerMTok,
       outputPerMTok: model.price.outputPerMTok,
@@ -818,13 +826,11 @@ function modelPrices(): Map<string, ModelPrice> {
 }
 
 /**
- * 只有明确声明了空 reasoningEfforts 的模型才不应发送 effort。
+ * 是否发送 effort 以实时能力快照为准；没有探测结果时回退本地配置。
  * 未收录的模型保持向后兼容：允许发送。
  */
 function modelSupportsEffort(modelId: string): boolean {
-  const model = loadModelConfig()?.models.find((item) => item.id === modelId)
-  if (!model || model.reasoningEfforts === undefined) return true
-  return model.reasoningEfforts.length > 0
+  return supportsReasoningEffort(modelCapabilitySnapshot().models, modelId)
 }
 
 function modelCapabilitiesPath(): string {
@@ -850,10 +856,15 @@ function storedCapabilities(): ModelCapabilitySnapshot | null {
       readFileSync(modelCapabilitiesPath(), 'utf8'),
     ) as Partial<ModelCapabilitySnapshot>
     if (!Array.isArray(raw.models) || !raw.models.length) return null
+    const settings = loadLlmSettings(llmSettingsPath())
+    if (raw.provider !== undefined && raw.provider !== settings.provider) return null
+    if (raw.baseUrl !== undefined && raw.baseUrl !== settings.baseUrl) return null
     return {
       defaults: raw.defaults ?? {},
       models: raw.models as ModelCapability[],
       source: 'probe',
+      provider: raw.provider,
+      baseUrl: raw.baseUrl,
       probedAt: raw.probedAt,
       available: raw.available,
     }
@@ -888,18 +899,24 @@ async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 API Key')
   const settings = loadLlmSettings(llmSettingsPath())
-  const available = await createLlmProvider(settings, apiKey).listModels()
+  const provider = createLlmProvider(settings, apiKey)
+  let catalog = provider.listModelCatalog ? await provider.listModelCatalog() : []
+  if (!catalog.length) {
+    catalog = (await provider.listModels()).map((id) => ({ id }))
+  }
   const known = configCapabilities()
-  const models = available.slice(0, 500).map((id) => {
-    const found = known?.models.find((model) => model.id === id)
-    return found ?? fallbackCapability(id)
-  })
+  const usable = catalog
+    .filter((model) => model.type === undefined || model.type === 'chat' || model.type === 'model')
+    .slice(0, 500)
+  const models = mergeModelCatalog(usable, known?.models ?? [], fallbackCapability)
   const snapshot: ModelCapabilitySnapshot = {
     defaults: known?.defaults ?? {},
     models,
     source: 'probe',
+    provider: settings.provider,
+    baseUrl: settings.baseUrl,
     probedAt: new Date().toISOString(),
-    available,
+    available: models.map((model) => model.id),
   }
   const path = modelCapabilitiesPath()
   mkdirSync(dirname(path), { recursive: true })
@@ -2324,6 +2341,7 @@ function registerIpc(): void {
         maxTokens: 8192,
         temperature: 0.2,
         thinking: settings.thinking,
+        includeEffort: modelSupportsEffort(model),
       }
       const nonstream = await provider.complete(base)
       const stream = await provider.complete({

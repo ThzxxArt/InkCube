@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { NButton, NInput, NInputNumber, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
+import {
+  NButton,
+  NAutoComplete,
+  NInput,
+  NInputNumber,
+  NSelect,
+  NSwitch,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import type {
   AppInfo,
   AppSettings,
@@ -149,6 +158,58 @@ const providerDefaults: Record<
   },
 }
 
+const modelOptions = computed(() => {
+  const ids =
+    capabilities.value?.models.map((model) => model.id) ?? capabilities.value?.available ?? []
+  return [...new Set(ids)].map((id) => ({ label: id, value: id }))
+})
+
+/** null 表示能力未知，保留全部档位；数组表示当前两个角色实际可用的档位。 */
+const availableEfforts = computed<string[] | null>(() => {
+  const snapshot = capabilities.value
+  if (!snapshot) return null
+  const selected = [llmDrafter.value, llmReviewer.value]
+    .map((id) => snapshot.models.find((model) => model.id === id))
+    .filter((model): model is NonNullable<typeof model> => model !== undefined)
+  if (!selected.length) return null
+  const efforts = new Set<string>(['none'])
+  for (const model of selected) {
+    if (!model.supportsThinking) continue
+    if (model.reasoningEfforts === undefined) return null
+    for (const effort of model.reasoningEfforts) efforts.add(effort)
+  }
+  return [...efforts]
+})
+
+const effortOptions = computed(() =>
+  reasoningEffortOptions.filter(
+    (option) =>
+      option.value === 'default' ||
+      availableEfforts.value === null ||
+      availableEfforts.value.includes(option.value),
+  ),
+)
+
+const capabilityHint = computed(() => {
+  const snapshot = capabilities.value
+  if (!snapshot) return ''
+  const describe = (id: string): string => {
+    const model = snapshot.models.find((item) => item.id === id)
+    if (!model) return `${id}：能力未知`
+    if (!model.supportsThinking) return `${id}：不支持思考`
+    if (model.reasoningEfforts === undefined) return `${id}：强度未知`
+    if (!model.reasoningEfforts.length) return `${id}：仅开/关`
+    return `${id}：${model.reasoningEfforts.join(' / ')}`
+  }
+  return `${describe(llmDrafter.value)}；${describe(llmReviewer.value)}`
+})
+
+watch([llmDrafter, llmReviewer, capabilities], () => {
+  if (!effortOptions.value.some((option) => option.value === llmReasoningEffort.value)) {
+    llmReasoningEffort.value = 'default'
+  }
+})
+
 function applyProviderDefaults(provider: LlmProviderId): void {
   const defaults = providerDefaults[provider]
   llmBaseUrl.value = defaults.baseUrl
@@ -182,8 +243,9 @@ async function probeLlm(): Promise<void> {
   if (!window.ink || llmProbing.value) return
   llmProbing.value = true
   try {
+    await save()
     capabilities.value = await window.ink.llm.probe()
-    message.success(`已探测 ${capabilities.value.models.length} 个模型能力`)
+    message.success(`已刷新 ${capabilities.value.models.length} 个模型`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -408,11 +470,19 @@ watch(
         </label>
         <label class="field">
           <span>执笔模型</span>
-          <n-input v-model:value="llmDrafter" placeholder="模型 ID" />
+          <n-auto-complete
+            v-model:value="llmDrafter"
+            :options="modelOptions"
+            placeholder="模型 ID（可输入或从目录选择）"
+          />
         </label>
         <label class="field">
           <span>评审模型</span>
-          <n-input v-model:value="llmReviewer" placeholder="模型 ID" />
+          <n-auto-complete
+            v-model:value="llmReviewer"
+            :options="modelOptions"
+            placeholder="模型 ID（可输入或从目录选择）"
+          />
         </label>
         <div class="switch-row">
           <span>流式响应（SSE，最终仍聚合为完整文本）</span>
@@ -424,8 +494,9 @@ watch(
         </label>
         <label class="field">
           <span>推理强度 / reasoning effort</span>
-          <n-select v-model:value="llmReasoningEffort" :options="reasoningEffortOptions" />
+          <n-select v-model:value="llmReasoningEffort" :options="effortOptions" />
         </label>
+        <p v-if="capabilityHint" class="panel-note">{{ capabilityHint }}</p>
         <label v-if="llmThinkingMode === 'on'" class="field">
           <span>Anthropic 手动思考预算（token，留空则 adaptive）</span>
           <n-input-number v-model:value="llmThinkingBudget" :min="1024" :step="1024" clearable />
@@ -447,14 +518,18 @@ watch(
         <div class="panel-head">
           <h2>模型能力表</h2>
           <n-button size="small" secondary :loading="llmProbing" @click="probeLlm"
-            >探测模型</n-button
+            >刷新模型目录</n-button
           >
         </div>
         <p class="ink-muted">
-          来源 {{ capabilities?.source ?? '—' }}
+          来源 {{ capabilities?.source ?? '—' }} · 可用 {{ capabilities?.models.length ?? 0 }} 个
           <span v-if="capabilities?.probedAt">
             · {{ capabilities.probedAt.replace('T', ' ').slice(0, 19) }}</span
           >
+        </p>
+        <p class="panel-note">
+          模型清单来自各 Provider 的实时 `/models`；推理强度等能力只在接口返回元数据时实时更新，
+          否则回退本地模型表。上下文与输出上限取“实时目录”和“本地模型表”的较小值。
         </p>
         <div v-if="capabilities" class="entity-chip-row">
           <span v-for="(model, role) in capabilities.defaults" :key="role" class="ink-chip"
@@ -483,11 +558,13 @@ watch(
               <p class="ink-muted">
                 推理强度：
                 {{
-                  model.reasoningEfforts === undefined
-                    ? '未知（按提供商默认）'
-                    : model.reasoningEfforts.length
-                      ? model.reasoningEfforts.join(' / ')
-                      : '仅开/关（无强度分级）'
+                  !model.supportsThinking
+                    ? '不支持思考'
+                    : model.reasoningEfforts === undefined
+                      ? '未知（按提供商默认）'
+                      : model.reasoningEfforts.length
+                        ? model.reasoningEfforts.join(' / ')
+                        : '仅开/关（无强度分级）'
                 }}
               </p>
             </article>

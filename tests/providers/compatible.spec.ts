@@ -5,6 +5,7 @@ import {
   OpenCodeProvider,
   createOpenAICompatibleProvider,
   createOpenCodeProvider,
+  deriveModelsUrl,
 } from '@inkcube/providers'
 
 function json(body: unknown, status = 200): Response {
@@ -760,6 +761,20 @@ describe('Anthropic-compatible provider', () => {
 })
 
 describe('OpenCode provider', () => {
+  it('derives model catalog URLs for built-in and custom endpoints', () => {
+    expect(deriveModelsUrl('https://opencode.ai/inference/go/anthropic/v1/')).toBe(
+      'https://opencode.ai/inference/go/v1/models',
+    )
+    expect(deriveModelsUrl('https://opencode.ai/inference/openai/v1')).toBe(
+      'https://opencode.ai/inference/v1/models',
+    )
+    expect(deriveModelsUrl('https://api.example.com/v1')).toBe('https://api.example.com/v1/models')
+    expect(deriveModelsUrl('https://api.example.com/v1/models?x=1#y')).toBe(
+      'https://api.example.com/v1/models',
+    )
+    expect(deriveModelsUrl('not a url')).toBe('not a url/models')
+  })
+
   it('openai family uses OpenCode inference endpoint', async () => {
     const calls: Call[] = []
     const provider = new OpenCodeProvider({
@@ -778,6 +793,41 @@ describe('OpenCode provider', () => {
     const headers = calls[1]?.init?.headers as Record<string, string>
     expect(headers['x-opencode-session']).toBe(provider.sessionId)
     expect(provider.sessionId).toMatch(/^ses_/u)
+  })
+
+  it('Go base URL derives the Go model catalog and parses capabilities', async () => {
+    const calls: Call[] = []
+    const provider = new OpenCodeProvider({
+      apiKey: 'oc-key',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({
+          data: [
+            {
+              id: 'mimo-v2.6-pro',
+              type: 'chat',
+              capabilities: {
+                tools: { supported: true },
+                reasoning: { supported: true },
+              },
+              limit: { context: 1_048_576, output: 131_072 },
+            },
+          ],
+        })
+      }) as typeof fetch,
+    })
+    expect(await provider.listModelCatalog()).toEqual([
+      {
+        id: 'mimo-v2.6-pro',
+        type: 'chat',
+        context: 1_048_576,
+        maxOutput: 131_072,
+        supportsTools: true,
+        supportsThinking: true,
+      },
+    ])
+    expect(calls[0]?.url).toBe('https://opencode.ai/inference/go/v1/models')
   })
 
   it('responses and anthropic families map to correct endpoints and auth', async () => {

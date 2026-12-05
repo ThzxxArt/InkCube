@@ -1,5 +1,6 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
+import { parseModelCatalogPayload } from './catalog.js'
 import {
   consumeSse,
   modelIds,
@@ -7,6 +8,7 @@ import {
   type BaseProviderOptions,
   type CompletionRequest,
   type CompletionResponse,
+  type ProviderModelInfo,
   type ProviderTransport,
 } from './types.js'
 
@@ -94,6 +96,14 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   async listModels(): Promise<string[]> {
+    return modelIds(await this.fetchModelsPayload())
+  }
+
+  async listModelCatalog(): Promise<ProviderModelInfo[]> {
+    return parseModelCatalogPayload(await this.fetchModelsPayload())
+  }
+
+  protected async fetchModelsPayload(): Promise<unknown> {
     const response = await this.fetchImpl(`${this.baseUrl}/models`, {
       headers: this.headers(),
     })
@@ -101,7 +111,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
     }
-    return modelIds(await response.json())
+    return response.json()
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
