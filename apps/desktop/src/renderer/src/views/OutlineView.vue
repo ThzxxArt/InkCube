@@ -58,6 +58,11 @@ function emptyPlan(title: string): ChapterPlanInput {
 
 function openNew(): void {
   const next = rows.value.reduce((max, row) => Math.max(max, row.chapterNo), 0) + 1
+  const total = projectStore.activeProject?.totalChapters ?? next
+  if (next > total) {
+    message.warning(`目标章数为 ${total} 章；如需继续请先在设置中提高目标章数`)
+    return
+  }
   chapterNo.value = next
   Object.assign(form, emptyPlan(`第${next}章`))
   show.value = true

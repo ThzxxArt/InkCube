@@ -195,6 +195,21 @@ describe('workspace service', () => {
     }
   })
 
+  it('数据库维护执行完整性与外键校验并压缩', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const result = service.maintain(root)
+      expect(result.integrity).toBe('ok')
+      expect(result.foreignKeys).toBe(0)
+      expect(result.tables).toBe(26)
+      expect(result.sizeBytes).toBeGreaterThan(0)
+      expect(result.durationMs).toBeGreaterThanOrEqual(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('默认备份目录、retain=0、成本服务与项目设置', () => {
     const { service, root } = workspace()
     try {
@@ -202,6 +217,8 @@ describe('workspace service', () => {
       const target = service.backup(root)
       expect(dirname(target)).toBe(join(root, 'backups'))
       expect(service.backup(root, join(root, 'backups'), 0)).toContain('inkcube-')
+      expect(service.backupIfDue(root)).toContain('inkcube-')
+      expect(service.backupIfDue(root)).toBeNull()
       const cost = service.costService(root, {
         projectCents: 100,
         chapterCents: 50,

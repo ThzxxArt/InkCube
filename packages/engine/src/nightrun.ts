@@ -36,6 +36,8 @@ export interface NightRunReport {
   paused: boolean
   costCents: number
   records: NightRunChapterRecord[]
+  /** 最近一次异常（网络、鉴权、预算等），用于日报与 UI 可行动提示。 */
+  error?: string
 }
 
 export type NightRunChapterRunner = (
@@ -125,10 +127,19 @@ export class NightRunService {
           report.paused = true
           break
         }
-      } catch {
+      } catch (error) {
         this.cost.settle(reservation, 0, { agentId: 'nightrun' })
+        report.error = error instanceof Error ? error.message : String(error)
         if (options.onError === 'pause') {
           report.paused = true
+          report.records.push({
+            chapterNo,
+            score: 0,
+            words: 0,
+            rejected: 0,
+            costCents: 0,
+            status: 'paused',
+          })
           break
         }
         report.skipped += 1

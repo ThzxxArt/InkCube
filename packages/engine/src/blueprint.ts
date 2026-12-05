@@ -132,13 +132,18 @@ export class BlueprintPipeline {
       this.workspace.savePlannedChapter(root, no, plan.title)
     }
 
+    const existingEntities = new Map(
+      this.workspace.entities(root).map((entity) => [`${entity.kind}:${entity.name}`, entity]),
+    )
+    const lockedFor = (kind: string, name: string, proposed?: string | null): string | null =>
+      existingEntities.get(`${kind}:${name}`)?.locked ?? proposed ?? null
     for (const character of blueprint.characters) {
       this.workspace.saveEntity(root, {
         kind: '人物',
         name: character.name,
         aliases: [],
         summary: `${character.role}。动机：${character.motivation}`,
-        locked: character.locked ?? null,
+        locked: lockedFor('人物', character.name, character.locked),
         firstChapter: 1,
       })
     }
@@ -157,7 +162,7 @@ export class BlueprintPipeline {
         name: rule.title,
         aliases: [],
         summary: rule.detail,
-        locked: rule.detail,
+        locked: lockedFor('设定规则', rule.title, rule.detail),
         firstChapter: 1,
       })
     }

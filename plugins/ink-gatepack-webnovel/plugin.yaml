@@ -11,7 +11,7 @@ entry:
 permissions:
   fs: { read: ['$project/outline/**'], write: [] }
   db: { read: ['chapters', 'gate_result'], write: [] }
-  ui: { slots: ['quality.column'] }
+  ui: { slots: ['quality.column', 'stage.views'] }
 config:
   defaults: { minScore: 120, stylePack: cold-suspense, strict: false }
 trust:

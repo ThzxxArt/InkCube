@@ -62,6 +62,13 @@ export class InkDatabase {
     this.db.pragma('foreign_keys = ON')
     this.db.pragma('synchronous = NORMAL')
     const version = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (version > SCHEMA_VERSION) {
+      this.db.close()
+      throw new InkError(
+        'INK_SCHEMA_TOO_NEW',
+        `数据库 schema v${version} 高于当前应用支持的 v${SCHEMA_VERSION}，请升级 InkCube`,
+      )
+    }
     if (version < SCHEMA_VERSION) {
       this.migrate(options.migrationsDir ?? defaultMigrationsDir())
     }

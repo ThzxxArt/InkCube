@@ -563,4 +563,20 @@ describe('15 门控 × 4 夹具', () => {
       else expect(blocking, gate).toHaveLength(0)
     }
   })
+
+  it('P1 校验世界规则产物，不要求章卡节拍', () => {
+    const context = baseContext('P1')
+    context.plan = undefined
+    context.worldPlan = {
+      rules: [{ title: '雾中视觉', detail: '半径不超过五米' }],
+      locations: [{ name: '第七码头', detail: '东区断电' }],
+    }
+    const report = evaluateGates(context)
+    expect(report.blocking.filter((item) => item.gate === 'PG-05')).toHaveLength(0)
+    const invalid = evaluateGates({
+      ...context,
+      worldPlan: { rules: [] },
+    })
+    expect(invalid.blocking.some((item) => item.gate === 'PG-05')).toBe(true)
+  })
 })

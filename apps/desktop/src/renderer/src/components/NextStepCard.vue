@@ -23,6 +23,7 @@ defineEmits<{ action: [] }>()
       <span class="next-step-label">下一步</span>
       <strong>{{ title }}</strong>
       <p>{{ description }}</p>
+      <slot name="panels" />
     </div>
     <n-button type="primary" size="small" @click="$emit('action')">
       {{ actionLabel }}

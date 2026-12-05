@@ -4,12 +4,15 @@ import { NButton, NModal, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
 import type {
   MarketPlugin,
   PluginLifecycleEntry,
+  PluginRegistryEntry,
   PluginRuntimeSnapshot,
   PluginSummary,
   PluginUiContribution,
 } from '@inkcube/contract'
+import { usePluginStore } from '@/stores/plugins'
 
 const message = useMessage()
+const pluginStore = usePluginStore()
 
 const fallback: PluginSummary[] = [
   {
@@ -59,10 +62,26 @@ async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     plugins.value = await window.ink.plugins.list()
     runtime.value = await window.ink.plugins.runtime()
-    contributions.value = await window.ink.plugins.contributions()
+    await pluginStore.refresh()
+    contributions.value = pluginStore.contributions
   } else {
     plugins.value = fallback
   }
+}
+
+function notifyContributionsChanged(): void {
+  window.dispatchEvent(new CustomEvent('inkcube:plugins-changed'))
+}
+
+function registryRows(): Array<{ label: string; rows: PluginRegistryEntry[] }> {
+  const details = runtime.value?.details
+  if (!details) return []
+  return [
+    { label: 'tools', rows: details.tools },
+    { label: 'agents', rows: details.agents },
+    { label: 'gates', rows: details.gates },
+    { label: 'stages', rows: details.stages },
+  ].filter((entry) => entry.rows.length > 0)
 }
 
 async function loadMarket(): Promise<void> {
@@ -84,6 +103,7 @@ async function installMarket(entry: MarketPlugin): Promise<void> {
     plugins.value = await window.ink.plugins.installMarket(entry.id)
     message.success(`已安装 ${entry.name}`)
     await load()
+    notifyContributionsChanged()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -99,6 +119,7 @@ async function toggle(plugin: PluginSummary): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     await window.ink.plugins.toggle(plugin.id)
     await load()
+    notifyContributionsChanged()
   } else {
     plugin.enabled = !plugin.enabled
   }
@@ -110,6 +131,7 @@ async function install(): Promise<void> {
     plugins.value = await window.ink.plugins.install()
     message.success('插件已安装')
     await load()
+    notifyContributionsChanged()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -146,6 +168,7 @@ async function uninstall(plugin: PluginSummary): Promise<void> {
     plugins.value = await window.ink.plugins.uninstall(plugin.id)
     message.success(`已卸载 ${plugin.name}`)
     await load()
+    notifyContributionsChanged()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -201,6 +224,27 @@ onMounted(() => {
       <p v-else-if="runtime.contributions.ui > 0" class="panel-note">
         UI 贡献点在插件运行时中已注册，等待渲染侧挂载。
       </p>
+      <div v-if="registryRows().length" class="registry-list">
+        <div v-for="group in registryRows()" :key="group.label" class="registry-group">
+          <span class="ink-chip">{{ group.label }}</span>
+          <span
+            v-for="entry in group.rows"
+            :key="`${group.label}:${entry.id}:${entry.pluginId}`"
+            class="ink-chip"
+            :class="{ danger: entry.overrides?.length }"
+            :title="
+              entry.overrides?.length
+                ? `${entry.pluginId} 覆盖了 ${entry.overrides.join('、')}`
+                : entry.pluginId
+            "
+          >
+            {{ entry.id }}
+            <template v-if="entry.overrides?.length">
+              · 覆盖 {{ entry.overrides.length }} 个</template
+            >
+          </span>
+        </div>
+      </div>
       <div v-if="runtime.plugins.length" class="runtime-list">
         <div v-for="info in runtime.plugins" :key="info.id" class="runtime-row">
           <span class="mono">{{ info.id }}</span>

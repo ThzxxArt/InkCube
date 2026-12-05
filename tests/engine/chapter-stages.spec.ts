@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { SCORE_DIMENSIONS } from '@inkcube/domain'
 import { ChapterStageService, WorkspaceService, type StageModel } from '@inkcube/engine'
+import type { InkDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
@@ -351,6 +352,26 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(true)
       expect(service.readChapter(root, 1).status).toBe('done')
       expect(service.pipelineStatus(root, 1).stage).toBe('done')
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const journal = handle?.database.db
+        .prepare(
+          "SELECT manifest_json FROM journal WHERE state = 'committed' ORDER BY at DESC LIMIT 1",
+        )
+        .get() as { manifest_json: string } | undefined
+      const manifest = JSON.parse(journal?.manifest_json ?? '{}') as {
+        files?: Array<{ path: string }>
+      }
+      const archivedPaths = new Set((manifest.files ?? []).map((file) => file.path))
+      expect([...archivedPaths]).toEqual(
+        expect.arrayContaining([
+          'chapters/chapter-001.md',
+          'summary/ch001.card.yaml',
+          'handoff/ch001.yaml',
+          'reviews/ch001.final.yaml',
+        ]),
+      )
     } finally {
       service.closeAll()
     }
@@ -603,7 +624,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       )
       expect(service.reconcileLedger(root, 3)).toEqual([])
 
-      service.markStage(root, 2, 'P4')
+      service.markStage(root, 2, 'P6')
       const report = new ChapterStageService(service).check(root, 2)
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)

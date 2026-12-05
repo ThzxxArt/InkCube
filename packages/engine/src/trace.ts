@@ -295,6 +295,11 @@ export class TraceService {
     const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
     const storedHash = (requestEvent?.payload as { requestHash?: string } | undefined)?.requestHash
     if (!storedHash) {
+      // 归档/门控等引擎事务 run 不包含模型请求，INV-TRACE 不适用。
+      const hasModelEvent = events.some((event) =>
+        ['system', 'user', 'assistant', 'reasoning', 'tool'].includes(event.kind),
+      )
+      if (!hasModelEvent) return
       throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '缺少请求快照')
     }
     if (storedHash !== hash(JSON.stringify(request))) {

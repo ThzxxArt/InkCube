@@ -2001,3 +2001,158 @@ html {
     min-height: min(70vh, 640px);
   }
 }
+
+/* 插件贡献点：声明式渲染，不执行第三方组件代码。 */
+.plugin-slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plugin-slot-actions {
+  align-items: center;
+}
+
+.plugin-slot-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+}
+
+.plugin-contribution {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-2);
+  color: var(--ink-text-1);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.plugin-contribution:hover,
+.plugin-contribution:focus-visible {
+  border-color: var(--ink-accent);
+}
+
+.plugin-contribution strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.plugin-contribution-desc,
+.plugin-contribution-owner {
+  color: var(--ink-text-2);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.plugin-contribution-owner {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.plugin-slot-chips .plugin-contribution {
+  border-radius: 999px;
+  padding: 3px 9px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.plugin-slot-chips .plugin-contribution strong {
+  font-size: 11px;
+}
+
+.plugin-nav-item .nav-dot {
+  background: var(--ink-accent-2);
+}
+
+.drawer-tab-list,
+.registry-list {
+  display: grid;
+  gap: 6px;
+}
+
+.registry-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plugin-widget-panel .plugin-slot + .panel-note {
+  margin-top: 8px;
+}
+
+.plain-editor textarea,
+.plain-editor {
+  min-height: 420px;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', serif;
+  line-height: 1.75;
+}
+
+.plugin-view-grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--ink-layout-gutter);
+}
+
+.plugin-view-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-text-1);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.plugin-view-link span {
+  color: var(--ink-text-2);
+  font-size: 11px;
+}
+
+.plugin-view-link.active,
+.plugin-view-link:hover {
+  border-color: var(--ink-line);
+  background: var(--ink-bg-2);
+}
+
+@media (max-width: 1100px) {
+  .plugin-view-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.inspiration-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.titlebar > .plugin-slot {
+  max-width: 22%;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.sidebar > .plugin-slot {
+  padding: 0 8px 8px;
+}
+
+.next-step-copy > .plugin-slot {
+  margin-top: 6px;
+}

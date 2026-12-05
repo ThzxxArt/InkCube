@@ -241,4 +241,31 @@ describe('ledger manual correction', () => {
       service.closeAll()
     }
   })
+
+  it('放弃伏笔必须填写至少 10 个字理由', () => {
+    const { service, root } = workspace()
+    try {
+      create(service, root)
+      service.saveForeshadow(root, {
+        code: 'FS-002',
+        title: '备用线索',
+        state: 'planted',
+        plantedChapter: 1,
+      })
+      expect(() => service.saveForeshadow(root, { code: 'FS-002', state: 'abandoned' })).toThrow(
+        InkError,
+      )
+      expect(() =>
+        service.saveForeshadow(root, { code: 'FS-002', state: 'abandoned', reason: '太短' }),
+      ).toThrow(InkError)
+      const abandoned = service.saveForeshadow(root, {
+        code: 'FS-002',
+        state: 'abandoned',
+        reason: '作者决定删去这条支线，后续章节不再回收',
+      })
+      expect(abandoned.state).toBe('abandoned')
+    } finally {
+      service.closeAll()
+    }
+  })
 })

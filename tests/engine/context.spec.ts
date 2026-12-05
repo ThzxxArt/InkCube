@@ -91,6 +91,40 @@ describe('context assembler', () => {
     expect(assembly.prompt).not.toContain('暴露')
   })
 
+  it('over-budget summary drops optional fields before dropping the whole block', () => {
+    const summary = JSON.stringify({
+      主线推进: '拿到账本',
+      场景: '第七码头',
+      cast: ['沈砚', '阿棠'],
+      道具变动: '账本转手',
+      时间跨度: '一夜',
+      伏笔动作: 'FS-004 advance',
+      钩子: '名字',
+      下章接口: '离开码头',
+      情绪曲线: '紧张'.repeat(80),
+      风险: '追兵'.repeat(80),
+    })
+    const assembly = assembleContext(
+      [
+        {
+          id: 'prev_summary',
+          kind: 'prev_summary',
+          priority: 1,
+          content: summary,
+          source: 'summary/ch001.card.yaml',
+        },
+      ],
+      { totalTokens: 1000, reservedOut: 900 },
+    )
+    expect(assembly.meta.dropped).toEqual([])
+    expect(assembly.meta.truncated[0]).toMatchObject({
+      block: 'prev_summary',
+      fieldsDropped: expect.arrayContaining(['情绪曲线', '风险']),
+    })
+    expect(assembly.prompt).toContain('拿到账本')
+    expect(assembly.prompt).not.toContain('追兵')
+  })
+
   it('keeps raw summary when field-filtered JSON is invalid', () => {
     const assembly = assembleContext([
       {

@@ -9,6 +9,7 @@ import TraceView from '@/views/TraceView.vue'
 import PluginsView from '@/views/PluginsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import OnboardingView from '@/views/OnboardingView.vue'
+import PluginStageView from '@/views/PluginStageView.vue'
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -20,6 +21,11 @@ export const router = createRouter({
     { path: '/p/:projectId/world', name: 'world', component: WorldbookView },
     { path: '/p/:projectId/quality', name: 'quality', component: QualityView },
     { path: '/p/:projectId/trace', name: 'trace', component: TraceView },
+    {
+      path: '/p/:projectId/plugin/:pluginId/:viewId',
+      name: 'plugin-view',
+      component: PluginStageView,
+    },
     { path: '/plugins', name: 'plugins', component: PluginsView },
     { path: '/settings', name: 'settings', component: SettingsView },
     { path: '/onboarding', name: 'onboarding', component: OnboardingView },

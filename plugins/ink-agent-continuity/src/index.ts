@@ -17,6 +17,13 @@ export default definePlugin({
   kinds: ['agent'],
   apply(ctx) {
     ctx.registerAgent(continuityAgent)
-    ctx.log('continuity agent registered')
+    ctx.registerUi('manuscript.right.tab', {
+      id: 'continuity-auditor',
+      title: '连续性审计',
+      description: 'SEM-01..05 与八类账本对账由 P6 语义检查执行；本面板提示当前章审计入口。',
+      kind: 'panel',
+      data: { agent: 'continuity', stage: 'P6' },
+    })
+    ctx.log('continuity agent + manuscript tab registered')
   },
 })

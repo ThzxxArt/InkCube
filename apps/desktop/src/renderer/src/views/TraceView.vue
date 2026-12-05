@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NTag, useMessage } from 'naive-ui'
+import { useRouter } from 'vue-router'
 import type { RunEvent } from '@inkcube/contract'
+import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
 import { useTraceStore } from '@/stores/trace'
 
 const message = useMessage()
+const router = useRouter()
 const projectStore = useProjectStore()
 const traceStore = useTraceStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
@@ -15,7 +18,12 @@ const eventFilter = ref<string>('all')
 const replayModel = ref('')
 const forkSeq = ref<number | null>(1)
 const busy = ref<'replay' | 'fork' | 'diagnostic' | 'verify' | ''>('')
-const invariant = ref<{ trace: boolean; sequence: boolean; error?: string } | null>(null)
+const invariant = ref<{
+  trace: boolean
+  sequence: boolean
+  transaction: boolean
+  error?: string
+} | null>(null)
 const eventOptions = [
   { label: '全部事件', value: 'all' },
   { label: 'system', value: 'system' },
@@ -59,6 +67,32 @@ function eventText(payload: unknown): string {
 
 function payloadJson(payload: unknown): string {
   return JSON.stringify(payload, null, 2)
+}
+
+function openSource(source?: string): void {
+  if (!source || !projectId.value) return
+  const chapter = /chapter-(\d+)\.md$/u.exec(source)
+  if (chapter?.[1]) {
+    void router.push(`/p/${projectId.value}/manuscript/${Number(chapter[1])}`)
+    return
+  }
+  if (source.startsWith('ledger/')) {
+    void router.push(`/p/${projectId.value}/world`)
+    return
+  }
+  if (source.startsWith('plans/') || source.startsWith('outline/')) {
+    void router.push(`/p/${projectId.value}/outline`)
+    return
+  }
+  if (
+    source.startsWith('reviews/') ||
+    source.startsWith('checks/') ||
+    source.startsWith('summary/') ||
+    source.startsWith('handoff/')
+  ) {
+    const selected = traceStore.runs.find((run) => run.id === traceStore.selectedRun)
+    void router.push(`/p/${projectId.value}/manuscript/${selected?.chapterNo ?? 1}`)
+  }
 }
 
 async function selectRun(runId: string): Promise<void> {
@@ -129,10 +163,9 @@ async function verify(): Promise<void> {
   busy.value = 'verify'
   try {
     invariant.value = await window.ink.trace.verify(projectId.value, traceStore.selectedRun)
-    message[invariant.value.trace && invariant.value.sequence ? 'success' : 'warning'](
-      invariant.value.trace && invariant.value.sequence
-        ? 'INV-TRACE / INV-SEQ 通过'
-        : (invariant.value.error ?? '不变量校验失败'),
+    const allPass = invariant.value.trace && invariant.value.sequence && invariant.value.transaction
+    message[allPass ? 'success' : 'warning'](
+      allPass ? 'INV-TRACE / INV-SEQ / INV-TX 通过' : (invariant.value.error ?? '不变量校验失败'),
     )
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -296,13 +329,23 @@ onBeforeUnmount(() => {
           <div v-if="contextDropped.length" class="context-dropped">
             <strong>被裁剪的块（可回源文件查看）</strong>
             <p v-for="block in contextDropped" :key="`${block.block}-${block.reason}`">
-              <span class="ink-chip danger">{{ block.block }}</span>
+              <button
+                v-if="block.where"
+                type="button"
+                class="ink-chip danger"
+                :title="`回源 ${block.where}`"
+                @click="openSource(block.where)"
+              >
+                {{ block.block }}
+              </button>
+              <span v-else class="ink-chip danger">{{ block.block }}</span>
               {{ block.reason ?? 'over_budget' }} · {{ block.tokens }} tok
               <span v-if="block.where" class="mono ink-muted">{{ block.where }}</span>
             </p>
           </div>
           <p v-else class="panel-note">本次装配没有丢弃块。</p>
         </div>
+        <plugin-slot slot="trace.detail.section" variant="cards" compact />
       </section>
 
       <section class="panel">
@@ -351,8 +394,12 @@ onBeforeUnmount(() => {
             class="ink-chip"
             :class="invariant?.sequence === false ? 'danger' : invariant ? 'ok' : ''"
             >INV-SEQ</span
-          ><span class="ink-muted">seq 连续无洞</span> <span class="ink-chip">INV-TX</span
-          ><span class="ink-muted">committed manifest 可对账</span>
+          ><span class="ink-muted">seq 连续无洞</span>
+          <span
+            class="ink-chip"
+            :class="invariant?.transaction === false ? 'danger' : invariant ? 'ok' : ''"
+            >INV-TX</span
+          ><span class="ink-muted">committed manifest 与磁盘文件一致</span>
         </div>
         <p v-if="invariant?.error" class="panel-note">{{ invariant.error }}</p>
       </section>

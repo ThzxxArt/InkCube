@@ -106,8 +106,12 @@ export interface StageDefinitionLike {
 export interface UiContribution {
   id: string
   title: string
-  component: unknown
+  /** 渲染侧以声明式只读面板呈现；不执行插件提供的任意组件代码。 */
+  component?: unknown
+  description?: string
+  kind?: string
   tokens?: Record<string, string>
+  data?: Record<string, string | number | boolean | null>
 }
 
 export function definePlugin(definition: PluginDefinition): PluginDefinition {

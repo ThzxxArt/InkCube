@@ -63,6 +63,13 @@ describe('existing manuscript import', () => {
     ).toEqual(['Chapter 1', 'Chapter 2'])
   })
 
+  it('Markdown 一级标题可被识别，字数使用统一口径', () => {
+    const chapters = splitManuscript('# 第1章 雾\n\n**正文**一。\n\n## 第2章 船\n\n正文二。')
+    expect(chapters.map((chapter) => chapter.title)).toEqual(['第1章 雾', '第2章 船'])
+    expect(chapters[0]?.chars).toBe(4)
+    expect(chapters[1]?.chars).toBe(4)
+  })
+
   it('CRLF 归一化', () => {
     const chapters = splitManuscript('第一章 雾\r\n甲\r\n\r\n第二章 船\r\n乙')
     expect(chapters).toHaveLength(2)

@@ -1,3 +1,4 @@
+import type { UiSlot } from '@inkcube/contract'
 import type { PluginContext } from '@inkcube/sdk'
 
 interface ExampleConfig {
@@ -6,6 +7,9 @@ interface ExampleConfig {
   gateId?: `XG-${string}`
   stageId?: string
   uiId?: string
+  uiSlot?: UiSlot
+  uiDescription?: string
+  uiTokens?: Record<string, string>
 }
 
 /**
@@ -54,11 +58,13 @@ export default {
         produces: [],
       })
     }
-    if (config.uiId) {
-      ctx.registerUi('drawer.cards', {
-        id: config.uiId,
-        title: `示例卡片 ${config.uiId}`,
-        component: undefined,
+    if (config.uiId || config.uiTokens) {
+      ctx.registerUi(config.uiSlot ?? 'drawer.cards', {
+        id: config.uiId ?? 'example-theme',
+        title: config.uiId ? `示例卡片 ${config.uiId}` : '示例主题令牌',
+        description: config.uiDescription ?? '由示例插件注册的声明式 UI 贡献点。',
+        kind: config.uiTokens ? 'theme' : 'card',
+        ...(config.uiTokens ? { tokens: config.uiTokens } : {}),
       })
     }
   },

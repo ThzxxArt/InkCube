@@ -260,6 +260,7 @@ export class ArchiveService {
         this.database.db
           .prepare("UPDATE journal SET state = 'rolled_back', note = 'untouched' WHERE txid = ?")
           .run(pending.txid)
+        this.resetPipelineState(pending)
         rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
       } else {
         report.partial.push(pending.txid)
@@ -281,6 +282,7 @@ export class ArchiveService {
           this.database.db
             .prepare("UPDATE chapter SET status = 'P3' WHERE project_id = ? AND no = ?")
             .run(pending.projectId, pending.chapterNo)
+          this.resetPipelineState(pending)
         }
         this.database.db
           .prepare(
@@ -291,6 +293,23 @@ export class ArchiveService {
       }
     }
     return report
+  }
+
+  /**
+   * 崩溃回滚后，pipeline_state 可能仍停在归档前的 P9。
+   * 必须同步回 P3，避免 UI 显示 P9 但正文实际已被回滚。
+   */
+  private resetPipelineState(record: JournalRecord): void {
+    if (!record.projectId || record.chapterNo === undefined) return
+    this.database.db
+      .prepare(
+        `INSERT INTO pipeline_state
+         (project_id, chapter_no, stage, score, blocking_count, updated_at)
+         VALUES (?, ?, 'P3', NULL, 0, ?)
+         ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+           stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
+      )
+      .run(record.projectId, record.chapterNo, Date.now())
   }
 
   /**
@@ -440,10 +459,13 @@ export class ArchiveService {
     if (!existsSync(backupRoot)) return
     const dirs = readdirSync(backupRoot, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
+      .map((entry) => ({
+        name: entry.name,
+        mtime: statSync(join(backupRoot, entry.name)).mtimeMs,
+      }))
+      .sort((left, right) => left.mtime - right.mtime || left.name.localeCompare(right.name))
     for (const dir of dirs.slice(0, Math.max(0, dirs.length - retention))) {
-      rmSync(join(backupRoot, dir), { recursive: true, force: true })
+      rmSync(join(backupRoot, dir.name), { recursive: true, force: true })
     }
   }
 }

@@ -99,7 +99,14 @@ export class CostService {
   }
 
   private limit(meta: CostMeta): number {
-    const base = Math.min(this.budgets.projectCents, this.budgets.dayCents)
+    const values = [
+      this.budgets.projectCents,
+      this.budgets.dayCents,
+      this.budgets.chapterCents,
+      this.budgets.nightCents,
+    ].filter((value): value is number => typeof value === 'number' && value > 0)
+    const base = values.length > 0 ? Math.min(...values) : 0
+    // 项目预算是不可越过的硬上限；其它上限只负责收紧。
     return meta.projectId === undefined ? base : Math.min(base, this.budgets.projectCents)
   }
 }

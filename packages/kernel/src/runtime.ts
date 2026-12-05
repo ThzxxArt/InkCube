@@ -70,25 +70,38 @@ export class PluginContextImpl implements PluginContext {
   }
 
   registerTool(tool: ToolDefinition): void {
-    this.cordis.effect(() => this.registry.registerTool(tool))
+    this.assertKind('tool')
+    this.cordis.effect(() => this.registry.registerTool(tool, this.manifest.id))
   }
 
   registerAgent(agent: AgentDefinitionLike): void {
-    this.cordis.effect(() => this.registry.registerAgent(agent))
+    this.assertKind('agent')
+    this.cordis.effect(() => this.registry.registerAgent(agent, this.manifest.id))
   }
 
   registerGate(gate: GateDefinitionLike): void {
-    this.cordis.effect(() => this.registry.registerGate(gate))
+    this.assertKind('gate')
+    this.cordis.effect(() => this.registry.registerGate(gate, this.manifest.id))
   }
 
   registerStage(stage: StageDefinitionLike): void {
-    this.cordis.effect(() => this.registry.registerStage(stage))
+    this.assertKind('stage')
+    this.cordis.effect(() => this.registry.registerStage(stage, this.manifest.id))
+  }
+
+  private assertKind(kind: 'tool' | 'agent' | 'gate' | 'stage'): void {
+    if (!this.manifest.kind.includes(kind)) {
+      throw new Error(`插件清单 kind 未声明 ${kind}，拒绝注册对应贡献点`)
+    }
   }
 
   registerUi(
     slot: Parameters<PluginContext['registerUi']>[0],
     contribution: Parameters<PluginContext['registerUi']>[1],
   ): void {
+    if (!(this.manifest.permissions.ui?.slots ?? []).includes(slot)) {
+      throw new Error(`插件未获授权注入 UI 插槽：${slot}`)
+    }
     this.cordis.effect(() => this.registry.registerUi(slot, contribution, this.manifest.id))
   }
 

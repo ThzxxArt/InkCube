@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { InkError, GENRES, PLATFORMS, STYLE_PACKS } from '@inkcube/contract'
 import type { CreateProjectInput, ProjectSummary } from '@inkcube/contract'
@@ -86,7 +95,27 @@ export class ProjectService {
     if (existsSync(join(rootPath, 'inkcube.db'))) {
       throw new InkError('INK_PROJECT_EXISTS', `项目已存在：${rootPath}`)
     }
+    if (existsSync(rootPath)) {
+      const entries = (() => {
+        try {
+          return readdirSync(rootPath)
+        } catch (error) {
+          throw new InkError('INK_PATH_NOT_WRITABLE', `无法读取项目目录：${rootPath}`, error)
+        }
+      })()
+      const userEntries = entries.filter(
+        (name) => !['.DS_Store', 'Thumbs.db', 'desktop.ini'].includes(name),
+      )
+      if (userEntries.length > 0) {
+        throw new InkError('INK_PROJECT_EXISTS', `目标目录非空，请选择空目录：${rootPath}`)
+      }
+    }
     mkdirSync(rootPath, { recursive: true })
+    try {
+      accessSync(rootPath, constants.W_OK)
+    } catch (error) {
+      throw new InkError('INK_PATH_NOT_WRITABLE', `项目目录不可写：${rootPath}`, error)
+    }
     for (const entry of ROOT_ENTRIES) {
       if (entry === 'journal.jsonl') {
         if (!existsSync(join(rootPath, entry))) writeFileSync(join(rootPath, entry), '')
@@ -227,24 +256,35 @@ export class ProjectService {
 
 function validateInput(input: CreateProjectInput): void {
   if (!input.title.trim()) throw invalid('title 不能为空')
+  if (input.title.trim().length > 80) throw invalid('title 不能超过 80 字')
   if (!GENRES.includes(input.genre)) throw invalid(`未知题材：${input.genre}`)
   if (!PLATFORMS.includes(input.platform)) throw invalid(`未知平台：${input.platform}`)
   if (!STYLE_PACKS.includes(input.stylePack)) throw invalid(`未知风格包：${input.stylePack}`)
-  if (!Number.isInteger(input.totalChapters) || input.totalChapters < 1) {
-    throw invalid('totalChapters 必须 ≥ 1')
+  if (
+    !Number.isInteger(input.totalChapters) ||
+    input.totalChapters < 1 ||
+    input.totalChapters > 2000
+  ) {
+    throw invalid('totalChapters 必须在 [1,2000]')
   }
   if (
     !Number.isInteger(input.wordsMin) ||
     !Number.isInteger(input.wordsMax) ||
-    input.wordsMin <= 0
+    input.wordsMin <= 0 ||
+    input.wordsMax > 60_000
   ) {
-    throw invalid('wordsMin/wordsMax 必须是正整数')
+    throw invalid('wordsMin/wordsMax 必须是 [1,60000] 的正整数')
   }
   if (input.wordsMin >= input.wordsMax) throw invalid('wordsMin 必须小于 wordsMax')
-  if (!Number.isInteger(input.budgetCents) || input.budgetCents <= 0) {
-    throw invalid('budgetCents 必须 > 0')
+  if (
+    !Number.isInteger(input.budgetCents) ||
+    input.budgetCents <= 0 ||
+    input.budgetCents > 100_000_000
+  ) {
+    throw invalid('budgetCents 必须在 [1,100000000]')
   }
   if (!input.rootPath.trim()) throw invalid('rootPath 不能为空')
+  if (input.rootPath.length > 4096) throw invalid('rootPath 过长')
 }
 
 function invalid(message: string): InkError {

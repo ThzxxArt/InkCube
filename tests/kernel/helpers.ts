@@ -21,13 +21,14 @@ export function writeProjectFile(root: string, path: string, content: string): s
 export function manifest(
   id = 'ink-plugin-test-01',
   permissions: PluginPermissions = {},
+  kind: PluginManifest['kind'] = ['tool'],
 ): PluginManifest {
   return {
     apiVersion: 'inkcube/v1',
     id,
     name: `测试插件 ${id}`,
     version: '0.1.0',
-    kind: ['tool'],
+    kind,
     engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' },
     entry: { host: './index.mjs' },
     permissions,

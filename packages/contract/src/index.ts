@@ -440,6 +440,7 @@ export interface ReviewDetail {
 export interface TraceRunSummary {
   id: string
   agentId: string
+  chapterNo: number | null
   stage: string | null
   model: string
   status: string
@@ -480,6 +481,7 @@ export interface NightRunReport {
   paused: boolean
   costCents: number
   records: NightRunChapterRecord[]
+  error?: string
 }
 
 export interface SecretStatus {
@@ -859,6 +861,15 @@ export interface CostChapterUsage {
   tokensOut: number
 }
 
+export interface DataMaintenanceResult {
+  projectId: string
+  integrity: string
+  foreignKeys: number
+  tables: number
+  sizeBytes: number
+  durationMs: number
+}
+
 export interface CostSummary {
   projectCents: number
   todayCents: number
@@ -897,6 +908,23 @@ export interface PluginUiContribution {
   kind?: string
   /** 仅 theme.tokens 使用：CSS 变量到值的映射。 */
   tokens?: Record<string, string>
+  /** 声明式插槽数据；渲染侧只读展示，不执行插件代码。 */
+  data?: Record<string, string | number | boolean | null>
+}
+
+export interface PluginRegistryEntry {
+  id: string
+  title: string
+  pluginId: string
+  /** 被后加载插件覆盖的同名条目所有者（先加载者在前）。 */
+  overrides?: string[]
+}
+
+export interface PluginRegistryDetails {
+  tools: PluginRegistryEntry[]
+  agents: PluginRegistryEntry[]
+  gates: PluginRegistryEntry[]
+  stages: PluginRegistryEntry[]
 }
 
 export interface ModelCapability {
@@ -1030,6 +1058,7 @@ export interface PluginRuntimeSnapshot {
   plugins: PluginRuntimeInfo[]
   contributions: { tools: number; agents: number; gates: number; stages: number; ui: number }
   devMode: boolean
+  details?: PluginRegistryDetails
 }
 
 export type LlmProviderId = 'deepseek' | 'openai' | 'anthropic' | 'opencode'
@@ -1318,6 +1347,7 @@ export const IPC_CHANNELS = {
   llmCapabilities: 'ink:llm:capabilities',
   llmProbe: 'ink:llm:probe',
   dataBackup: 'ink:data:backup',
+  dataMaintain: 'ink:data:maintain',
   dataExportAll: 'ink:data:export-all',
   dataOpenDirectory: 'ink:data:open-directory',
   diagnosticCreate: 'ink:diagnostic:create',
@@ -1339,7 +1369,10 @@ export interface InkBridge {
     copy(input: ProjectCopyInput): Promise<ProjectSummary>
     createSample(input?: ProjectSampleInput): Promise<ProjectSummary>
     restore(input: ProjectRestoreInput): Promise<ProjectSummary>
-    confirmStyle(id: string): Promise<{ stylePack: StylePackId; confirmedAt: string }>
+    confirmStyle(
+      id: string,
+      strict?: boolean,
+    ): Promise<{ stylePack: StylePackId; strict: boolean; confirmedAt: string }>
     reconciliation(id: string): Promise<RecoveryStatus>
     acknowledgeRecovery(id: string): Promise<RecoveryStatus>
   }
@@ -1450,7 +1483,7 @@ export interface InkBridge {
     verify(
       projectId: string,
       runId: string,
-    ): Promise<{ trace: boolean; sequence: boolean; error?: string }>
+    ): Promise<{ trace: boolean; sequence: boolean; transaction: boolean; error?: string }>
   }
   fs: {
     pickDirectory(): Promise<string | null>
@@ -1536,6 +1569,7 @@ export interface InkBridge {
   }
   data: {
     backup(projectId: string): Promise<string>
+    maintain(projectId: string): Promise<DataMaintenanceResult>
     exportAll(): Promise<string>
     openDirectory(): Promise<void>
     diagnostic(projectId?: string): Promise<string>

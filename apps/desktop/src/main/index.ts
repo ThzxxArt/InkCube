@@ -141,6 +141,7 @@ let chapterGenerationActive = false
 let chapterStageActive = false
 const disabledPlugins = new Set<string>()
 const pluginRuntimeInfo = new Map<string, PluginRuntimeInfo>()
+const pluginReloadFailures = new Map<string, number>()
 const pluginWatchers: FSWatcher[] = []
 let pluginKernel: InkKernel | null = null
 let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -263,6 +264,13 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
       nodeVersion: process.versions.node,
       baseDir: plugin.path,
     })
+    const relativeEntry = relative(plugin.path, parsed.entryPath)
+    if (
+      relativeEntry.startsWith('..') ||
+      resolve(plugin.path, relativeEntry) !== parsed.entryPath
+    ) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
+    }
     if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
       throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
     }
@@ -308,7 +316,22 @@ async function reloadRuntimePlugin(id: string): Promise<void> {
   await pluginKernel.loader.unload(id)
   pluginRuntimeInfo.delete(id)
   const plugin = listPlugins().find((entry) => entry.id === id && entry.enabled)
-  if (plugin) await loadRuntimePlugin(plugin)
+  if (!plugin) return
+  await loadRuntimePlugin(plugin)
+  if (pluginRuntimeInfo.get(id)?.status === 'failed') {
+    const failures = (pluginReloadFailures.get(id) ?? 0) + 1
+    pluginReloadFailures.set(id, failures)
+    if (failures >= 3) {
+      disabledPlugins.add(id)
+      persistDisabledPlugins()
+      pluginReloadFailures.delete(id)
+      appendPluginAudit('disable', id, '连续 3 次热重载失败，已自动禁用')
+      void pluginKernel.loader.unload(id)
+      pluginRuntimeInfo.delete(id)
+    }
+    return
+  }
+  pluginReloadFailures.delete(id)
 }
 
 async function reloadAllRuntimePlugins(): Promise<void> {
@@ -766,7 +789,12 @@ async function marketEntries(): Promise<MarketPlugin[]> {
 
 function bundledPluginPath(entry: MarketPlugin): string | undefined {
   if (!entry.localPath) return undefined
-  const bases = [process.cwd(), join(app.getAppPath(), '../..'), app.getAppPath()]
+  const bases = [
+    process.cwd(),
+    join(app.getAppPath(), '../..'),
+    app.getAppPath(),
+    process.resourcesPath,
+  ]
   for (const base of bases) {
     const path = resolve(base, entry.localPath)
     if (existsSync(join(path, 'plugin.yaml'))) return path
@@ -1946,6 +1974,15 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     const project = requireProject(projectId)
     const projectSettings = workspace.projectSettings(root)
     const costSummary = workspace.costSummary(root)
+    const startChapter = workspace.nextChapterNo(root)
+    const remainingChapters = Math.max(0, project.totalChapters - startChapter + 1)
+    if (remainingChapters === 0) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `目标章数 ${project.totalChapters} 章已全部完成；如需继续请先提高目标章数`,
+      )
+    }
+    const chaptersToRun = Math.min(request.chapters, remainingChapters)
     const remaining = Math.max(0, projectSettings.budgetCents - costSummary.projectCents)
     if (remaining <= 0) {
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
@@ -1961,7 +1998,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
       minScore: request.minScore,
       budgetCents: projectSettings.budgetCents,
     }
-    const estimate = Math.max(1, Math.ceil(nightBudget / request.chapters))
+    const estimate = Math.max(1, Math.ceil(nightBudget / chaptersToRun))
     const cost = workspace.costService(
       root,
       {
@@ -1993,8 +2030,8 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
 
     const report = await night.run(
       {
-        chapters: request.chapters,
-        startChapter: workspace.nextChapterNo(root),
+        chapters: chaptersToRun,
+        startChapter,
         budgetCents: nightBudget,
         minScore: request.minScore,
         autoRevise: request.autoRevise,
@@ -2093,8 +2130,8 @@ function registerIpc(): void {
       return workspace.list().find((item) => item.id === summary.id) ?? summary
     },
   )
-  handle(IPC_CHANNELS.projectConfirmStyle, (_event, id: string) =>
-    workspace.confirmStyle(rootFor(id)),
+  handle(IPC_CHANNELS.projectConfirmStyle, (_event, id: string, strict?: boolean) =>
+    workspace.confirmStyle(rootFor(id), strict === true),
   )
   handle(IPC_CHANNELS.projectRecovery, (_event, id: string): RecoveryStatus =>
     workspace.recoveryStatus(rootFor(id)),
@@ -2375,6 +2412,7 @@ function registerIpc(): void {
       stages: 0,
       ui: 0,
     },
+    ...(pluginKernel ? { details: pluginKernel.registry.details() } : {}),
     devMode: pluginDevMode,
   }))
   handle(IPC_CHANNELS.pluginsContributions, (): PluginUiContribution[] => {
@@ -2384,7 +2422,10 @@ function registerIpc(): void {
       slot: entry.slot,
       id: entry.contribution.id,
       title: entry.contribution.title,
+      ...(entry.contribution.description ? { description: entry.contribution.description } : {}),
+      ...(entry.contribution.kind ? { kind: entry.contribution.kind } : {}),
       ...(entry.contribution.tokens ? { tokens: entry.contribution.tokens } : {}),
+      ...(entry.contribution.data ? { data: entry.contribution.data } : {}),
     }))
   })
   handle(IPC_CHANNELS.blueprintGenerate, (_event, projectId: string, request: BlueprintRequest) =>
@@ -2517,6 +2558,9 @@ function registerIpc(): void {
       appSettings.backupRetention,
     ),
   )
+  handle(IPC_CHANNELS.dataMaintain, (_event, projectId: string) =>
+    workspace.maintain(rootFor(projectId)),
+  )
   handle(IPC_CHANNELS.dataExportAll, async (): Promise<string> => {
     const userData = app.getPath('userData')
     const directory = join(userData, 'exports')
@@ -2526,7 +2570,14 @@ function registerIpc(): void {
     const zip = new JSZip()
     const shelfPath = join(userData, 'shelf.json')
     if (existsSync(shelfPath)) zip.file('shelf.json', readFileSync(shelfPath))
-    for (const name of ['settings.json', 'llm.json', 'model-capabilities.json']) {
+    for (const name of [
+      'settings.json',
+      'llm.json',
+      'model-capabilities.json',
+      'plugins.json',
+      'plugin-approvals.json',
+      'plugin-audit.jsonl',
+    ]) {
       const path = join(userData, name)
       if (existsSync(path)) zip.file(name, readFileSync(path))
     }
@@ -2673,6 +2724,18 @@ app
     const recovery = workspace.recoverAll()
     const partial = recovery.filter((item) => item.needsHumanReview)
     if (partial.length > 0) smokeLog(`recovery needs review: ${partial.length}`)
+    for (const project of workspace.list()) {
+      try {
+        const backup = workspace.backupIfDue(
+          project.rootPath,
+          appSettings.backupDirectory || undefined,
+          Math.max(7, appSettings.backupRetention),
+        )
+        if (backup) smokeLog(`daily backup: ${project.id} → ${backup}`)
+      } catch (error) {
+        smokeLog(`daily backup skipped: ${project.id}: ${String(error)}`)
+      }
+    }
     const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
       ? null
       : createSafeStorageKeychain()
@@ -2705,7 +2768,8 @@ app
   })
 
 app.on('window-all-closed', () => {
+  if (process.platform === 'darwin') return
   workspace?.closeAll()
   closePluginRuntime()
-  if (process.platform !== 'darwin') app.quit()
+  app.quit()
 })

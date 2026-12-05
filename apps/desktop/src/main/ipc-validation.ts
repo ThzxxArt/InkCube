@@ -200,7 +200,6 @@ const noArgs = new Set<string>([
 const projectIdFirst = new Set<string>([
   IPC_CHANNELS.projectOpen,
   IPC_CHANNELS.projectDetail,
-  IPC_CHANNELS.projectConfirmStyle,
   IPC_CHANNELS.projectRecovery,
   IPC_CHANNELS.projectAcknowledgeRecovery,
   IPC_CHANNELS.qualityList,
@@ -212,6 +211,7 @@ const projectIdFirst = new Set<string>([
   IPC_CHANNELS.traceRuns,
   IPC_CHANNELS.checkpointStatus,
   IPC_CHANNELS.dataBackup,
+  IPC_CHANNELS.dataMaintain,
   IPC_CHANNELS.costSummary,
   IPC_CHANNELS.blueprintDetail,
 ])
@@ -253,6 +253,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         return
       case IPC_CHANNELS.projectUpdate:
         exact(channel, args, [projectId, projectSettings])
+        return
+      case IPC_CHANNELS.projectConfirmStyle:
+        exact(channel, args, [projectId, z.boolean().optional()])
         return
       case IPC_CHANNELS.projectDelete:
         exact(channel, args, [

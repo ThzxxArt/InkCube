@@ -24,6 +24,20 @@ export default definePlugin({
   kinds: ['gate', 'rulepack'],
   apply(ctx) {
     ctx.registerGate(webnovelGate)
-    ctx.log('webnovel advisory gate registered')
+    ctx.registerUi('quality.column', {
+      id: 'webnovel-compliance',
+      title: '平台合规',
+      description: 'R-X 平台禁词与网文规则包；advisory 命中时在质量台提示。',
+      kind: 'badge',
+      data: { gate: 'XG-webnovel-platform', severity: 'advisory' },
+    })
+    ctx.registerUi('stage.views', {
+      id: 'webnovel-compliance-view',
+      title: '平台合规视图',
+      description: '查看网文平台禁词、P3/P5 适用范围与 XG-webnovel-platform 门控说明。',
+      kind: 'page',
+      data: { gate: 'XG-webnovel-platform', appliesTo: 'P3 / P5', severity: 'advisory' },
+    })
+    ctx.log('webnovel advisory gate + quality column + stage view registered')
   },
 })

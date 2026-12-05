@@ -1,5 +1,11 @@
 import type { GateFinding, GateReport, PipelineStage, StylePackId } from '@inkcube/contract'
-import { RULEPACK_VERSION, DEFAULT_MIN_SCORE } from '@inkcube/contract'
+import {
+  DEFAULT_MIN_SCORE,
+  GENRES,
+  PLATFORMS,
+  RULEPACK_VERSION,
+  STYLE_PACKS,
+} from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars, countParagraphs } from '@inkcube/domain'
 import { detectAll, type DetectionContext, type LedgerSnapshot } from '@inkcube/rules'
 
@@ -73,6 +79,12 @@ export interface GateContext {
     beats?: Array<{ goal: string; obstacle: string; turn: string }>
     hook?: string
     wordTarget?: { min: number; max: number }
+  }
+  worldPlan?: {
+    rules?: Array<{ title?: string; detail?: string }>
+    locations?: Array<{ name?: string; detail?: string }>
+    constraints?: string[]
+    forbidden?: string[]
   }
   review?: GateReview
   check?: GateCheck
@@ -199,6 +211,21 @@ function gate02(context: GateContext): GateFinding[] {
       ),
     )
   }
+  if (project.genre && !GENRES.includes(project.genre as (typeof GENRES)[number])) {
+    findings.push(
+      finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', `未知题材：${project.genre}`),
+    )
+  }
+  if (project.platform && !PLATFORMS.includes(project.platform as (typeof PLATFORMS)[number])) {
+    findings.push(
+      finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', `未知平台：${project.platform}`),
+    )
+  }
+  if (project.stylePack && !STYLE_PACKS.includes(project.stylePack as StylePackId)) {
+    findings.push(
+      finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', `未知风格包：${project.stylePack}`),
+    )
+  }
   if (project.wordsMin <= 0 || project.wordsMin >= project.wordsMax) {
     findings.push(finding('PG-02', 'INK_PROJECT_INVALID_FIELD', 'blocking', '字数区间非法'))
   }
@@ -257,6 +284,28 @@ function gate04(context: GateContext): GateFinding[] {
 function gate05(context: GateContext): GateFinding[] {
   if (!applies(context, ['P1', 'P2', 'P5'])) return []
   const findings: GateFinding[] = []
+  if (context.stage === 'P1') {
+    const world = context.worldPlan
+    const rules = Array.isArray(world?.rules) ? world.rules : []
+    if (rules.length < 1 || rules.length > 20) {
+      findings.push(
+        finding('PG-05', 'R-P-05', 'blocking', `世界规则数 ${rules.length} 不在 [1,20]`),
+      )
+    }
+    for (const [index, rule] of rules.entries()) {
+      if (!rule.title?.trim() || !rule.detail?.trim()) {
+        findings.push(
+          finding('PG-05', 'R-P-05', 'blocking', `世界规则 ${index + 1} 缺 title/detail`),
+        )
+      }
+    }
+    for (const [index, location] of (world?.locations ?? []).entries()) {
+      if (!location.name?.trim()) {
+        findings.push(finding('PG-05', 'R-P-05', 'blocking', `世界地点 ${index + 1} 缺 name`))
+      }
+    }
+    return findings
+  }
   const beats = context.plan?.beats ?? []
   if (beats.length < 5 || beats.length > 8) {
     findings.push(finding('PG-05', 'R-P-05', 'blocking', `节拍数 ${beats.length} 不在 [5,8]`))
@@ -287,11 +336,19 @@ function gate06(context: GateContext): GateFinding[] {
   const findings = detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-C-') && item.severity === 'blocking')
     .map((item) => finding('PG-06', item.code, 'blocking', item.message, '对账或改正文'))
-  for (const semantic of context.check?.semantic ?? []) {
-    if (!semantic.pass) {
+  const semantic = context.check?.semantic ?? []
+  if (semantic.length > 0) {
+    const expected = ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05']
+    const ids = new Set(semantic.map((item) => item.id))
+    if (semantic.length !== 5 || ids.size !== 5 || expected.some((id) => !ids.has(id))) {
       findings.push(
-        finding('PG-06', semantic.id, 'blocking', `语义检查失败：${semantic.note ?? semantic.id}`),
+        finding('PG-06', 'SEM-00', 'blocking', '语义检查必须恰好包含 SEM-01..SEM-05 且 id 唯一'),
       )
+    }
+  }
+  for (const item of semantic) {
+    if (!item.pass) {
+      findings.push(finding('PG-06', item.id, 'blocking', `语义检查失败：${item.note ?? item.id}`))
     }
   }
   return findings
@@ -496,7 +553,13 @@ function gate13(context: GateContext): GateFinding[] {
       '下章接口',
     ]
     for (const field of required) {
-      if (!context.summaryCard?.[field]) {
+      const value = context.summaryCard?.[field]
+      const present = Array.isArray(value)
+        ? value.length > 0
+        : typeof value === 'string'
+          ? value.trim().length > 0
+          : value !== undefined && value !== null
+      if (!present) {
         findings.push(
           finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `摘要卡缺字段：${field}`),
         )

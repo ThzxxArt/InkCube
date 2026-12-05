@@ -4,7 +4,12 @@ import {
   type GateReport,
   type ProjectSummary,
 } from '@inkcube/contract'
-import { computeScore, formatChapterHeading, SCORE_DIMENSIONS } from '@inkcube/domain'
+import {
+  computeScore,
+  formatChapterHeading,
+  isPassingScore,
+  SCORE_DIMENSIONS,
+} from '@inkcube/domain'
 import { parseReview } from './nightrun-pipeline.js'
 import { scoreMachine } from './scoring.js'
 import type {
@@ -154,6 +159,7 @@ ${chapter.text}`,
   check(root: string, chapterNo: number): GateReport {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做一致性校验')
+    this.assertCanEnterP6(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
     const ledger = this.workspace.ledgerSnapshot(root)
     const entityNames = (ledger.entities ?? []).flatMap((entity) => [
@@ -292,6 +298,7 @@ rules 1–20 条，title/detail 非空；constraints/forbidden 各 0–10 条。
   ): Promise<SemanticCheckReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法语义校验')
+    this.assertCanEnterP6(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const response = await model.complete({
       purpose: 'semantic',
@@ -335,6 +342,25 @@ ${chapter.text}`,
     }
   }
 
+  private assertCanEnterP6(root: string, chapterNo: number): void {
+    const stage = this.workspace.pipelineStatus(root, chapterNo).stage
+    if (stage !== 'P4') return
+    const review = this.workspace.reviewDetail(root, chapterNo)
+    const settings = this.workspace.projectSettings(root)
+    if (
+      !review ||
+      !isPassingScore(
+        { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
+        settings.minScore,
+      )
+    ) {
+      throw new InkError(
+        'INK_SCORE_BELOW_THRESHOLD',
+        '进入 P6 前必须先通过 P4 评审门槛；请先运行 P4 评审或定向修订',
+      )
+    }
+  }
+
   async finalize(
     root: string,
     project: ProjectSummary,
@@ -346,6 +372,24 @@ ${chapter.text}`,
     const stage = this.workspace.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P7' && stage !== 'P8') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P8 定稿前必须先完成 P7 账本同步')
+    }
+    const review = this.workspace.reviewDetail(root, chapterNo)
+    const settings = this.workspace.projectSettings(root)
+    if (
+      !review ||
+      !isPassingScore(
+        {
+          total: review.total,
+          groupA: review.groupA,
+          dimensions: review.dimensions,
+        },
+        settings.minScore,
+      )
+    ) {
+      throw new InkError(
+        'INK_SCORE_BELOW_THRESHOLD',
+        'P8 定稿前必须存在通过质量门槛的 P4 评审；请先完成 P4 评审并达到门槛',
+      )
     }
     const response = await model.complete({
       purpose: 'summary',

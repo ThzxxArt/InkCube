@@ -8,5 +8,15 @@ entry: { host: ../shared/entry.ts }
 permissions:
   ui: { slots: [theme.tokens] }
 config:
-  defaults: {}
+  defaults:
+    uiSlot: theme.tokens
+    uiId: example-theme-paper-ink
+    uiDescription: 纸墨主题：暖白底与松烟墨色，仅覆盖 --ink-* 令牌。
+    uiTokens:
+      --ink-bg-0: '#FBFAF7'
+      --ink-bg-1: '#FFFFFF'
+      --ink-bg-2: '#F2F0EA'
+      --ink-text-1: '#1B1A17'
+      --ink-text-2: '#5C5A52'
+      --ink-accent: '#9A6B2F'
 trust: { checksum: 'sha256:dev-placeholder' }

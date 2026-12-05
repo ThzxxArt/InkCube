@@ -102,6 +102,7 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.projectSample, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsAudit, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.traceReplay, [projectId, 'run-1'])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.dataMaintain, [projectId])).not.toThrow()
   })
 
   it('所有声明的 IPC 通道都登记了参数校验，不存在孤立通道', () => {

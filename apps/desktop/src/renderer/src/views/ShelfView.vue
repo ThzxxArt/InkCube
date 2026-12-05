@@ -20,6 +20,7 @@ import type {
   ProjectSummary,
   StylePackId,
 } from '@inkcube/contract'
+import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
 
 const message = useMessage()
@@ -300,6 +301,24 @@ const importForm = reactive({
 const preview = ref<ImportPreviewResult | null>(null)
 const importBusy = ref(false)
 const importPreviewBusy = ref(false)
+const importPlatformOptions = [
+  { label: '番茄', value: 'fanqie' },
+  { label: '起点', value: 'qidian' },
+  { label: '七猫', value: 'qimao' },
+  { label: '晋江', value: 'jinjiang' },
+  { label: '不限', value: 'none' },
+]
+const importStyleOptions = [
+  { label: '冷硬悬疑', value: 'cold-suspense' },
+  { label: '热血玄幻', value: 'hot-xuanhuan' },
+  { label: '甜宠言情', value: 'sweet-romance' },
+  { label: '古风雅致', value: 'ancient-elegant' },
+  { label: '都市现实', value: 'urban-realist' },
+  { label: '硬科幻', value: 'sci-fi-hard' },
+  { label: '武侠古典', value: 'wuxia-classic' },
+  { label: '轻喜日常', value: 'light-comedy' },
+  { label: 'none（不指定）', value: 'none' },
+]
 
 function openImport(): void {
   Object.assign(importForm, {
@@ -478,6 +497,9 @@ onMounted(() => {
             >
             <span>最近活动 {{ project.updatedAt.slice(0, 10) }}</span>
             <span class="health-dot" :class="healthOf(project)" />
+          </div>
+          <div @click.stop>
+            <plugin-slot slot="shelf.card.badge" variant="chips" compact />
           </div>
           <div class="shelf-actions" @click.stop>
             <button type="button" class="shelf-action" @click="openCopy(project)">复制</button>
@@ -679,6 +701,18 @@ onMounted(() => {
         </label>
         <template v-if="importModel === 'new'">
           <label class="field"><span>书名</span><n-input v-model:value="importForm.title" /></label>
+          <label class="field">
+            <span>题材</span>
+            <n-select v-model:value="importForm.genre" :options="genreOptions.slice(1)" />
+          </label>
+          <label class="field">
+            <span>平台</span>
+            <n-select v-model:value="importForm.platform" :options="importPlatformOptions" />
+          </label>
+          <label class="field">
+            <span>风格包（G-A 一次性锁定）</span>
+            <n-select v-model:value="importForm.stylePack" :options="importStyleOptions" />
+          </label>
           <label class="field">
             <span>项目目录</span>
             <div style="display: flex; gap: 8px">

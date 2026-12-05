@@ -16,7 +16,7 @@ const api: InkBridge = {
     copy: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCopy, input),
     createSample: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectSample, input),
     restore: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectRestore, input),
-    confirmStyle: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectConfirmStyle, id),
+    confirmStyle: (id, strict) => ipcRenderer.invoke(IPC_CHANNELS.projectConfirmStyle, id, strict),
     reconciliation: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectRecovery, id),
     acknowledgeRecovery: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectAcknowledgeRecovery, id),
   },
@@ -206,6 +206,7 @@ const api: InkBridge = {
   },
   data: {
     backup: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.dataBackup, projectId),
+    maintain: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.dataMaintain, projectId),
     exportAll: () => ipcRenderer.invoke(IPC_CHANNELS.dataExportAll),
     openDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.dataOpenDirectory),
     diagnostic: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticCreate, projectId),

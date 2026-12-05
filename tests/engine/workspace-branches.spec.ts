@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -54,6 +54,8 @@ describe('workspace branch coverage', () => {
       await service.archive(root, 2, '雾二', text(), 80)
       expect(service.detail(root).health).toBe('red')
       expect(service.nextChapterNo(root)).toBe(3)
+      service.savePlannedChapter(root, 6, '未来章')
+      expect(() => service.updateProject(root, { totalChapters: 5 })).toThrow(InkError)
       const unchanged = service.updateProject(root, {})
       expect(unchanged.totalChapters).toBe(12)
       for (const patch of [
@@ -86,6 +88,13 @@ describe('workspace branch coverage', () => {
       expect(() =>
         service.copyProject({ projectId: project.id, title: 'x', rootPath: join(root, 'inside') }),
       ).toThrow(InkError)
+      rmSync(join(root, 'outline'), { recursive: true, force: true })
+      const copied = service.copyProject({
+        projectId: project.id,
+        title: '无大纲副本',
+        rootPath: join(root, '..', 'copy'),
+      })
+      expect(copied.title).toBe('无大纲副本')
       expect(() => service.deleteProject({ projectId: 'missing', confirmTitle: 'x' })).toThrow(
         InkError,
       )
@@ -102,6 +111,7 @@ describe('workspace branch coverage', () => {
     try {
       service.create(input(root))
       expect(service.recoveryStatus(root)).toEqual({ needsHumanReview: false, partial: [] })
+      expect(service.acknowledgeRecovery(root).partial).toEqual([])
       mkdirSync(join(root, 'state'), { recursive: true })
       writeFileSync(
         join(root, 'state/recovery.json'),
@@ -176,13 +186,20 @@ describe('workspace branch coverage', () => {
       expect(issues[0]?.gate).toBe('PG-06')
       expect(issues[1]?.gate).toBeUndefined()
       expect(issues[2]?.severity).toBe('advisory')
-      expect(issues[2]?.anchor).toBeUndefined()
+      // 引文找不到时仍保留原始锚点，UI 才能显示“锚点失效”而不是静默丢失。
+      expect(issues[2]?.anchor?.quote).toBe('不存在的引文')
 
       const exemption = service.saveExemption(root, {
         chapterNo: 1,
         code: 'R-F-06',
         reason: '段首空格用于排版试验记录',
       })
+      service.saveExemption(root, {
+        chapterNo: 1,
+        code: 'R-F-06',
+        reason: '第二次覆盖同一章的同一码理由',
+      })
+      expect(service.exemptions(root, 1)).toHaveLength(1)
       writeFileSync(
         join(root, 'state/exemptions.yaml'),
         [
@@ -210,6 +227,20 @@ describe('workspace branch coverage', () => {
       expect(service.exemptions(root, 1)).toHaveLength(0)
       expect(service.exemptions(root, 2)).toHaveLength(1)
       expect(service.exemptions(root)).toHaveLength(1)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('任务书模板缺失时返回 INK_BRIEF_STALE', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'), {
+      resourcesDir: join(base, 'missing-resources'),
+    })
+    try {
+      service.create(input(root))
+      expect(() => service.brief(root, 'P3')).toThrow(InkError)
     } finally {
       service.closeAll()
     }
@@ -363,12 +394,14 @@ describe('workspace branch coverage', () => {
         agentId: 'drafter',
         model: 'flash',
       })
+      expect(service.verifyTrace(root, run.id).trace).toBe(true)
+      service.traceAppend(root, run.id, 'user', { content: '缺少请求快照' })
       expect(service.verifyTrace(root, run.id).trace).toBe(false)
       expect(() => service.traceReplayRequest(root, 'missing')).toThrow(InkError)
       service.traceAppend(root, run.id, 'tool', { content: '工具结果' })
       service.traceAppend(root, run.id, 'assistant', { content: '' })
-      const replay = service.traceReplayRequest(root, run.id, 1)
-      expect(replay.messages[0]?.role).toBe('tool')
+      const replay = service.traceReplayRequest(root, run.id, 2)
+      expect(replay.messages.map((message) => message.role)).toContain('tool')
       expect(replay.model).toBe('flash')
 
       writeFileSync(join(base, 'shelf.json'), JSON.stringify([join(base, 'broken'), root]), 'utf8')

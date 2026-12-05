@@ -59,13 +59,19 @@ import {
   diffText,
   extractChapterTitle,
   isLegalTransition,
+  isPassingScore,
   STAGE_INDEX,
 } from '@inkcube/domain'
 import { detectAll, RULE_CODE_MAP, type LedgerSnapshot } from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
-import { evaluateGates, type GateReview, type PluginGateDefinition } from './gates.js'
+import {
+  evaluateGates,
+  type GateContext,
+  type GateReview,
+  type PluginGateDefinition,
+} from './gates.js'
 import type { RawChapter } from './import.js'
 import type { NightRunReport } from './nightrun.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
@@ -267,20 +273,41 @@ export class WorkspaceService {
             .get(handle.id) as { total_chapters: number }
         ).total_chapters,
     }
-    if (!Number.isInteger(next.wordsMin) || next.wordsMin <= 0) {
-      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最少字数必须是正整数')
+    if (!Number.isInteger(next.wordsMin) || next.wordsMin <= 0 || next.wordsMin > 60_000) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最少字数必须在 [1,60000]')
     }
-    if (!Number.isInteger(next.wordsMax) || next.wordsMax <= next.wordsMin) {
-      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最多字数必须大于最少字数')
+    if (
+      !Number.isInteger(next.wordsMax) ||
+      next.wordsMax <= next.wordsMin ||
+      next.wordsMax > 60_000
+    ) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '单章最多字数必须大于最少字数且 ≤60000')
     }
     if (!Number.isInteger(next.minScore) || next.minScore < 90 || next.minScore > 140) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '评分门槛必须在 [90,140]')
     }
-    if (!Number.isInteger(next.budgetCents) || next.budgetCents <= 0) {
-      throw new InkError('INK_PROJECT_INVALID_FIELD', '项目预算必须大于 0')
+    if (
+      !Number.isInteger(next.budgetCents) ||
+      next.budgetCents <= 0 ||
+      next.budgetCents > 100_000_000
+    ) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '项目预算必须在 [1,100000000]')
     }
-    if (!Number.isInteger(next.totalChapters) || next.totalChapters < 1) {
-      throw new InkError('INK_PROJECT_INVALID_FIELD', '目标章数必须 ≥ 1')
+    if (
+      !Number.isInteger(next.totalChapters) ||
+      next.totalChapters < 1 ||
+      next.totalChapters > 2000
+    ) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '目标章数必须在 [1,2000]')
+    }
+    const maxChapter = handle.database.db
+      .prepare('SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter WHERE project_id = ?')
+      .get(handle.id) as { max_no: number }
+    if (next.totalChapters < maxChapter.max_no) {
+      throw new InkError(
+        'INK_PROJECT_INVALID_FIELD',
+        `目标章数不能低于已有最大章号 ${maxChapter.max_no}`,
+      )
     }
     handle.database.db
       .prepare(
@@ -474,8 +501,12 @@ export class WorkspaceService {
     return this.projects.summary(root)
   }
 
-  confirmStyle(rootPathInput: string): {
+  confirmStyle(
+    rootPathInput: string,
+    strict = false,
+  ): {
     stylePack: ProjectSummary['stylePack']
+    strict: boolean
     confirmedAt: string
   } {
     const { root } = this.handleFor(rootPathInput)
@@ -484,9 +515,10 @@ export class WorkspaceService {
     this.writeYaml(root, 'state', 'style-gate.yaml', {
       schema: 'inkcube/g-a@1',
       stylePack: project.stylePack,
+      strict,
       confirmedAt,
     })
-    return { stylePack: project.stylePack, confirmedAt }
+    return { stylePack: project.stylePack, strict, confirmedAt }
   }
 
   nextChapterNo(rootPathInput: string): number {
@@ -738,6 +770,10 @@ export class WorkspaceService {
         .run(handle.id, chapterNo, title, countChars(detail.content), hash)
       this.writeRevisionNote(root, chapterNo, reason || '恢复历史版本', handle.id)
     })
+    this.appendJournalNote(root, handle.id, 'revision.restore', reason || '恢复历史版本', {
+      chapterNo,
+      revisionId,
+    })
     return this.readChapter(root, chapterNo)
   }
 
@@ -801,13 +837,32 @@ export class WorkspaceService {
     const add = (value: unknown, severity: 'blocking' | 'advisory' | 'report'): void => {
       if (!value || typeof value !== 'object') return
       const item = value as Record<string, unknown>
-      const quote =
+      const rawAnchor =
         item.anchor && typeof item.anchor === 'object'
-          ? String((item.anchor as { quote?: unknown }).quote ?? '')
+          ? (item.anchor as Record<string, unknown>)
+          : undefined
+      const quote =
+        typeof rawAnchor?.quote === 'string'
+          ? rawAnchor.quote
           : typeof item.quote === 'string'
             ? item.quote
             : ''
-      const anchor = quote ? createAnchor(text, quote) : null
+      const located = quote ? createAnchor(text, quote) : null
+      const anchor = quote
+        ? rawAnchor && typeof rawAnchor.paragraph === 'number'
+          ? {
+              paragraph: rawAnchor.paragraph,
+              offsetFrom: typeof rawAnchor.offsetFrom === 'number' ? rawAnchor.offsetFrom : 0,
+              offsetTo: typeof rawAnchor.offsetTo === 'number' ? rawAnchor.offsetTo : quote.length,
+              quote,
+            }
+          : (located ?? {
+              paragraph: 0,
+              offsetFrom: 0,
+              offsetTo: quote.length,
+              quote,
+            })
+        : null
       const code = String(item.code ?? 'R-X-00')
       const message = String(item.message ?? '')
       if (issues.some((entry) => entry.code === code && entry.message === message)) return
@@ -1149,6 +1204,11 @@ export class WorkspaceService {
           .run(to, handle.id, chapterNo)
       }
     })
+    this.appendJournalNote(root, handle.id, 'stage.transition', reason?.trim() ?? '', {
+      chapterNo,
+      from: current,
+      to,
+    })
     if (to === 'P3') {
       rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
     }
@@ -1209,6 +1269,7 @@ export class WorkspaceService {
     const subjectHash = sha256(text)
     const reviewRaw = this.readReview(root, chapterNo)
     const plan = this.readChapterPlan(root, chapterNo)
+    const worldPlan = this.readWorldPlan(root, chapterNo)
     const summaryCard = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
     const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
     const checkRaw = readYamlObject(join(root, 'checks', `ch${padded(chapterNo)}.check.yaml`))
@@ -1289,6 +1350,7 @@ export class WorkspaceService {
         schemaVersion: 1,
       },
       plan: plan ?? undefined,
+      worldPlan: (worldPlan ?? undefined) as GateContext['worldPlan'],
       review,
       check: {
         subjectHash,
@@ -1310,6 +1372,7 @@ export class WorkspaceService {
       rounds,
       maxReviseRounds: 3,
       stylePack: project.stylePack,
+      styleStrict: readYamlObject(join(root, 'state', 'style-gate.yaml'))?.strict === true,
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,
@@ -1942,6 +2005,14 @@ export class WorkspaceService {
       },
       existing ? 'updated' : 'created',
     )
+    if (existing && (existing.locked_json ?? null) !== locked) {
+      this.appendJournalNote(root, handle.id, 'ledger.locked-change', input.reason?.trim() ?? '', {
+        entityId: id,
+        name,
+        before: existing.locked_json,
+        after: locked,
+      })
+    }
     return entity
   }
 
@@ -1986,6 +2057,9 @@ export class WorkspaceService {
       if (paidChapter === null || paidChapter < plantedChapter) {
         throw new InkError('INK_PROJECT_INVALID_FIELD', '伏笔回收必须填写不早于埋设章的回收章')
       }
+    }
+    if (input.state === 'abandoned' && (input.reason?.trim().length ?? 0) < 10) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '放弃伏笔必须填写至少 10 个字的理由')
     }
     const allowed: Record<string, string[]> = {
       planted: ['advanced', 'paid', 'abandoned'],
@@ -2051,6 +2125,13 @@ export class WorkspaceService {
       },
       existing ? 'updated' : 'created',
     )
+    if (input.state === 'abandoned' || input.state === 'paid') {
+      this.appendJournalNote(root, handle.id, 'ledger.foreshadow', input.reason?.trim() ?? '', {
+        code,
+        state: input.state,
+        paidChapter,
+      })
+    }
     return this.foreshadows(root).find((item) => item.code === code)!
   }
 
@@ -2328,6 +2409,7 @@ export class WorkspaceService {
       title,
       content: text,
       score,
+      files: this.archiveFiles(root, chapterNo),
     })
     this.traceTx(handle, handle.id, chapterNo, receipt)
     this.maybeCreateCheckpoint(root, chapterNo)
@@ -2365,6 +2447,17 @@ export class WorkspaceService {
     const stage = this.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P8' && stage !== 'P9') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P9 归档前必须先完成 P8 定稿')
+    }
+    const review = this.reviewDetail(root, chapterNo)
+    const settings = this.projectSettings(root)
+    if (
+      !review ||
+      !isPassingScore(
+        { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
+        settings.minScore,
+      )
+    ) {
+      throw new InkError('INK_SCORE_BELOW_THRESHOLD', 'P9 归档前必须存在通过质量门槛的 P4 评审')
     }
     const report = this.submitStage(root, chapterNo, 'P9', chapter.text)
     if (!report.pass) {
@@ -2440,11 +2533,12 @@ export class WorkspaceService {
   verifyTrace(
     rootPathInput: string,
     runId: string,
-  ): { trace: boolean; sequence: boolean; error?: string } {
-    const { handle } = this.handleFor(rootPathInput)
+  ): { trace: boolean; sequence: boolean; transaction: boolean; error?: string } {
+    const { root, handle } = this.handleFor(rootPathInput)
     const trace = new TraceService(handle.database)
     let traceOk = true
     let sequenceOk = true
+    let transactionOk = true
     let error: string | undefined
     try {
       trace.assertInvariant(runId)
@@ -2458,7 +2552,43 @@ export class WorkspaceService {
       sequenceOk = false
       error = error ?? (cause instanceof Error ? cause.message : String(cause))
     }
-    return { trace: traceOk, sequence: sequenceOk, error }
+    try {
+      const txEvent = trace
+        .events(runId)
+        .filter((event) => event.kind === 'tx')
+        .at(-1)
+      const txid = (txEvent?.payload as { txid?: unknown } | undefined)?.txid
+      if (typeof txid === 'string' && txid) {
+        const row = handle.database.db
+          .prepare('SELECT state, manifest_json FROM journal WHERE txid = ? AND project_id = ?')
+          .get(txid, handle.id) as { state: string; manifest_json: string } | undefined
+        if (!row) {
+          transactionOk = false
+          error = error ?? `INV-TX 缺少 journal：${txid}`
+        } else if (row.state !== 'committed') {
+          transactionOk = false
+          error = error ?? `INV-TX journal 状态为 ${row.state}：${txid}`
+        } else {
+          const manifest = parseJsonObject(row.manifest_json)
+          const files = Array.isArray(manifest.files) ? manifest.files : []
+          for (const item of files) {
+            if (!item || typeof item !== 'object') continue
+            const file = item as { path?: unknown; hash?: unknown }
+            if (typeof file.path !== 'string' || typeof file.hash !== 'string') continue
+            const absolute = join(root, file.path)
+            if (!existsSync(absolute) || sha256(readFileSync(absolute, 'utf8')) !== file.hash) {
+              transactionOk = false
+              error = error ?? `INV-TX 文件与 manifest 不一致：${file.path}`
+              break
+            }
+          }
+        }
+      }
+    } catch (cause) {
+      transactionOk = false
+      error = error ?? (cause instanceof Error ? cause.message : String(cause))
+    }
+    return { trace: traceOk, sequence: sequenceOk, transaction: transactionOk, error }
   }
 
   traceStart(
@@ -2863,17 +2993,77 @@ export class WorkspaceService {
   }
 
   /**
+   * 数据库维护：完整性校验 + 外键校验 + VACUUM 压缩。
+   * 返回真实检查结果，失败不伪造 ok。
+   */
+  maintain(rootPathInput: string): {
+    projectId: string
+    integrity: string
+    foreignKeys: number
+    tables: number
+    sizeBytes: number
+    durationMs: number
+  } {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const started = Date.now()
+    const integrity = String(handle.database.db.pragma('integrity_check', { simple: true }))
+    const foreignKeys = (handle.database.db.pragma('foreign_key_check') as unknown[]).length
+    const tables = Number(
+      (
+        handle.database.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .get() as { count: number }
+      ).count,
+    )
+    handle.database.db.exec('VACUUM')
+    return {
+      projectId: handle.id,
+      integrity,
+      foreignKeys,
+      tables,
+      sizeBytes: statSync(join(root, 'inkcube.db')).size,
+      durationMs: Date.now() - started,
+    }
+  }
+
+  /**
+   * 每日首次启动备份：同一天已有快照则跳过，避免每次启动重复写盘。
+   * 返回新备份路径；当天已备份或无需备份时返回 null。
+   */
+  backupIfDue(rootPathInput: string, destinationDir?: string, retain = 7): string | null {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const dir = destinationDir ?? join(root, 'backups')
+    const day = new Date().toISOString().slice(0, 10)
+    const label = handle.id.slice(0, 8)
+    if (existsSync(dir)) {
+      if (
+        readdirSync(dir).some(
+          (name) =>
+            name.startsWith(`inkcube-${day}`) &&
+            name.includes(`-${label}-`) &&
+            name.endsWith('.db'),
+        )
+      ) {
+        return null
+      }
+    }
+    return this.backup(root, destinationDir, retain, label)
+  }
+
+  /**
    * 项目级数据库备份：VACUUM INTO 生成一致性快照，保留最近 retain 份。
    * 正文文件仍在 chapters/，备份目录由调用方决定（默认 backups/）。
    */
-  backup(rootPathInput: string, destinationDir?: string, retain = 5): string {
+  backup(rootPathInput: string, destinationDir?: string, retain = 5, label = ''): string {
     const { root, handle } = this.handleFor(rootPathInput)
     const dir = destinationDir ?? join(root, 'backups')
     mkdirSync(dir, { recursive: true })
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     const target = join(
       dir,
-      `inkcube-${stamp}-${process.hrtime.bigint()}-${randomUUID().slice(0, 8)}.db`,
+      `inkcube-${stamp}${label ? `-${label}` : ''}-${process.hrtime.bigint()}-${randomUUID().slice(0, 8)}.db`,
     )
     handle.database.db.prepare('VACUUM INTO ?').run(target)
     if (retain > 0) {
@@ -2939,8 +3129,18 @@ export class WorkspaceService {
     ) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '节拍 goal/obstacle/turn 不能为空')
     }
-    if (plan.wordTarget && plan.wordTarget.min >= plan.wordTarget.max) {
-      throw new InkError('INK_PROJECT_INVALID_FIELD', '章卡目标字数最小值必须小于最大值')
+    if (
+      plan.wordTarget &&
+      (!Number.isInteger(plan.wordTarget.min) ||
+        !Number.isInteger(plan.wordTarget.max) ||
+        plan.wordTarget.min < 1 ||
+        plan.wordTarget.max > 60_000 ||
+        plan.wordTarget.min >= plan.wordTarget.max)
+    ) {
+      throw new InkError(
+        'INK_PROJECT_INVALID_FIELD',
+        '章卡目标字数必须为正整数、最大值 ≤60000 且最小值小于最大值',
+      )
     }
     this.savePlan(rootPathInput, chapterNo, {
       title: plan.title.trim(),
@@ -3494,6 +3694,9 @@ export class WorkspaceService {
     if (chapters.length === 0) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '没有可导入的章节')
     }
+    if (chapters.length > 2000) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '单次导入最多 2000 章')
+    }
     const { root, handle } = this.handleFor(rootPathInput)
     const maxRow = handle.database.db
       .prepare('SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter WHERE project_id = ?')
@@ -3510,6 +3713,15 @@ export class WorkspaceService {
         'human:import',
       )
     })
+    const maxImported = snapshots.at(-1)?.chapterNo ?? startChapter
+    const projectRow = handle.database.db
+      .prepare('SELECT total_chapters FROM project WHERE id = ?')
+      .get(handle.id) as { total_chapters: number }
+    if (maxImported > projectRow.total_chapters) {
+      handle.database.db
+        .prepare('UPDATE project SET total_chapters = ? WHERE id = ?')
+        .run(maxImported, handle.id)
+    }
     mkdirSync(join(root, 'state'), { recursive: true })
     mkdirSync(join(root, 'ledger'), { recursive: true })
     writeFileSync(
@@ -3643,6 +3855,31 @@ export class WorkspaceService {
     }
   }
 
+  private appendJournalNote(
+    root: string,
+    projectId: string,
+    kind: string,
+    note: string,
+    details: Record<string, unknown> = {},
+  ): void {
+    try {
+      appendFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: kind,
+          txid: randomUUID(),
+          at: new Date().toISOString(),
+          projectId,
+          note,
+          ...details,
+        })}\n`,
+        'utf8',
+      )
+    } catch {
+      // 审计文件不可写时不能回滚已完成的状态迁移；由日志与诊断包兜底。
+    }
+  }
+
   private writeRevisionNote(
     root: string,
     chapterNo: number,
@@ -3664,6 +3901,30 @@ export class WorkspaceService {
         },
       ],
     })
+  }
+
+  /**
+   * 归档事务必须覆盖本章全部受影响的产物，而不只是正文。
+   * 缺失的产物不会凭空生成；存在什么就 staging / backup / readback 什么。
+   */
+  private archiveFiles(root: string, chapterNo: number): Record<string, string> {
+    const paddedNo = padded(chapterNo)
+    const candidates = [
+      `plans/ch${paddedNo}.chapter.yaml`,
+      `plans/ch${paddedNo}.world.yaml`,
+      `reviews/ch${paddedNo}.review.yaml`,
+      `reviews/ch${paddedNo}.final.yaml`,
+      `checks/ch${paddedNo}.check.yaml`,
+      `ledger/ch${paddedNo}.delta.yaml`,
+      `summary/ch${paddedNo}.card.yaml`,
+      `handoff/ch${paddedNo}.yaml`,
+    ]
+    const files: Record<string, string> = {}
+    for (const relativePath of candidates) {
+      const absolute = join(root, relativePath)
+      if (existsSync(absolute)) files[relativePath] = readFileSync(absolute, 'utf8')
+    }
+    return files
   }
 
   private writeYaml(

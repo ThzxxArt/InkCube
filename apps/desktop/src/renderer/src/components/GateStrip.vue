@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router'
 import { useGateStore } from '@/stores/gates'
 import { useProjectStore } from '@/stores/project'
 
+const props = defineProps<{ chapterNo?: number }>()
 const gateStore = useGateStore()
 const projectStore = useProjectStore()
 const router = useRouter()
@@ -15,7 +16,8 @@ function statusFor(index: number): 'pass' | 'warn' | 'fail' {
 function openGate(gate: string): void {
   const projectId = projectStore.activeProject?.id
   if (!projectId || statusFor(gates.indexOf(gate)) === 'pass') return
-  const chapter = Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1)
+  const chapter =
+    props.chapterNo ?? Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1)
   void router.push({
     path: `/p/${projectId}/manuscript/${chapter}`,
     query: { issue: gate },

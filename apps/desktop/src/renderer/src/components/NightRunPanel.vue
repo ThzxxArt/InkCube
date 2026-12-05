@@ -94,7 +94,11 @@ async function start(): Promise<void> {
       autoRevise: autoRevise.value,
       onError: onError.value,
     })
-    progress.value = report.value.paused ? '预算或质量触发挂起，保留断点' : '夜航完成'
+    progress.value = report.value.error
+      ? `夜航异常：${report.value.error}`
+      : report.value.paused
+        ? '预算或质量触发挂起，保留断点'
+        : '夜航完成'
   } catch (error) {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
@@ -162,7 +166,7 @@ watch(
         <n-select v-model:value="onError" :options="onErrorOptions" />
       </label>
       <div class="switch-row">
-        <span>自动修订（最多一轮）</span>
+        <span>自动修订（最多 2 轮，总计 3 次尝试）</span>
         <n-switch v-model:value="autoRevise" />
       </div>
       <div class="switch-row">

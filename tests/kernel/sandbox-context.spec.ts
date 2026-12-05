@@ -6,11 +6,16 @@ import { manifest } from './helpers.js'
 function makeContext(): { context: SandboxContext; sent: SandboxToParent[] } {
   const sent: SandboxToParent[] = []
   const context = new SandboxContext(
-    manifest('ink-plugin-context-01', {
-      fs: { read: ['$project/**'], write: ['$project/**'] },
-      net: ['api.deepseek.com'],
-      secrets: ['keychain://demo'],
-    }),
+    manifest(
+      'ink-plugin-context-01',
+      {
+        fs: { read: ['$project/**'], write: ['$project/**'] },
+        net: ['api.deepseek.com'],
+        secrets: ['keychain://demo'],
+        ui: { slots: ['drawer.cards'] },
+      },
+      ['tool', 'agent', 'gate', 'stage'],
+    ),
     [
       'fs:read:$project/**',
       'fs:write:$project/**',
@@ -50,6 +55,12 @@ describe('sandbox context', () => {
     if (fetchMessage?.type !== 'permission') throw new Error('expected permission message')
     context.resolvePermission(fetchMessage.id, false, undefined, 'denied')
     await expect(fetch).rejects.toThrow('denied')
+
+    const fetchWithoutError = context.net.fetchText('https://api.deepseek.com')
+    const pending = sent.at(-1)
+    if (pending?.type !== 'permission') throw new Error('expected permission message')
+    context.resolvePermission(pending.id, false)
+    await expect(fetchWithoutError).rejects.toThrow('permission denied')
 
     context.resolvePermission('unknown', true)
   })
@@ -94,14 +105,34 @@ describe('sandbox context', () => {
       appliesTo: ['P3'],
     })
     context.registerStage({ id: 'P2.5', title: 'S', after: 'P2', produces: [] })
-    context.registerUi('drawer.cards', { id: 'u', title: 'U', component: {} })
+    context.registerUi('drawer.cards', {
+      id: 'u',
+      title: 'U',
+      component: {},
+      description: 'declarative card',
+      kind: 'card',
+      tokens: { '--ink-accent': '#fff' },
+      data: { value: 1 },
+    })
+    context.registerUi('drawer.cards', { id: 'minimal', title: 'Minimal', component: {} })
     context.log('hello', { a: 1 })
 
     expect(context.contributions.tools).toHaveLength(1)
     expect(context.contributions.agents).toHaveLength(1)
     expect(context.contributions.gates).toHaveLength(1)
     expect(context.contributions.stages).toHaveLength(1)
-    expect(context.contributions.ui).toHaveLength(1)
+    expect(context.contributions.ui).toHaveLength(2)
+    expect(context.contributions.ui[0]).toMatchObject({
+      description: 'declarative card',
+      kind: 'card',
+      tokens: { '--ink-accent': '#fff' },
+      data: { value: 1 },
+    })
+    expect(context.contributions.ui[1]).toEqual({
+      slot: 'drawer.cards',
+      id: 'minimal',
+      title: 'Minimal',
+    })
     expect(sent.some((message) => message.type === 'log')).toBe(true)
 
     expect(
@@ -116,5 +147,29 @@ describe('sandbox context', () => {
     context.dispose()
     expect(order).toEqual([1])
     expect(context.toolHandlers.size).toBe(0)
+  })
+
+  it('未授权的 UI 插槽拒绝注册', () => {
+    const { context } = makeContext()
+    expect(() =>
+      context.registerUi('quality.column', { id: 'q', title: 'Q', component: {} }),
+    ).toThrow('未获授权')
+    const noUiContext = new SandboxContext(manifest('ink-plugin-no-ui-01'), [], {}, () => undefined)
+    expect(() =>
+      noUiContext.registerUi('drawer.cards', { id: 'q', title: 'Q', component: {} }),
+    ).toThrow('未获授权')
+  })
+
+  it('清单 kind 未声明的贡献点拒绝注册', () => {
+    const context = new SandboxContext(manifest('ink-plugin-kind-01'), [], {}, () => undefined)
+    expect(() =>
+      context.registerGate({
+        id: 'XG-kind',
+        title: 'G',
+        severity: 'advisory',
+        order: 1,
+        appliesTo: ['P3'],
+      }),
+    ).toThrow('kind 未声明 gate')
   })
 })

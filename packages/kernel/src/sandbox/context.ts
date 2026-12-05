@@ -89,6 +89,7 @@ export class SandboxContext implements PluginContext {
   }
 
   registerTool(tool: ToolDefinition): void {
+    this.assertKind('tool')
     this.toolHandlers.set(tool.name, tool.handler)
     this.contributions.tools.push({
       name: tool.name,
@@ -100,25 +101,45 @@ export class SandboxContext implements PluginContext {
   }
 
   registerAgent(agent: AgentDefinitionLike): void {
+    this.assertKind('agent')
     this.contributions.agents.push(agent)
   }
 
   registerGate(gate: GateDefinitionLike): void {
+    this.assertKind('gate')
     this.contributions.gates.push(gate)
   }
 
   registerStage(stage: StageDefinitionLike): void {
+    this.assertKind('stage')
     this.contributions.stages.push(stage)
   }
 
+  private assertKind(kind: 'tool' | 'agent' | 'gate' | 'stage'): void {
+    if (!this.manifest.kind.includes(kind)) {
+      throw new Error(`插件清单 kind 未声明 ${kind}，拒绝注册对应贡献点`)
+    }
+  }
+
   registerUi(slot: UiSlot, contribution: UiContribution): void {
+    this.assertUiSlot(slot)
     const metadata: UiMetadata = {
       slot,
       id: contribution.id,
       title: contribution.title,
+      ...(contribution.description ? { description: contribution.description } : {}),
+      ...(contribution.kind ? { kind: contribution.kind } : {}),
       ...(contribution.tokens ? { tokens: contribution.tokens } : {}),
+      ...(contribution.data ? { data: contribution.data } : {}),
     }
     this.contributions.ui.push(metadata)
+  }
+
+  private assertUiSlot(slot: UiSlot): void {
+    const allowed = this.manifest.permissions.ui?.slots ?? []
+    if (!allowed.includes(slot)) {
+      throw new Error(`插件未获授权注入 UI 插槽：${slot}`)
+    }
   }
 
   async invokeTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {

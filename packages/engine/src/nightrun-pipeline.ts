@@ -172,7 +172,13 @@ export class NightChapterPipeline {
     })
     spentCents += draftResponse.costCents
     const draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
-    this.workspace.saveDraft(root, chapterNo, draft)
+    this.workspace.saveDraft(
+      root,
+      chapterNo,
+      draft,
+      'agent:drafter',
+      input.attempt > 1 ? 'revise' : 'draft',
+    )
     const subjectHash = createHash('sha256').update(draft).digest('hex')
 
     progress(`第 ${chapterNo} 章：评审与机检`)
@@ -198,6 +204,7 @@ export class NightChapterPipeline {
       schema: 'inkcube/review@1',
       chapter: chapterNo,
       subjectHash,
+      modelScores: review.scores,
       scores,
       total: score.total,
       issues: review.issues,
@@ -377,7 +384,13 @@ export class NightChapterPipeline {
     spentCents += summaryResponse.costCents
     const summary = parseSummary(summaryResponse.text)
     for (const field of REQUIRED_SUMMARY_FIELDS) {
-      if (!summary.summary[field]) {
+      const value = summary.summary[field]
+      const present = Array.isArray(value)
+        ? value.length > 0
+        : typeof value === 'string'
+          ? value.trim().length > 0
+          : value !== undefined && value !== null
+      if (!present) {
         throw new InkError('INK_SCHEMA_FIELD_MISSING', `摘要卡缺字段：${field}`)
       }
     }
@@ -528,7 +541,7 @@ export class NightChapterPipeline {
     blocks.push({
       id: 'writing_constraints',
       kind: 'extra',
-      priority: 3,
+      priority: 4,
       required: true,
       content: [
         `- 字数 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）`,
@@ -543,7 +556,7 @@ export class NightChapterPipeline {
     blocks.push({
       id: 'style_pack',
       kind: 'style_pack',
-      priority: 4,
+      priority: 8,
       content: `风格包：${project.stylePack}。保持既有叙事视角与语言质感，不要解释设定。`,
     })
     if (summary) {
@@ -566,7 +579,7 @@ export class NightChapterPipeline {
       blocks.push({
         id: 'world_plan',
         kind: 'world_plan',
-        priority: 7,
+        priority: 3,
         source: `plans/ch${String(chapterNo).padStart(3, '0')}.world.yaml`,
         content: jsonBlock('world_plan', 'world_plan', worldPlan),
       })
@@ -574,7 +587,7 @@ export class NightChapterPipeline {
     blocks.push({
       id: 'ledger_slice',
       kind: 'ledger',
-      priority: 8,
+      priority: 7,
       source: 'inkcube.db#ledger_*',
       content: jsonBlock('ledger_slice', 'ledger', {
         entities: ledger.entities ?? [],
@@ -590,12 +603,24 @@ export class NightChapterPipeline {
       }),
     })
     if (previousText.trim()) {
+      const paragraphs = previousText
+        .split(/\n\s*\n/u)
+        .map((paragraph) => paragraph.trim())
+        .filter(Boolean)
+      const tail: string[] = []
+      let tailChars = 0
+      for (let index = paragraphs.length - 1; index >= 0; index -= 1) {
+        const paragraph = paragraphs[index]!
+        if (tail.length > 0 && tailChars + paragraph.length > 800) break
+        tail.unshift(paragraph)
+        tailChars += paragraph.length
+      }
       blocks.push({
         id: 'prev_text_tail',
         kind: 'prev_text',
         priority: 9,
         source: `chapters/chapter-${String(chapterNo - 1).padStart(3, '0')}.md`,
-        content: previousText.slice(-800),
+        content: tail.join('\n\n').slice(-800),
       })
     }
     if (attempt > 1 && previousReview) {

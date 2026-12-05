@@ -216,9 +216,11 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
         const audit = await ink.plugins.audit(pluginId)
         await ink.plugins.toggle(pluginId)
         const pluginsOn = await ink.plugins.runtime()
+        const contributions = await ink.plugins.contributions()
         const market = await ink.plugins.market()
         const search = await ink.search.query(id, '沈砚', 10)
         const backup = await ink.data.backup(id)
+        const maintenance = await ink.data.maintain(id)
         const secret = 'system-test-secret-value-0123456789abcdef'
         await ink.secrets.save(secret)
         const diagnostic = await ink.data.diagnostic(id)
@@ -274,10 +276,12 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
           plugins,
           pluginsOff,
           pluginsOn,
+          contributions,
           audit,
           market,
           search,
           backup,
+          maintenance,
           secret,
           diagnostic,
           exportAll,
@@ -331,11 +335,16 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
       chain.pluginsOn.plugins.find((plugin) => plugin.id === chain.plugins.plugins[0]!.id)?.status,
     ).toBe('active')
     expect(chain.audit.length).toBeGreaterThan(0)
+    expect(chain.contributions.some((entry) => entry.slot === 'quality.column')).toBe(true)
+    expect(chain.contributions.some((entry) => entry.slot === 'stage.views')).toBe(true)
+    expect(chain.pluginsOn.details?.gates.length).toBeGreaterThan(0)
     expect(chain.market.length).toBeGreaterThan(0)
     expect(chain.search.length).toBeGreaterThan(0)
     const backupDir = join(projectRoot, 'backups')
     const backupListing = existsSync(backupDir) ? readdirSync(backupDir).join(',') : 'no-dir'
     expect(existsSync(chain.backup), `${chain.backup} :: ${backupListing}`).toBe(true)
+    expect(chain.maintenance.integrity).toBe('ok')
+    expect(chain.maintenance.foreignKeys).toBe(0)
     expect(statSync(chain.diagnostic).size).toBeGreaterThan(0)
     expect(statSync(chain.exportAll).size).toBeGreaterThan(0)
     expect(existsSync(chain.exportedMd.path)).toBe(true)

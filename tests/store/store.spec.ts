@@ -128,6 +128,20 @@ describe('store branches', () => {
     }
   })
 
+  it('schema 高于代码支持时拒绝打开', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'inkcube-too-new-'))
+    const path = join(directory, 'future.db')
+    const database = openDatabase({ path })
+    database.db.pragma('user_version = 2')
+    database.close()
+    expect(() => openDatabase({ path })).toThrow(InkError)
+    try {
+      openDatabase({ path })
+    } catch (error) {
+      expect((error as InkError).code).toBe('INK_SCHEMA_TOO_NEW')
+    }
+  })
+
   it('文件数据库路径与关闭', () => {
     const directory = mkdtempSync(join(tmpdir(), 'inkcube-db-'))
     const database = openDatabase({ path: join(directory, 'test.db') })

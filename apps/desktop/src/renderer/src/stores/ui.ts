@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import type { AppSettings, ThemeMode } from '@inkcube/contract'
+import type { AppSettings, PluginUiContribution, ThemeMode } from '@inkcube/contract'
 import { i18n } from '@/i18n'
 
 export const useUiStore = defineStore('ui', () => {
@@ -12,6 +12,7 @@ export const useUiStore = defineStore('ui', () => {
   const language = ref<'zh-CN' | 'en-US'>('zh-CN')
   const commandOpen = ref(false)
   const nightRunRunning = ref(false)
+  const pluginContribution = ref<PluginUiContribution | null>(null)
 
   const isDark = computed(
     () => themeMode.value === 'dark' || (themeMode.value === 'system' && systemDark.value),
@@ -43,6 +44,14 @@ export const useUiStore = defineStore('ui', () => {
     applyTheme()
   }
 
+  function showContribution(entry: PluginUiContribution): void {
+    pluginContribution.value = entry
+  }
+
+  function closeContribution(): void {
+    pluginContribution.value = null
+  }
+
   if (typeof window !== 'undefined' && window.matchMedia) {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     systemDark.value = media.matches
@@ -67,8 +76,11 @@ export const useUiStore = defineStore('ui', () => {
     language,
     commandOpen,
     nightRunRunning,
+    pluginContribution,
     applySettings,
     toggleDrawer,
     toggleTheme,
+    showContribution,
+    closeContribution,
   }
 })

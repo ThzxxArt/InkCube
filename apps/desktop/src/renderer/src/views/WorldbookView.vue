@@ -207,6 +207,10 @@ async function saveForeshadow(): Promise<void> {
     message.warning('伏笔代码与标题不能为空')
     return
   }
+  if (foreshadowForm.state === 'abandoned' && foreshadowForm.reason.trim().length < 10) {
+    message.warning('放弃伏笔必须填写至少 10 个字的理由')
+    return
+  }
   foreshadowSaving.value = true
   try {
     await window.ink.worldbook.saveForeshadow(projectId.value, {
@@ -646,7 +650,7 @@ onMounted(() => {
         /></label>
       </div>
       <label class="field"
-        ><span>变更原因（写入 ledger-audit）</span
+        ><span>变更原因（写入 ledger-audit；放弃伏笔必填 ≥10 字）</span
         ><n-input v-model:value="foreshadowForm.reason" type="textarea" :rows="2"
       /></label>
       <p class="panel-note">

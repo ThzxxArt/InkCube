@@ -11,6 +11,7 @@ entry:
 permissions:
   llm: { budget: { maxCallsPerChapter: 1 } }
   db: { read: ['chapters', 'ledger_entity', 'ledger_timeline'], write: [] }
+  ui: { slots: ['manuscript.right.tab'] }
 config:
   defaults: { everyNChapters: 1, strictCross: true }
 trust:

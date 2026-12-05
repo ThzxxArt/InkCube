@@ -52,6 +52,26 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('宿主注册冲突时清理沙箱并标记 failed', async () => {
+    const root = tempProject()
+    const entry = join(root, 'duplicate.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) {
+        const tool = { name: 'dup.tool', title: 'Dup', description: 'dup', scopes: [], async handler() { return { ok: true } } }
+        ctx.registerTool(tool)
+        ctx.registerTool(tool)
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(manifest('ink-plugin-sandbox-dup'), entry)
+    expect(info.status).toBe('failed')
+    expect(info.error).toContain('贡献点重复')
+    await loader.unload('ink-plugin-sandbox-dup')
+    loader.assertNoResidue()
+  })
+
   it('沙箱崩溃不影响宿主，并标记 failed', async () => {
     const root = tempProject()
     const entry = join(root, 'crash.ts')
@@ -81,7 +101,8 @@ describe('sandbox plugin host', () => {
           ctx.registerAgent({ id: 'sandbox-agent', title: 'A', modelRole: 'drafter', allowedTools: [], temperature: 1, maxOutputTokens: 1, budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 1 } })
           ctx.registerGate({ id: 'XG-sandbox-host', title: 'G', severity: 'advisory', order: 1, appliesTo: ['P3'] })
           ctx.registerStage({ id: 'P2.5', title: 'S', after: 'P2', produces: [] })
-          ctx.registerUi('drawer.cards', { id: 'sandbox-card', title: 'C', component: {} })
+          ctx.registerUi('drawer.cards', { id: 'sandbox-card', title: 'C', description: 'card', kind: 'card', tokens: { '--ink-accent': '#fff' }, data: { value: 1 }, component: {} })
+          ctx.registerUi('drawer.cards', { id: 'sandbox-minimal', title: 'Minimal', component: {} })
           await ctx.fs.writeFile('$project/outline/out.txt', 'written')
           await ctx.fs.readFile('$project/outline/out.txt')
         },
@@ -90,16 +111,20 @@ describe('sandbox plugin host', () => {
     )
     const loader = sandboxLoader(root)
     const info = await loader.installSandboxed(
-      manifest('ink-plugin-sandbox-03', {
-        fs: { read: ['$project/outline/**'], write: ['$project/outline/**'] },
-        net: ['api.deepseek.com'],
-        ui: { slots: ['drawer.cards'] },
-      }),
+      manifest(
+        'ink-plugin-sandbox-03',
+        {
+          fs: { read: ['$project/outline/**'], write: ['$project/outline/**'] },
+          net: ['api.deepseek.com'],
+          ui: { slots: ['drawer.cards'] },
+        },
+        ['tool', 'agent', 'gate', 'stage'],
+      ),
       entry,
     )
     expect(info.status).toBe('active')
     const snapshot = loader.getRegistry().snapshot()
-    expect(snapshot).toEqual({ tools: 2, agents: 1, gates: 1, stages: 1, ui: 1 })
+    expect(snapshot).toEqual({ tools: 2, agents: 1, gates: 1, stages: 1, ui: 2 })
     expect(readFileSync(join(root, 'outline/out.txt'), 'utf8')).toBe('written')
     const netTool = loader.getRegistry().getTool('sandbox.net.tool')
     expect(await netTool?.handler({}, { projectId: 'p', traceId: 't' })).toEqual({

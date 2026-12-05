@@ -5,9 +5,12 @@ import {
   NButton,
   NConfigProvider,
   NMessageProvider,
+  NModal,
   NTag,
   darkTheme,
+  dateEnUS,
   dateZhCN,
+  enUS,
   zhCN,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -20,9 +23,11 @@ import type {
 import CommandPalette from './components/CommandPalette.vue'
 import GateStrip from './components/GateStrip.vue'
 import NextStepCard from './components/NextStepCard.vue'
+import PluginSlot from './components/PluginSlot.vue'
 import StageRail from './components/StageRail.vue'
 import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
+import { usePluginStore } from './stores/plugins'
 import { useSettingsStore } from './stores/settings'
 import { useUiStore } from './stores/ui'
 import { themeOverrides } from './theme'
@@ -32,6 +37,7 @@ const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
 const gateStore = useGateStore()
+const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const ui = useUiStore()
 const appVersion = ref('0.1.0')
@@ -40,7 +46,6 @@ const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
 const involved = ref<Array<{ id: string; name: string; kind: string }>>([])
 const qualityAverage = ref<number | null>(null)
-const contributions = ref<PluginUiContribution[]>([])
 const appliedTokenKeys = new Set<string>()
 const acknowledged = ref(false)
 
@@ -58,18 +63,21 @@ const manuscriptChapter = computed(() => {
     ),
   )
 })
+function projectTo(suffix: string): string {
+  return projectId.value ? `/p/${projectId.value}/${suffix}` : '/onboarding'
+}
 const navItems = computed(() => [
   { key: 'shelf', labelKey: 'nav.shelf', to: '/' },
-  { key: 'command', labelKey: 'nav.command', to: `/p/${projectId.value}/command` },
+  { key: 'command', labelKey: 'nav.command', to: projectTo('command') },
   {
     key: 'manuscript',
     labelKey: 'nav.manuscript',
-    to: `/p/${projectId.value}/manuscript/${manuscriptChapter.value}`,
+    to: projectTo(`manuscript/${manuscriptChapter.value}`),
   },
-  { key: 'outline', labelKey: 'nav.outline', to: `/p/${projectId.value}/outline` },
-  { key: 'world', labelKey: 'nav.world', to: `/p/${projectId.value}/world` },
-  { key: 'quality', labelKey: 'nav.quality', to: `/p/${projectId.value}/quality` },
-  { key: 'trace', labelKey: 'nav.trace', to: `/p/${projectId.value}/trace` },
+  { key: 'outline', labelKey: 'nav.outline', to: projectTo('outline') },
+  { key: 'world', labelKey: 'nav.world', to: projectTo('world') },
+  { key: 'quality', labelKey: 'nav.quality', to: projectTo('quality') },
+  { key: 'trace', labelKey: 'nav.trace', to: projectTo('trace') },
   { key: 'plugins', labelKey: 'nav.plugins', to: '/plugins' },
   { key: 'settings', labelKey: 'nav.settings', to: '/settings' },
 ])
@@ -96,10 +104,23 @@ const overdueCount = computed(
         item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
     ).length,
 )
-const drawerCards = computed(() =>
-  contributions.value.filter((entry) => entry.slot === 'drawer.cards'),
+const drawerCards = computed(() => pluginStore.forSlot('drawer.cards'))
+const drawerTabs = computed(() => pluginStore.forSlot('drawer.tabs'))
+const stageViews = computed(() => pluginStore.forSlot('stage.views'))
+const sidebarSections = computed(() => pluginStore.forSlot('sidebar.sections'))
+const isEnglish = computed(() => ui.language === 'en-US')
+const contributionData = computed(
+  () => Object.entries(ui.pluginContribution?.data ?? {}) as Array<[string, unknown]>,
 )
 const nextStep = computed(() => {
+  if (!projectId.value) {
+    return {
+      title: '先创建一本书',
+      description: '5 步开书向导会创建项目目录、SQLite 索引，并可选生成蓝图与章卡。',
+      actionLabel: '打开开书向导',
+      to: '/onboarding',
+    }
+  }
   const chapter = manuscriptChapter.value
   switch (stage.value) {
     case 'idle':
@@ -218,16 +239,15 @@ async function loadShell(): Promise<void> {
   if (!window.ink || !projectId.value) return
   const chapter = manuscriptChapter.value
   try {
-    const [nextCost, nextForeshadows, nextInvolved, rows, status, nextContributions, issues] =
-      await Promise.all([
-        window.ink.cost.summary(projectId.value),
-        window.ink.worldbook.foreshadows(projectId.value),
-        window.ink.worldbook.involved(projectId.value, chapter),
-        window.ink.quality.list(projectId.value),
-        window.ink.pipeline.status(projectId.value, chapter),
-        window.ink.plugins.contributions(),
-        window.ink.chapter.issues(projectId.value, chapter),
-      ])
+    const [nextCost, nextForeshadows, nextInvolved, rows, status, issues] = await Promise.all([
+      window.ink.cost.summary(projectId.value),
+      window.ink.worldbook.foreshadows(projectId.value),
+      window.ink.worldbook.involved(projectId.value, chapter),
+      window.ink.quality.list(projectId.value),
+      window.ink.pipeline.status(projectId.value, chapter),
+      window.ink.chapter.issues(projectId.value, chapter),
+      pluginStore.refresh(),
+    ])
     cost.value = nextCost
     foreshadows.value = nextForeshadows
     involved.value = nextInvolved
@@ -238,8 +258,7 @@ async function loadShell(): Promise<void> {
         ? null
         : Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
     stage.value = (status as PipelineStatus).stage
-    contributions.value = nextContributions
-    applyContributionTokens(nextContributions)
+    applyContributionTokens(pluginStore.contributions)
     acknowledged.value = projectStore.detail?.recovery.needsHumanReview === false
   } catch {
     // 项目尚未打开或刚被删除时，保持上一条壳层状态，不把轮询错误抛到窗口。
@@ -269,6 +288,7 @@ async function toggleTheme(): Promise<void> {
 }
 
 onMounted(() => {
+  void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
   void projectStore
     .load()
     .then(loadShell)
@@ -278,15 +298,21 @@ onMounted(() => {
   })
   void loadSettings().catch(() => undefined)
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('inkcube:plugins-changed', onPluginsChanged)
   timer = setInterval(() => {
     void loadShell()
   }, 20_000)
 })
 
+function onPluginsChanged(): void {
+  void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
+}
+
 let timer: ReturnType<typeof setInterval> | undefined
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('inkcube:plugins-changed', onPluginsChanged)
   if (timer) clearInterval(timer)
 })
 
@@ -335,6 +361,35 @@ function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === '.') {
     event.preventDefault()
     ui.toggleDrawer()
+    return
+  }
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    event.altKey &&
+    event.key.toLowerCase() === 'n' &&
+    projectId.value
+  ) {
+    event.preventDefault()
+    void router.push({ path: `/p/${projectId.value}/command`, query: { nightrun: '1' } })
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && route.name !== 'manuscript') {
+    event.preventDefault()
+    window.dispatchEvent(new CustomEvent('inkcube:submit-stage'))
+    return
+  }
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    event.shiftKey &&
+    event.key.toLowerCase() === 'r' &&
+    route.name !== 'manuscript' &&
+    projectId.value
+  ) {
+    event.preventDefault()
+    void router.push({
+      path: `/p/${projectId.value}/manuscript/${manuscriptChapter.value}`,
+      query: { review: '1' },
+    })
   }
 }
 </script>
@@ -343,8 +398,8 @@ function onKeydown(event: KeyboardEvent): void {
   <n-config-provider
     :theme="ui.isDark ? darkTheme : null"
     :theme-overrides="themeOverrides"
-    :locale="zhCN"
-    :date-locale="dateZhCN"
+    :locale="isEnglish ? enUS : zhCN"
+    :date-locale="isEnglish ? dateEnUS : dateZhCN"
   >
     <n-message-provider>
       <div class="app-shell" :class="{ 'drawer-closed': !ui.drawerOpen }">
@@ -383,7 +438,9 @@ function onKeydown(event: KeyboardEvent): void {
               {{ ui.isDark ? '亮色' : '暗色' }}
             </n-button>
             <n-button quaternary size="small" @click="ui.toggleDrawer()">全景</n-button>
+            <plugin-slot slot="titlebar.actions" variant="actions" compact />
           </div>
+          <plugin-slot slot="titlebar.status" variant="chips" compact />
         </header>
 
         <aside class="sidebar">
@@ -399,7 +456,18 @@ function onKeydown(event: KeyboardEvent): void {
               <span class="nav-dot" />
               {{ t(item.labelKey) }}
             </router-link>
+            <router-link
+              v-for="view in projectId ? stageViews : []"
+              :key="`${view.pluginId}:${view.id}`"
+              :to="`/p/${projectId}/plugin/${encodeURIComponent(view.pluginId)}/${encodeURIComponent(view.id)}`"
+              class="nav-item plugin-nav-item"
+              active-class="active"
+            >
+              <span class="nav-dot" />
+              {{ view.title }}
+            </router-link>
           </nav>
+          <plugin-slot slot="sidebar.sections" variant="cards" compact />
           <div class="sidebar-caption">项目</div>
           <div class="sidebar-project">
             <strong>{{ projectStore.activeProject?.title ?? '无项目' }}</strong>
@@ -412,6 +480,7 @@ function onKeydown(event: KeyboardEvent): void {
             <n-button size="tiny" secondary block @click="$router.push('/onboarding')">
               + 新建项目
             </n-button>
+            <plugin-slot slot="sidebar.footer" variant="chips" compact />
             <span class="ink-muted">v{{ appVersion }} · rulepack 1.0.0</span>
           </div>
         </aside>
@@ -489,21 +558,69 @@ function onKeydown(event: KeyboardEvent): void {
           </section>
           <section v-for="card in drawerCards" :key="card.pluginId + card.id" class="drawer-card">
             <div class="drawer-card-title">{{ card.title }}</div>
-            <p class="ink-muted">{{ card.pluginId }}</p>
+            <p v-if="card.description" class="ink-muted">{{ card.description }}</p>
+            <p class="ink-muted mono">{{ card.pluginId }}</p>
+          </section>
+          <section v-if="drawerTabs.length" class="drawer-card">
+            <div class="drawer-card-title">插件面板</div>
+            <div class="drawer-tab-list">
+              <button
+                v-for="tab in drawerTabs"
+                :key="tab.pluginId + tab.id"
+                type="button"
+                class="plugin-contribution"
+                @click="ui.showContribution(tab)"
+              >
+                <strong>{{ tab.title }}</strong>
+                <span v-if="tab.description">{{ tab.description }}</span>
+              </button>
+            </div>
           </section>
         </aside>
 
         <footer class="dock">
           <stage-rail :current="stage" />
-          <gate-strip />
+          <gate-strip :chapter-no="manuscriptChapter" />
           <next-step-card
             :title="nextStep.title"
             :description="nextStep.description"
             :action-label="nextStep.actionLabel"
             @action="router.push(nextStep.to)"
-          />
+          >
+            <template #panels>
+              <plugin-slot slot="dock.panels" variant="chips" compact />
+            </template>
+          </next-step-card>
         </footer>
         <command-palette />
+        <n-modal
+          :show="Boolean(ui.pluginContribution)"
+          preset="card"
+          :title="ui.pluginContribution?.title ?? '插件贡献点'"
+          class="entity-modal"
+          :bordered="false"
+          @update:show="(value: boolean) => !value && ui.closeContribution()"
+        >
+          <template v-if="ui.pluginContribution">
+            <p class="ink-muted">
+              {{ ui.pluginContribution.description || '该插件没有提供说明。' }}
+            </p>
+            <p class="mono ink-muted">
+              {{ ui.pluginContribution.slot }} · {{ ui.pluginContribution.pluginId }}
+            </p>
+            <table v-if="contributionData.length" class="data-table">
+              <tbody>
+                <tr v-for="[key, value] in contributionData" :key="key">
+                  <th>{{ key }}</th>
+                  <td class="mono">{{ value }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="page-actions wrap">
+              <n-button @click="ui.closeContribution()">关闭</n-button>
+            </div>
+          </template>
+        </n-modal>
       </div>
     </n-message-provider>
   </n-config-provider>

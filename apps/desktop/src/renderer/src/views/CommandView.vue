@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NModal, useMessage } from 'naive-ui'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type {
   BlueprintDocument,
   BlueprintGateStatus,
@@ -11,11 +11,16 @@ import type {
 import GateStrip from '@/components/GateStrip.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
 import PipelineBoard from '@/components/PipelineBoard.vue'
+import PluginSlot from '@/components/PluginSlot.vue'
+import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 
 const message = useMessage()
 const store = useProjectStore()
+const pluginStore = usePluginStore()
 const router = useRouter()
+const route = useRoute()
+const widgets = computed(() => pluginStore.forSlot('command.widget'))
 const nightOpen = ref(false)
 const blueprintLoading = ref(false)
 const blueprintProgress = ref('')
@@ -178,7 +183,15 @@ async function saveBlueprint(): Promise<void> {
 
 onMounted(() => {
   void loadData()
+  if (route.query.nightrun === '1') nightOpen.value = true
 })
+
+watch(
+  () => route.query.nightrun,
+  (value) => {
+    if (value === '1') nightOpen.value = true
+  },
+)
 </script>
 
 <template>
@@ -243,6 +256,14 @@ onMounted(() => {
       </div>
     </div>
 
+    <section v-if="widgets.length" class="panel plugin-widget-panel">
+      <div class="panel-head">
+        <h2>插件看板</h2>
+        <span class="ink-muted">command.widget · 只读统计</span>
+      </div>
+      <plugin-slot slot="command.widget" variant="cards" />
+    </section>
+
     <div class="panel-grid">
       <pipeline-board
         :project-id="projectId"
@@ -278,7 +299,7 @@ onMounted(() => {
         <h2>门控灯带</h2>
         <span class="ink-muted">一次展示全部阻塞项</span>
       </div>
-      <gate-strip />
+      <gate-strip :chapter-no="nextChapter" />
     </section>
 
     <section class="panel next-panel">

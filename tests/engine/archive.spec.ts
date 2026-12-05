@@ -128,6 +128,11 @@ describe('seven-step archive', () => {
           "INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at) VALUES (?, 12, '旧', 'new', 1, NULL, 'new', NULL)",
         )
         .run(projectId)
+      handle.database.db
+        .prepare(
+          "INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at) VALUES (?, 12, 'P9', 120, 0, ?)",
+        )
+        .run(projectId, Date.now())
       mkdirSync(join(root, 'backups', partialTx, 'chapters'), { recursive: true })
       writeFileSync(join(root, 'backups', partialTx, 'chapters/chapter-012.md'), 'old')
       writeFileSync(join(root, 'chapters/chapter-012.md'), 'new')
@@ -156,6 +161,10 @@ describe('seven-step archive', () => {
         .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = 12')
         .get(projectId) as { status: string }
       expect(chapter.status).toBe('P3')
+      const pipeline = handle.database.db
+        .prepare('SELECT stage, score FROM pipeline_state WHERE project_id = ? AND chapter_no = 12')
+        .get(projectId) as { stage: string; score: number | null }
+      expect(pipeline).toEqual({ stage: 'P3', score: null })
       expect(existsSync(join(root, 'journal.jsonl'))).toBe(true)
     } finally {
       handle.close()

@@ -1,3 +1,5 @@
+import { countChars } from '@inkcube/domain'
+
 export interface RawChapter {
   title: string
   content: string
@@ -11,7 +13,7 @@ export interface SplitOptions {
 }
 
 const DEFAULT_HEADING =
-  /^(?:第[0-9一二三四五六七八九十百千零两]+章|楔子|序章|尾声|后记|番外)(?![^\n]*[。！？!?])[^\n]{0,40}$/u
+  /^#{0,6}\s*(?:第[0-9一二三四五六七八九十百千零两]+章|楔子|序章|尾声|后记|番外)(?![^\n]*[。！？!?])[^\n]{0,40}$/u
 
 /**
  * 既有稿切分：默认识别“第N章 / 楔子 / 序章 / 尾声 / 后记 / 番外”。
@@ -24,7 +26,7 @@ export function splitManuscript(text: string, options: SplitOptions = {}): RawCh
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim()
     if (trimmed.length > 0 && pattern.test(trimmed)) {
-      headings.push({ index, title: trimmed.replace(/^#\s*/u, '') })
+      headings.push({ index, title: trimmed.replace(/^#{1,6}\s*/u, '') })
     }
   }
 
@@ -32,7 +34,7 @@ export function splitManuscript(text: string, options: SplitOptions = {}): RawCh
     const content = lines.join('\n').trim()
     return content.length === 0
       ? []
-      : [{ title: '正文', content, startLine: 1, chars: content.length }]
+      : [{ title: '正文', content, startLine: 1, chars: countChars(content) }]
   }
 
   const chapters: RawChapter[] = []
@@ -41,7 +43,7 @@ export function splitManuscript(text: string, options: SplitOptions = {}): RawCh
     .join('\n')
     .trim()
   if ((options.includePreamble ?? true) && preamble.length > 0) {
-    chapters.push({ title: '前言', content: preamble, startLine: 1, chars: preamble.length })
+    chapters.push({ title: '前言', content: preamble, startLine: 1, chars: countChars(preamble) })
   }
   for (const [position, heading] of headings.entries()) {
     const next = headings[position + 1]?.index ?? lines.length
@@ -53,7 +55,7 @@ export function splitManuscript(text: string, options: SplitOptions = {}): RawCh
       title: heading.title,
       content,
       startLine: heading.index + 1,
-      chars: content.length,
+      chars: countChars(content),
     })
   }
   return chapters

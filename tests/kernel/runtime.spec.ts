@@ -34,12 +34,16 @@ describe('plugin runtime context', () => {
       audit,
       secrets,
     })
-    const pluginManifest = manifest('ink-plugin-context-01', {
-      fs: { read: ['$project/**'], write: ['$project/**'] },
-      net: ['api.deepseek.com'],
-      secrets: ['keychain://demo'],
-      ui: { slots: ['drawer.cards'] },
-    })
+    const pluginManifest = manifest(
+      'ink-plugin-context-01',
+      {
+        fs: { read: ['$project/**'], write: ['$project/**'] },
+        net: ['api.deepseek.com'],
+        secrets: ['keychain://demo'],
+        ui: { slots: ['drawer.cards'] },
+      },
+      ['tool', 'stage'],
+    )
 
     const info = await loader.install(
       pluginManifest,
@@ -87,6 +91,27 @@ describe('plugin runtime context', () => {
     ).toBe(true)
     await loader.unload('ink-plugin-context-01')
     expect(disposed).toBe(1)
+    loader.assertNoResidue()
+  })
+
+  it('清单 kind 与 UI 权限未授权时装载失败', async () => {
+    const root = tempProject()
+    const loader = new PluginLoader({ cordis: new Context(), projectRoot: root, logger })
+    const wrongKind = await loader.install(manifest('ink-plugin-wrong-kind'), {
+      apply(ctx) {
+        ctx.registerStage({ id: 'P2.5', title: '越权', after: 'P2', produces: [] })
+      },
+    })
+    expect(wrongKind.status).toBe('failed')
+    expect(wrongKind.error).toContain('kind 未声明 stage')
+    const wrongUi = await loader.install(manifest('ink-plugin-wrong-ui'), {
+      apply(ctx) {
+        ctx.registerUi('drawer.cards', { id: 'x', title: 'X', component: {} })
+      },
+    })
+    expect(wrongUi.status).toBe('failed')
+    expect(wrongUi.error).toContain('未获授权注入 UI 插槽')
+    await loader.disposeAll()
     loader.assertNoResidue()
   })
 })

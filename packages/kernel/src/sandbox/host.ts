@@ -120,7 +120,12 @@ export class SandboxRuntime {
       options.logger.error({ plugin: manifest.id }, chunk.toString().trim())
     })
     const ready = await runtime.waitForReady(options.timeoutMs ?? 10_000)
-    runtime.registerContributions(ready, options)
+    try {
+      runtime.registerContributions(ready, options)
+    } catch (error) {
+      await runtime.dispose()
+      throw error
+    }
     return runtime
   }
 
@@ -173,26 +178,33 @@ export class SandboxRuntime {
     options: SandboxRuntimeOptions,
   ): void {
     for (const tool of contributions.tools) {
-      const disposer = options.registry.registerTool({
-        name: tool.name,
-        title: tool.title,
-        description: tool.description,
-        scopes: tool.scopes,
-        idempotent: tool.idempotent,
-        handler: async (args: unknown, ctx: ToolContext) => this.invoke(tool.name, args, ctx),
-      })
+      const disposer = options.registry.registerTool(
+        {
+          name: tool.name,
+          title: tool.title,
+          description: tool.description,
+          scopes: tool.scopes,
+          idempotent: tool.idempotent,
+          handler: async (args: unknown, ctx: ToolContext) => this.invoke(tool.name, args, ctx),
+        },
+        this.manifest.id,
+      )
       this.disposers.push(disposer)
     }
     for (const agent of contributions.agents) {
-      this.disposers.push(options.registry.registerAgent(agent))
+      this.disposers.push(options.registry.registerAgent(agent, this.manifest.id))
     }
     for (const gate of contributions.gates) {
-      this.disposers.push(options.registry.registerGate(gate))
+      this.disposers.push(options.registry.registerGate(gate, this.manifest.id))
     }
     for (const stage of contributions.stages) {
-      this.disposers.push(options.registry.registerStage(stage))
+      this.disposers.push(options.registry.registerStage(stage, this.manifest.id))
     }
+    const allowedSlots = new Set(this.manifest.permissions.ui?.slots ?? [])
     for (const ui of contributions.ui) {
+      if (!allowedSlots.has(ui.slot)) {
+        throw new InkError('INK_PERMISSION_DENIED', `插件未获授权注入 UI 插槽：${ui.slot}`)
+      }
       this.disposers.push(
         options.registry.registerUi(
           ui.slot,
@@ -200,7 +212,10 @@ export class SandboxRuntime {
             id: ui.id,
             title: ui.title,
             component: undefined,
+            ...(ui.description ? { description: ui.description } : {}),
+            ...(ui.kind ? { kind: ui.kind } : {}),
             ...(ui.tokens ? { tokens: ui.tokens } : {}),
+            ...(ui.data ? { data: ui.data } : {}),
           },
           this.manifest.id,
         ),

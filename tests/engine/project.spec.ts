@@ -21,6 +21,14 @@ function input(rootPath: string) {
 }
 
 describe('project service (FR-PRJ-01/02)', () => {
+  it('目标目录非空时拒绝创建，避免混入用户文件', () => {
+    const root = join(tempProject(), 'occupied')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(join(root, 'note.txt'), '用户文件', 'utf8')
+    expect(() => new ProjectService().create(input(root))).toThrow(InkError)
+    expect(readdirSync(root)).toEqual(['note.txt'])
+  })
+
   it('创建项目：8 个根条目 + project 行 + schema', () => {
     const root = join(tempProject(), 'book')
     const handle = new ProjectService().create(input(root))

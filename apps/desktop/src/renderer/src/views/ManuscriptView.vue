@@ -19,8 +19,10 @@ import {
   type ParagraphDiffHunk,
 } from '@inkcube/domain'
 import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
+import PluginSlot from '@/components/PluginSlot.vue'
 import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
+import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -29,6 +31,7 @@ const route = useRoute()
 const projectStore = useProjectStore()
 const chapterStore = useChapterStore()
 const gateStore = useGateStore()
+const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const chapterNo = computed(() => Number(route.params.chapterNo ?? 1))
@@ -81,6 +84,8 @@ const reviseRounds = ref(0)
 const saveState = ref<'saved' | 'saving' | 'error'>('saved')
 const saveError = ref('')
 const editorRef = ref<{ scrollToQuote(quote: string): boolean } | null>(null)
+const editorProviders = computed(() => pluginStore.forSlot('editor.provider'))
+const plainEditor = ref(false)
 const revisionOptions = computed(() =>
   revisions.value.map((revision) => ({
     label: `${revision.kind} · ${revision.actor} · ${revision.createdAt.slice(5, 16).replace('T', ' ')}`,
@@ -444,8 +449,10 @@ async function syncLedger(): Promise<void> {
   try {
     const result = await window.ink.chapter.syncLedger(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
-    stageMessage.value = `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
-    message.success('账本已同步')
+    stageMessage.value = result.report.pass
+      ? `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
+      : `P7 阻断 ${result.report.blocking.length} 项，请先修复连续性冲突`
+    message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
     await refreshAncillary()
   } catch (error) {
     stageMessage.value = ''
@@ -571,6 +578,7 @@ onMounted(async () => {
   ready.value = true
   await nextTick()
   focusGateQuery()
+  if (route.query.review === '1' && !isDone.value) void review()
 })
 
 watch(
@@ -598,6 +606,13 @@ watch(
     if (!ready.value) return
     await nextTick()
     focusGateQuery()
+  },
+)
+
+watch(
+  () => route.query.review,
+  (value) => {
+    if (value === '1' && ready.value && !isDone.value) void review()
   },
 )
 
@@ -703,6 +718,13 @@ onBeforeUnmount(() => {
       <n-button v-if="changedHunks.length" size="small" @click="showSuggestion = true"
         >查看修订建议</n-button
       >
+      <n-checkbox
+        v-if="editorProviders.length"
+        v-model:checked="plainEditor"
+        size="small"
+        :disabled="isDone"
+        >插件编辑器（纯文本）</n-checkbox
+      >
       <span v-if="stageMessage" class="ink-muted">{{ stageMessage }}</span>
     </div>
 
@@ -726,7 +748,22 @@ onBeforeUnmount(() => {
       </aside>
 
       <div class="panel manuscript-center">
-        <ManuscriptEditor ref="editorRef" v-model="text" :readonly="isDone" @blur="flushAutosave" />
+        <n-input
+          v-if="plainEditor && editorProviders.length"
+          v-model:value="text"
+          type="textarea"
+          class="plain-editor"
+          :readonly="isDone"
+          :autosize="{ minRows: 24, maxRows: 48 }"
+          @blur="flushAutosave"
+        />
+        <ManuscriptEditor
+          v-else
+          ref="editorRef"
+          v-model="text"
+          :readonly="isDone"
+          @blur="flushAutosave"
+        />
         <div class="editor-footer">
           <span>引擎口径 {{ chars }} 字</span>
           <span :class="{ 'ink-danger': saveState === 'error' }" class="ink-muted">
@@ -802,6 +839,10 @@ onBeforeUnmount(() => {
           暂无门控问题；提交 P4/P6 后这里会显示全部阻塞与建议项。
         </p>
         <div class="panel-note">正文改动后锚点失配会显示“锚点失效”，不静默移动。</div>
+        <div class="manuscript-plugin-tabs">
+          <div class="panel-head"><h2>插件面板</h2></div>
+          <plugin-slot slot="manuscript.right.tab" variant="cards" compact />
+        </div>
         <div v-if="showDiff" class="diff-box">
           <div class="panel-head"><h2>与已保存版本的 diff</h2></div>
           <p class="diff-content">

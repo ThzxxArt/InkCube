@@ -1,4 +1,4 @@
-import type { UiSlot } from '@inkcube/contract'
+import type { PluginRegistryDetails, UiSlot } from '@inkcube/contract'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
@@ -15,28 +15,55 @@ export interface ContributionSnapshot {
   ui: number
 }
 
+interface RegistrySlot<T> {
+  value: T
+  pluginId: string
+  overrides: string[]
+}
+
+interface SlotOptions {
+  override?: boolean
+}
+
+/**
+ * 贡献点注册表。
+ *
+ * - tool / gate 必须唯一，避免同名工具或门控产生歧义。
+ * - agent / stage 允许后加载插件覆盖同名条目，覆盖关系会保留在 details() 中，
+ *   供插件台展示“谁覆盖了谁”（FR-PLG-08 / FR-AGT-03）。
+ * - UI 贡献点按 pluginId + slot + id 唯一，禁用插件时必须精确移除自己的条目。
+ */
 export class ContributionRegistry {
-  private readonly tools = new Map<string, ToolDefinition>()
-  private readonly agents = new Map<string, AgentDefinitionLike>()
-  private readonly gates = new Map<string, GateDefinitionLike>()
-  private readonly stages = new Map<string, StageDefinitionLike>()
+  private readonly tools = new Map<string, RegistrySlot<ToolDefinition>>()
+  private readonly agents = new Map<string, RegistrySlot<AgentDefinitionLike>>()
+  private readonly gates = new Map<string, RegistrySlot<GateDefinitionLike>>()
+  private readonly stages = new Map<string, RegistrySlot<StageDefinitionLike>>()
   readonly ui = new Map<string, { slot: UiSlot; contribution: UiContribution; pluginId: string }>()
   private readonly disposers: Array<() => void> = []
 
-  registerTool(tool: ToolDefinition): () => void {
-    return this.registerUnique(this.tools, tool.name, tool, `tool ${tool.name}`)
+  registerTool(tool: ToolDefinition, pluginId = 'unknown'): () => void {
+    return this.registerUnique(this.tools, tool.name, tool, pluginId, `tool ${tool.name}`)
   }
 
-  registerAgent(agent: AgentDefinitionLike): () => void {
-    return this.registerUnique(this.agents, String(agent.id), agent, `agent ${String(agent.id)}`)
+  registerAgent(agent: AgentDefinitionLike, pluginId = 'unknown'): () => void {
+    return this.registerUnique(
+      this.agents,
+      String(agent.id),
+      agent,
+      pluginId,
+      `agent ${String(agent.id)}`,
+      { override: true },
+    )
   }
 
-  registerGate(gate: GateDefinitionLike): () => void {
-    return this.registerUnique(this.gates, gate.id, gate, `gate ${gate.id}`)
+  registerGate(gate: GateDefinitionLike, pluginId = 'unknown'): () => void {
+    return this.registerUnique(this.gates, gate.id, gate, pluginId, `gate ${gate.id}`)
   }
 
-  registerStage(stage: StageDefinitionLike): () => void {
-    return this.registerUnique(this.stages, stage.id, stage, `stage ${stage.id}`)
+  registerStage(stage: StageDefinitionLike, pluginId = 'unknown'): () => void {
+    return this.registerUnique(this.stages, stage.id, stage, pluginId, `stage ${stage.id}`, {
+      override: true,
+    })
   }
 
   registerUi(slot: UiSlot, contribution: UiContribution, pluginId = 'unknown'): () => void {
@@ -51,23 +78,23 @@ export class ContributionRegistry {
   }
 
   getTool(name: string): ToolDefinition | undefined {
-    return this.tools.get(name)
+    return this.tools.get(name)?.value
   }
 
   getAgent(id: string): AgentDefinitionLike | undefined {
-    return this.agents.get(id)
+    return this.agents.get(id)?.value
   }
 
   getGate(id: string): GateDefinitionLike | undefined {
-    return this.gates.get(id)
+    return this.gates.get(id)?.value
   }
 
   listGates(): GateDefinitionLike[] {
-    return [...this.gates.values()]
+    return [...this.gates.values()].map((entry) => entry.value)
   }
 
   getStage(id: string): StageDefinitionLike | undefined {
-    return this.stages.get(id)
+    return this.stages.get(id)?.value
   }
 
   listUi(slot?: UiSlot): UiContribution[] {
@@ -88,6 +115,22 @@ export class ContributionRegistry {
         slot: entry.slot,
         contribution: entry.contribution,
       }))
+  }
+
+  details(): PluginRegistryDetails {
+    const entries = <T>(map: Map<string, RegistrySlot<T>>, title: (value: T) => string) =>
+      [...map.entries()].map(([id, slot]) => ({
+        id,
+        title: title(slot.value),
+        pluginId: slot.pluginId,
+        ...(slot.overrides.length ? { overrides: [...slot.overrides] } : {}),
+      }))
+    return {
+      tools: entries(this.tools, (tool) => tool.title),
+      agents: entries(this.agents, (agent) => agent.title),
+      gates: entries(this.gates, (gate) => gate.title),
+      stages: entries(this.stages, (stage) => stage.title),
+    }
   }
 
   snapshot(): ContributionSnapshot {
@@ -117,10 +160,22 @@ export class ContributionRegistry {
     this.ui.clear()
   }
 
-  private registerUnique<T>(map: Map<string, T>, key: string, value: T, label: string): () => void {
-    if (map.has(key)) throw new Error(`贡献点重复：${label}`)
-    map.set(key, value)
+  private registerUnique<T>(
+    map: Map<string, RegistrySlot<T>>,
+    key: string,
+    value: T,
+    pluginId: string,
+    label: string,
+    options: SlotOptions = {},
+  ): () => void {
+    const existing = map.get(key)
+    if (existing && !options.override) throw new Error(`贡献点重复：${label}`)
+    const overrides = existing ? [...new Set([...existing.overrides, existing.pluginId])] : []
+    map.set(key, { value, pluginId, overrides })
     const disposer = (): void => {
+      const current = map.get(key)
+      // 被覆盖的旧插件卸载时不得误删新插件的贡献点。
+      if (current?.value !== value || current.pluginId !== pluginId) return
       map.delete(key)
     }
     this.disposers.push(disposer)

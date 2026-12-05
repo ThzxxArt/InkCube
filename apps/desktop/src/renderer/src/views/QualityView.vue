@@ -14,6 +14,7 @@ import {
 import type { SubmissionReport } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
 import ScoreRadar from '@/components/ScoreRadar.vue'
+import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
 
@@ -21,7 +22,9 @@ const message = useMessage()
 const router = useRouter()
 const projectStore = useProjectStore()
 const qualityStore = useQualityStore()
+const pluginStore = usePluginStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const qualityColumns = computed(() => pluginStore.forSlot('quality.column'))
 const rows = computed(() => qualityStore.rows)
 const minScore = computed(() => projectStore.detail?.minScore ?? 120)
 const sortBy = ref<'chapter' | 'score' | 'words' | 'blocking'>('chapter')
@@ -293,6 +296,9 @@ onMounted(() => {
             <th>A / B / C</th>
             <th>自评 / 机检</th>
             <th @click="toggleSort('blocking')">阻断</th>
+            <th v-for="column in qualityColumns" :key="`${column.pluginId}:${column.id}`">
+              {{ column.title }}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -325,9 +331,12 @@ onMounted(() => {
             </td>
             <td class="mono">{{ row.modelScore ?? '—' }} / {{ row.machineTotal ?? '—' }}</td>
             <td class="mono">{{ row.blockingCount }}</td>
+            <td v-for="column in qualityColumns" :key="`${column.pluginId}:${column.id}`">
+              <span class="ink-chip" :title="column.description">{{ column.title }}</span>
+            </td>
           </tr>
           <tr v-if="filteredRows.length === 0">
-            <td colspan="8" class="ink-muted">没有符合筛选条件的章节。</td>
+            <td :colspan="8 + qualityColumns.length" class="ink-muted">没有符合筛选条件的章节。</td>
           </tr>
         </tbody>
       </table>

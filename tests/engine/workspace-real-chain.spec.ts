@@ -233,7 +233,11 @@ describe('workspace real project chain', () => {
       service.traceAppend(root, run.id, 'assistant', { content: '正文' })
       service.traceFinish(root, run.id, 'ok', { tokensIn: 100, tokensOut: 50, costCents: 2 })
       expect(service.eventsSince(root, 0)).toHaveLength(4)
-      expect(service.verifyTrace(root, run.id)).toMatchObject({ trace: true, sequence: true })
+      expect(service.verifyTrace(root, run.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
       expect(service.projectIdForRun(run.id)).toBe(project.id)
       const replay = service.traceReplayRequest(root, run.id)
       expect(replay.messages.map((message) => message.role)).toEqual(['system', 'user'])
@@ -288,6 +292,29 @@ describe('workspace real project chain', () => {
       const review = service.readReview(root, 1)
       expect(review?.modelScores).toBeTruthy()
       expect(review?.machine).toBeTruthy()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('INV-TX：归档 committed manifest 与磁盘文件一致，篡改后失败', async () => {
+    const { root, service } = setup()
+    try {
+      const project = service.create(createInput(root))
+      service.saveDraft(root, 1, text())
+      await service.archive(root, 1, '雾', text(), 120)
+      const run = service.runs(root).find((item) => item.stage === 'P9')
+      expect(run).toBeTruthy()
+      expect(service.verifyTrace(root, run!.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
+      writeFileSync(join(root, 'chapters/chapter-001.md'), `${text()}\n篡改`, 'utf8')
+      const tampered = service.verifyTrace(root, run!.id)
+      expect(tampered.transaction).toBe(false)
+      expect(tampered.error).toContain('INV-TX')
+      expect(project.id).toBeTruthy()
     } finally {
       service.closeAll()
     }

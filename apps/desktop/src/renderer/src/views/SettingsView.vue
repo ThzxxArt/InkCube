@@ -14,12 +14,14 @@ import {
 import type {
   AppInfo,
   AppSettings,
+  DataMaintenanceResult,
   LlmProviderId,
   ModelCapabilitySnapshot,
   OpenCodeFamily,
   ProjectDetail,
   ThemeMode,
 } from '@inkcube/contract'
+import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
@@ -61,6 +63,8 @@ const llmThinkingDisplay = ref<'summarized' | 'omitted'>('summarized')
 const llmTesting = ref(false)
 const llmProbing = ref(false)
 const llmTestMessage = ref('')
+const maintenance = ref<DataMaintenanceResult | null>(null)
+const maintaining = ref(false)
 const capabilities = ref<ModelCapabilitySnapshot | null>(null)
 const projectSettings = ref({
   budgetYuan: 30,
@@ -445,6 +449,7 @@ async function save(): Promise<void> {
     const saved = await settingsStore.save({ ...appSettings.value })
     Object.assign(appSettings.value, saved)
     ui.applySettings(saved)
+    window.dispatchEvent(new CustomEvent('inkcube:plugins-changed'))
     message.success('设置已保存')
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -463,6 +468,23 @@ async function backup(): Promise<void> {
     message.success(`已备份：${path}`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function maintainDatabase(): Promise<void> {
+  if (!window.ink || !projectId.value || maintaining.value) return
+  maintaining.value = true
+  try {
+    maintenance.value = await window.ink.data.maintain(projectId.value)
+    message[maintenance.value.integrity === 'ok' ? 'success' : 'warning'](
+      maintenance.value.integrity === 'ok'
+        ? `数据库完整，已压缩至 ${(maintenance.value.sizeBytes / 1024).toFixed(0)} KB`
+        : `完整性检查返回 ${maintenance.value.integrity}`,
+    )
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    maintaining.value = false
   }
 }
 
@@ -952,11 +974,69 @@ watch(
         <div class="panel-head"><h2>数据</h2></div>
         <div class="page-actions wrap">
           <n-button secondary :disabled="!projectId" @click="backup">立即备份</n-button>
+          <n-button
+            secondary
+            :disabled="!projectId"
+            :loading="maintaining"
+            @click="maintainDatabase"
+            >校验并压缩数据库</n-button
+          >
           <n-button secondary @click="openDataDirectory">打开数据目录</n-button>
           <n-button secondary @click="exportAll">导出全部数据</n-button>
           <n-button secondary @click="diagnostic">生成诊断包</n-button>
         </div>
+        <p v-if="maintenance" class="panel-note">
+          integrity {{ maintenance.integrity }} · 外键 {{ maintenance.foreignKeys }} ·
+          {{ maintenance.tables }} 表 · {{ (maintenance.sizeBytes / 1024).toFixed(0) }} KB ·
+          {{ maintenance.durationMs }}ms
+        </p>
         <p class="panel-note">项目即目录；删除进入 backups/deleted-*/，不直接销毁。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>全局快捷键</h2>
+          <span class="ink-muted">只读</span>
+        </div>
+        <table class="data-table">
+          <tbody>
+            <tr>
+              <th>Ctrl / Cmd + K</th>
+              <td>命令面板与统一检索</td>
+            </tr>
+            <tr>
+              <th>Ctrl / Cmd + Enter</th>
+              <td>提交当前阶段</td>
+            </tr>
+            <tr>
+              <th>Ctrl / Cmd + Shift + R</th>
+              <td>打开当前章并运行 P4 评审</td>
+            </tr>
+            <tr>
+              <th>Ctrl / Cmd + .</th>
+              <td>开合全景抽屉</td>
+            </tr>
+            <tr>
+              <th>Ctrl / Cmd + Shift + T</th>
+              <td>打开轨迹台</td>
+            </tr>
+            <tr>
+              <th>Ctrl / Cmd + Alt + N</th>
+              <td>打开夜航控制台</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>插件设置</h2>
+          <span class="ink-muted">settings.section · 声明式只读</span>
+        </div>
+        <plugin-slot slot="settings.section" variant="cards" />
+        <p class="panel-note">
+          插件若声明配置 schema，可在插件台查看权限与配置默认值；本版不执行第三方表单代码。
+        </p>
       </section>
 
       <section class="panel">

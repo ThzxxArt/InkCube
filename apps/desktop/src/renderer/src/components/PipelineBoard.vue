@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NInput, NInputNumber, NModal, NTag, useMessage } from 'naive-ui'
 import type {
@@ -132,10 +132,18 @@ async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'
       const report = await window.ink.chapter.check(props.projectId, chapterNo.value)
       gateStore.applyReport(report)
       note.value = report.pass ? 'P6 机检通过' : `P6 阻断 ${report.blocking.length} 项`
+      message[report.pass ? 'success' : 'warning'](note.value)
+      await load()
+      return
     } else if (action === 'ledger') {
       const result = await window.ink.chapter.syncLedger(props.projectId, chapterNo.value, {})
       gateStore.applyReport(result.report)
-      note.value = `P7 已同步 ${result.entities + result.items + result.foreshadows} 条账本变化`
+      note.value = result.report.pass
+        ? `P7 已同步 ${result.entities + result.items + result.foreshadows} 条账本变化`
+        : `P7 阻断 ${result.report.blocking.length} 项`
+      message[result.report.pass ? 'success' : 'warning'](note.value)
+      await load()
+      return
     } else {
       const result = await window.ink.chapter.finalize(props.projectId, chapterNo.value, {})
       gateStore.applyReport(result.report)
@@ -231,6 +239,9 @@ watch(chapterNo, () => {
   report.value = null
   void load()
 })
+
+onMounted(() => window.addEventListener('inkcube:submit-stage', submitCurrent))
+onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitCurrent))
 </script>
 
 <template>
