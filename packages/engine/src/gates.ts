@@ -379,7 +379,8 @@ function gate07(context: GateContext): GateFinding[] {
     )
   }
   for (const dimension of SCORE_DIMENSIONS) {
-    if ((score.dimensions[dimension.id] ?? 0) <= 0) {
+    // 机检维度 0 分是有效低分；模型/混合维度 0 才代表未评。
+    if (dimension.source !== 'machine' && (score.dimensions[dimension.id] ?? 0) <= 0) {
       findings.push(
         finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', `维度 ${dimension.id} 为 0`),
       )
@@ -592,11 +593,18 @@ function gate14(context: GateContext): GateFinding[] {
 
 function gate15(context: GateContext): GateFinding[] {
   if (!applies(context, ['P6'])) return []
-  const findings = blockingCodes(context)
+  const findings: GateFinding[] = []
+  const seen = new Set<string>()
+  const push = (code: string, message: string): void => {
+    if (seen.has(code)) return
+    seen.add(code)
+    findings.push(finding('PG-15', code, 'blocking', message))
+  }
+  for (const item of blockingCodes(context)) push(item.code, item.message)
   const machine = context.check?.machine?.hits ?? []
   for (const hit of machine) {
     if (hit.severity === 'blocking' && (hit.count ?? 1) > 0) {
-      findings.push(finding('PG-15', hit.code, 'blocking', `机检阻断项未清零：${hit.code}`))
+      push(hit.code, `机检阻断项未清零：${hit.code}`)
     }
   }
   return findings

@@ -135,8 +135,9 @@ export function isPassingScore(
   score: Pick<ChapterScore, 'total' | 'groupA' | 'dimensions'>,
   minScore = 120,
 ): boolean {
+  // 机检维度出现 0 是“确实扣到 0 分”，不是“未评”；只有模型/混合维度 0 才视为未评。
   const allPositive = SCORE_DIMENSIONS.every(
-    (dimension) => (score.dimensions[dimension.id] ?? 0) > 0,
+    (dimension) => dimension.source === 'machine' || (score.dimensions[dimension.id] ?? 0) > 0,
   )
   return score.total >= minScore && score.groupA >= 60 && allPositive
 }

@@ -447,7 +447,7 @@ describe('workspace service', () => {
       const read = service.readChapterPlan(root, 1)
       expect(read).toMatchObject({ title: '雾', pov: '沈砚' })
       expect(read?.beats).toHaveLength(6)
-      expect(read?.wordTarget).toEqual({ min: 2600, max: 3400 })
+      expect(read?.wordTarget).toEqual({ min: 10, max: 2000 })
       expect(service.readChapterPlan(root, 2)).toBeNull()
 
       expect(() =>

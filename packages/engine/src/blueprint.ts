@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { InkError } from '@inkcube/contract'
 import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import { parseModelJson } from './model-json.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
 export interface BlueprintModelRequest {
@@ -125,7 +126,7 @@ export class BlueprintPipeline {
       temperature: 0.9,
     })
     costCents += plansResponse.costCents
-    const plans = parsePlans(plansResponse.text, chapterCount)
+    const plans = parsePlans(plansResponse.text, chapterCount, settings)
     for (const plan of plans) {
       const { no, ...chapterPlan } = plan
       this.workspace.saveChapterPlan(root, no, chapterPlan)
@@ -162,7 +163,9 @@ export class BlueprintPipeline {
         name: rule.title,
         aliases: [],
         summary: rule.detail,
-        locked: lockedFor('设定规则', rule.title, rule.detail),
+        // 世界规则正文不应自动成为 locked 字段：locked 会被连续性检测当作
+        // 人物身份类硬约束，整段规则文本几乎不可能逐字出现在正文段落里。
+        locked: lockedFor('设定规则', rule.title),
         firstChapter: 1,
       })
     }
@@ -224,8 +227,9 @@ ${JSON.stringify(previous, null, 2)}
 目标 ${project.totalChapters} 章，单章 ${settings.wordsMin}–${settings.wordsMax} 字；先生成前 ${chapterCount} 章所需的世界观与卷结构。
 ${preference}${preserved}
 只输出 JSON：
-{"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":"不可漂移细节"}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
-硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。`
+{"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":""}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
+硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。
+locked 只在剧情确实需要不可漂移细节时填写；没有明确必要时留空，避免后续正文被模型自造锁死。`
 }
 
 function plansPrompt(
@@ -239,7 +243,10 @@ function plansPrompt(
 单章目标 ${settings.wordsMin}–${settings.wordsMax} 字。
 只输出 JSON：
 {"plans":[{"no":1,"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
-硬约束：plans 恰好 ${chapterCount} 个且 no 从 1 连续；每章 beats 恰好 6 个；字段不能为空。`
+硬约束：plans 恰好 ${chapterCount} 个且 no 从 1 连续；每章 beats 恰好 5 个；字段不能为空。
+beats 的 goal 必须是 4–8 字短语，obstacle/turn 各不超过 24 字；不要写成整句剧情梗概。
+hook 必须是 8–24 字、可直接放在章末的短句；不要写成剧情摘要。
+wordTarget 必须使用 ${settings.wordsMin}–${settings.wordsMax}，不得自行放大。`
 }
 
 export function mergeBlueprint(
@@ -349,11 +356,16 @@ function parseBlueprint(text: string): BlueprintPayload {
   }
 }
 
-function parsePlans(text: string, chapterCount: number): PlannedChapter[] {
+function parsePlans(
+  text: string,
+  chapterCount: number,
+  settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+): PlannedChapter[] {
   const raw = extractJson(text) as { plans?: unknown }
   if (!Array.isArray(raw.plans) || raw.plans.length !== chapterCount) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', `章卡必须恰好 ${chapterCount} 个`)
   }
+  const defaultTarget = { min: settings.wordsMin, max: settings.wordsMax }
   return raw.plans.map((item, index) => {
     if (!item || typeof item !== 'object') {
       throw new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${index + 1} 个章卡不是对象`)
@@ -381,6 +393,22 @@ function parsePlans(text: string, chapterCount: number): PlannedChapter[] {
     ) {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章节拍必须 5–8 个且字段完整`)
     }
+    const rawTarget =
+      plan.wordTarget && typeof plan.wordTarget === 'object'
+        ? {
+            min: Number((plan.wordTarget as { min?: unknown }).min),
+            max: Number((plan.wordTarget as { max?: unknown }).max),
+          }
+        : null
+    const wordTarget =
+      rawTarget &&
+      Number.isInteger(rawTarget.min) &&
+      Number.isInteger(rawTarget.max) &&
+      rawTarget.min >= settings.wordsMin &&
+      rawTarget.max <= settings.wordsMax &&
+      rawTarget.min < rawTarget.max
+        ? rawTarget
+        : defaultTarget
     return {
       no,
       title: plan.title.trim(),
@@ -389,28 +417,13 @@ function parsePlans(text: string, chapterCount: number): PlannedChapter[] {
       obstacle: String(plan.obstacle ?? '').trim(),
       hook: String(plan.hook ?? '').trim(),
       beats,
-      wordTarget:
-        plan.wordTarget && typeof plan.wordTarget === 'object'
-          ? {
-              min: Number((plan.wordTarget as { min?: unknown }).min ?? 2600),
-              max: Number((plan.wordTarget as { max?: unknown }).max ?? 3400),
-            }
-          : undefined,
+      wordTarget,
     }
   })
 }
 
 function extractJson(text: string): unknown {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出缺少 JSON 对象')
-  }
-  try {
-    return JSON.parse(text.slice(start, end + 1)) as unknown
-  } catch (error) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出 JSON 解析失败', error)
-  }
+  return parseModelJson(text)
 }
 
 export function readBlueprint(root: string): Record<string, unknown> | null {

@@ -464,7 +464,7 @@ describe('night chapter pipeline', () => {
       )
       expect(outcome.words).toBeGreaterThan(0)
       expect(service.readChapterPlan(root, 2)?.title).toBe('雾')
-      expect(service.readChapterPlan(root, 2)?.wordTarget).toEqual({ min: 2600, max: 3400 })
+      expect(service.readChapterPlan(root, 2)?.wordTarget).toEqual({ min: 10, max: 2000 })
     } finally {
       service.closeAll()
     }

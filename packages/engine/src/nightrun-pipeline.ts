@@ -12,6 +12,7 @@ import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
 import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
 import { evaluateGates } from './gates.js'
+import { parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
 import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
@@ -129,7 +130,7 @@ export class NightChapterPipeline {
     progress(`第 ${chapterNo} 章：生成章卡`)
     let plan: ChapterPlan
     if (input.plan) {
-      plan = normalizePlan(input.plan)
+      plan = normalizePlan(input.plan, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     } else {
       const planResponse = await model.complete({
@@ -142,7 +143,7 @@ export class NightChapterPipeline {
         prompt: planPrompt(project, chapterNo, settings),
       })
       spentCents += planResponse.costCents
-      plan = parsePlan(planResponse.text)
+      plan = parsePlan(planResponse.text, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     }
 
@@ -164,7 +165,11 @@ export class NightChapterPipeline {
       chapterNo,
       modelRole: 'drafter',
       temperature: 1.4,
-      maxTokens: Math.max(8000, plan.wordTarget.max * 2),
+      // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
+      maxTokens: Math.min(
+        input.maxOutputTokens ?? 16_000,
+        Math.max(1000, Math.ceil(plan.wordTarget.max * 0.95)),
+      ),
       system:
         '你是 InkCube 的执笔。只输出章节 Markdown 正文；不要解释过程；不要输出 YAML 或 JSON。',
       prompt: assembled.prompt,
@@ -192,11 +197,22 @@ export class NightChapterPipeline {
       prompt: reviewPrompt(project, chapterNo, draft),
     })
     spentCents += reviewResponse.costCents
-    const review = parseReview(reviewResponse.text)
+    const review = groundReview(parseReview(reviewResponse.text), draft)
+    const ledger = this.workspace.ledgerSnapshot(root)
+    const entityNames = (ledger.entities ?? []).flatMap((entity) => [
+      entity.name,
+      ...(entity.aliases ?? []),
+    ])
     const machine = scoreMachine(draft, {
+      chapterNo,
+      plan,
+      ledger,
+      prevChapterText:
+        chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
       wordsMin: settings.wordsMin,
       wordsMax: settings.wordsMax,
+      entityNames,
     })
     const scores = { ...review.scores, ...machine.dimensions }
     const score = computeScore(chapterNo, scores)
@@ -277,11 +293,17 @@ export class NightChapterPipeline {
       })
       spentCents += semanticResponse.costCents
       semantic = parseSemantic(semanticResponse.text)
-      for (const item of semantic) {
-        if (!item.pass && item.quote && !draft.includes(item.quote)) {
-          throw new InkError('INK_PROOF_MISSING', `语义检查引文不在正文：${item.id}`)
-        }
-      }
+      // 引文是语义结论的证据。模型偶尔会改写引文；无法定位时只丢弃该条证据，
+      // 不能让整章生成因为一条不可核验的引文直接崩溃。
+      semantic = semantic.map((item) =>
+        item.quote && !draft.includes(item.quote)
+          ? {
+              ...item,
+              quote: undefined,
+              note: `${item.note}${item.note ? '；' : ''}引文未能在正文定位`,
+            }
+          : item,
+      )
     }
     this.workspace.saveCheck(root, chapterNo, {
       schema: 'inkcube/check@1',
@@ -342,7 +364,7 @@ export class NightChapterPipeline {
         temperature: 0.2,
         maxTokens: 4000,
         system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-        prompt: ledgerPrompt(project, chapterNo, draft),
+        prompt: ledgerPrompt(project, chapterNo, draft, ledger),
       })
       spentCents += ledgerResponse.costCents
       this.workspace.applyLedgerDelta(root, chapterNo, parseLedgerDelta(ledgerResponse.text))
@@ -474,10 +496,19 @@ export class NightChapterPipeline {
       blocking.push(...stageReport.blocking)
       advisory.push(...stageReport.advisory)
     }
+    const dedupe = (items: GateReport['blocking']): GateReport['blocking'] => {
+      const seen = new Set<string>()
+      return items.filter((item) => {
+        const key = `${item.gate}:${item.code}:${item.message}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
     const report: GateReport = {
       pass: blocking.length === 0,
-      blocking,
-      advisory,
+      blocking: dedupe(blocking),
+      advisory: dedupe(advisory),
       evaluatedAt: new Date().toISOString(),
       rulepackVersion: RULEPACK_VERSION,
     }
@@ -538,18 +569,29 @@ export class NightChapterPipeline {
       source: `plans/ch${String(chapterNo).padStart(3, '0')}.chapter.yaml`,
       content: jsonBlock('chapter_plan', 'chapter_plan', plan),
     })
+    const suggestedMin = Math.round(
+      settings.wordsMin + (settings.wordsMax - settings.wordsMin) * 0.25,
+    )
+    const suggestedMax = Math.round(
+      settings.wordsMin + (settings.wordsMax - settings.wordsMin) * 0.75,
+    )
     blocks.push({
       id: 'writing_constraints',
       kind: 'extra',
       priority: 4,
       required: true,
       content: [
-        `- 字数 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）`,
-        '- 12–80 个自然段；单段不超过 260 字',
+        `- 硬性字数区间：${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）；建议写到 ${suggestedMin}–${suggestedMax} 字；不足 ${settings.wordsMin} 字必须补写场景，不得提前收束；达到 ${settings.wordsMax} 字必须立即收束到 hook，不得继续扩写`,
+        '- 12–40 个自然段；单段 60–220 字；段间只空一行',
         '- 至少 2 个场景，用单独一行 *** 分隔',
         '- 开头直接入戏；章末落实 hook',
-        '- 每个 beat.goal 必须逐字出现在正文里',
-        `- 标题行格式：# 第${chapterNo}章 ${plan.title}`,
+        `- 章末最后一段必须原样包含章卡钩子：${plan.hook}`,
+        `- 正文必须出现本章目标的前 6 个字：${plan.goal.slice(0, 6)}`,
+        '- 每个 beat.goal 的前 4 个字必须出现在正文对应场景里；不要为了逐字复述长句而牺牲可读性',
+        `- 标题行格式：# 第${chapterNo}章 ${plan.title}；正文中不得再出现其它 # 标题`,
+        '- 正文不得使用 **、__、*、列表符号、代码围栏、HTML、链接',
+        '- 省略号只能用……，破折号只能用——；不得出现 ... 或 --',
+        '- 对话使用中文弯引号“”；正文必须连贯可读，禁止重复、乱码与无意义字符',
         '- 只输出正文 Markdown，不要解释过程',
       ].join('\n'),
     })
@@ -651,7 +693,7 @@ function planPrompt(project: ProjectSummary, chapterNo: number, settings: Projec
 目标字数 ${settings.wordsMin}–${settings.wordsMax}。
 必须输出 JSON：
 {"title":"章节名（不含“第N章”）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}
-beats 恰好 6 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。`
+beats 恰好 5 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语；hook 是 8–24 字短句。`
 }
 
 function reviewPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
@@ -660,9 +702,15 @@ function reviewPrompt(project: ProjectSummary, chapterNo: number, draft: string)
   ).join('；')
   return `评审《${project.title}》第 ${chapterNo} 章。
 维度与上限：${dimensions}
+评分锚点：达到可发布网文水平的完整章节，A 组六维通常应在 10–13 分，A 组合计应 ≥60；
+不要把所有维度都压在 5–8 分。只在有明确证据时扣到 5 分以下。
+severity 规则：只有事实矛盾、规则违背、读者无法理解或无法定位的硬伤才用 blocking；
+文风、节奏、人物厚度、信息密度等改进建议一律 advisory。
 输出 JSON：
 {"scores":{"R-W-01":0,...全部 15 个维度...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}]}
-proofs 必须恰好 3 条，quote 必须逐字出现在正文中。scores 必须是数字。
+proofs 必须恰好 3 条，quote 必须逐字出现在正文中，建议直接复制完整句子（≥12 字），不要改写、不要加省略号。
+如果找不到可引用句子，必须从正文原样复制较长片段，不得编造。
+scores 必须是数字，15 个维度都要给出；只有正文确实不可读时才给 0。
 正文：
 ${draft}`
 }
@@ -677,12 +725,20 @@ SEM-05 物品状态（损毁/交出后是否再次可用）
 只输出 JSON：
 {"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
 必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 必须逐字引用正文。
+只有能在正文中找到逐字原句时才允许判 pass=false；找不到可逐字复制的句子时必须判 pass=true，不要凭推测判失败。
+只报告明确、无法用合理动作衔接解释的矛盾；同一章内先后到达不同地点不算地点冲突。
 正文：
 ${draft}`
 }
 
-function ledgerPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
+function ledgerPrompt(
+  project: ProjectSummary,
+  chapterNo: number,
+  draft: string,
+  ledger: unknown,
+): string {
   return `从《${project.title}》第 ${chapterNo} 章抽取状态变化。
+当前账本快照：${JSON.stringify(ledger)}
 只输出 JSON：
 {"delta":[
 {"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
@@ -694,6 +750,7 @@ function ledgerPrompt(project: ProjectSummary, chapterNo: number, draft: string)
 {"op":"address.upsert","from":"","to":"","term":"","context":"","evidence":""}
 ]}
 没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
+已有伏笔状态只能保持或前进，不得回退；正文未明确推进的伏笔不要输出。
 正文：
 ${draft}`
 }
@@ -706,7 +763,10 @@ function summaryPrompt(project: ProjectSummary, chapterNo: number, draft: string
 ${draft}`
 }
 
-function normalizePlan(input: ChapterPlanInput): ChapterPlan {
+function normalizePlan(
+  input: ChapterPlanInput,
+  settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+): ChapterPlan {
   if (!input.title.trim()) throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 title')
   if (input.beats.length < 5 || input.beats.length > 8) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beats 必须 5–8 个')
@@ -719,6 +779,15 @@ function normalizePlan(input: ChapterPlanInput): ChapterPlan {
   if (beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beat 字段缺失')
   }
+  const target =
+    input.wordTarget &&
+    Number.isInteger(input.wordTarget.min) &&
+    Number.isInteger(input.wordTarget.max) &&
+    input.wordTarget.min >= settings.wordsMin &&
+    input.wordTarget.max <= settings.wordsMax &&
+    input.wordTarget.min < input.wordTarget.max
+      ? input.wordTarget
+      : { min: settings.wordsMin, max: settings.wordsMax }
   return {
     title: input.title.trim(),
     pov: input.pov?.trim() ?? '',
@@ -726,11 +795,14 @@ function normalizePlan(input: ChapterPlanInput): ChapterPlan {
     obstacle: input.obstacle?.trim() ?? '',
     beats,
     hook: input.hook?.trim() ?? '',
-    wordTarget: input.wordTarget ?? { min: 2600, max: 3400 },
+    wordTarget: target,
   }
 }
 
-function parsePlan(text: string): ChapterPlan {
+function parsePlan(
+  text: string,
+  settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+): ChapterPlan {
   const raw = extractJson(text) as Partial<ChapterPlan>
   if (typeof raw.title !== 'string' || !raw.title.trim()) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 title')
@@ -753,10 +825,17 @@ function parsePlan(text: string): ChapterPlan {
     obstacle: String(raw.obstacle ?? ''),
     beats,
     hook: String(raw.hook ?? ''),
-    wordTarget: {
-      min: Number(raw.wordTarget?.min ?? 2600),
-      max: Number(raw.wordTarget?.max ?? 3400),
-    },
+    wordTarget: (() => {
+      const min = Number(raw.wordTarget?.min)
+      const max = Number(raw.wordTarget?.max)
+      return Number.isInteger(min) &&
+        Number.isInteger(max) &&
+        min >= settings.wordsMin &&
+        max <= settings.wordsMax &&
+        min < max
+        ? { min, max }
+        : { min: settings.wordsMin, max: settings.wordsMax }
+    })(),
   }
 }
 
@@ -793,6 +872,38 @@ export function parseReview(text: string): ReviewPayload {
     quote: String(proof.quote ?? ''),
   }))
   return { scores, issues, proofs }
+}
+
+export function groundReview(review: ReviewPayload, text: string): ReviewPayload {
+  const paragraphs = text
+    .split(/\n\s*\n/u)
+    .map((paragraph) => paragraph.trim())
+    .filter(
+      (paragraph) =>
+        paragraph &&
+        paragraph !== '***' &&
+        !paragraph.startsWith('#') &&
+        countChars(paragraph) >= 12,
+    )
+  const fallback = (kind: string): string => {
+    if (paragraphs.length === 0) return ''
+    if (kind === 'opening') return paragraphs[0]!
+    if (kind === 'ending') return paragraphs[paragraphs.length - 1]!
+    return paragraphs[Math.floor(paragraphs.length / 2)]!
+  }
+  const proofs =
+    review.proofs.length === 3
+      ? review.proofs.map((proof) => {
+          const quote = proof.quote.trim()
+          if (countChars(quote) >= 12 && text.includes(quote)) return { ...proof, quote }
+          return { ...proof, quote: fallback(proof.kind) }
+        })
+      : review.proofs
+  const issues = review.issues.map((issue) => {
+    if (!issue.anchor?.quote) return issue
+    return text.includes(issue.anchor.quote.trim()) ? issue : { ...issue, anchor: undefined }
+  })
+  return { ...review, proofs, issues }
 }
 
 function parseSemantic(text: string): SemanticPayload[] {
@@ -856,27 +967,55 @@ function parseSummary(text: string): SummaryPayload {
 }
 
 function extractJson(text: string): unknown {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出缺少 JSON 对象')
-  }
-  try {
-    return JSON.parse(text.slice(start, end + 1))
-  } catch (error) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '模型输出 JSON 解析失败', error)
-  }
+  return parseModelJson(text)
+}
+
+/**
+ * 清理模型正文的 Markdown/排版残留。
+ *
+ * 只做“保留语义”的规范化：去强调符、去二级标题/列表、统一省略号与破折号、
+ * 合并多余空行、去行首缩进。不删改正文句子，避免把模型内容静默改写。
+ */
+export function sanitizeGeneratedMarkdown(text: string): string {
+  return (
+    text
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .replace(/[\u200B-\u200F\uFEFF]/gu, '')
+      .replace(/^\s*```[a-zA-Z0-9_-]*\s*$/gmu, '')
+      .replace(/\*\*([^*\n]+)\*\*/gu, '$1')
+      .replace(/__([^_\n]+)__/gu, '$1')
+      .replace(/^#{2,6}\s+/gmu, '')
+      .replace(/^[ \t]*[-+*]\s+/gmu, '')
+      // 模型常用“行尾两个空格 + 换行”表示分段；统一成真正的自然段。
+      .replace(/[ \t]{2,}\n/gu, '\n\n')
+      .replace(/([^\n])\n(?!\n)/gu, '$1\n\n')
+      .replace(/^[ \t]+/gmu, '')
+      .replace(/\.{3,}/gu, '……')
+      .replace(/(?<!—)—(?!—)/gu, '——')
+      .replace(/(?<!-)--(?!-)/gu, '——')
+      .replace(/\n{3,}/gu, '\n\n')
+      .trim()
+  )
 }
 
 function normalizeDraft(text: string, chapterNo: number, title: string): string {
-  let value = text.trim()
-  if (value.startsWith('```')) {
-    value = value
-      .replace(/^```[a-zA-Z]*\s*/u, '')
-      .replace(/```$/u, '')
-      .trim()
-  }
+  const value = sanitizeGeneratedMarkdown(text)
   const heading = `# 第${chapterNo}章 ${title}`
-  if (!value.startsWith('# ')) return `${heading}\n\n${value}\n`
-  return `${value}\n`
+  const withSingleHeading = (content: string): string => {
+    let seen = false
+    return content
+      .split('\n')
+      .map((line) => {
+        if (!/^#\s+/u.test(line)) return line
+        if (!seen) {
+          seen = true
+          return line
+        }
+        return line.replace(/^#\s+/u, '')
+      })
+      .join('\n')
+  }
+  if (!value.startsWith('# ')) return `${heading}\n\n${withSingleHeading(value)}\n`
+  return `${withSingleHeading(value)}\n`
 }

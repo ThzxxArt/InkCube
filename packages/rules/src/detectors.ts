@@ -73,6 +73,15 @@ const CONFLICT_WORDS = [
   '争夺',
   '追杀',
   '逼',
+  '不能',
+  '不敢',
+  '不让',
+  '不许',
+  '不准',
+  '禁止',
+  '拦',
+  '挡',
+  '逼问',
 ]
 const GOAL_WORDS = ['想要', '必须', '决定', '目标', '为了', '要拿', '要救', '要查', '打算']
 const HOOK_WORDS = ['？', '?', '忽然', '竟然', '没想到', '就在这时', '秘密', '真相', '却', '但']
@@ -361,7 +370,13 @@ function povSwitches(text: string): boolean {
   for (let index = 1; index < sequence.length; index += 1) {
     if (sequence[index] !== sequence[index - 1]) switches += 1
   }
-  return sequence.length >= 4 && sequence.some((item) => item === 'first') && switches >= 3
+  const first = sequence.filter((item) => item === 'first').length
+  const third = sequence.length - first
+  if (first === 0 || third === 0) return false
+  // 第一人称章节里“他/她”开头的段落通常是在写其他人物，不是视角切换。
+  // 只有两种人称接近均衡、且反复交替时，才判定为视角跳变。
+  const dominant = Math.max(first, third) / sequence.length
+  return sequence.length >= 4 && switches >= 3 && dominant <= 0.7
 }
 
 function sixShortParagraphs(text: string): boolean {
@@ -448,6 +463,33 @@ function emotionVariance(text: string): number {
   return values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
 }
 
+function preciseStoryTime(value: string | undefined): boolean {
+  if (!value) return false
+  return (
+    /^\d+(?:\.\d+)?$/u.test(value.trim()) ||
+    /^\d{4}-\d{2}-\d{2}/u.test(value.trim()) ||
+    /^\d{1,2}:\d{2}/u.test(value.trim())
+  )
+}
+
+function storyTimeRegressed(previous: string, current: string): boolean {
+  const numeric = (value: string): number | null =>
+    /^\d+(?:\.\d+)?$/u.test(value.trim()) ? Number(value) : null
+  const previousNumber = numeric(previous)
+  const currentNumber = numeric(current)
+  if (previousNumber !== null && currentNumber !== null) return previousNumber > currentNumber
+  const isDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}/u.test(value.trim())
+  if (isDate(previous) && isDate(current)) {
+    const previousTime = Date.parse(previous)
+    const currentTime = Date.parse(current)
+    if (!Number.isNaN(previousTime) && !Number.isNaN(currentTime)) {
+      return previousTime > currentTime
+    }
+  }
+  // “午夜后 / 凌晨四点 / 黄昏”这类自然语言时间无法安全比较字典序，跳过。
+  return false
+}
+
 function detectContinuity(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const entities = context.ledger?.entities ?? []
@@ -482,13 +524,15 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   for (let index = 1; index < timeline.length; index += 1) {
     const previous = timeline[index - 1]
     const current = timeline[index]
-    if (previous && current && previous.storyTime > current.storyTime) {
+    if (previous && current && storyTimeRegressed(previous.storyTime, current.storyTime)) {
       out.push(finding('R-C-06', `时间线倒退：${previous.chapterNo} → ${current.chapterNo}`))
     }
     if (
       previous &&
       current &&
       previous.chapterNo === current.chapterNo &&
+      previous.storyTime === current.storyTime &&
+      preciseStoryTime(previous.storyTime) &&
       previous.location &&
       current.location &&
       previous.location !== current.location &&

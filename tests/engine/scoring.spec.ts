@@ -66,6 +66,36 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     expect(sparse.dimensions['R-W-08']).toBeLessThan(8)
   })
 
+  it('传入章卡后按章卡识别目标与钩子，不误报 R-P-01/03/08', () => {
+    const planText = `# 第1章 雾
+
+沈砚推开码头木门，铜牌在掌心发凉。
+
+***
+
+他把铜牌交给守卫，转身走进雾里。`
+    const withoutPlan = scoreMachine(planText, { ...context, entityNames: [] })
+    expect(withoutPlan.findings.map((finding) => finding.code)).toEqual(
+      expect.arrayContaining(['R-P-01', 'R-P-03', 'R-P-08']),
+    )
+    const withPlan = scoreMachine(planText, {
+      ...context,
+      entityNames: [],
+      plan: {
+        goal: '沈砚推开码头木门',
+        hook: '转身走进雾里',
+        beats: [
+          { goal: '沈砚推开', obstacle: '守卫', turn: '交牌' },
+          { goal: '把铜牌交给守卫', obstacle: '雾', turn: '入雾' },
+        ],
+      },
+    })
+    const codes = withPlan.findings.map((finding) => finding.code)
+    expect(codes).not.toContain('R-P-01')
+    expect(codes).not.toContain('R-P-03')
+    expect(codes).not.toContain('R-P-08')
+  })
+
   it('scoreChapter 用机检覆盖 5 维并合成总分', () => {
     const machine = scoreMachine(text, context)
     const model = Object.fromEntries(

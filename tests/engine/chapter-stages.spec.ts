@@ -176,6 +176,34 @@ function setup() {
 }
 
 describe('P5/P6/P7/P8 chapter stages', () => {
+  it('语义失败引文不可定位时保留结论并丢弃证据', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      service.markStage(root, 1, 'P4')
+      const result = await stages.semanticCheck(
+        root,
+        project,
+        1,
+        fakeModel({
+          semantic: {
+            semantic: semanticPayload.semantic.map((item, index) =>
+              index === 0
+                ? { ...item, pass: false, note: '物品状态冲突', quote: '这句不在正文里' }
+                : item,
+            ),
+          },
+        }),
+      )
+      expect(result.issues).toBe(1)
+      expect(result.semantic[0]?.quote).toBeUndefined()
+      expect(result.semantic[0]?.note).toContain('引文未能在正文定位')
+      expect(result.report.pass).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5 修订按 review issues 更新正文并推进状态', async () => {
     const { service, root, project } = setup()
     try {
@@ -329,6 +357,26 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(service.entities(root).find((item) => item.name === '沈砚')?.locked).toBe('左眼有疤')
       expect(service.readChapter(root, 1).status).toBe('P7')
       expect(existsSync(join(root, 'ledger/ch001.delta.yaml'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('账本增量不会把已推进的伏笔回退为 planted', () => {
+    const { service, root } = setup()
+    try {
+      service.applyLedgerDelta(root, 1, [
+        { op: 'foreshadow.upsert', code: 'FS-001', title: '账本名字' },
+      ])
+      service.applyLedgerDelta(root, 2, [
+        { op: 'foreshadow.upsert', code: 'FS-001', title: '账本名字', state: 'advanced' },
+      ])
+      service.applyLedgerDelta(root, 3, [
+        { op: 'foreshadow.upsert', code: 'FS-001', title: '账本名字', state: 'planted' },
+      ])
+      expect(service.foreshadows(root).find((item) => item.code === 'FS-001')?.state).toBe(
+        'advanced',
+      )
     } finally {
       service.closeAll()
     }
@@ -702,22 +750,6 @@ describe('P5/P6/P7/P8 chapter stages', () => {
             semantic: {
               semantic: semanticPayload.semantic.map((item, index) =>
                 index === 0 ? { ...item, id: 'SEM-02' } : item,
-              ),
-            },
-          }),
-        ),
-      ).rejects.toThrow(InkError)
-      await expect(
-        stages.semanticCheck(
-          root,
-          project,
-          1,
-          fakeModel({
-            semantic: {
-              semantic: semanticPayload.semantic.map((item, index) =>
-                index === 0
-                  ? { ...item, pass: false, note: '冲突', quote: '这句不在正文里' }
-                  : item,
               ),
             },
           }),

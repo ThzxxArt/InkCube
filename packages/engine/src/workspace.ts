@@ -1290,6 +1290,10 @@ export class WorkspaceService {
       ...(entity.aliases ?? []),
     ])
     const machine = scoreMachine(text, {
+      chapterNo,
+      plan: plan ?? undefined,
+      ledger,
+      prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
       wordsMin: settings.wordsMin,
       wordsMax: settings.wordsMax,
@@ -3142,6 +3146,7 @@ export class WorkspaceService {
         '章卡目标字数必须为正整数、最大值 ≤60000 且最小值小于最大值',
       )
     }
+    const projectSettings = this.projectSettings(rootPathInput)
     this.savePlan(rootPathInput, chapterNo, {
       title: plan.title.trim(),
       pov: plan.pov?.trim() ?? '',
@@ -3153,7 +3158,10 @@ export class WorkspaceService {
         obstacle: beat.obstacle.trim(),
         turn: beat.turn.trim(),
       })),
-      wordTarget: plan.wordTarget ?? { min: 2600, max: 3400 },
+      wordTarget: plan.wordTarget ?? {
+        min: projectSettings.wordsMin,
+        max: projectSettings.wordsMax,
+      },
     })
     this.savePlannedChapter(rootPathInput, chapterNo, plan.title.trim())
   }
@@ -3442,8 +3450,8 @@ export class WorkspaceService {
                   paid_chapter: number | null
                 }
               | undefined
-            const state = String(operation.state ?? existing?.state ?? 'advanced')
-            if (!['planted', 'advanced', 'paid', 'abandoned'].includes(state)) {
+            const requested = String(operation.state ?? existing?.state ?? 'advanced')
+            if (!['planted', 'advanced', 'paid', 'abandoned'].includes(requested)) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow state 非法')
             }
             const allowed: Record<string, string[]> = {
@@ -3452,20 +3460,20 @@ export class WorkspaceService {
               paid: [],
               abandoned: [],
             }
-            if (!existing && state !== 'planted' && state !== 'advanced') {
+            if (!existing && requested !== 'planted' && requested !== 'advanced') {
               throw new InkError(
                 'INK_DELTA_LEDGER_INCONSISTENT',
                 '新伏笔只能从 planted 或 advanced 开始',
               )
             }
-            if (existing && existing.state !== state) {
-              if (!(allowed[existing.state] ?? []).includes(state)) {
-                throw new InkError(
-                  'INK_DELTA_LEDGER_INCONSISTENT',
-                  `伏笔状态不能从 ${existing.state} 变为 ${state}`,
-                )
-              }
-            }
+            // 增量抽取是幂等的：模型在后续章节可能把已推进的伏笔重新写成
+            // planted。状态只允许单向前进，回退请求按“保持当前状态”处理。
+            const state =
+              existing &&
+              existing.state !== requested &&
+              !(allowed[existing.state] ?? []).includes(requested)
+                ? existing.state
+                : requested
             const plannedPayoff =
               operation.plannedPayoff === undefined
                 ? (existing?.planned_payoff ?? null)

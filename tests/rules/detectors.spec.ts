@@ -98,7 +98,7 @@ describe('67 条机检码逐码夹具', () => {
           ledger: {
             timeline: [
               { chapterNo: 1, storyTime: '1', location: '东区', cast: ['沈砚'] },
-              { chapterNo: 1, storyTime: '2', location: '西区', cast: ['沈砚'] },
+              { chapterNo: 1, storyTime: '1', location: '西区', cast: ['沈砚'] },
             ],
           },
         },
@@ -133,6 +133,41 @@ describe('67 条机检码逐码夹具', () => {
     ]
     for (const [code, context, text] of cases)
       expect(codes(text, context).has(code), code).toBe(true)
+
+    const sequential = codes(`${title}正文。`, {
+      ledger: {
+        timeline: [
+          { chapterNo: 1, storyTime: '凌晨四点', location: '七号码头', cast: ['沈砚'] },
+          { chapterNo: 1, storyTime: '凌晨五点', location: '九号码头', cast: ['沈砚'] },
+        ],
+      },
+    })
+    expect(sequential.has('R-C-05')).toBe(false)
+    const naturalTime = codes(`${title}正文。`, {
+      ledger: {
+        timeline: [
+          { chapterNo: 1, storyTime: '午夜后', location: '三号浮桥', cast: ['沈夜'] },
+          { chapterNo: 1, storyTime: '凌晨四点', location: '巡灯巷', cast: ['沈夜'] },
+        ],
+      },
+    })
+    expect(naturalTime.has('R-C-06')).toBe(false)
+    const naturalSameTime = codes(`${title}正文。`, {
+      ledger: {
+        timeline: [
+          { chapterNo: 1, storyTime: '凌晨四点', location: '栈桥雨棚', cast: ['沈夜'] },
+          { chapterNo: 1, storyTime: '凌晨四点', location: '棺材铺', cast: ['沈夜'] },
+        ],
+      },
+    })
+    expect(naturalSameTime.has('R-C-05')).toBe(false)
+  })
+
+  it('第一人称主导时“他”开头不误判视角跳变', () => {
+    const firstPerson = `${title}我走进码头。\n\n他站在灯下。\n\n我抬头看雾。\n\n他转过身。\n\n我继续往前走。\n\n我听见潮声。\n\n我停下脚步。\n\n我回头看了一眼。\n\n我压低帽檐。`
+    expect(codes(firstPerson).has('R-L-11')).toBe(false)
+    const headHopping = `${title}我走进码头。\n\n他站在灯下。\n\n我抬头看雾。\n\n她转过身。\n\n我继续往前走。\n\n他听见潮声。`
+    expect(codes(headHopping).has('R-L-11')).toBe(true)
   })
 
   it('R-X 合规组 9 条', () => {

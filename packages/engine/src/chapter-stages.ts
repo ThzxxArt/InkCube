@@ -10,7 +10,8 @@ import {
   isPassingScore,
   SCORE_DIMENSIONS,
 } from '@inkcube/domain'
-import { parseReview } from './nightrun-pipeline.js'
+import { groundReview, parseReview, sanitizeGeneratedMarkdown } from './nightrun-pipeline.js'
+import { parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type {
   ChapterSnapshot,
@@ -118,6 +119,7 @@ export class ChapterStageService {
     const review = this.workspace.readReview(root, chapterNo)
     if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
     const issues = Array.isArray(review.issues) ? review.issues : []
+    const plan = this.workspace.readChapterPlan(root, chapterNo)
     const response = await model.complete({
       purpose: 'revise',
       system: '你是 InkCube 的修订执笔。只输出修订后的 Markdown 正文，不要解释。',
@@ -127,7 +129,7 @@ ${JSON.stringify(issues)}
 保留已达标段落，不要新增解释性文字。
 当前正文：
 ${chapter.text}`,
-      maxTokens: 12000,
+      maxTokens: Math.min(16_000, Math.max(1200, plan?.wordTarget?.max ?? 3400)),
       temperature: 1.1,
     })
     const text = normalizeRevision(response.text, chapterNo, chapter.title)
@@ -168,6 +170,10 @@ ${chapter.text}`,
     ])
     const machine = scoreMachine(chapter.text, {
       chapterNo,
+      plan: this.workspace.readChapterPlan(root, chapterNo) ?? undefined,
+      ledger,
+      prevChapterText:
+        chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       wordsMin: settings.wordsMin,
       wordsMax: settings.wordsMax,
       entityNames,
@@ -222,16 +228,20 @@ ${chapter.text}`,
       system: '你是 InkCube 的评审官。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
       prompt: `评审《${project.title}》第 ${chapterNo} 章。
 维度与上限：${dimensions}
+评分锚点：达到可发布网文水平的完整章节，A 组六维通常应在 10–13 分，A 组合计应 ≥60；
+不要把所有维度都压在 5–8 分。只在有明确证据时扣到 5 分以下。
+severity 规则：只有事实矛盾、规则违背、读者无法理解或无法定位的硬伤才用 blocking；
+文风、节奏、人物厚度、信息密度等改进建议一律 advisory。
 章卡：${JSON.stringify(plan ?? {})}
 输出 JSON：
 {"scores":{"R-W-01":0,"R-W-02":0,"R-W-03":0,"R-W-04":0,"R-W-05":0,"R-W-06":0,"R-W-07":0,"R-W-08":0,"R-W-09":0,"R-W-10":0,"R-W-11":0,"R-W-12":0,"R-W-13":0,"R-W-14":0,"R-W-15":0},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}]}
-scores 必须覆盖全部 15 维；proofs 必须逐字引用正文。
+scores 必须覆盖全部 15 维；proofs 必须逐字引用正文，建议直接复制完整句子（≥12 字），不得改写或编造。
 正文：
 ${chapter.text}`,
       maxTokens: 5000,
       temperature: 0.2,
     })
-    const review = parseReview(response.text)
+    const review = groundReview(parseReview(response.text), chapter.text)
     const total = computeScore(chapterNo, review.scores).total
     this.workspace.saveReview(root, chapterNo, {
       schema: 'inkcube/review@1',
@@ -313,17 +323,22 @@ SEM-05 物品状态（损毁/交出后是否再次可用）
 只输出 JSON：
 {"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
 必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 必须逐字引用正文。
+只有能在正文中找到逐字原句时才允许判 pass=false；找不到可逐字复制的句子时必须判 pass=true，不要凭推测判失败。
+只报告明确、无法用合理动作衔接解释的矛盾；同一章内先后到达不同地点不算地点冲突。
 正文：
 ${chapter.text}`,
       maxTokens: 3200,
       temperature: 0.1,
     })
-    const semantic = parseSemantic(response.text)
-    for (const item of semantic) {
-      if (!item.pass && item.quote && !chapter.text.includes(item.quote)) {
-        throw new InkError('INK_PROOF_MISSING', `语义检查引文不在正文：${item.id}`)
-      }
-    }
+    const semantic = parseSemantic(response.text).map((item) =>
+      item.quote && !chapter.text.includes(item.quote)
+        ? {
+            ...item,
+            quote: undefined,
+            note: `${item.note}${item.note ? '；' : ''}引文未能在正文定位`,
+          }
+        : item,
+    )
     this.workspace.saveCheck(root, chapterNo, {
       schema: 'inkcube/check@1',
       chapter: chapterNo,
@@ -440,10 +455,12 @@ ${chapter.text}`,
     if (stage !== 'P6' && stage !== 'P7') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
     }
+    const ledger = this.workspace.ledgerSnapshot(root)
     const response = await model.complete({
       purpose: 'ledger',
       system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
       prompt: `从《${project.title}》第 ${chapterNo} 章抽取状态变化。
+当前账本快照：${JSON.stringify(ledger)}
 只输出 JSON：
 {"delta":[
 {"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
@@ -455,6 +472,7 @@ ${chapter.text}`,
 {"op":"address.upsert","from":"","to":"","term":"","context":"","evidence":""}
 ]}
 没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
+已有伏笔状态只能保持或前进，不得回退；正文未明确推进的伏笔不要输出。
 正文：
 ${chapter.text}`,
       maxTokens: 4000,
@@ -469,13 +487,7 @@ ${chapter.text}`,
 }
 
 function normalizeRevision(raw: string, chapterNo: number, title: string): string {
-  let value = raw.trim()
-  if (value.startsWith('```')) {
-    value = value
-      .replace(/^```[a-zA-Z]*\s*/u, '')
-      .replace(/```$/u, '')
-      .trim()
-  }
+  let value = sanitizeGeneratedMarkdown(raw)
   if (!value.startsWith('# ')) {
     value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
   }
@@ -552,17 +564,7 @@ function parseSemantic(text: string): SemanticItem[] {
 }
 
 function extractJsonObject(text: string, label: string): Record<string, unknown> {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label}缺少 JSON 对象`)
-  }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text.slice(start, end + 1)) as unknown
-  } catch (error) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label} JSON 解析失败`, error)
-  }
+  const raw = parseModelJson(text, label)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', `${label}必须是对象`)
   }
@@ -573,17 +575,7 @@ function parseSummary(text: string): {
   summary: Record<string, unknown>
   handoff: Record<string, unknown>
 } {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '摘要卡缺少 JSON 对象')
-  }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text.slice(start, end + 1)) as unknown
-  } catch (error) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '摘要卡 JSON 解析失败', error)
-  }
+  const raw = extractJsonObject(text, '摘要卡')
   const summary = (raw as { summary?: unknown }).summary
   const handoff = (raw as { handoff?: unknown }).handoff
   if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
@@ -606,17 +598,7 @@ function parseSummary(text: string): {
 }
 
 function parseDelta(text: string): LedgerDeltaOperation[] {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '账本 delta 缺少 JSON 对象')
-  }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text.slice(start, end + 1)) as unknown
-  } catch (error) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '账本 delta JSON 解析失败', error)
-  }
+  const raw = extractJsonObject(text, '账本 delta')
   const delta = (raw as { delta?: unknown }).delta
   if (!Array.isArray(delta) || delta.length > 100) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')

@@ -366,6 +366,14 @@ describe('15 门控 × 4 夹具', () => {
     expect(() => evaluateGate('PG-99' as never, baseContext())).toThrow('未知门控')
   })
 
+  it('PG-15 同一阻断码只报告一次', () => {
+    const context = baseContext('P6')
+    context.text += '\n\n**粗体**'
+    context.check!.machine = { hits: [{ code: 'R-F-01', severity: 'blocking', count: 1 }] }
+    const findings = evaluateGate('PG-15', context)
+    expect(findings.filter((finding) => finding.code === 'R-F-01')).toHaveLength(1)
+  })
+
   it('插件声明式门控参与求值并独立返回 XG', () => {
     const context = baseContext()
     if (context.plan) context.plan.pov = '不在场的人'

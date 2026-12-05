@@ -185,7 +185,7 @@ describe('P0–P2 blueprint pipeline', () => {
       )
       expect(report).toMatchObject({ chapters: 1, entities: 3, volumes: 1 })
       expect(readBlueprint(root)?.themes).toEqual(['null', '主题'])
-      expect(service.readChapterPlan(root, 1)?.wordTarget).toEqual({ min: 2600, max: 3400 })
+      expect(service.readChapterPlan(root, 1)?.wordTarget).toEqual({ min: 10, max: 2000 })
     } finally {
       service.closeAll()
     }
