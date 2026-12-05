@@ -385,6 +385,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         })
         const restoredDetail = await ink.project.detail(restored.id)
         await ink.project.delete({ projectId: restored.id, confirmTitle: restored.title })
+        const projectsAfterRestoreDelete = await ink.project.list()
         const submission = await ink.export.project(projectId, {
           format: 'submission',
           submission: {
@@ -445,6 +446,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           imported,
           restored,
           restoredDetail,
+          projectsAfterRestoreDelete,
           exported,
           submission,
         }
@@ -521,7 +523,13 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.importPreview.chapters.length).toBe(2)
     expect(chain.imported.length).toBe(2)
     expect(chain.restored.title).toBe(meta.title)
+    expect(chain.restored.id).not.toBe(meta.projectId)
     expect(chain.restoredDetail.archivedChapters).toBe(3)
+    expect(
+      chain.projectsAfterRestoreDelete.some(
+        (project: { id: string }) => project.id === meta.projectId,
+      ),
+    ).toBe(true)
     expect(chain.exported.bytes).toBeGreaterThan(0)
     expect(chain.submission.submissionReport).toBeTruthy()
   } finally {

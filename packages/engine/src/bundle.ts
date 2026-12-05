@@ -72,8 +72,8 @@ export async function createProjectBundle(
 }
 
 /**
- * 还原 `.inkproject`：先解压到临时目录，改写 project.root_path，再原子改名。
- * 目标目录必须不存在，避免覆盖用户现有书稿。
+ * 还原 `.inkproject`：先解压到临时目录，为项目换发新 ID、改写 project.root_path，
+ * 再原子改名。目标目录必须不存在，避免覆盖用户现有书稿。
  */
 export async function restoreProjectBundle(
   bundlePath: string,
@@ -128,7 +128,7 @@ export async function restoreProjectBundle(
       mkdirSync(join(staging, directory), { recursive: true })
     }
     try {
-      database.db.prepare('UPDATE project SET root_path = ?').run(target)
+      reassignRestoredProject(database, target)
     } finally {
       database.close()
     }
@@ -143,6 +143,50 @@ export async function restoreProjectBundle(
     throw error
   }
   return new ProjectService().summary(target)
+}
+
+/**
+ * 还原后的项目必须拥有新的项目 ID。
+ *
+ * `.inkproject` 保留源项目 ID；如果直接注册到同一书架，会出现两个同 ID 项目，
+ * 所有按 projectId 路由的 IPC 都会命中先注册的原项目，删除恢复项目时也会误删原项目。
+ * 这里在 staging 数据库里一次性为项目及其所有 project_id 引用换发新 ID。
+ */
+function reassignRestoredProject(
+  database: ReturnType<typeof openDatabase>,
+  rootPath: string,
+): void {
+  const project = database.db.prepare('SELECT id FROM project LIMIT 1').get() as
+    { id: string } | undefined
+  if (!project) throw new InkError('INK_SCHEMA_FIELD_MISSING', '包内数据库缺少 project 行')
+  const nextId = randomUUID()
+  const tables = database.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all() as Array<{ name: string }>
+  const enforceForeignKeys = Number(database.db.pragma('foreign_keys', { simple: true })) === 1
+  if (enforceForeignKeys) database.db.pragma('foreign_keys = OFF')
+  try {
+    database.transaction(() => {
+      for (const table of tables) {
+        if (table.name === 'project') continue
+        const identifier = `"${table.name.replaceAll('"', '""')}"`
+        const columns = database.db.pragma(`table_info(${identifier})`) as Array<{ name: string }>
+        if (!columns.some((column) => column.name === 'project_id')) continue
+        database.db
+          .prepare(`UPDATE ${identifier} SET project_id = ? WHERE project_id = ?`)
+          .run(nextId, project.id)
+      }
+      database.db
+        .prepare('UPDATE project SET id = ?, root_path = ? WHERE id = ?')
+        .run(nextId, rootPath, project.id)
+    })
+  } finally {
+    if (enforceForeignKeys) database.db.pragma('foreign_keys = ON')
+  }
+  const violations = database.db.pragma('foreign_key_check') as unknown[]
+  if (violations.length > 0) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '还原后数据库外键校验失败')
+  }
 }
 
 function walk(root: string): string[] {

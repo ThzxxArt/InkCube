@@ -1,9 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { WorkspaceService, createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
+import { openDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 const input = (root: string) => ({
@@ -40,17 +41,43 @@ describe('project bundle', () => {
       expect(zip.file('chapters/chapter-001.md')).not.toBeNull()
       expect(zip.file('journal.jsonl')).not.toBeNull()
 
+      const originalId = service.open(root).id
       const restoredRoot = join(base, 'restored')
       const summary = await restoreProjectBundle(bundle, restoredRoot)
       expect(summary.title).toBe('打包样书')
       expect(summary.rootPath).toBe(restoredRoot)
-      const restored = new WorkspaceService(join(base, 'restored-shelf.json'))
+      // 恢复项目换发新 ID，避免与原项目在同一书架内 ID 冲突。
+      expect(summary.id).not.toBe(originalId)
+      service.open(restoredRoot)
+      expect(new Set(service.list().map((item) => item.id)).size).toBe(2)
+      expect(service.rootFor(originalId)).toBe(resolve(root))
+      expect(service.rootFor(summary.id)).toBe(resolve(restoredRoot))
+      expect(service.readChapter(restoredRoot, 1).text).toContain('打包正文')
+      expect(service.readChapter(root, 1).text).toContain('打包正文')
+
+      const database = openDatabase({ path: join(restoredRoot, 'inkcube.db') })
       try {
-        restored.open(restoredRoot)
-        expect(restored.readChapter(restoredRoot, 1).text).toContain('打包正文')
+        expect(database.db.pragma('integrity_check', { simple: true })).toBe('ok')
+        expect(database.db.pragma('foreign_key_check')).toEqual([])
+        for (const table of ['chapter', 'revision']) {
+          const row = database.db
+            .prepare(`SELECT count(*) AS count FROM "${table}" WHERE project_id = ?`)
+            .get(originalId) as { count: number }
+          expect(row.count, table).toBe(0)
+          const restoredRow = database.db
+            .prepare(`SELECT count(*) AS count FROM "${table}" WHERE project_id = ?`)
+            .get(summary.id) as { count: number }
+          expect(restoredRow.count, table).toBeGreaterThan(0)
+        }
       } finally {
-        restored.closeAll()
+        database.close()
       }
+
+      // 删除恢复项目不得影响原项目。
+      service.deleteProject({ projectId: summary.id, confirmTitle: summary.title })
+      expect(existsSync(restoredRoot)).toBe(false)
+      expect(service.list().map((item) => item.id)).toEqual([originalId])
+      expect(service.readChapter(root, 1).text).toContain('打包正文')
     } finally {
       service.closeAll()
     }

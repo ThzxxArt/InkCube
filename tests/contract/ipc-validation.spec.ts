@@ -103,4 +103,24 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsAudit, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.traceReplay, [projectId, 'run-1'])).not.toThrow()
   })
+
+  it('所有声明的 IPC 通道都登记了参数校验，不存在孤立通道', () => {
+    const outboundEvents = new Set<string>([
+      IPC_CHANNELS.chapterGenerateProgress,
+      IPC_CHANNELS.blueprintProgress,
+      IPC_CHANNELS.nightRunProgress,
+    ])
+    const unregistered: string[] = []
+    for (const channel of Object.values(IPC_CHANNELS)) {
+      if (outboundEvents.has(channel)) continue
+      try {
+        validateIpcArgs(channel, [])
+      } catch (error) {
+        if (error instanceof InkError && error.code === 'INK_IPC_FORBIDDEN_CHANNEL') {
+          unregistered.push(channel)
+        }
+      }
+    }
+    expect(unregistered).toEqual([])
+  })
 })

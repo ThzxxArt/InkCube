@@ -1,0 +1,395 @@
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron as electron } from 'playwright'
+import { expect, test } from '@playwright/test'
+import JSZip from 'jszip'
+import type { InkBridge } from '@inkcube/contract'
+
+const root = process.cwd()
+const wrapper = join(root, 'tests/electron/wrapper')
+
+test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作流 → 导出恢复 → 清理', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'inkcube-workflow-'))
+  const projectRoot = join(userData, 'book')
+  const logPath = join(userData, 'main.log')
+  const app = await electron.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-gpu-compositing',
+      '--disable-dev-shm-usage',
+      `--user-data-dir=${userData}`,
+      wrapper,
+    ],
+    chromiumSandbox: false,
+    env: {
+      ...process.env,
+      INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      INKCUBE_SMOKE_LOG: logPath,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+    },
+  })
+  app.process().stderr?.on('data', (chunk) => process.stderr.write(`[electron] ${chunk}`))
+  app.process().stdout?.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`))
+  const pageErrors: string[] = []
+  try {
+    const page = await app.firstWindow({ timeout: 60_000 })
+    await page.setViewportSize({ width: 1280, height: 900 })
+    page.on('pageerror', (error) => pageErrors.push(String(error)))
+    page.on('console', (message) => {
+      if (message.type() === 'error') pageErrors.push(message.text())
+    })
+    await page.waitForSelector('.app-shell')
+    const appUrl = page.url().split('#')[0]
+
+    // 单实例锁：同 userData 的第二次启动必须立即退出，并把焦点交回已有窗口。
+    const secondLog = join(userData, 'second-instance.log')
+    const second = spawn(
+      app.process().spawnfile,
+      ['--no-sandbox', '--disable-gpu', `--user-data-dir=${userData}`, wrapper],
+      {
+        env: {
+          ...process.env,
+          INKCUBE_USER_DATA: userData,
+          INKCUBE_DISABLE_SAFE_STORAGE: '1',
+          INKCUBE_SMOKE_LOG: secondLog,
+          ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+        },
+        stdio: 'ignore',
+      },
+    )
+    const secondExit = await Promise.race([
+      new Promise<number | null>((resolve) => second.once('exit', resolve)),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 20_000)),
+    ])
+    if (secondExit === 'timeout') second.kill('SIGKILL')
+    expect(secondExit).toBe(0)
+    expect(readFileSync(secondLog, 'utf8')).toContain('another instance is already running')
+
+    // 固定原生目录选择器的返回值，让真实 UI 走完整 IPC。
+    await app.evaluate(async ({ dialog }, selected) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
+    }, projectRoot)
+
+    await page.goto(`${appUrl}#/onboarding`)
+    await page.waitForSelector('.wizard-panel')
+    await page
+      .locator('.field', { hasText: '项目目录' })
+      .getByRole('button', { name: '选择' })
+      .click()
+    await expect(page.locator('.field', { hasText: '项目目录' }).locator('input')).toHaveValue(
+      projectRoot,
+    )
+    await page.getByRole('button', { name: '下一步' }).click()
+    await page.getByRole('button', { name: '下一步' }).click()
+    await page.locator('.switch-row .n-checkbox').click()
+    await page.getByRole('button', { name: '下一步' }).click()
+    await page.getByRole('button', { name: '下一步' }).click()
+    await page.getByRole('button', { name: '创建项目并生成蓝图' }).click()
+    await page.waitForFunction(() => location.hash.includes('/command'), undefined, {
+      timeout: 30_000,
+    })
+    const projectId = (page.url().split('#')[1] ?? '').split('/')[2]!
+    expect(projectId).toMatch(/^[0-9a-f-]{36}$/u)
+    await expect(page.locator('.page-header')).toContainText('指挥台')
+    expect(existsSync(join(projectRoot, 'inkcube.db'))).toBe(true)
+
+    // 设置页真实表单保存 + 顶栏主题切换持久化。
+    await page.goto(`${appUrl}#/settings`)
+    await page.waitForSelector('.settings-grid')
+    await page.locator('.field', { hasText: '语言' }).locator('.n-select').click()
+    await page.getByText('English（骨架）', { exact: true }).click()
+    await page.getByRole('button', { name: '保存全部设置' }).click()
+    await expect(page.locator('.n-message').last()).toContainText('设置已保存')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en-US')
+    await page.getByRole('button', { name: '亮色' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    const themeAfterToggle = await page.evaluate(async () => {
+      const ink = (globalThis as unknown as { ink: InkBridge }).ink
+      return (await ink.settings.get()).theme
+    })
+    expect(themeAfterToggle).toBe('light')
+
+    // 真实编辑器：输入 → 防抖自动保存 → 重载仍在。
+    await page.goto(`${appUrl}#/p/${projectId}/manuscript/1`)
+    await page.waitForSelector('.ink-editor-content')
+    const unique = '系统测试：雾从码头尽头漫上来，沈砚把账本塞进怀里。'
+    await page.locator('.ink-editor-content').click()
+    await page.keyboard.insertText(unique)
+    await page.waitForTimeout(1_200)
+    await page.locator('.page-header h1').click()
+    await page.waitForTimeout(300)
+    await page.goto(`${appUrl}#/p/${projectId}/manuscript/1`)
+    await page.waitForSelector('.ink-editor-content')
+    await expect(page.locator('.ink-editor-content')).toContainText('系统测试：雾从码头尽头漫上来')
+
+    const chain = await page.evaluate(
+      async ({ projectId: id, projectRoot: bookRoot, uniqueText }) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        const capture = async (work: () => Promise<unknown>): Promise<unknown> => {
+          try {
+            await work()
+            return null
+          } catch (error) {
+            return { message: error instanceof Error ? error.message : String(error) }
+          }
+        }
+        const detailBefore = await ink.project.detail(id)
+        const updated = await ink.project.update(id, {
+          wordsMin: 1000,
+          wordsMax: 5000,
+          minScore: 125,
+          budgetCents: 4000,
+          totalChapters: 20,
+        })
+        const chapter = await ink.chapter.read(id, 1)
+        const revisions = await ink.chapter.revisions(id, 1)
+        const revisionContent = await ink.chapter.revisionContent(id, 1, revisions[0]!.id)
+        const snapshot = await ink.chapter.snapshot(id, 1, revisions[0]!.id, '系统测试快照')
+        const restored = await ink.chapter.restoreRevision(id, 1, {
+          revisionId: revisions[0]!.id,
+          reason: '系统测试恢复原因',
+        })
+        const compare = await ink.chapter.compare(id, 1)
+        const issues = await ink.chapter.issues(id, 1)
+        const exempt = await ink.chapter.exempt(id, {
+          chapterNo: 1,
+          code: 'R-F-06',
+          reason: '系统测试显式豁免原因',
+        })
+        const exemptions = await ink.chapter.exemptions(id, 1)
+        await ink.chapter.rejectSuggestion(id, 1, '系统测试拒绝建议原因')
+        const reviseRounds = await ink.chapter.reviseRounds(id, 1)
+        await ink.outline.savePlan(id, 1, {
+          title: '系统测试章',
+          pov: '沈砚',
+          goal: '找到账本',
+          obstacle: '管事阻拦',
+          hook: '最后一页',
+          beats: Array.from({ length: 5 }, (_, index) => ({
+            goal: `目标${index + 1}`,
+            obstacle: '阻力',
+            turn: '转折',
+          })),
+          wordTarget: { min: 1000, max: 5000 },
+        })
+        const plan = await ink.outline.plan(id, 1)
+        const outline = await ink.outline.list(id)
+        const entity = await ink.worldbook.save(id, {
+          kind: '人物',
+          name: '系统测试角色',
+          aliases: ['测试别名'],
+          summary: '由真实 IPC 写入的人物。',
+          firstChapter: 1,
+          status: 'active',
+        })
+        const foreshadow = await ink.worldbook.saveForeshadow(id, {
+          code: 'FS-001',
+          title: '系统测试伏笔',
+          state: 'planted',
+          plantedChapter: 1,
+          plannedPayoff: 9,
+        })
+        const ledger = await ink.worldbook.ledger(id)
+        const pipeline = await ink.pipeline.status(id, 1)
+        const archiveError = await capture(() => ink.pipeline.archive(id, 1))
+        const detailAfterArchive = await ink.project.detail(id)
+        const checkpoint = await ink.checkpoint.status(id)
+        const checkpointSettings = await ink.checkpoint.saveSettings(id, {
+          enabled: true,
+          every: 5,
+        })
+        const settings = await ink.settings.get()
+        const savedSettings = await ink.settings.save({
+          ...settings,
+          theme: 'light',
+          language: 'en-US',
+          logLevel: 'debug',
+        })
+        const info = await ink.app.info()
+        const plugins = await ink.plugins.runtime()
+        const pluginId = plugins.plugins[0]!.id
+        await ink.plugins.toggle(pluginId)
+        const pluginsOff = await ink.plugins.list()
+        const audit = await ink.plugins.audit(pluginId)
+        await ink.plugins.toggle(pluginId)
+        const pluginsOn = await ink.plugins.runtime()
+        const market = await ink.plugins.market()
+        const search = await ink.search.query(id, '沈砚', 10)
+        const backup = await ink.data.backup(id)
+        const secret = 'system-test-secret-value-0123456789abcdef'
+        await ink.secrets.save(secret)
+        const diagnostic = await ink.data.diagnostic(id)
+        const exportAll = await ink.data.exportAll()
+        const exportedMd = await ink.export.project(id, { format: 'md' })
+        const exportedDocx = await ink.export.project(id, { format: 'docx' })
+        const exportedBundle = await ink.export.project(id, { format: 'bundle' })
+        const restoredProject = await ink.project.restore({
+          bundlePath: exportedBundle.path,
+          targetPath: `${bookRoot}-restored`,
+        })
+        const restoredDetail = await ink.project.detail(restoredProject.id)
+        await ink.project.delete({
+          projectId: restoredProject.id,
+          confirmTitle: restoredProject.title,
+        })
+        const invalidChapter = await capture(() => ink.chapter.read(id, 0))
+        const invalidSettings = await capture(() =>
+          ink.settings.save({ ...settings, theme: 'neon' } as never),
+        )
+        const invalidProject = await capture(() => ink.project.create({ title: '' } as never))
+        await ink.secrets.clear()
+        const sample = await ink.project.createSample({ rootPath: `${bookRoot}-sample` })
+        const sampleDetail = await ink.project.detail(sample.id)
+        await ink.project.delete({ projectId: sample.id, confirmTitle: sample.title })
+        const remainingProjects = await ink.project.list()
+        return {
+          detailBefore,
+          updated,
+          chapter,
+          uniqueText,
+          revisions,
+          revisionContent,
+          snapshot,
+          restored,
+          compare,
+          issues,
+          exempt,
+          exemptions,
+          reviseRounds,
+          plan,
+          outline,
+          entity,
+          foreshadow,
+          ledger,
+          pipeline,
+          archiveError,
+          detailAfterArchive,
+          checkpoint,
+          checkpointSettings,
+          savedSettings,
+          info,
+          plugins,
+          pluginsOff,
+          pluginsOn,
+          audit,
+          market,
+          search,
+          backup,
+          secret,
+          diagnostic,
+          exportAll,
+          exportedMd,
+          exportedDocx,
+          exportedBundle,
+          restoredProject,
+          restoredDetail,
+          invalidChapter,
+          invalidSettings,
+          invalidProject,
+          sample,
+          sampleDetail,
+          remainingProjects,
+        }
+      },
+      { projectId, projectRoot, uniqueText: unique },
+    )
+
+    expect(chain.detailBefore.archivedChapters).toBe(0)
+    expect(chain.updated.wordsMin).toBe(1000)
+    expect(chain.updated.totalChapters).toBe(20)
+    expect(chain.chapter.text).toContain('系统测试：雾从码头尽头漫上来')
+    expect(chain.revisions.length).toBeGreaterThan(0)
+    expect(chain.revisionContent.content).toContain('系统测试')
+    expect(chain.snapshot.path).toContain('snapshots')
+    expect(chain.restored.chapterNo).toBe(1)
+    expect(chain.compare.hasArchivedVersion).toBe(false)
+    expect(Array.isArray(chain.issues)).toBe(true)
+    expect(chain.exempt.code).toBe('R-F-06')
+    expect(chain.exemptions.some((item) => item.code === 'R-F-06')).toBe(true)
+    expect(chain.reviseRounds).toBeGreaterThanOrEqual(0)
+    expect(chain.plan?.title).toBe('系统测试章')
+    expect(chain.outline.some((row) => row.chapterNo === 1)).toBe(true)
+    expect(chain.entity.name).toBe('系统测试角色')
+    expect(chain.foreshadow.code).toBe('FS-001')
+    expect(chain.ledger.foreshadows.some((item) => item.code === 'FS-001')).toBe(true)
+    expect(chain.pipeline.chapterNo).toBe(1)
+    expect(chain.archiveError).toBeTruthy()
+    expect((chain.archiveError as { message: string }).message).toMatch(/P8|门控|阶段/u)
+    expect(chain.detailAfterArchive.archivedChapters).toBe(0)
+    expect(chain.checkpointSettings).toEqual({ enabled: true, every: 5 })
+    expect(chain.savedSettings.theme).toBe('light')
+    expect(chain.savedSettings.language).toBe('en-US')
+    expect(chain.info.logLevel).toBe('debug')
+    expect(chain.plugins.plugins.some((plugin) => plugin.status === 'active')).toBe(true)
+    expect(
+      chain.pluginsOff.find((plugin) => plugin.id === chain.plugins.plugins[0]!.id)?.status,
+    ).toBe('disabled')
+    expect(
+      chain.pluginsOn.plugins.find((plugin) => plugin.id === chain.plugins.plugins[0]!.id)?.status,
+    ).toBe('active')
+    expect(chain.audit.length).toBeGreaterThan(0)
+    expect(chain.market.length).toBeGreaterThan(0)
+    expect(chain.search.length).toBeGreaterThan(0)
+    const backupDir = join(projectRoot, 'backups')
+    const backupListing = existsSync(backupDir) ? readdirSync(backupDir).join(',') : 'no-dir'
+    expect(existsSync(chain.backup), `${chain.backup} :: ${backupListing}`).toBe(true)
+    expect(statSync(chain.diagnostic).size).toBeGreaterThan(0)
+    expect(statSync(chain.exportAll).size).toBeGreaterThan(0)
+    expect(existsSync(chain.exportedMd.path)).toBe(true)
+    expect(readFileSync(chain.exportedDocx.path).subarray(0, 2).toString('utf8')).toBe('PK')
+    expect(chain.restoredProject.id).not.toBe(projectId)
+    expect(chain.restoredDetail.archivedChapters).toBe(0)
+    expect((chain.invalidChapter as { message: string }).message).toContain('IPC 参数不合法')
+    expect((chain.invalidSettings as { message: string }).message).toContain('IPC 参数不合法')
+    expect((chain.invalidProject as { message: string }).message).toContain('IPC 参数不合法')
+    expect(chain.sampleDetail.archivedChapters).toBe(3)
+    expect(chain.remainingProjects.map((project) => project.id)).toEqual([projectId])
+
+    const diagnosticZip = await JSZip.loadAsync(readFileSync(chain.diagnostic))
+    const diagnosticJson = await diagnosticZip.file('diagnostic.json')!.async('string')
+    expect(diagnosticJson).toContain('inkcube/diagnostic@1')
+    expect(diagnosticJson).not.toContain(chain.secret)
+    expect(diagnosticJson).not.toContain(projectRoot)
+
+    const exportZip = await JSZip.loadAsync(readFileSync(chain.exportAll))
+    expect(Object.keys(exportZip.files)).toContain(`projects/${projectId}.inkproject`)
+    for (const name of Object.keys(exportZip.files)) {
+      const file = exportZip.file(name)
+      if (!file) continue
+      expect(await file.async('string'), name).not.toContain(chain.secret)
+    }
+
+    await page.goto(`${appUrl}#/`)
+    await page.waitForSelector('.app-shell')
+    const remaining = await page.evaluate(
+      async ({ id, title }) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        await ink.project.delete({ projectId: id, confirmTitle: title })
+        return (await ink.project.list()).map((project) => project.id)
+      },
+      { id: projectId, title: '雾港档案' },
+    )
+    expect(remaining).toEqual([])
+
+    const secondOpen = await page.evaluate(
+      async (path) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        try {
+          await ink.project.open(path)
+          return null
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error)
+        }
+      },
+      join(projectRoot, 'missing'),
+    )
+    expect(secondOpen).toBeTruthy()
+    expect(pageErrors.filter((message) => !message.includes('ERR_FILE_NOT_FOUND'))).toEqual([])
+  } finally {
+    await app.close()
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
