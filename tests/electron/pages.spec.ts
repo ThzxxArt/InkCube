@@ -325,6 +325,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           openaiMode: 'chat',
           opencodeFamily: 'openai',
           models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
+          maxTokensField: 'max_tokens',
+          limits: {
+            drafter: { context: 500_000, maxOutput: 64_000 },
+            reviewer: null,
+          },
           stream: false,
           thinking: {
             mode: 'auto',
@@ -473,6 +478,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.llmSaved.provider).toBe('openai')
     expect(chain.llmSaved.configured).toBe(true)
     expect(chain.llmSaved.keyTail).toBe('5678')
+    expect(chain.llmSaved.maxTokensField).toBe('max_tokens')
+    expect(chain.llmSaved.limits).toEqual({
+      drafter: { context: 500_000, maxOutput: 64_000 },
+      reviewer: null,
+    })
     expect(chain.search.length).toBeGreaterThan(0)
     expect(chain.projectDetail.totalWords).toBeGreaterThan(0)
     expect(chain.projectDetail.wordsMin).toBeGreaterThan(0)

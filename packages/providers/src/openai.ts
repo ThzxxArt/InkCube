@@ -1,9 +1,8 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
-import { parseModelCatalogPayload } from './catalog.js'
+import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
 import {
   consumeSse,
-  modelIds,
   trimBaseUrl,
   type BaseProviderOptions,
   type CompletionRequest,
@@ -74,6 +73,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   private readonly mode: 'chat' | 'responses'
   private readonly style: 'openai' | 'deepseek'
   private readonly maxTokensField: 'max_tokens' | 'max_completion_tokens'
+  private readonly catalogUrls: string[]
   private readonly extraHeaders: Record<string, string>
 
   constructor(options: OpenAICompatibleOptions) {
@@ -84,6 +84,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     this.style = options.style ?? 'openai'
     this.maxTokensField =
       options.maxTokensField ?? (this.style === 'deepseek' ? 'max_tokens' : 'max_completion_tokens')
+    this.catalogUrls = modelCatalogUrls(this.baseUrl, options.modelsUrl)
     this.extraHeaders = options.headers ?? {}
   }
 
@@ -96,7 +97,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   async listModels(): Promise<string[]> {
-    return modelIds(await this.fetchModelsPayload())
+    return (await this.listModelCatalog()).map((model) => model.id)
   }
 
   async listModelCatalog(): Promise<ProviderModelInfo[]> {
@@ -104,14 +105,22 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   protected async fetchModelsPayload(): Promise<unknown> {
-    const response = await this.fetchImpl(`${this.baseUrl}/models`, {
-      headers: this.headers(),
-    })
-    if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
-    if (!response.ok) {
-      throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+    let lastStatus = 0
+    for (const url of this.catalogUrls) {
+      const response = await this.fetchImpl(url, {
+        headers: this.headers(),
+      })
+      if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
+      if (response.ok) return response.json()
+      lastStatus = response.status
+      if (response.status !== 404 && response.status !== 405) {
+        throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+      }
     }
-    return response.json()
+    throw new InkError(
+      'INK_LLM_UNAVAILABLE',
+      `模型列表请求失败：${lastStatus || '无可用模型目录地址'}`,
+    )
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {

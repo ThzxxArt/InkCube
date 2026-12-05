@@ -68,6 +68,30 @@ describe('OpenAI-compatible provider', () => {
     })
   })
 
+  it('uses the configured max_tokens field for compatible gateways', async () => {
+    const calls: Call[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://api.deepseek.com',
+      maxTokensField: 'max_tokens',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({ choices: [{ message: { content: '好' }, finish_reason: 'stop' }] })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 123,
+    })
+    expect(calls[0]?.url).toBe('https://api.deepseek.com/chat/completions')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
+      max_tokens: 123,
+      stream: false,
+    })
+    expect(JSON.parse(String(calls[0]?.init?.body)).max_completion_tokens).toBeUndefined()
+  })
+
   it('responses mode parses output blocks and usage', async () => {
     const calls: Call[] = []
     const provider = new OpenAICompatibleProvider({
@@ -501,7 +525,11 @@ describe('Anthropic-compatible provider', () => {
             { type: 'text', text: '你好' },
           ],
           stop_reason: 'end_turn',
-          usage: { input_tokens: 10, output_tokens: 3 },
+          usage: {
+            input_tokens: 10,
+            output_tokens: 3,
+            output_tokens_details: { thinking_tokens: 2 },
+          },
         })
       }) as typeof fetch,
     })
@@ -517,6 +545,7 @@ describe('Anthropic-compatible provider', () => {
     expect(result.text).toBe('你好')
     expect(result.finishReason).toBe('end_turn')
     expect(result.usage?.totalTokens).toBe(13)
+    expect(result.usage?.reasoningTokens).toBe(2)
     expect(calls[0]?.url).toBe('https://api.anthropic.com/v1/messages')
     const headers = calls[0]?.init?.headers as Record<string, string>
     expect(headers['x-api-key']).toBe('sk-ant')
@@ -716,13 +745,14 @@ describe('Anthropic-compatible provider', () => {
     const cache = await streamProvider([
       'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":2}}}\n\n',
       'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}}\n\n',
-      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1,"cache_read_input_tokens":3}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1,"cache_read_input_tokens":3,"output_tokens_details":{"thinking_tokens":4}}}\n\n',
     ]).complete({ model: 'x', messages: [], stream: true })
     expect(cache.usage).toEqual({
       promptTokens: 2,
       completionTokens: 1,
       totalTokens: 3,
       cachedTokens: 3,
+      reasoningTokens: 4,
     })
 
     await expect(
@@ -732,6 +762,44 @@ describe('Anthropic-compatible provider', () => {
         stream: true,
       }),
     ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
+  })
+
+  it('DeepSeek Anthropic base lists models from the root /models', async () => {
+    const calls: Call[] = []
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'ds-key',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        if (url.endsWith('/anthropic/models')) {
+          return json({ error: { message: 'Not Found' } }, 404)
+        }
+        return json({
+          object: 'list',
+          data: [
+            {
+              id: 'deepseek-flash',
+              context_window: 1_048_576,
+              max_output_tokens: 393_216,
+              effort: { supported_levels: ['low', 'high', 'max'] },
+            },
+          ],
+        })
+      }) as typeof fetch,
+    })
+    expect(await provider.listModelCatalog()).toEqual([
+      {
+        id: 'deepseek-flash',
+        context: 1_048_576,
+        maxOutput: 393_216,
+        supportsThinking: true,
+        reasoningEfforts: ['low', 'high', 'max'],
+      },
+    ])
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://api.deepseek.com/anthropic/models',
+      'https://api.deepseek.com/models',
+    ])
   })
 
   it('models + error branches', async () => {

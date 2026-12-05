@@ -1,6 +1,6 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
-import { parseModelCatalogPayload } from './catalog.js'
+import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -29,6 +29,7 @@ interface AnthropicPayload {
     output_tokens?: number
     cache_read_input_tokens?: number
     cache_creation_input_tokens?: number
+    output_tokens_details?: { thinking_tokens?: number }
   }
   error?: { message?: string }
 }
@@ -40,6 +41,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
   private readonly apiVersion: string
   private readonly authScheme: 'x-api-key' | 'bearer'
   private readonly sendSampling: boolean
+  private readonly catalogUrls: string[]
   private readonly extraHeaders: Record<string, string>
 
   constructor(options: AnthropicCompatibleOptions) {
@@ -49,6 +51,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     this.apiVersion = options.apiVersion ?? '2026-10-21'
     this.authScheme = options.authScheme ?? 'x-api-key'
     this.sendSampling = options.sendSampling ?? false
+    this.catalogUrls = modelCatalogUrls(this.baseUrl, options.modelsUrl)
     this.extraHeaders = options.headers ?? {}
   }
 
@@ -69,17 +72,21 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
 
   async listModelCatalog(): Promise<ProviderModelInfo[]> {
     const models: ProviderModelInfo[] = []
-    let url = `${this.baseUrl}/models`
+    let pageUrl: string | undefined
+    let catalogUrl: string | undefined
     const seenPages = new Set<string>()
     for (let page = 0; page < 20; page += 1) {
-      const payload = await this.fetchModelsPayload(url)
-      models.push(...parseModelCatalogPayload(payload))
+      const result = await this.fetchModelsPayload(pageUrl)
+      catalogUrl = result.url.split('?')[0]!
+      models.push(...parseModelCatalogPayload(result.payload))
       const record =
-        payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+        result.payload && typeof result.payload === 'object'
+          ? (result.payload as Record<string, unknown>)
+          : {}
       const lastId = typeof record.last_id === 'string' ? record.last_id : undefined
       if (record.has_more !== true || !lastId || seenPages.has(lastId)) break
       seenPages.add(lastId)
-      url = `${this.baseUrl}/models?after_id=${encodeURIComponent(lastId)}`
+      pageUrl = `${catalogUrl}?after_id=${encodeURIComponent(lastId)}`
     }
     const seen = new Set<string>()
     return models.filter((model) => {
@@ -89,15 +96,24 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     })
   }
 
-  private async fetchModelsPayload(url: string): Promise<unknown> {
-    const response = await this.fetchImpl(url, {
-      headers: this.headers(),
-    })
-    if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
-    if (!response.ok) {
-      throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+  private async fetchModelsPayload(pageUrl?: string): Promise<{ payload: unknown; url: string }> {
+    const candidates = pageUrl ? [pageUrl] : this.catalogUrls
+    let lastStatus = 0
+    for (const url of candidates) {
+      const response = await this.fetchImpl(url, {
+        headers: this.headers(),
+      })
+      if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
+      if (response.ok) return { payload: await response.json(), url }
+      lastStatus = response.status
+      if (response.status !== 404 && response.status !== 405) {
+        throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+      }
     }
-    return response.json()
+    throw new InkError(
+      'INK_LLM_UNAVAILABLE',
+      `模型列表请求失败：${lastStatus || '无可用模型目录地址'}`,
+    )
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
@@ -157,6 +173,9 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
             ...(payload.usage.cache_read_input_tokens !== undefined
               ? { cachedTokens: payload.usage.cache_read_input_tokens }
               : {}),
+            ...(payload.usage.output_tokens_details?.thinking_tokens !== undefined
+              ? { reasoningTokens: payload.usage.output_tokens_details.thinking_tokens }
+              : {}),
           }
         : undefined,
     }
@@ -172,6 +191,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     let inputTokens = 0
     let outputTokens = 0
     let cachedTokens: number | undefined
+    let reasoningTokens: number | undefined
     await consumeSse(response, ({ data, event }) => {
       if (!data) return
       let payload: Record<string, unknown>
@@ -212,6 +232,9 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
         if (usage?.cache_read_input_tokens !== undefined) {
           cachedTokens = usage.cache_read_input_tokens
         }
+        if (usage?.output_tokens_details?.thinking_tokens !== undefined) {
+          reasoningTokens = usage.output_tokens_details.thinking_tokens
+        }
       }
     })
     if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
@@ -226,6 +249,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
               completionTokens: outputTokens,
               totalTokens: inputTokens + outputTokens,
               ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+              ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
             }
           : undefined,
     }

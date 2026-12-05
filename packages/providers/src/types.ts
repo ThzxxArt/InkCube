@@ -67,6 +67,8 @@ export interface BaseProviderOptions {
   baseUrl?: string
   fetchImpl?: typeof fetch
   headers?: Record<string, string>
+  /** 显式模型目录 URL；留空时按 Base URL 自动推导并回退 */
+  modelsUrl?: string
 }
 
 export interface SseEvent {

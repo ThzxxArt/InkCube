@@ -12,6 +12,39 @@ const REASONING_EFFORTS = new Set<string>([
 ])
 
 /**
+ * 模型目录候选地址。
+ *
+ * 标准位置是 `{baseUrl}/models`；部分网关把模型目录放在根路径，或把
+ * Anthropic/OpenAI 兼容入口挂在 `/anthropic`、`/openai`、`/v1` 下，因此
+ * 逐级去掉协议后缀再尝试。显式 modelsUrl 存在时只使用它。
+ */
+export function modelCatalogUrls(baseUrl: string, modelsUrl?: string): string[] {
+  const explicit = modelsUrl?.trim()
+  if (explicit) return [explicit]
+  const trimmed = baseUrl.replace(/\/+$/u, '')
+  const candidates = [`${trimmed}/models`]
+  try {
+    const url = new URL(trimmed)
+    const segments = url.pathname.split('/').filter(Boolean)
+    while (
+      segments.length > 0 &&
+      ['v1', 'v1beta', 'openai', 'anthropic', 'responses', 'messages'].includes(
+        segments[segments.length - 1]!,
+      )
+    ) {
+      segments.pop()
+    }
+    if (segments.length > 0) {
+      candidates.push(`${url.origin}/${segments.join('/')}/models`)
+    }
+    candidates.push(`${url.origin}/models`)
+  } catch {
+    // 非标准 URL 只保留字符串拼接结果
+  }
+  return [...new Set(candidates)]
+}
+
+/**
  * 解析 OpenAI / Anthropic / OpenCode 的模型目录。
  * 只读取真实存在的字段；没有能力字段时仍返回 id，供列表展示并回退本地配置。
  */

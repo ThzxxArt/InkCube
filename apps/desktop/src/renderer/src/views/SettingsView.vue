@@ -38,11 +38,19 @@ const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
 const llmProvider = ref<LlmProviderId>('deepseek')
 const llmBaseUrl = ref('https://api.deepseek.com')
+const llmModelsUrl = ref('')
 const llmApiVersion = ref('2026-10-21')
 const llmOpenaiMode = ref<'chat' | 'responses'>('chat')
 const llmOpencodeFamily = ref<OpenCodeFamily>('openai')
 const llmDrafter = ref('deepseek-flash')
 const llmReviewer = ref('deepseek-v4-pro')
+const llmMaxTokensField = ref<'auto' | 'max_tokens' | 'max_completion_tokens'>('auto')
+const llmCustomDrafterLimit = ref(false)
+const llmCustomReviewerLimit = ref(false)
+const llmLimits = ref({
+  drafter: { context: 1_048_576, maxOutput: 393_216 },
+  reviewer: { context: 1_048_576, maxOutput: 393_216 },
+})
 const llmStream = ref(false)
 const llmThinkingMode = ref<'auto' | 'off' | 'on' | 'adaptive'>('auto')
 const llmReasoningEffort = ref<
@@ -93,6 +101,11 @@ const opencodeFamilyOptions = [
   { label: 'OpenAI Responses', value: 'openai-responses' },
   { label: 'Anthropic Messages', value: 'anthropic' },
 ]
+const maxTokensFieldOptions = [
+  { label: '自动（按接口族默认）', value: 'auto' },
+  { label: 'max_tokens', value: 'max_tokens' },
+  { label: 'max_completion_tokens', value: 'max_completion_tokens' },
+]
 const thinkingModeOptions = [
   { label: '自动（不传，使用提供商默认）', value: 'auto' },
   { label: '关闭思考', value: 'off' },
@@ -134,27 +147,51 @@ const logLevelOptions = [
 ]
 const providerDefaults: Record<
   LlmProviderId,
-  { baseUrl: string; models: { drafter: string; reviewer: string }; opencodeFamily: OpenCodeFamily }
+  {
+    baseUrl: string
+    models: { drafter: string; reviewer: string }
+    opencodeFamily: OpenCodeFamily
+    limits: {
+      drafter: { context: number; maxOutput: number }
+      reviewer: { context: number; maxOutput: number }
+    }
+  }
 > = {
   deepseek: {
     baseUrl: 'https://api.deepseek.com',
     models: { drafter: 'deepseek-flash', reviewer: 'deepseek-v4-pro' },
     opencodeFamily: 'openai',
+    limits: {
+      drafter: { context: 1_048_576, maxOutput: 393_216 },
+      reviewer: { context: 1_048_576, maxOutput: 393_216 },
+    },
   },
   openai: {
     baseUrl: 'https://api.openai.com/v1',
     models: { drafter: 'gpt-6.1-sol', reviewer: 'gpt-6.1-sol' },
     opencodeFamily: 'openai',
+    limits: {
+      drafter: { context: 1_000_000, maxOutput: 128_000 },
+      reviewer: { context: 1_000_000, maxOutput: 128_000 },
+    },
   },
   anthropic: {
     baseUrl: 'https://api.anthropic.com/v1',
     models: { drafter: 'claude-sonnet-5-5', reviewer: 'claude-opus-5-5' },
     opencodeFamily: 'anthropic',
+    limits: {
+      drafter: { context: 1_000_000, maxOutput: 128_000 },
+      reviewer: { context: 1_000_000, maxOutput: 128_000 },
+    },
   },
   opencode: {
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     models: { drafter: 'deepseek-v4.1-flash', reviewer: 'mimo-v2.6-pro' },
     opencodeFamily: 'openai',
+    limits: {
+      drafter: { context: 1_000_000, maxOutput: 128_000 },
+      reviewer: { context: 1_000_000, maxOutput: 128_000 },
+    },
   },
 }
 
@@ -208,14 +245,40 @@ watch([llmDrafter, llmReviewer, capabilities], () => {
   if (!effortOptions.value.some((option) => option.value === llmReasoningEffort.value)) {
     llmReasoningEffort.value = 'default'
   }
+  fillLimitsFromCapabilities()
 })
+
+function capabilityLimits(
+  role: 'drafter' | 'reviewer',
+): { context: number; maxOutput: number } | null {
+  const id = role === 'drafter' ? llmDrafter.value : llmReviewer.value
+  const model = capabilities.value?.models.find((item) => item.id === id)
+  return model ? { context: model.context, maxOutput: model.maxOutput } : null
+}
+
+function fillLimitsFromCapabilities(force = false): void {
+  for (const role of ['drafter', 'reviewer'] as const) {
+    const custom = role === 'drafter' ? llmCustomDrafterLimit : llmCustomReviewerLimit
+    if (!force && custom.value) continue
+    const limit = capabilityLimits(role)
+    if (limit) llmLimits.value[role] = limit
+  }
+}
 
 function applyProviderDefaults(provider: LlmProviderId): void {
   const defaults = providerDefaults[provider]
   llmBaseUrl.value = defaults.baseUrl
+  llmModelsUrl.value = ''
   llmDrafter.value = defaults.models.drafter
   llmReviewer.value = defaults.models.reviewer
   llmOpencodeFamily.value = defaults.opencodeFamily
+  llmMaxTokensField.value = 'auto'
+  llmCustomDrafterLimit.value = false
+  llmCustomReviewerLimit.value = false
+  llmLimits.value = {
+    drafter: { ...defaults.limits.drafter },
+    reviewer: { ...defaults.limits.reviewer },
+  }
   llmTestMessage.value = ''
 }
 
@@ -224,11 +287,17 @@ async function loadLlm(): Promise<void> {
   const status = await window.ink.llm.status()
   llmProvider.value = status.provider
   llmBaseUrl.value = status.baseUrl
+  llmModelsUrl.value = status.modelsUrl ?? ''
   llmApiVersion.value = status.apiVersion
   llmOpenaiMode.value = status.openaiMode
   llmOpencodeFamily.value = status.opencodeFamily
   llmDrafter.value = status.models.drafter
   llmReviewer.value = status.models.reviewer
+  llmMaxTokensField.value = status.maxTokensField ?? 'auto'
+  llmCustomDrafterLimit.value = Boolean(status.limits?.drafter)
+  llmCustomReviewerLimit.value = Boolean(status.limits?.reviewer)
+  if (status.limits?.drafter) llmLimits.value.drafter = { ...status.limits.drafter }
+  if (status.limits?.reviewer) llmLimits.value.reviewer = { ...status.limits.reviewer }
   llmStream.value = status.stream
   llmThinkingMode.value = status.thinking.mode
   llmReasoningEffort.value = status.thinking.effort
@@ -237,6 +306,7 @@ async function loadLlm(): Promise<void> {
   keyConfigured.value = status.configured
   keyTail.value = status.keyTail
   capabilities.value = await window.ink.llm.capabilities()
+  fillLimitsFromCapabilities()
 }
 
 async function probeLlm(): Promise<void> {
@@ -245,6 +315,7 @@ async function probeLlm(): Promise<void> {
   try {
     await save()
     capabilities.value = await window.ink.llm.probe()
+    fillLimitsFromCapabilities()
     message.success(`已刷新 ${capabilities.value.models.length} 个模型`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -303,15 +374,44 @@ async function loadSettings(): Promise<void> {
 
 async function save(): Promise<void> {
   if (!window.ink || saving.value) return
+  const limits = {
+    drafter: llmCustomDrafterLimit.value
+      ? {
+          context: Number(llmLimits.value.drafter.context),
+          maxOutput: Number(llmLimits.value.drafter.maxOutput),
+        }
+      : null,
+    reviewer: llmCustomReviewerLimit.value
+      ? {
+          context: Number(llmLimits.value.reviewer.context),
+          maxOutput: Number(llmLimits.value.reviewer.maxOutput),
+        }
+      : null,
+  }
+  for (const [role, limit] of Object.entries(limits)) {
+    if (!limit) continue
+    if (
+      !Number.isInteger(limit.context) ||
+      !Number.isInteger(limit.maxOutput) ||
+      limit.context < 1 ||
+      limit.maxOutput < 1 ||
+      limit.maxOutput > limit.context
+    ) {
+      message.error(`${role === 'drafter' ? '执笔' : '评审'}模型：最大输出必须 ≤ 上下文`)
+      return
+    }
+  }
   saving.value = true
   try {
     const status = await window.ink.llm.save({
       provider: llmProvider.value,
       baseUrl: llmBaseUrl.value.trim(),
+      modelsUrl: llmModelsUrl.value.trim() || undefined,
       apiVersion: llmApiVersion.value.trim() || '2026-10-21',
       openaiMode: llmOpenaiMode.value,
       opencodeFamily: llmOpencodeFamily.value,
       models: { drafter: llmDrafter.value.trim(), reviewer: llmReviewer.value.trim() },
+      maxTokensField: llmMaxTokensField.value,
       stream: llmStream.value,
       thinking: {
         mode: llmThinkingMode.value,
@@ -319,11 +419,14 @@ async function save(): Promise<void> {
         budgetTokens: llmThinkingBudget.value,
         display: llmThinkingDisplay.value,
       },
+      limits,
       apiKey: apiKey.value.trim() || undefined,
     })
     keyConfigured.value = status.configured
     keyTail.value = status.keyTail
     apiKey.value = ''
+    capabilities.value = await window.ink.llm.capabilities()
+    fillLimitsFromCapabilities()
     if (projectId.value) {
       await window.ink.checkpoint.saveSettings(projectId.value, {
         enabled: checkpointEnabled.value,
@@ -456,6 +559,13 @@ watch(
           <span>Base URL</span>
           <n-input v-model:value="llmBaseUrl" placeholder="https://api.example.com/v1" />
         </label>
+        <label class="field">
+          <span>模型目录 URL（可选）</span>
+          <n-input
+            v-model:value="llmModelsUrl"
+            placeholder="留空自动：Base URL/models，失败再回退根目录"
+          />
+        </label>
         <label v-if="llmProvider === 'openai' || llmProvider === 'deepseek'" class="field">
           <span>{{ llmProvider === 'deepseek' ? 'DeepSeek 接口族' : 'OpenAI 模式' }}</span>
           <n-select v-model:value="llmOpenaiMode" :options="openaiModeOptions" />
@@ -484,6 +594,80 @@ watch(
             placeholder="模型 ID（可输入或从目录选择）"
           />
         </label>
+        <label v-if="llmProvider === 'openai' && llmOpenaiMode === 'chat'" class="field">
+          <span>OpenAI Chat 输出上限字段</span>
+          <n-select v-model:value="llmMaxTokensField" :options="maxTokensFieldOptions" />
+        </label>
+        <div class="panel-head limit-head">
+          <h2>上下文与输出上限</h2>
+          <n-button size="small" secondary @click="fillLimitsFromCapabilities(true)"
+            >按目录填充</n-button
+          >
+        </div>
+        <p class="panel-note">
+          这里覆盖实时目录与本地模型表；关闭“自定义”时跟随目录。上下文用于任务书装配，
+          最大输出同时限制每次请求的 `max_tokens` / `max_output_tokens`。
+        </p>
+        <div class="limit-block">
+          <div class="switch-row">
+            <span
+              >执笔 · <span class="mono">{{ llmDrafter }}</span> · 自定义</span
+            >
+            <n-switch v-model:value="llmCustomDrafterLimit" />
+          </div>
+          <div class="limit-grid">
+            <label class="field">
+              <span>上下文</span>
+              <n-input-number
+                v-model:value="llmLimits.drafter.context"
+                :min="1"
+                :max="10000000"
+                :step="1024"
+                :disabled="!llmCustomDrafterLimit"
+              />
+            </label>
+            <label class="field">
+              <span>最大输出</span>
+              <n-input-number
+                v-model:value="llmLimits.drafter.maxOutput"
+                :min="1"
+                :max="10000000"
+                :step="256"
+                :disabled="!llmCustomDrafterLimit"
+              />
+            </label>
+          </div>
+        </div>
+        <div class="limit-block">
+          <div class="switch-row">
+            <span
+              >评审 · <span class="mono">{{ llmReviewer }}</span> · 自定义</span
+            >
+            <n-switch v-model:value="llmCustomReviewerLimit" />
+          </div>
+          <div class="limit-grid">
+            <label class="field">
+              <span>上下文</span>
+              <n-input-number
+                v-model:value="llmLimits.reviewer.context"
+                :min="1"
+                :max="10000000"
+                :step="1024"
+                :disabled="!llmCustomReviewerLimit"
+              />
+            </label>
+            <label class="field">
+              <span>最大输出</span>
+              <n-input-number
+                v-model:value="llmLimits.reviewer.maxOutput"
+                :min="1"
+                :max="10000000"
+                :step="256"
+                :disabled="!llmCustomReviewerLimit"
+              />
+            </label>
+          </div>
+        </div>
         <div class="switch-row">
           <span>流式响应（SSE，最终仍聚合为完整文本）</span>
           <n-switch v-model:value="llmStream" />
@@ -513,7 +697,9 @@ watch(
           无推理分级的模型只发送开启/关闭。
         </p>
         <p class="panel-note">
-          兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。
+          兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。 OpenAI Chat
+          若网关忽略 `max_completion_tokens`，请把输出上限字段改为 `max_tokens`。 模型目录留空时先试
+          Base URL/models，404 后再回退父路径与根目录。
         </p>
         <div class="panel-head">
           <h2>模型能力表</h2>

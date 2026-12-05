@@ -59,9 +59,15 @@ const nightRun = z.object({
   reviewerModel: optionalText,
 })
 
+const llmLimit = z.object({
+  context: z.number().int().min(1).max(10_000_000),
+  maxOutput: z.number().int().min(1).max(10_000_000),
+})
+
 const llmSettings = z.object({
   provider: z.enum(['deepseek', 'openai', 'anthropic', 'opencode']),
   baseUrl: z.string().trim().min(1).max(2048),
+  modelsUrl: z.string().trim().max(2048).optional(),
   apiVersion: z.string().trim().min(1).max(80),
   openaiMode: z.enum(['chat', 'responses']),
   opencodeFamily: z.enum(['openai', 'openai-responses', 'anthropic']),
@@ -69,6 +75,7 @@ const llmSettings = z.object({
     drafter: z.string().trim().min(1).max(200),
     reviewer: z.string().trim().min(1).max(200),
   }),
+  maxTokensField: z.enum(['auto', 'max_tokens', 'max_completion_tokens']).optional(),
   stream: z.boolean(),
   thinking: z.object({
     mode: z.enum(['auto', 'off', 'on', 'adaptive']),
@@ -76,6 +83,12 @@ const llmSettings = z.object({
     budgetTokens: z.number().int().min(1024).max(1_000_000).nullable(),
     display: z.enum(['summarized', 'omitted']),
   }),
+  limits: z
+    .object({
+      drafter: llmLimit.nullable(),
+      reviewer: llmLimit.nullable(),
+    })
+    .optional(),
   apiKey: z.string().trim().max(4096).optional(),
 })
 

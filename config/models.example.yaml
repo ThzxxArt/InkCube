@@ -7,28 +7,30 @@ defaults:
   reviewer: deepseek-v4-pro
   archivist: deepseek-flash
 models:
+  # DeepSeek 官方目录实测（2026-12-05）：1M 上下文 / 384K 输出。
+  # 价格按高峰价保守估算；低谷为一半。
   - id: deepseek-flash
-    context: 1000000
-    maxOutput: 128000
+    context: 1048576
+    maxOutput: 393216
     supportsTools: true
     supportsJson: true
     supportsThinking: true
     reasoningEfforts: [low, high, max]
     price:
-      inputPerMTok: 0.7
-      outputPerMTok: 2.8
-      cacheHitPerMTok: 0.14
+      inputPerMTok: 0.3
+      outputPerMTok: 1.2
+      cacheHitPerMTok: 0.006
   - id: deepseek-v4-pro
-    context: 1000000
-    maxOutput: 384000
+    context: 1048576
+    maxOutput: 393216
     supportsTools: true
     supportsJson: true
     supportsThinking: true
     reasoningEfforts: [low, high, max]
     price:
-      inputPerMTok: 2.4
-      outputPerMTok: 9.6
-      cacheHitPerMTok: 0.48
+      inputPerMTok: 1.32
+      outputPerMTok: 3.96
+      cacheHitPerMTok: 0.044
   # OpenCode Go 实测模型：只使用这两个模型。
   - id: deepseek-v4.1-flash
     context: 1000000

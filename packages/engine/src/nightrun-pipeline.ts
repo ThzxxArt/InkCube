@@ -44,6 +44,10 @@ export interface NightChapterInput {
   attempt: number
   model: NightModel
   plan?: ChapterPlanInput
+  /** 上下文预算；缺省 64K */
+  contextTokens?: number
+  /** 最大输出预算；缺省按目标字数推算 */
+  maxOutputTokens?: number
   onProgress?: (message: string) => void
 }
 
@@ -139,6 +143,8 @@ export class NightChapterPipeline {
       settings,
       input.attempt,
       previousReview,
+      input.contextTokens,
+      input.maxOutputTokens,
     )
     const draftResponse = await model.complete({
       purpose: 'draft',
@@ -323,6 +329,8 @@ export class NightChapterPipeline {
     settings: ProjectSettings,
     attempt: number,
     previousReview: Record<string, unknown> | null,
+    contextTokens?: number,
+    maxOutputTokens?: number,
   ): ReturnType<typeof assembleContext> {
     const blocks: ContextBlock[] = []
     const summary = chapterNo > 1 ? this.workspace.readSummary(root, chapterNo - 1) : null
@@ -433,8 +441,10 @@ export class NightChapterPipeline {
     }
 
     return assembleContext(blocks, {
-      totalTokens: 64_000,
-      reservedOut: Math.max(8000, plan.wordTarget.max * 2),
+      totalTokens: contextTokens ?? 64_000,
+      reservedOut: maxOutputTokens
+        ? Math.min(maxOutputTokens, Math.max(8000, plan.wordTarget.max * 2))
+        : Math.max(8000, plan.wordTarget.max * 2),
     })
   }
 }

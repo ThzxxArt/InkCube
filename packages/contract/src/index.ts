@@ -1033,6 +1033,17 @@ export interface LlmModels {
   reviewer: string
 }
 
+export interface LlmModelLimit {
+  context: number
+  maxOutput: number
+}
+
+/** 每个角色可覆盖实时目录的上下文/输出上限；null 表示跟随目录或本地模型表。 */
+export interface LlmLimitOverrides {
+  drafter: LlmModelLimit | null
+  reviewer: LlmModelLimit | null
+}
+
 export type LlmThinkingMode = 'auto' | 'off' | 'on' | 'adaptive'
 export type LlmReasoningEffort =
   'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -1048,12 +1059,18 @@ export interface LlmThinkingSettings {
 export interface LlmSettings {
   provider: LlmProviderId
   baseUrl: string
+  /** 可选模型目录 URL；留空时按 Base URL 自动推导并回退 */
+  modelsUrl?: string
   apiVersion: string
   openaiMode: 'chat' | 'responses'
   opencodeFamily: OpenCodeFamily
   models: LlmModels
+  /** OpenAI Chat 的输出上限字段；auto 由 Provider 默认决定 */
+  maxTokensField?: 'auto' | 'max_tokens' | 'max_completion_tokens'
   stream: boolean
   thinking: LlmThinkingSettings
+  /** 可选的上下文/输出上限覆盖；null 表示使用目录/本地配置 */
+  limits?: LlmLimitOverrides
 }
 
 export interface LlmStatus extends LlmSettings {

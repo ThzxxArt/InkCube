@@ -4,6 +4,7 @@ import {
   AnthropicCompatibleProvider,
   OpenAICompatibleProvider,
   mergeModelCatalog,
+  modelCatalogUrls,
   parseModelCatalogPayload,
   supportsReasoningEffort,
 } from '@inkcube/providers'
@@ -48,6 +49,53 @@ function json(body: unknown, status = 200): Response {
 }
 
 describe('provider model catalog', () => {
+  it('生成模型目录候选地址并支持显式覆盖', () => {
+    expect(modelCatalogUrls('https://api.deepseek.com/anthropic')).toEqual([
+      'https://api.deepseek.com/anthropic/models',
+      'https://api.deepseek.com/models',
+    ])
+    expect(modelCatalogUrls('https://gateway.example/api/anthropic/v1')).toEqual([
+      'https://gateway.example/api/anthropic/v1/models',
+      'https://gateway.example/api/models',
+      'https://gateway.example/models',
+    ])
+    expect(modelCatalogUrls('https://gateway.example/v1')).toEqual([
+      'https://gateway.example/v1/models',
+      'https://gateway.example/models',
+    ])
+    expect(
+      modelCatalogUrls('https://gateway.example/anthropic', 'https://gateway.example/catalog'),
+    ).toEqual(['https://gateway.example/catalog'])
+  })
+
+  it('OpenAI 兼容目录 404 时回退到根 /models，并支持显式覆盖', async () => {
+    const calls: string[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://gateway.example/v1',
+      fetchImpl: (async (url: string) => {
+        calls.push(url)
+        if (url.endsWith('/v1/models')) return json({}, 404)
+        return json({ data: [{ id: 'gateway-model' }] })
+      }) as typeof fetch,
+    })
+    expect(await provider.listModels()).toEqual(['gateway-model'])
+    expect(calls).toEqual(['https://gateway.example/v1/models', 'https://gateway.example/models'])
+
+    const explicitCalls: string[] = []
+    const explicit = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://gateway.example/v1',
+      modelsUrl: 'https://gateway.example/catalog/models',
+      fetchImpl: (async (url: string) => {
+        explicitCalls.push(url)
+        return json({ data: [{ id: 'explicit-model' }] })
+      }) as typeof fetch,
+    })
+    expect(await explicit.listModels()).toEqual(['explicit-model'])
+    expect(explicitCalls).toEqual(['https://gateway.example/catalog/models'])
+  })
+
   it('解析 OpenCode Go 的上下文、输出、价格与推理强度', () => {
     const models = parseModelCatalogPayload({
       data: [

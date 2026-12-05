@@ -62,6 +62,7 @@ import {
   type LlmSettings,
   type LlmStatus,
   type LlmTestResult,
+  type LlmModelLimit,
   type MarketPlugin,
   type ModelCapability,
   type ModelCapabilitySnapshot,
@@ -118,7 +119,13 @@ import {
   type InkKernel,
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
-import { createLlmProvider, loadLlmSettings, saveLlmSettings, LLM_SECRET_REF } from './llm-config'
+import {
+  createLlmProvider,
+  loadLlmSettings,
+  saveLlmSettings,
+  LLM_SECRET_REF,
+  applyLlmLimits,
+} from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
 import { validateIpcArgs } from './ipc-validation'
 
@@ -883,7 +890,7 @@ function configCapabilities(): ModelCapabilitySnapshot | null {
   }
 }
 
-function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
+function rawModelCapabilitySnapshot(): ModelCapabilitySnapshot {
   const stored = storedCapabilities()
   if (stored) return stored
   return (
@@ -893,6 +900,36 @@ function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
       source: 'config',
     }
   )
+}
+
+function limitForModel(modelId: string, role: 'drafter' | 'reviewer'): LlmModelLimit {
+  const settings = loadLlmSettings(llmSettingsPath())
+  const override = settings.models[role] === modelId ? settings.limits?.[role] : null
+  if (override) return override
+  const model = rawModelCapabilitySnapshot().models.find((item) => item.id === modelId)
+  return model
+    ? { context: model.context, maxOutput: model.maxOutput }
+    : { context: 64_000, maxOutput: 8000 }
+}
+
+function limitForAnyModel(modelId: string): LlmModelLimit {
+  const settings = loadLlmSettings(llmSettingsPath())
+  if (settings.models.drafter === modelId && settings.limits?.drafter) {
+    return settings.limits.drafter
+  }
+  if (settings.models.reviewer === modelId && settings.limits?.reviewer) {
+    return settings.limits.reviewer
+  }
+  return limitForModel(modelId, 'drafter')
+}
+
+/** 设置页覆盖只作用于当前选中的执笔/评审模型，不改写原始探测快照。 */
+function withConfiguredLimits(snapshot: ModelCapabilitySnapshot): ModelCapabilitySnapshot {
+  return applyLlmLimits(snapshot, loadLlmSettings(llmSettingsPath()))
+}
+
+function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
+  return withConfiguredLimits(rawModelCapabilitySnapshot())
 }
 
 async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
@@ -921,7 +958,7 @@ async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
   const path = modelCapabilitiesPath()
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(snapshot, null, 2), 'utf8')
-  return snapshot
+  return withConfiguredLimits(snapshot)
 }
 
 function getApiKey(): string | undefined {
@@ -1005,10 +1042,11 @@ function createNightModel(
   return {
     async complete(prompt) {
       const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
+      const limit = limitForModel(model, prompt.modelRole)
+      const maxTokens = Math.min(prompt.maxTokens, limit.maxOutput)
       if (trace?.budget) {
         const price = prices.get(model) ?? FALLBACK_PRICE
-        const projected =
-          estimateTokens(prompt.system) + estimateTokens(prompt.prompt) + prompt.maxTokens
+        const projected = estimateTokens(prompt.system) + estimateTokens(prompt.prompt) + maxTokens
         const estimate = Math.max(
           1,
           Math.ceil(
@@ -1059,14 +1097,14 @@ function createNightModel(
             { id: 'system', kind: 'brief', priority: 1, required: true, content: prompt.system },
             { id: 'request', kind: 'extra', priority: 2, required: true, content: prompt.prompt },
           ],
-          { totalTokens: 64_000, reservedOut: prompt.maxTokens },
+          { totalTokens: limit.context, reservedOut: maxTokens },
         ).meta
       if (run) {
         workspace.traceRequest(trace!.projectId, run.id, {
           messages,
           model,
           temperature: prompt.temperature,
-          maxOutputTokens: prompt.maxTokens,
+          maxOutputTokens: maxTokens,
           context_meta: contextMeta,
           stream: settings.stream,
           thinking: settings.thinking,
@@ -1077,7 +1115,7 @@ function createNightModel(
           model,
           messages,
           temperature: prompt.temperature,
-          maxTokens: prompt.maxTokens,
+          maxTokens,
           stream: settings.stream,
           thinking: settings.thinking,
           includeEffort: modelSupportsEffort(model),
@@ -1398,6 +1436,10 @@ async function replayTraceRun(
   const settings = loadLlmSettings(llmSettingsPath())
   const model = modelOverride?.trim() || replay.model || settings.models.drafter
   const provider = createLlmProvider(settings, apiKey)
+  const maxTokens =
+    replay.maxOutputTokens === undefined
+      ? undefined
+      : Math.min(replay.maxOutputTokens, limitForAnyModel(model).maxOutput)
   const run = workspace.traceStart(root, {
     projectId,
     chapterNo: replay.run.chapterNo,
@@ -1409,7 +1451,7 @@ async function replayTraceRun(
     messages: replay.messages,
     model,
     temperature: replay.temperature,
-    maxOutputTokens: replay.maxOutputTokens,
+    maxOutputTokens: maxTokens,
     ...(replay.stream !== undefined ? { stream: replay.stream } : {}),
     ...(replay.thinking !== undefined ? { thinking: replay.thinking } : {}),
   })
@@ -1423,7 +1465,7 @@ async function replayTraceRun(
         content: message.content,
       })),
       temperature: replay.temperature,
-      maxTokens: replay.maxOutputTokens,
+      maxTokens,
       stream: replay.stream,
       ...(replay.thinking !== undefined
         ? { thinking: replay.thinking as LlmSettings['thinking'] }
@@ -1868,6 +1910,9 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     )
     const night = new NightRunService(cost)
     const pipeline = new NightChapterPipeline(workspace)
+    const llmSettings = loadLlmSettings(llmSettingsPath())
+    const drafterModel = request.drafterModel ?? llmSettings.models.drafter
+    const drafterLimit = limitForModel(drafterModel, 'drafter')
     const model = createNightModel(apiKey, request, {
       projectId,
       budget: {
@@ -1899,6 +1944,8 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
             chapterNo,
             attempt,
             model,
+            contextTokens: drafterLimit.context,
+            maxOutputTokens: drafterLimit.maxOutput,
             onProgress: (message) => {
               mainWindow?.webContents.send(IPC_CHANNELS.nightRunProgress, message)
             },
@@ -2329,6 +2376,7 @@ function registerIpc(): void {
       const provider = createLlmProvider(settings, apiKey)
       models = await provider.listModels()
       const model = settings.models.drafter
+      const maxTokens = Math.min(8192, limitForAnyModel(model).maxOutput)
       const started = Date.now()
       const base = {
         model,
@@ -2338,7 +2386,7 @@ function registerIpc(): void {
             content: '只回复两个字：可用。不要解释。',
           },
         ],
-        maxTokens: 8192,
+        maxTokens,
         temperature: 0.2,
         thinking: settings.thinking,
         includeEffort: modelSupportsEffort(model),

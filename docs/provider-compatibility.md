@@ -79,7 +79,7 @@
 - OpenAI Base URL：`https://opencode.ai/inference/go/openai/v1`
 - Anthropic Base URL：`https://opencode.ai/inference/go/anthropic/v1`
 - 固定模型：`deepseek-v4.1-flash`、`mimo-v2.6-pro`
-- 两个模型上下文：**1M**；最大输出按 InkCube 配置固定为 **128K**（不采用目录里的 384K/131072 差异）
+- 两个模型上下文：**1M**；最大输出默认按 InkCube 配置设为 **128K**，可在设置页的“上下文与输出上限”覆盖
 - 所有请求必须带稳定的 `x-opencode-session: ses_...`
 
 | 接口 | deepseek-v4.1-flash | mimo-v2.6-pro |
@@ -100,7 +100,41 @@
 
 > 以上仅代表 OpenCode Go 在实测日的行为；模型目录中的上下文/输出上限与实际网关可能变化，InkCube 以设置页/能力表为准。
 
-## 6. 模型目录与推理能力发现（2026-12-05）
+## 6. DeepSeek 官方实测（2026-12-05）
+
+- OpenAI Base URL：`https://api.deepseek.com`
+- Anthropic Base URL：`https://api.deepseek.com/anthropic`
+- 模型：`deepseek-flash`、`deepseek-v4-pro`
+- 真实 `/models`：上下文 **1,048,576**，最大输出 **393,216**，`effort.supported_levels = [low, high, max]`
+- 两个模型都支持 Chat Completions / Responses / Anthropic Messages
+
+| 接口 | deepseek-flash | deepseek-v4-pro |
+| --- | --- | --- |
+| OpenAI Chat 非流式 | ✅ | ✅ |
+| OpenAI Chat 流式 | ✅ | ✅ |
+| OpenAI Responses 非流式 | ✅ | ✅ |
+| OpenAI Responses 流式 | ✅ | ✅ |
+| Anthropic Messages 非流式 | ✅ | ✅ |
+| Anthropic Messages 流式 | ✅ | ✅ |
+| `max_tokens = 393216` | ✅ 接受 | ✅ 接受 |
+
+思考行为：
+
+- Chat：`thinking.type` 控制开关，`reasoning_effort = none/low/high/max` 控制强度；`none` 关闭思考。
+- Responses：`reasoning.effort = none/low/high/max`；`none` 关闭思考。
+- Anthropic Messages：`thinking.type` 优先于 `output_config.effort`；`disabled` 关闭，`low/high/max` 控制强度。
+- 实测 `deepseek-flash` 的 reasoning token 随 low → high → max 上升；`deepseek-v4-pro` 也能正常返回各档思考与正文。
+- Anthropic 非流式/流式 usage 会返回 `output_tokens_details.thinking_tokens`，InkCube 已映射为 `reasoningTokens`。
+
+真实兼容性问题（已在 InkCube 修正）：
+
+1. **OpenAI Chat 连 DeepSeek 时必须用 `max_tokens`**：DeepSeek 会接受 `max_completion_tokens` 但不生效。实测传 128，实际生成 2902 个 token。InkCube 不按域名硬编码，设置页可把“OpenAI Chat 输出上限字段”显式改为 `max_tokens`。
+2. **DeepSeek Anthropic Base 下没有 `/anthropic/models`**：模型目录在根 `https://api.deepseek.com/models`。InkCube 会先试 `/anthropic/models`，404 后自动回退根目录；其他第三方 Anthropic 兼容网关走同一套回退逻辑，也可显式填写模型目录 URL。
+3. `deepseek-v4-pro` 的思考内容可能很长：256 token 上限会被思考全部吃掉，正文为空。短推理测试建议至少 8192 token；正式写作要按模型能力和预算设置 `max_tokens`。
+
+> 以上为真实 Key 实测；密钥未写入仓库、日志或截图。
+
+## 7. 模型目录与推理能力发现（2026-12-05）
 
 四类 Provider 的“可用模型”都来自实时 `GET /models`，不再写死：
 
@@ -114,9 +148,16 @@
 合并规则：
 
 - 实时目录决定模型是否存在、是否支持思考、支持哪些 effort 档位。
-- 本地 `models.yaml` 作为上限：真实目录的上下文/输出不能突破本地配置，避免预算失控。
+- 本地 `models.yaml` 作为默认上限；设置页可为当前执笔/评审模型分别覆盖上下文与最大输出。
 - 目录没有返回的能力字段才回退本地配置；未知模型使用保守默认值。
 - 请求前按最终能力快照裁剪 `reasoning_effort`：只有“支持思考且有强度分级”的模型才发送档位；只有开/关的模型不发送 `low/high/max`。
+- 请求前按最终能力快照裁剪 `max_tokens` / `max_output_tokens`，且不超过该模型的输出上限。
+
+第三方 Anthropic / OpenAI 兼容网关：
+
+- 默认先请求 `{baseUrl}/models`；若返回 404/405，再逐级去掉 `/v1`、`/anthropic`、`/openai` 等协议后缀，回退到父路径与根 `/models`。
+- 也可以在设置页填写“模型目录 URL”，显式覆盖自动推导。
+- OpenAI Chat 的输出上限字段可在 `auto` / `max_tokens` / `max_completion_tokens` 之间选择；不读取 `max_completion_tokens` 的网关可直接选 `max_tokens`。
 
 Anthropic 的真实 `capabilities.effort` 形如：
 
@@ -132,8 +173,22 @@ DeepSeek 的真实模型对象形如：
 
 > DeepSeek / Anthropic 的结构来自 2026-12-05 官方 API 文档；OpenCode Go 来自当日真实 Key 实测。OpenAI 官方 `/models` 文档在当日不可访问，因此 OpenAI 只按实际返回字段解析，未返回的能力不猜测，回退本地模型表。官方 DeepSeek / OpenAI / Anthropic 端点尚未用真实 Key 做补全实测。
 
-## 7. 结论边界
+## 8. 上下文与输出上限配置（所有 Provider）
 
-- 以上只代表该网关在实测日的行为，不代表 DeepSeek / OpenAI / Anthropic 官方端点。
+设置页新增“上下文与输出上限”，执笔/评审模型分别配置：
+
+- 关闭“自定义”时跟随实时目录/本地 `models.yaml` 的默认值。
+- 开启“自定义”后可分别填写上下文长度与最大输出 token；保存前校验 `maxOutput ≤ context`。
+- 覆盖值写入 `llm.json` 的 `limits.drafter` / `limits.reviewer`，不修改 `models.yaml`。
+- 上下文长度用于任务书装配 `assembleContext.totalTokens`；最大输出同时作为 `reservedOut` 并裁剪每次请求的 `max_tokens` / `max_output_tokens`。
+- 轨迹回放、测试连接、夜航流水线与单章生成都使用同一套最终上限。
+- “按目录填充”可把当前实时目录值写回两个角色。
+
+> 覆盖值只作用于当前 Provider 配置。切换 Provider 时可重新按目录填充；不确定模型真实上限时建议保持“自定义”关闭。
+
+## 9. 结论边界
+
+- Agnes 网关部分只代表该网关在实测日的行为，不代表 DeepSeek / OpenAI / Anthropic 官方端点。
+- DeepSeek 官方端点已用真实 Key 实测 Chat / Responses / Anthropic Messages；OpenAI 官方与 Anthropic 官方仍未用真实 Key 实测。
 - 官方端点各自有模型级能力差异，例如部分 GPT-6.1 Sol 不支持 `none/minimal`，部分 Claude 5.5 不接受 `thinking.disabled`。
 - 没有真实 Key 的模型/端点不做“已验证”声明；设置页“测试连接”会对当前配置真实发送一次非流式与一次流式补全。
