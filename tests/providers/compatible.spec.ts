@@ -330,6 +330,22 @@ describe('OpenAI-compatible provider', () => {
     })
     expect(deepseekAdaptive.temperature).toBeUndefined()
 
+    const noEffort = await bodyFor(
+      {},
+      {
+        model: 'mimo-v2.6-pro',
+        messages: [],
+        thinking: {
+          mode: 'on',
+          effort: 'high',
+          budgetTokens: null,
+          display: 'summarized',
+        },
+        includeEffort: false,
+      },
+    )
+    expect(noEffort.reasoning_effort).toBeUndefined()
+
     const customField = await bodyFor(
       { maxTokensField: 'max_tokens' },
       { model: 'x', messages: [], maxTokens: 8 },
@@ -657,6 +673,14 @@ describe('Anthropic-compatible provider', () => {
       thinking: { mode: 'on', effort: 'minimal', budgetTokens: null, display: 'summarized' },
     })
     expect(on.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+
+    const noEffort = await bodyFor({
+      model: 'x',
+      messages: [],
+      includeEffort: false,
+      thinking: { mode: 'adaptive', effort: 'high', budgetTokens: null, display: 'summarized' },
+    })
+    expect(noEffort.output_config).toBeUndefined()
 
     const nonstream = new AnthropicCompatibleProvider({
       apiKey: 'x',

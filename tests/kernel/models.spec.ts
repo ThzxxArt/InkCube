@@ -23,6 +23,7 @@ const raw = {
       supportsTools: true,
       supportsJson: true,
       supportsThinking: true,
+      reasoningEfforts: ['low', 'high'],
       price: { inputPerMTok: 3, outputPerMTok: 6, cacheHitPerMTok: 1 },
     },
   ],
@@ -33,6 +34,7 @@ describe('models config (SET-01)', () => {
     const config = parseModelsConfig(raw)
     expect(resolveModel('drafter', config).id).toBe('flash')
     expect(resolveModel('reviewer', config).maxOutput).toBe(400)
+    expect(resolveModel('reviewer', config).reasoningEfforts).toEqual(['low', 'high'])
   })
 
   it('重复 id / maxOutput 越界 / 未知角色', () => {

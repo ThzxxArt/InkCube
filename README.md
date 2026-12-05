@@ -21,7 +21,7 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 | 文档基线 | **v1.0.0**（需求 / 设计 / 架构 / 规则四册，2026-12-03 修订） |
 | 工程版本 | **0.1.0**（版本基线；M2 工作台 + M3 多智能体核心开发中） |
 | 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件 + 6 个官方插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、P0–P2 蓝图/实体/章卡生成、G-B 蓝图就地编辑 / 保留修改重生成、单章生成（复用章卡 → P3–P9）、P0–P9 人工编排板（动态阶段 / 门控 / 迁移 / 回退 / 归档）、任务书 digest 校验、G-A 风格确认 / G-B 蓝图确认 / G-C 每 N 章归档抽查（摘要、交接、账本与门控详情）、P1 世界规则、P4 独立评审、P5 修订建议（逐段接受 / 拒绝）、revision 命名快照 / P6 机检 + 语义校验 / P7 七类账本同步 / P8 摘要定稿、账本对账与连续性冲突标记、稿件台本章涉及实体、指挥台潜伏笔与逾期提示、章卡表 / 设定集真实数据与编辑、伏笔状态机与八类账本人工纠正 + `ledger-audit.jsonl` / `revision(kind=patch)` 审计、真实 P4 提交 / idempotent / pipeline_state / 阶段迁移 / P9 归档硬闸、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复、Markdown / TXT / DOCX / EPUB 3 导出（可选目录）、headless CLI、夜航单章流水线、项目备份 / `.inkproject` 打包还原 / 诊断包、平台投稿包、本地与市场插件安装 / 卸载 / G-E 逐项权限授权 / 生命周期日志 / 同名覆盖提示 / 沙箱运行时与开发模式热重载、既有稿切分导入、Ctrl+K 统一检索、审稿报告 / run 报告、Agent 工具白名单与参数校验、项目复制 / 删除回收 / 示例项目、导入导出与投稿包 UI、八类账本展示、真实模型调用轨迹 / 回放 / 分叉、四类 Provider 流式与非流式 / 思考与非思考 / reasoning effort、模型能力表 / 价格探测 / 日/章/夜航预算硬闸、`context_meta.v2` 上下文按块裁剪、IPC zod 参数校验 |
-| 测试门槛 | **85% per-file** + Chromium 11 张基线 + 真实 Electron 20 张 1280×900 页面基线，当前语句 96.92% / 分支 89.86% |
+| 测试门槛 | **85% per-file** + Chromium 11 张基线 + 真实 Electron 20 张 1280×900 页面基线，当前语句 96.92% / 分支 89.78% |
 | 尚未实现 | 插件 HMR 的内存状态保持（DB 状态仍会保留）、更多第三方市场内容 |
 
 > 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
@@ -33,7 +33,7 @@ InkCube 不是「一键出书机」，而是一个**确定性的创作工作台*
 - **DeepSeek**：默认 `https://api.deepseek.com`，支持 OpenAI Chat / OpenAI Responses；Anthropic Messages 使用 `https://api.deepseek.com/anthropic` 作为 Anthropic 兼容 Base URL
 - **OpenAI 兼容**：Chat Completions 或 Responses，自定义 Base URL
 - **Anthropic 兼容**：Messages API，默认 `anthropic-version: 2026-10-21`，新模型默认不发送 temperature
-- **OpenCode Inference**：OpenAI Chat / OpenAI Responses / Anthropic Messages 三种接口族；自动为每个 provider 实例生成并发送 `x-opencode-session` 稳定会话头，避免 `MissingSessionID`。
+- **OpenCode Go**：OpenAI Chat / OpenAI Responses / Anthropic Messages 三种接口族；默认 `https://opencode.ai/inference/go/openai/v1`，Anthropic 族使用 `/inference/go/anthropic/v1`；自动为每个 provider 实例生成并发送 `x-opencode-session` 稳定会话头，避免 `MissingSessionID`。默认模型 `deepseek-v4.1-flash` / `mimo-v2.6-pro`，上下文 1M、输出上限 128K。
 
 可配置 Base URL、模型 ID、API Key，并使用“测试连接”读取 `/models` 并各发一次最小非流式/流式补全验证。密钥只写系统钥匙串。设置页还可开关 SSE 流式、选择思考模式和推理强度；不同模型支持的 effort 值不同，界面会明确提示 `none/minimal` 或 `thinking.disabled` 可能被特定模型拒绝。
 

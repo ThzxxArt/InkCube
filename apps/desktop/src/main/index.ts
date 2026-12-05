@@ -817,6 +817,16 @@ function modelPrices(): Map<string, ModelPrice> {
   return prices
 }
 
+/**
+ * 只有明确声明了空 reasoningEfforts 的模型才不应发送 effort。
+ * 未收录的模型保持向后兼容：允许发送。
+ */
+function modelSupportsEffort(modelId: string): boolean {
+  const model = loadModelConfig()?.models.find((item) => item.id === modelId)
+  if (!model || model.reasoningEfforts === undefined) return true
+  return model.reasoningEfforts.length > 0
+}
+
 function modelCapabilitiesPath(): string {
   return join(app.getPath('userData'), 'model-capabilities.json')
 }
@@ -1053,6 +1063,7 @@ function createNightModel(
           maxTokens: prompt.maxTokens,
           stream: settings.stream,
           thinking: settings.thinking,
+          includeEffort: modelSupportsEffort(model),
           signal: controller?.signal,
         })
         const price = prices.get(model) ?? FALLBACK_PRICE
@@ -1400,6 +1411,7 @@ async function replayTraceRun(
       ...(replay.thinking !== undefined
         ? { thinking: replay.thinking as LlmSettings['thinking'] }
         : {}),
+      includeEffort: modelSupportsEffort(model),
       signal: controller.signal,
     })
     const price = modelPrices().get(model) ?? FALLBACK_PRICE

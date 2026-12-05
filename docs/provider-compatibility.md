@@ -74,7 +74,33 @@
 - 错误帧、缺失 usage、非 JSON 心跳、空响应
 - 请求字段：DeepSeek `thinking` + `reasoning_effort` / `reasoning.effort`；OpenAI `reasoning_effort` / `reasoning.effort`；Anthropic `thinking` + `output_config.effort`
 
-## 5. 结论边界
+## 5. OpenCode Go 实测（2026-12-05）
+
+- OpenAI Base URL：`https://opencode.ai/inference/go/openai/v1`
+- Anthropic Base URL：`https://opencode.ai/inference/go/anthropic/v1`
+- 固定模型：`deepseek-v4.1-flash`、`mimo-v2.6-pro`
+- 两个模型上下文：**1M**；最大输出按 InkCube 配置固定为 **128K**（不采用目录里的 384K/131072 差异）
+- 所有请求必须带稳定的 `x-opencode-session: ses_...`
+
+| 接口 | deepseek-v4.1-flash | mimo-v2.6-pro |
+| --- | --- | --- |
+| OpenAI Chat 非流式 | ✅ | ✅ |
+| OpenAI Chat 流式 | ✅ | ✅ |
+| OpenAI Responses 非流式 | ✅ | ✅ |
+| OpenAI Responses 流式 | ✅ | ✅ |
+| Anthropic Messages 非流式 | ✅ | ✅ |
+| Anthropic Messages 流式 | ✅ | ✅ |
+
+思考行为：
+
+- `deepseek-v4.1-flash` 支持 `low / high / max` 三档；实测同一提示词的 reasoning token 随档位上升。
+- `mimo-v2.6-pro` 只有思考开/关，没有强度分级；传 `low/high/max` 不报错，但不会被当作稳定的三档强度。
+- 两个模型在 Chat 中均可用 `reasoning_effort: "none"` 关闭思考。
+- `mimo-v2.6-pro` 的请求会在 InkCube 中被标记为“无 effort”；即使界面选择了 effort，也不会把该字段发给 MiMo。
+
+> 以上仅代表 OpenCode Go 在实测日的行为；模型目录中的上下文/输出上限与实际网关可能变化，InkCube 以设置页/能力表为准。
+
+## 6. 结论边界
 
 - 以上只代表该网关在实测日的行为，不代表 DeepSeek / OpenAI / Anthropic 官方端点。
 - 官方端点各自有模型级能力差异，例如部分 GPT-6.1 Sol 不支持 `none/minimal`，部分 Claude 5.5 不接受 `thinking.disabled`。

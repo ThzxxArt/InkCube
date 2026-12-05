@@ -13,6 +13,7 @@ models:
     supportsTools: true
     supportsJson: true
     supportsThinking: true
+    reasoningEfforts: [low, high, max]
     price:
       inputPerMTok: 0.7
       outputPerMTok: 2.8
@@ -23,7 +24,31 @@ models:
     supportsTools: true
     supportsJson: true
     supportsThinking: true
+    reasoningEfforts: [low, high, max]
     price:
       inputPerMTok: 2.4
       outputPerMTok: 9.6
       cacheHitPerMTok: 0.48
+  # OpenCode Go 实测模型：只使用这两个模型。
+  - id: deepseek-v4.1-flash
+    context: 1000000
+    maxOutput: 128000
+    supportsTools: true
+    supportsJson: true
+    supportsThinking: true
+    reasoningEfforts: [low, high, max]
+    price:
+      inputPerMTok: 0.15
+      outputPerMTok: 0.6
+      cacheHitPerMTok: 0.003
+  - id: mimo-v2.6-pro
+    context: 1000000
+    maxOutput: 128000
+    supportsTools: true
+    supportsJson: true
+    supportsThinking: true
+    reasoningEfforts: []
+    price:
+      inputPerMTok: 0.435
+      outputPerMTok: 0.87
+      cacheHitPerMTok: 0.003625

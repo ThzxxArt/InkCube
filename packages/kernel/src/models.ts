@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { InkError } from '@inkcube/contract'
 import type { ModelCapability, ModelsConfig } from '@inkcube/contract'
 
+const effortSchema = z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
 const modelSchema = z
   .object({
     id: z.string().min(1),
@@ -12,6 +14,7 @@ const modelSchema = z
     supportsTools: z.boolean(),
     supportsJson: z.boolean(),
     supportsThinking: z.boolean(),
+    reasoningEfforts: z.array(effortSchema).optional(),
     price: z
       .object({
         inputPerMTok: z.number().nonnegative(),

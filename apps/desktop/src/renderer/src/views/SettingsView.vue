@@ -143,8 +143,8 @@ const providerDefaults: Record<
     opencodeFamily: 'anthropic',
   },
   opencode: {
-    baseUrl: 'https://opencode.ai/inference/openai/v1',
-    models: { drafter: 'kimi-k3', reviewer: 'claude-sonnet-5-5' },
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    models: { drafter: 'deepseek-v4.1-flash', reviewer: 'mimo-v2.6-pro' },
     opencodeFamily: 'openai',
   },
 }
@@ -345,8 +345,8 @@ watch(llmOpencodeFamily, (family) => {
   if (!llmBaseUrl.value.startsWith('https://opencode.ai/inference/')) return
   llmBaseUrl.value =
     family === 'anthropic'
-      ? 'https://opencode.ai/inference/anthropic/v1'
-      : 'https://opencode.ai/inference/openai/v1'
+      ? 'https://opencode.ai/inference/go/anthropic/v1'
+      : 'https://opencode.ai/inference/go/openai/v1'
 })
 
 watch(
@@ -437,8 +437,9 @@ watch(
         <p class="panel-note">
           自动 = 不发送思考字段。DeepSeek 默认开启思考；关闭时发送 thinking.disabled。OpenAI 使用
           reasoning_effort；Anthropic 使用 thinking + output_config.effort。不同模型支持的 effort
-          值不同，none/minimal 可能被部分模型拒绝；部分 Claude 5.5 / Opus 5.5 也不接受
-          thinking.disabled。
+          值不同，none/minimal 可能被部分模型拒绝，部分 Claude 5.5 / Opus 5.5 也不接受
+          thinking.disabled。effort = default 时开启思考会发送 high（仅对支持 effort 的模型）；
+          无推理分级的模型只发送开启/关闭。
         </p>
         <p class="panel-note">
           兼容接口只依赖 Base URL 与模型 ID；Anthropic 新模型默认不发送 temperature。
@@ -478,6 +479,16 @@ watch(
               <p class="mono ink-muted">
                 价格 入 {{ model.price.inputPerMTok }} / 出 {{ model.price.outputPerMTok }} / 命中
                 {{ model.price.cacheHitPerMTok }} 每百万 tok
+              </p>
+              <p class="ink-muted">
+                推理强度：
+                {{
+                  model.reasoningEfforts === undefined
+                    ? '未知（按提供商默认）'
+                    : model.reasoningEfforts.length
+                      ? model.reasoningEfforts.join(' / ')
+                      : '仅开/关（无强度分级）'
+                }}
               </p>
             </article>
           </div>

@@ -899,6 +899,8 @@ export interface ModelCapability {
   supportsTools: boolean
   supportsJson: boolean
   supportsThinking: boolean
+  /** 支持的 reasoning effort 档位；空数组表示只有开/关，没有强度分级 */
+  reasoningEfforts?: LlmReasoningEffort[]
   price: {
     inputPerMTok: number
     outputPerMTok: number

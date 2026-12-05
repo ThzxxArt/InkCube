@@ -123,7 +123,12 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (request.temperature !== undefined && shouldSendTemperature(request.thinking)) {
       body.temperature = request.temperature
     }
-    const effort = reasoningEffort(request.thinking)
+    const effort =
+      request.includeEffort === false
+        ? request.thinking?.mode === 'off'
+          ? 'none'
+          : undefined
+        : reasoningEffort(request.thinking)
     if (effort) body.reasoning_effort = effort
     if (this.style === 'deepseek') {
       const thinking = deepSeekThinking(request.thinking)
@@ -204,7 +209,12 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (request.temperature !== undefined && shouldSendTemperature(request.thinking)) {
       body.temperature = request.temperature
     }
-    const effort = reasoningEffort(request.thinking)
+    const effort =
+      request.includeEffort === false
+        ? request.thinking?.mode === 'off'
+          ? 'none'
+          : undefined
+        : reasoningEffort(request.thinking)
     if (effort) body.reasoning = { effort }
     if (this.style === 'deepseek' && request.thinking?.mode === 'off' && !effort) {
       body.reasoning = { effort: 'none' }

@@ -21,6 +21,8 @@ export interface CompletionRequest {
   stream?: boolean
   /** 思考/推理控制；auto 表示不发送，交给提供商默认值 */
   thinking?: LlmThinkingSettings
+  /** false 时不发送 effort（只保留 none 关闭）；用于无推理分级的模型 */
+  includeEffort?: boolean
   onDelta?: (event: ProviderDelta) => void
 }
 

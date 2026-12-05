@@ -98,7 +98,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       body.temperature = request.temperature
     }
     applyThinking(body, request.thinking)
-    const effort = thinkingEffort(request.thinking)
+    const effort = request.includeEffort === false ? undefined : thinkingEffort(request.thinking)
     if (effort) body.output_config = { effort }
 
     const response = await this.fetchImpl(`${this.baseUrl}/messages`, {

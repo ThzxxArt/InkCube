@@ -65,11 +65,11 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
   },
   opencode: {
     provider: 'opencode',
-    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     apiVersion: '2026-10-21',
     openaiMode: 'chat',
     opencodeFamily: 'openai',
-    models: { drafter: 'kimi-k3', reviewer: 'claude-sonnet-5-5' },
+    models: { drafter: 'deepseek-v4.1-flash', reviewer: 'mimo-v2.6-pro' },
     stream: false,
     thinking: {
       mode: 'auto',
@@ -129,8 +129,8 @@ export function saveLlmSettings(path: string, settings: LlmSettings): void {
 
 export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
   return family === 'anthropic'
-    ? 'https://opencode.ai/inference/anthropic/v1'
-    : 'https://opencode.ai/inference/openai/v1'
+    ? 'https://opencode.ai/inference/go/anthropic/v1'
+    : 'https://opencode.ai/inference/go/openai/v1'
 }
 
 export function createLlmProvider(settings: LlmSettings, apiKey: string): ProviderTransport {
