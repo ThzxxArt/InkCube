@@ -366,6 +366,66 @@ describe('15 门控 × 4 夹具', () => {
     expect(() => evaluateGate('PG-99' as never, baseContext())).toThrow('未知门控')
   })
 
+  it('插件声明式门控参与求值并独立返回 XG', () => {
+    const context = baseContext()
+    if (context.plan) context.plan.pov = '不在场的人'
+    context.externalGates = [
+      {
+        id: 'XG-test-regex',
+        title: '测试正则门控',
+        severity: 'advisory',
+        order: 10,
+        appliesTo: ['P3'],
+        rules: [
+          {
+            code: 'R-X-01',
+            pattern: '雾',
+            message: '插件禁词',
+            severity: 'advisory',
+          },
+        ],
+      },
+      {
+        id: 'XG-test-pov',
+        title: '测试 POV 门控',
+        severity: 'advisory',
+        order: 11,
+        appliesTo: ['P3'],
+        rules: [{ kind: 'pov-absent', code: 'R-P-11', message: 'POV 缺席' }],
+      },
+    ]
+    const report = evaluateGates(context)
+    expect(report.advisory.some((finding) => finding.gate === 'XG-test-regex')).toBe(true)
+    expect(report.advisory.some((finding) => finding.gate === 'XG-test-pov')).toBe(true)
+    expect(report.pass).toBe(true)
+  })
+
+  it('插件 blocking 门控会阻断，非法正则只产生 advisory', () => {
+    const context = baseContext()
+    context.externalGates = [
+      {
+        id: 'XG-test-block',
+        title: '测试阻断门控',
+        severity: 'blocking',
+        order: 10,
+        appliesTo: ['P3'],
+        rules: [{ code: 'R-X-02', pattern: '雾', message: '必须失败' }],
+      },
+      {
+        id: 'XG-test-bad',
+        title: '测试坏正则',
+        severity: 'advisory',
+        order: 11,
+        appliesTo: ['P3'],
+        rules: [{ code: 'R-X-03', pattern: '(', message: '坏正则' }],
+      },
+    ]
+    const report = evaluateGates(context)
+    expect(report.pass).toBe(false)
+    expect(report.blocking.some((finding) => finding.gate === 'XG-test-block')).toBe(true)
+    expect(report.advisory.some((finding) => finding.code === 'INK_RULEPACK_INVALID')).toBe(true)
+  })
+
   it('门控边界分支', () => {
     const cases: Array<[string, (context: GateContext) => void, boolean]> = [
       [

@@ -6,6 +6,14 @@ export const povGate = defineGate({
   severity: 'advisory',
   order: 110,
   appliesTo: ['P3', 'P5'],
+  rules: [
+    {
+      kind: 'pov-absent',
+      code: 'R-P-11',
+      message: '章卡视角人物未在正文出现',
+      severity: 'advisory',
+    },
+  ],
 })
 
 export default definePlugin({

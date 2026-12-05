@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -162,6 +162,59 @@ describe('seven-step archive', () => {
     }
   })
 
+  it('complete 恢复补齐未提交的 chapter / archive_digest / revision', () => {
+    const { root, projectId, handle } = project()
+    try {
+      const content = '# 第9章 归位\n\n正文。'
+      const contentHash = sha256(content)
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'chapters/chapter-009.md'), content)
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid: 'tx-complete-db',
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 9,
+          title: '归位',
+          score: 130,
+          files: [{ path: 'chapters/chapter-009.md', hash: contentHash, size: content.length }],
+        })}\n`,
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.complete).toContain('tx-complete-db')
+      const chapter = handle.database.db
+        .prepare(
+          'SELECT status, title, score, content_hash FROM chapter WHERE project_id = ? AND no = 9',
+        )
+        .get(projectId) as {
+        status: string
+        title: string
+        score: number
+        content_hash: string
+      }
+      expect(chapter).toMatchObject({
+        status: 'done',
+        title: '归位',
+        score: 130,
+        content_hash: contentHash,
+      })
+      const digest = handle.database.db
+        .prepare(
+          'SELECT count(*) AS count FROM archive_digest WHERE project_id = ? AND chapter_no = 9',
+        )
+        .get(projectId) as { count: number }
+      expect(digest.count).toBe(1)
+      const revisions = handle.database.db
+        .prepare('SELECT count(*) AS count FROM revision WHERE project_id = ? AND chapter_no = 9')
+        .get(projectId) as { count: number }
+      expect(revisions.count).toBe(1)
+    } finally {
+      handle.close()
+    }
+  })
+
   it('无 journal 恢复为空；缺项目 / 越界路径归档失败', async () => {
     const { root, handle } = project()
     try {
@@ -264,6 +317,74 @@ describe('seven-step archive', () => {
             .get(projectId) as { status: string }
         ).status,
       ).toBe('P3')
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('recover 处理无 files / 无 projectId / 无章节文件 / 标题回退', () => {
+    const { root, projectId, handle } = project()
+    try {
+      const summaryOnly = 'summary/ch009.card.yaml'
+      mkdirSync(join(root, 'summary'), { recursive: true })
+      writeFileSync(join(root, summaryOnly), 'x')
+      const noHeading = '正文没有标题。'
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'chapters/chapter-010.md'), noHeading)
+      const records = [
+        { type: 'tx.pending', txid: 'no-files', at: new Date().toISOString() },
+        {
+          type: 'tx.pending',
+          txid: 'summary-only',
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 9,
+          files: [{ path: summaryOnly, hash: sha256('x'), size: 1 }],
+        },
+        {
+          type: 'tx.pending',
+          txid: 'no-heading',
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 10,
+          files: [{ path: 'chapters/chapter-010.md', hash: sha256(noHeading), size: 8 }],
+        },
+        {
+          type: 'tx.pending',
+          txid: 'partial-no-project',
+          at: new Date().toISOString(),
+          chapterNo: 11,
+          files: [{ path: 'chapters/chapter-011.md', hash: 'missing', size: 1 }],
+        },
+      ]
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        records.map((record) => JSON.stringify(record)).join('\n'),
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.untouched).toContain('no-files')
+      expect(report.complete).toContain('summary-only')
+      expect(report.complete).toContain('no-heading')
+      expect(report.untouched).toContain('partial-no-project')
+      const chapter = handle.database.db
+        .prepare('SELECT title, score FROM chapter WHERE project_id = ? AND no = 10')
+        .get(projectId) as { title: string; score: number | null }
+      expect(chapter.title).toBe('第10章')
+      expect(chapter.score).toBeNull()
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('无 journal 文件时恢复为空', () => {
+    const { root, handle } = project()
+    try {
+      rmSync(join(root, 'journal.jsonl'), { force: true })
+      expect(new ArchiveService(root, handle.database).recover()).toEqual({
+        complete: [],
+        untouched: [],
+        partial: [],
+      })
     } finally {
       handle.close()
     }

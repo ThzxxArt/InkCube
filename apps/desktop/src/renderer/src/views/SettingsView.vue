@@ -344,6 +344,7 @@ async function clearKey(): Promise<void> {
   await window.ink.secrets.clear()
   keyConfigured.value = false
   keyTail.value = null
+  apiKey.value = ''
   message.success('已清除系统钥匙串中的 API Key')
 }
 

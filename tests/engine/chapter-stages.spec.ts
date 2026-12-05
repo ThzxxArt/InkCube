@@ -193,6 +193,22 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('修订轮次上限、空章修订与空章机检均拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      service.incrementRevisionRound(root, 1)
+      service.incrementRevisionRound(root, 1)
+      service.incrementRevisionRound(root, 1)
+      await expect(stages.suggest(root, project, 1, fakeModel())).rejects.toThrow(InkError)
+      expect(() => stages.applyRevision(root, 1, DRAFT)).toThrow(InkError)
+      service.saveDraft(root, 2, '')
+      expect(() => stages.check(root, 2)).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5 建议模式不落盘，接受后才写 P5', async () => {
     const { service, root, project } = setup()
     try {
@@ -521,6 +537,28 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           fakeModel({ ledger: '{bad}' }),
         ),
       ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P6 机检保留同正文语义失败并阻断', () => {
+    const { service, root } = setup()
+    try {
+      service.markStage(root, 1, 'P4')
+      const chapter = service.readChapter(root, 1)
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        chapter: 1,
+        subjectHash: chapter.contentHash,
+        semantic: [{ id: 'SEM-01', pass: false, note: '人物状态冲突' }],
+      })
+      const report = new ChapterStageService(service).check(root, 1)
+      expect(report.pass).toBe(false)
+      expect(report.blocking.some((finding) => finding.code === 'SEM-01')).toBe(true)
+      expect(service.readCheck(root, 1)?.semantic).toEqual([
+        { id: 'SEM-01', pass: false, note: '人物状态冲突' },
+      ])
     } finally {
       service.closeAll()
     }

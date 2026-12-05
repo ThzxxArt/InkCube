@@ -495,12 +495,23 @@ async function generate(): Promise<void> {
       : `未归档 · ${report.score} 分 / ${report.blocking} 个阻断项`
     message.success(report.archived ? '本章生成并归档' : '本章已生成，仍有阻断项')
   } catch (error) {
-    generationProgress.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      /abort|中止/u.test(error instanceof Error ? error.message : String(error))
+    generationProgress.value = aborted ? '生成已中止，草稿保留' : ''
+    message[aborted ? 'info' : 'error'](
+      aborted ? '生成已中止' : error instanceof Error ? error.message : String(error),
+    )
   } finally {
     unsubscribe()
     generating.value = false
   }
+}
+
+async function cancelGeneration(): Promise<void> {
+  if (!projectId.value || !window.ink) return
+  generationProgress.value = '正在中止生成…'
+  await window.ink.run.cancel(`chapter:${projectId.value}:${chapterNo.value}`)
 }
 
 async function confirmReopen(): Promise<void> {
@@ -604,6 +615,11 @@ watch(text, () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShortcut)
+  // 离开页面前把尚未落盘的输入立即保存，避免 800ms 防抖窗口丢稿。
+  if (ready.value && canEdit.value && projectId.value) {
+    const current = chapterStore.current?.text ?? ''
+    if (text.value !== current) void save()
+  }
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
 })
@@ -645,6 +661,9 @@ onBeforeUnmount(() => {
         <n-button v-else :loading="saveState === 'saving'" @click="save">保存草稿</n-button>
         <n-button v-if="!isDone" :loading="generating" secondary @click="generate"
           >生成这一章</n-button
+        >
+        <n-button v-if="generating" type="warning" secondary @click="cancelGeneration"
+          >中止生成</n-button
         >
         <n-button v-if="!isDone" type="primary" @click="submit">提交 P4 评审</n-button>
       </div>

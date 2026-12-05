@@ -29,8 +29,13 @@
 - **第三方兼容与上限配置**：模型目录默认请求 `{baseUrl}/models`，404/405 时逐级去掉 `/v1`、`/anthropic`、`/openai` 等后缀回退父路径与根目录；设置页可显式填写模型目录 URL。OpenAI Chat 输出上限字段可选 `auto`/`max_tokens`/`max_completion_tokens`。执笔/评审模型可分别覆盖上下文与最大输出，覆盖值应用到 `assembleContext`、`max_tokens`/`max_output_tokens`、测试连接与轨迹回放，保存前校验 `maxOutput ≤ context`。
 - **导出与视觉**：Markdown/DOCX 可选目录；Naive UI 全局中文 locale；真实 Electron 新增蓝图编辑、伏笔状态、账本纠正、模型能力表 4 张截图。
 - **统一桌面布局规范**：改用与组件库兼容的 `@unocss/reset/tailwind-compat.css`，移除按钮背景覆盖补丁；主舞台统一使用 `--ink-layout-gutter`（24/20/16px）与 `scrollbar-gutter: stable both-edges`，页面不再各写 `max-width`；所有 `auto-fill` 栅格使用 `minmax(min(100%, Npx), 1fr)`；底栏固定 92px 并支持 1080/900 两档堆叠；路由切换自动回顶。Electron 主链路在 1024 / 1440 / 1920 三种宽度逐页断言文档、主舞台、页面、底栏无横向/纵向溢出，且左右至少 16px、底栏至少 8px 安全边距。
+- **链路真实性整改**：修复 `pipelineArchive` IPC 校验把第 2 个 `chapterNo` 判为非法导致指挥台“归档并结束”不可用；归档/恢复事务补齐章节、`archive_digest`、`revision` 与 `pipeline_state=done`；文件 readback 移到 DB 提交前，DB readback 放入同一事务；备份覆盖 `summary/handoff/reviews/ledger/plans/checks` 等全部受影响目录，partial 回滚后清理 staging。
+- **全流程生成补全**：单章生成与夜航在桌面端开启 P6 语义 5 项、P7 模型抽取账本 delta、P8 定稿摘要/交接并写 `reviews/chNNN.final.yaml`；P3/P4 或 P6 未通过时不再继续写账本；插件声明式 `XG-*` 门控进入真实求值。
+- **项目包恢复 / 密钥 / 导入**：书架新增 `.inkproject` 恢复入口，恢复后自动注册书架；设置页与夜航面板共用当前 Provider 密钥引用，清除 Key 同时删除新旧引用；导入既有稿到已有项目时追加到最后一章之后，不再覆盖旧稿。
+- **编辑与长任务**：章节/夜航/蓝图支持真实中止；离开稿件台前立即 flush 自动保存；URL 中的项目 ID 会同步到当前项目，避免直接打开深链时显示错误项目；章卡表可编辑完整字数区间；命令面板新增命令、章节与实体跳转。
+- **测试基线**：422 个 Vitest / 60 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 2 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言）；覆盖率语句 96.35% / 分支 89.06% / 函数 97.52% / 行 97.26%。
 - **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。真实 Agnes 网关实测矩阵见 `docs/provider-compatibility.md`。
-- **测试基线**：410 个 Vitest / 60 文件；26 个 Chromium E2E（14 交互 + 12 视觉）；真实 Electron 2 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言）；覆盖率语句 96.82% / 分支 89.65% / 函数 97.83% / 行 97.62%。
+- **测试基线（历史）**：基线从 410 个 Vitest / 26 个 Chromium E2E 增长到本轮 422 / 27；历史覆盖率记录见上方最新一条。
 
 - **M2 工作台数据层**：`WorkspaceService` 书架/打开/章节读写/质量/归档/轨迹；主进程 IPC 全部接真实 SQLite 与文件；章卡表读写 `plans/`，设定集读写 `ledger_entity`（实体只增不删）。
 - **流水线提交**：`pipelineSubmit` 接真实章节号、项目字数/质量阈值、评审产物与摘要/交接；`idemKey` 去重，`gate_result` + `pipeline_state` 落库，P4 提交不再硬编码第 1 章。

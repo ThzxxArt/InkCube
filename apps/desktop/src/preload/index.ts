@@ -15,6 +15,7 @@ const api: InkBridge = {
     delete: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectDelete, input),
     copy: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCopy, input),
     createSample: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectSample, input),
+    restore: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectRestore, input),
     confirmStyle: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectConfirmStyle, id),
     reconciliation: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectRecovery, id),
     acknowledgeRecovery: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectAcknowledgeRecovery, id),

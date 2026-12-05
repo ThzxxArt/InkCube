@@ -8,8 +8,13 @@ import { EncryptedFileKeychain } from '@inkcube/kernel'
  */
 export function createSafeStorageKeychain(): EncryptedFileKeychain | null {
   if (!safeStorage.isEncryptionAvailable()) return null
-  return new EncryptedFileKeychain(join(app.getPath('userData'), 'secrets.json'), {
-    encrypt: (value) => safeStorage.encryptString(value).toString('base64'),
-    decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')),
-  })
+  try {
+    return new EncryptedFileKeychain(join(app.getPath('userData'), 'secrets.json'), {
+      encrypt: (value) => safeStorage.encryptString(value).toString('base64'),
+      decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')),
+    })
+  } catch {
+    // 密钥文件损坏或系统钥匙串不可用时不要让应用无法启动。
+    return null
+  }
 }

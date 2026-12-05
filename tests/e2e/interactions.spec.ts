@@ -160,6 +160,16 @@ test('书架导入既有稿：选择文件后预览章节边界', async ({ page 
   await expect(page.locator('.import-preview')).toContainText('第二章 灯')
 })
 
+test('书架恢复 .inkproject 弹窗可打开', async ({ page }) => {
+  await page.goto('/#/')
+  await page.waitForSelector('.project-card')
+  await page.getByRole('button', { name: '恢复项目包' }).click()
+  await page.waitForSelector('.entity-modal')
+  await expect(page.locator('.entity-modal')).toContainText('恢复 .inkproject 项目包')
+  await page.locator('.entity-modal').getByRole('button', { name: '取消' }).click()
+  await expect(page.locator('.entity-modal')).toBeHidden()
+})
+
 test('质量台生成投稿包并展示 13 项自查', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')

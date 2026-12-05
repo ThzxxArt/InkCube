@@ -83,6 +83,12 @@ async function acceptBlueprint(): Promise<void> {
   }
 }
 
+async function cancelBlueprint(): Promise<void> {
+  if (!projectId.value || !window.ink) return
+  blueprintProgress.value = '正在中止蓝图生成…'
+  await window.ink.run.cancel(`blueprint:${projectId.value}`)
+}
+
 async function generateBlueprint(): Promise<void> {
   await runBlueprintGeneration(false)
 }
@@ -109,8 +115,13 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
     await store.load()
     await loadData()
   } catch (error) {
-    blueprintProgress.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      /abort|中止/u.test(error instanceof Error ? error.message : String(error))
+    blueprintProgress.value = aborted ? '蓝图生成已中止' : ''
+    message[aborted ? 'info' : 'error'](
+      aborted ? '蓝图生成已中止' : error instanceof Error ? error.message : String(error),
+    )
   } finally {
     unsubscribe()
     blueprintLoading.value = false
@@ -185,6 +196,9 @@ onMounted(() => {
         >
         <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
           >生成蓝图</n-button
+        >
+        <n-button v-if="blueprintLoading" type="warning" secondary @click="cancelBlueprint"
+          >中止蓝图</n-button
         >
         <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>

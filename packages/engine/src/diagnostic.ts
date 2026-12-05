@@ -78,10 +78,18 @@ export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
       totalMemory: input.runtime?.totalMemory ?? totalmem(),
       freeMemory: input.runtime?.freeMemory ?? freemem(),
     },
-    plugins: input.plugins.map((plugin) => ({
-      ...plugin,
-      permissions: redactValue(plugin.permissions, input.projectRoot) as Record<string, unknown>,
-    })),
+    plugins: input.plugins.map((plugin) => {
+      const copy = { ...plugin }
+      delete copy.path
+      if (copy.lastError) {
+        copy.lastError = redactValue(copy.lastError, input.projectRoot) as string
+      }
+      copy.permissions = redactValue(plugin.permissions, input.projectRoot) as Record<
+        string,
+        unknown
+      >
+      return copy
+    }),
     project: null,
     database: null,
   }

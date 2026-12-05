@@ -19,6 +19,7 @@ export interface UiMetadata {
   slot: UiSlot
   id: string
   title: string
+  tokens?: Record<string, string>
 }
 
 export interface SandboxContributions {

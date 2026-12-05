@@ -112,7 +112,12 @@ export class SandboxContext implements PluginContext {
   }
 
   registerUi(slot: UiSlot, contribution: UiContribution): void {
-    const metadata: UiMetadata = { slot, id: contribution.id, title: contribution.title }
+    const metadata: UiMetadata = {
+      slot,
+      id: contribution.id,
+      title: contribution.title,
+      ...(contribution.tokens ? { tokens: contribution.tokens } : {}),
+    }
     this.contributions.ui.push(metadata)
   }
 

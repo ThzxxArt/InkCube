@@ -75,12 +75,25 @@ export interface AgentDefinitionLike {
   budget: { maxCallsPerChapter: number; maxTokensPerChapter: number }
 }
 
+export interface GateRuleLike {
+  code: string
+  pattern?: string
+  flags?: string
+  message: string
+  severity?: 'blocking' | 'advisory'
+  minMatches?: number
+  /** pov-absent: 章卡 pov 必须出现在正文中；regex: 默认规则 */
+  kind?: 'regex' | 'pov-absent'
+}
+
 export interface GateDefinitionLike {
   id: GateId
   title: string
   severity: 'blocking' | 'advisory'
   order: number
   appliesTo: Stage[]
+  /** 可被宿主同步求值的声明式规则；插件无需依赖引擎内部实现。 */
+  rules?: GateRuleLike[]
 }
 
 export interface StageDefinitionLike {
@@ -94,6 +107,7 @@ export interface UiContribution {
   id: string
   title: string
   component: unknown
+  tokens?: Record<string, string>
 }
 
 export function definePlugin(definition: PluginDefinition): PluginDefinition {

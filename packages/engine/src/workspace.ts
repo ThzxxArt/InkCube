@@ -65,7 +65,7 @@ import { detectAll, RULE_CODE_MAP, type LedgerSnapshot } from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
-import { evaluateGates, type GateReview } from './gates.js'
+import { evaluateGates, type GateReview, type PluginGateDefinition } from './gates.js'
 import type { RawChapter } from './import.js'
 import type { NightRunReport } from './nightrun.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
@@ -126,16 +126,41 @@ export interface LedgerDeltaResult {
   deltaPath: string
 }
 
+export interface GateArtifactSnapshot {
+  schema: string
+  hash: string
+  path?: string
+}
+
+export type GateArtifacts = Partial<
+  Record<
+    | 'project'
+    | 'world_plan'
+    | 'chapter_plan'
+    | 'draft'
+    | 'review'
+    | 'check'
+    | 'ledger'
+    | 'final'
+    | 'summary'
+    | 'handoff',
+    GateArtifactSnapshot
+  >
+>
+
 export class WorkspaceService {
   private readonly handles = new Map<string, ProjectHandle>()
   private readonly projects = new ProjectService()
   private readonly resourcesDir: string
 
+  private readonly pluginGates?: () => PluginGateDefinition[]
+
   constructor(
     private readonly shelfPath: string,
-    options: { resourcesDir?: string } = {},
+    options: { resourcesDir?: string; pluginGates?: () => PluginGateDefinition[] } = {},
   ) {
     this.resourcesDir = options.resourcesDir ?? resolve('resources')
+    this.pluginGates = options.pluginGates
     mkdirSync(dirname(shelfPath), { recursive: true })
   }
 
@@ -174,6 +199,10 @@ export class WorkspaceService {
 
   closeAll(): void {
     for (const root of [...this.handles.keys()]) this.close(root)
+  }
+
+  pluginGateDefinitions(): PluginGateDefinition[] {
+    return this.pluginGates?.() ?? []
   }
 
   rootFor(projectId: string): string | undefined {
@@ -944,6 +973,99 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * 只根据真实存在的文件/DB 产物生成 PG-01 快照。
+   * 缺失的产物绝不会被伪造成“已存在”，从而避免门控假绿。
+   */
+  gateArtifacts(rootPathInput: string, chapterNo: number, subjectHash: string): GateArtifacts {
+    const { root } = this.handleFor(rootPathInput)
+    const artifacts: GateArtifacts = {
+      project: { schema: 'inkcube/project@1', hash: subjectHash },
+    }
+    const yamlAt = (directory: string, filename: string): Record<string, unknown> | null =>
+      readYamlObject(join(root, directory, filename))
+    const add = (
+      key: keyof GateArtifacts,
+      fallbackSchema: string,
+      value: Record<string, unknown> | null,
+      path: string,
+      hashOverride?: unknown,
+    ): void => {
+      if (!value) return
+      artifacts[key] = {
+        schema: typeof value.schema === 'string' ? value.schema : fallbackSchema,
+        hash: typeof hashOverride === 'string' && hashOverride ? hashOverride : subjectHash,
+        path,
+      }
+    }
+
+    const planPath = `plans/ch${padded(chapterNo)}.chapter.yaml`
+    add(
+      'world_plan',
+      'inkcube/world-plan@1',
+      yamlAt('plans', `ch${padded(chapterNo)}.world.yaml`),
+      `plans/ch${padded(chapterNo)}.world.yaml`,
+    )
+    add(
+      'chapter_plan',
+      'inkcube/chapter-plan@1',
+      this.readChapterPlan(root, chapterNo) as unknown as Record<string, unknown> | null,
+      planPath,
+    )
+    const chapter = this.readChapter(root, chapterNo)
+    if (chapter.text.trim()) {
+      artifacts.draft = {
+        schema: 'inkcube/draft@1',
+        hash: subjectHash,
+        path: `chapters/chapter-${padded(chapterNo)}.md`,
+      }
+    }
+    const review = this.readReview(root, chapterNo)
+    add(
+      'review',
+      'inkcube/review@1',
+      review,
+      `reviews/ch${padded(chapterNo)}.review.yaml`,
+      review?.subjectHash,
+    )
+    const check = yamlAt('checks', `ch${padded(chapterNo)}.check.yaml`)
+    add(
+      'check',
+      'inkcube/check@1',
+      check,
+      `checks/ch${padded(chapterNo)}.check.yaml`,
+      check?.subjectHash,
+    )
+    if (existsSync(join(root, 'ledger', `ch${padded(chapterNo)}.delta.yaml`))) {
+      artifacts.ledger = {
+        schema: 'inkcube/ledger@1',
+        hash: subjectHash,
+        path: `ledger/ch${padded(chapterNo)}.delta.yaml`,
+      }
+    }
+    const final = yamlAt('reviews', `ch${padded(chapterNo)}.final.yaml`)
+    add(
+      'final',
+      'inkcube/final@1',
+      final,
+      `reviews/ch${padded(chapterNo)}.final.yaml`,
+      final?.subjectHash,
+    )
+    add(
+      'summary',
+      'inkcube/summary@1',
+      yamlAt('summary', `ch${padded(chapterNo)}.card.yaml`),
+      `summary/ch${padded(chapterNo)}.card.yaml`,
+    )
+    add(
+      'handoff',
+      'inkcube/handoff@1',
+      yamlAt('handoff', `ch${padded(chapterNo)}.yaml`),
+      `handoff/ch${padded(chapterNo)}.yaml`,
+    )
+    return artifacts
+  }
+
   pipelineStatus(
     rootPathInput: string,
     chapterNo: number,
@@ -1134,10 +1256,21 @@ export class WorkspaceService {
       .get(handle.id, chapterNo) as { score: number | null; blocking_count: number } | undefined
     const previousScore = previousRow?.score ?? chapter.score ?? undefined
     const rounds = this.revisionRounds(root, chapterNo)
-    const artifact = (schema: string): { schema: string; hash: string } => ({
-      schema,
-      hash: subjectHash,
-    })
+    const artifacts = this.gateArtifacts(root, chapterNo, subjectHash)
+    const journal = (
+      handle.database.db
+        .prepare(
+          'SELECT txid, state, manifest_json FROM journal WHERE project_id = ? ORDER BY at DESC LIMIT 50',
+        )
+        .all(handle.id) as Array<{ txid: string; state: string; manifest_json: string }>
+    ).map((row) => ({
+      txid: row.txid,
+      state: row.state,
+      manifestHash: sha256(row.manifest_json),
+    }))
+    const runEvents = handle.database.db
+      .prepare('SELECT seq FROM run_event ORDER BY seq LIMIT 2000')
+      .all() as Array<{ seq: number }>
     const rawReport = evaluateGates({
       stage,
       chapterNo,
@@ -1168,18 +1301,7 @@ export class WorkspaceService {
         },
         semantic,
       },
-      artifacts: {
-        project: artifact('inkcube/project@1'),
-        world_plan: artifact('inkcube/world-plan@1'),
-        chapter_plan: plan ? artifact('inkcube/chapter-plan@1') : undefined,
-        draft: artifact('inkcube/draft@1'),
-        review: review ? artifact('inkcube/review@1') : undefined,
-        check: artifact('inkcube/check@1'),
-        ledger: artifact('inkcube/ledger@1'),
-        final: artifact('inkcube/final@1'),
-        summary: summaryCard ? artifact('inkcube/summary@1') : undefined,
-        handoff: handoff ? artifact('inkcube/handoff@1') : undefined,
-      },
+      artifacts,
       summaryCard: summaryCard ?? undefined,
       handoff: handoff ?? undefined,
       ledger,
@@ -1191,6 +1313,9 @@ export class WorkspaceService {
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,
+      journal,
+      runEvents,
+      externalGates: this.pluginGates?.(),
     })
     const report = this.applyExemptions(root, chapterNo, rawReport)
     const now = Date.now()
@@ -1251,7 +1376,7 @@ export class WorkspaceService {
         .run(
           project.id,
           chapterNo,
-          stage,
+          report.pass || currentStage === stage ? stage : currentStage,
           review?.scores ? computeScore(chapterNo, review.scores).total : chapter.score,
           report.blocking.length,
           now,
@@ -1339,7 +1464,8 @@ export class WorkspaceService {
         title: row.title,
         status: row.status,
         wordCount: row.word_count,
-        score: row.score,
+        // P4 已出分但尚未归档时，chapter.score 仍为空；质量台应显示真实评审分。
+        score: row.score ?? final?.total ?? null,
         blockingCount: row.blocking_count,
         modelScore: review ? computeScore(row.no, modelValues).total : null,
         machineTotal,
@@ -2236,6 +2362,10 @@ export class WorkspaceService {
     if (!chapter.text.trim()) {
       throw new InkError('INK_GATE_BLOCKED', '空章节不得归档')
     }
+    const stage = this.pipelineStatus(root, chapterNo).stage
+    if (stage !== 'P8' && stage !== 'P9') {
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P9 归档前必须先完成 P8 定稿')
+    }
     const report = this.submitStage(root, chapterNo, 'P9', chapter.text)
     if (!report.pass) {
       throw new InkError(
@@ -2249,7 +2379,7 @@ export class WorkspaceService {
       chapterNo,
       chapter.title,
       chapter.text,
-      chapter.score ?? undefined,
+      chapter.score ?? this.reviewDetail(root, chapterNo)?.total ?? undefined,
     )
     this.markStage(root, chapterNo, 'done')
     return receipt
@@ -2809,6 +2939,9 @@ export class WorkspaceService {
     ) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '节拍 goal/obstacle/turn 不能为空')
     }
+    if (plan.wordTarget && plan.wordTarget.min >= plan.wordTarget.max) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '章卡目标字数最小值必须小于最大值')
+    }
     this.savePlan(rootPathInput, chapterNo, {
       title: plan.title.trim(),
       pov: plan.pov?.trim() ?? '',
@@ -2861,6 +2994,11 @@ export class WorkspaceService {
   saveCheck(rootPathInput: string, chapterNo: number, check: Record<string, unknown>): string {
     const { root } = this.handleFor(rootPathInput)
     return this.writeYaml(root, 'checks', `ch${padded(chapterNo)}.check.yaml`, check)
+  }
+
+  readCheck(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
+    const { root } = this.handleFor(rootPathInput)
+    return readYamlObject(join(root, 'checks', `ch${padded(chapterNo)}.check.yaml`))
   }
 
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {
@@ -2996,9 +3134,10 @@ export class WorkspaceService {
             }
             const existing = handle.database.db
               .prepare(
-                'SELECT id, fields_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
+                'SELECT id, fields_json, status FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
               )
-              .get(handle.id, kind, name) as { id: string; fields_json: string } | undefined
+              .get(handle.id, kind, name) as
+              { id: string; fields_json: string; status: string | null } | undefined
             const fields = {
               ...parseJsonObject(existing?.fields_json ?? '{}'),
               summary: String(operation.summary ?? ''),
@@ -3008,15 +3147,19 @@ export class WorkspaceService {
                 ? JSON.stringify(operation.locked.trim())
                 : null
             if (existing) {
+              // P7 模型只能补充摘要/别称/状态，不得覆盖作者锁定的硬设定；
+              // 锁定字段的修改必须走 saveEntity + G-D 原因。
               handle.database.db
                 .prepare(
-                  `UPDATE ledger_entity SET fields_json = ?, locked_json = COALESCE(?, locked_json),
-                     status = ?, version = version + 1 WHERE id = ?`,
+                  `UPDATE ledger_entity SET aliases_json = COALESCE(?, aliases_json),
+                     fields_json = ?, status = ?, version = version + 1 WHERE id = ?`,
                 )
                 .run(
+                  Array.isArray(operation.aliases)
+                    ? JSON.stringify(operation.aliases.map(String).filter(Boolean))
+                    : null,
                   JSON.stringify(fields),
-                  locked,
-                  String(operation.status ?? 'active'),
+                  String(operation.status ?? existing.status ?? 'active'),
                   existing.id,
                 )
             } else {
@@ -3086,19 +3229,61 @@ export class WorkspaceService {
             if (!code || !title) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow.upsert 缺 code/title')
             }
-            const state = String(operation.state ?? 'advanced')
+            const existing = handle.database.db
+              .prepare(
+                `SELECT id, state, planned_payoff, paid_chapter
+                 FROM ledger_foreshadow WHERE project_id = ? AND code = ?`,
+              )
+              .get(handle.id, code) as
+              | {
+                  id: string
+                  state: string
+                  planned_payoff: number | null
+                  paid_chapter: number | null
+                }
+              | undefined
+            const state = String(operation.state ?? existing?.state ?? 'advanced')
             if (!['planted', 'advanced', 'paid', 'abandoned'].includes(state)) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow state 非法')
             }
-            const existing = handle.database.db
-              .prepare('SELECT id FROM ledger_foreshadow WHERE project_id = ? AND code = ?')
-              .get(handle.id, code) as { id: string } | undefined
+            const allowed: Record<string, string[]> = {
+              planted: ['advanced', 'paid', 'abandoned'],
+              advanced: ['paid', 'abandoned'],
+              paid: [],
+              abandoned: [],
+            }
+            if (!existing && state !== 'planted' && state !== 'advanced') {
+              throw new InkError(
+                'INK_DELTA_LEDGER_INCONSISTENT',
+                '新伏笔只能从 planted 或 advanced 开始',
+              )
+            }
+            if (existing && existing.state !== state) {
+              if (!(allowed[existing.state] ?? []).includes(state)) {
+                throw new InkError(
+                  'INK_DELTA_LEDGER_INCONSISTENT',
+                  `伏笔状态不能从 ${existing.state} 变为 ${state}`,
+                )
+              }
+            }
+            const plannedPayoff =
+              operation.plannedPayoff === undefined
+                ? (existing?.planned_payoff ?? null)
+                : Number(operation.plannedPayoff) || null
+            const paidChapter =
+              state === 'paid'
+                ? existing?.state === 'paid'
+                  ? (existing.paid_chapter ?? chapterNo)
+                  : chapterNo
+                : null
             if (existing) {
               handle.database.db
                 .prepare(
-                  'UPDATE ledger_foreshadow SET title = ?, state = ?, paid_chapter = ? WHERE id = ?',
+                  `UPDATE ledger_foreshadow
+                   SET title = ?, state = ?, planned_payoff = ?, paid_chapter = ?
+                   WHERE id = ?`,
                 )
-                .run(title, state, state === 'paid' ? chapterNo : null, existing.id)
+                .run(title, state, plannedPayoff, paidChapter, existing.id)
             } else {
               handle.database.db
                 .prepare(
@@ -3112,8 +3297,8 @@ export class WorkspaceService {
                   code,
                   title,
                   Number(operation.plantedChapter ?? chapterNo),
-                  Number(operation.plannedPayoff ?? 0) || null,
-                  state === 'paid' ? chapterNo : null,
+                  plannedPayoff,
+                  paidChapter,
                   state,
                   Number(operation.weight ?? 1),
                 )
@@ -3309,12 +3494,18 @@ export class WorkspaceService {
     if (chapters.length === 0) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '没有可导入的章节')
     }
-    const { root } = this.handleFor(rootPathInput)
+    const { root, handle } = this.handleFor(rootPathInput)
+    const maxRow = handle.database.db
+      .prepare('SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter WHERE project_id = ?')
+      .get(handle.id) as { max_no: number }
+    // 导入到已有项目时追加到最后一章之后，绝不覆盖现有正文。
+    const startChapter = Math.max(1, maxRow.max_no + 1)
     const snapshots = chapters.map((chapter, index) => {
-      const title = importHeading(chapter.title, index + 1)
+      const chapterNo = startChapter + index
+      const title = importHeading(chapter.title, chapterNo)
       return this.saveDraft(
         root,
-        index + 1,
+        chapterNo,
         `# ${title}\n\n${chapter.content}`.trimEnd(),
         'human:import',
       )

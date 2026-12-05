@@ -22,6 +22,7 @@ export function modelCatalogUrls(baseUrl: string, modelsUrl?: string): string[] 
   const explicit = modelsUrl?.trim()
   if (explicit) return [explicit]
   const trimmed = baseUrl.replace(/\/+$/u, '')
+  if (/\/models$/u.test(trimmed)) return [trimmed]
   const candidates = [`${trimmed}/models`]
   try {
     const url = new URL(trimmed)

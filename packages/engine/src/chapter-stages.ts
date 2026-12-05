@@ -6,6 +6,7 @@ import {
 } from '@inkcube/contract'
 import { computeScore, formatChapterHeading, SCORE_DIMENSIONS } from '@inkcube/domain'
 import { parseReview } from './nightrun-pipeline.js'
+import { scoreMachine } from './scoring.js'
 import type {
   ChapterSnapshot,
   LedgerDeltaOperation,
@@ -151,8 +152,50 @@ ${chapter.text}`,
   }
 
   check(root: string, chapterNo: number): GateReport {
-    const report = this.workspace.submitStage(root, chapterNo, 'P6')
-    this.workspace.markStage(root, chapterNo, 'P6')
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做一致性校验')
+    const settings = this.workspace.projectSettings(root)
+    const ledger = this.workspace.ledgerSnapshot(root)
+    const entityNames = (ledger.entities ?? []).flatMap((entity) => [
+      entity.name,
+      ...(entity.aliases ?? []),
+    ])
+    const machine = scoreMachine(chapter.text, {
+      chapterNo,
+      wordsMin: settings.wordsMin,
+      wordsMax: settings.wordsMax,
+      entityNames,
+    })
+    // P6 的 check 产物由机检生成；若正文未变，保留已跑过的 5 项语义结果。
+    const existing = this.workspace.readCheck(root, chapterNo)
+    const existingSemantic =
+      existing?.subjectHash === chapter.contentHash && Array.isArray(existing.semantic)
+        ? existing.semantic
+        : []
+    const semanticFailed = existingSemantic.some(
+      (item) => item && typeof item === 'object' && (item as { pass?: unknown }).pass === false,
+    )
+    this.workspace.saveCheck(root, chapterNo, {
+      schema: 'inkcube/check@1',
+      chapter: chapterNo,
+      subjectHash: chapter.contentHash ?? '',
+      machine: {
+        total: machine.findings.length,
+        hits: machine.findings.map((finding) => ({
+          code: finding.code,
+          severity: finding.severity,
+          count: 1,
+        })),
+      },
+      semantic: existingSemantic,
+      verdict:
+        semanticFailed || machine.findings.some((finding) => finding.severity === 'blocking')
+          ? 'fail'
+          : 'pass',
+      checkedAt: new Date().toISOString(),
+    })
+    const report = this.workspace.submitStage(root, chapterNo, 'P6', chapter.text)
+    if (report.pass) this.workspace.markStage(root, chapterNo, 'P6')
     return report
   }
 
@@ -300,6 +343,10 @@ ${chapter.text}`,
   ): Promise<FinalizeReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法定稿')
+    const stage = this.workspace.pipelineStatus(root, chapterNo).stage
+    if (stage !== 'P7' && stage !== 'P8') {
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P8 定稿前必须先完成 P7 账本同步')
+    }
     const response = await model.complete({
       purpose: 'summary',
       system: '你是 InkCube 的归档整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
@@ -317,7 +364,9 @@ ${chapter.text}`,
       schema: 'inkcube/final@1',
       chapter: chapterNo,
       subjectHash: chapter.contentHash ?? '',
+      score: this.workspace.reviewDetail(root, chapterNo)?.total ?? 0,
       summary: parsed.summary,
+      summary_card: parsed.summary,
       handoff: parsed.handoff,
       finalizedAt: new Date().toISOString(),
     })
@@ -343,6 +392,10 @@ ${chapter.text}`,
   ): Promise<LedgerSyncReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法同步账本')
+    const stage = this.workspace.pipelineStatus(root, chapterNo).stage
+    if (stage !== 'P6' && stage !== 'P7') {
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
+    }
     const response = await model.complete({
       purpose: 'ledger',
       system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
@@ -366,7 +419,7 @@ ${chapter.text}`,
     const delta = parseDelta(response.text)
     const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta)
     const report = this.workspace.submitStage(root, chapterNo, 'P7')
-    this.workspace.markStage(root, chapterNo, 'P7')
+    if (report.pass) this.workspace.markStage(root, chapterNo, 'P7')
     return { ...applied, report, costCents: response.costCents }
   }
 }

@@ -161,6 +161,18 @@ export class BlueprintPipeline {
         firstChapter: 1,
       })
     }
+    const existingForeshadows = new Set(this.workspace.foreshadows(root).map((item) => item.code))
+    for (const foreshadow of blueprint.foreshadows) {
+      if (!/^FS-\d{3,}$/iu.test(foreshadow.code)) continue
+      if (existingForeshadows.has(foreshadow.code)) continue
+      this.workspace.saveForeshadow(root, {
+        code: foreshadow.code,
+        title: foreshadow.title,
+        state: 'planted',
+        plantedChapter: 1,
+        plannedPayoff: foreshadow.payoffChapter ?? null,
+      })
+    }
 
     return {
       chapters: plans.length,

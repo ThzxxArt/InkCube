@@ -62,6 +62,10 @@ export class ContributionRegistry {
     return this.gates.get(id)
   }
 
+  listGates(): GateDefinitionLike[] {
+    return [...this.gates.values()]
+  }
+
   getStage(id: string): StageDefinitionLike | undefined {
     return this.stages.get(id)
   }

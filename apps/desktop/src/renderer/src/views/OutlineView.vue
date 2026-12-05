@@ -182,16 +182,27 @@ onMounted(() => {
         <label class="field"><span>目标</span><n-input v-model:value="form.goal" /></label>
         <label class="field"><span>核心阻力</span><n-input v-model:value="form.obstacle" /></label>
         <label class="field"><span>章末钩子</span><n-input v-model:value="form.hook" /></label>
-        <label class="field"
-          ><span>目标字数</span
-          ><n-input-number
-            :value="form.wordTarget?.min"
-            :min="1"
-            @update:value="
-              (value) =>
-                (form.wordTarget = { min: value ?? 2600, max: form.wordTarget?.max ?? 3400 })
-            "
-        /></label>
+        <label class="field">
+          <span>目标字数区间</span>
+          <div style="display: flex; gap: 8px">
+            <n-input-number
+              :value="form.wordTarget?.min"
+              :min="1"
+              @update:value="
+                (value) =>
+                  (form.wordTarget = { min: value ?? 2600, max: form.wordTarget?.max ?? 3400 })
+              "
+            />
+            <n-input-number
+              :value="form.wordTarget?.max"
+              :min="2"
+              @update:value="
+                (value) =>
+                  (form.wordTarget = { min: form.wordTarget?.min ?? 2600, max: value ?? 3400 })
+              "
+            />
+          </div>
+        </label>
       </div>
 
       <div class="panel-head">

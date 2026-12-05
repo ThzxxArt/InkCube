@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   InkError,
   RULEPACK_VERSION,
@@ -12,9 +14,9 @@ import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } fro
 import { evaluateGates } from './gates.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
-import type { ProjectSettings, WorkspaceService } from './workspace.js'
+import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
 
-export type NightModelPurpose = 'plan' | 'draft' | 'review' | 'summary'
+export type NightModelPurpose = 'plan' | 'draft' | 'review' | 'summary' | 'semantic' | 'ledger'
 
 export interface NightModelRequest {
   purpose: NightModelPurpose
@@ -48,6 +50,10 @@ export interface NightChapterInput {
   contextTokens?: number
   /** 最大输出预算；缺省按目标字数推算 */
   maxOutputTokens?: number
+  /** 额外调用模型完成 P6 的 5 项语义检查；默认关闭以保持轻量单测 */
+  semanticCheck?: boolean
+  /** 额外调用模型抽取 P7 账本 delta；默认关闭；桌面端生成时开启 */
+  syncLedger?: boolean
   onProgress?: (message: string) => void
 }
 
@@ -82,6 +88,13 @@ export interface ReviewPayload {
 interface SummaryPayload {
   summary: Record<string, unknown>
   handoff: Record<string, unknown>
+}
+
+interface SemanticPayload {
+  id: string
+  pass: boolean
+  note: string
+  quote?: string
 }
 
 const REQUIRED_SUMMARY_FIELDS = [
@@ -191,6 +204,165 @@ export class NightChapterPipeline {
       proofs: review.proofs,
       machine: { dimensions: machine.dimensions, hits: machine.hits },
     })
+    // P3/P4 未通过时不得继续 P6/P7，否则会把失败草稿写进账本。
+    const preflightContext = {
+      chapterNo,
+      projectId: project.id,
+      text: draft,
+      project: {
+        genre: project.genre,
+        platform: project.platform,
+        stylePack: project.stylePack,
+        wordsMin: settings.wordsMin,
+        wordsMax: settings.wordsMax,
+        totalChapters: project.totalChapters,
+        minScore: settings.minScore,
+        budgetCents: settings.budgetCents,
+        rootPath: project.rootPath,
+        schemaVersion: 1,
+      },
+      plan,
+      review: { subjectHash, scores, issues: review.issues, proofs: review.proofs },
+      artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
+      ledger: this.workspace.ledgerSnapshot(root),
+      prevChapterText:
+        chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
+      stylePack: project.stylePack,
+      minScore: settings.minScore,
+      rulepackVersion: RULEPACK_VERSION,
+      subjectHash,
+      externalGates: this.workspace.pluginGateDefinitions(),
+    }
+    const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
+    const preflightFindings = preflightStages.flatMap(
+      (stage) => evaluateGates({ ...preflightContext, stage }).blocking,
+    )
+    if (preflightFindings.length > 0) {
+      return {
+        score: score.total,
+        words: countChars(draft),
+        rejected: preflightFindings.length,
+        costCents: spentCents,
+        gatePass: false,
+        archived: false,
+        report: {
+          pass: false,
+          blocking: preflightFindings,
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: RULEPACK_VERSION,
+        },
+        title: plan.title,
+      }
+    }
+
+    let semantic: SemanticPayload[] = []
+    if (input.semanticCheck) {
+      progress(`第 ${chapterNo} 章：语义一致性校验`)
+      const semanticResponse = await model.complete({
+        purpose: 'semantic',
+        chapterNo,
+        modelRole: 'reviewer',
+        temperature: 0.1,
+        maxTokens: 3200,
+        system: '你是 InkCube 的连续性审稿员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+        prompt: semanticPrompt(project, chapterNo, draft),
+      })
+      spentCents += semanticResponse.costCents
+      semantic = parseSemantic(semanticResponse.text)
+      for (const item of semantic) {
+        if (!item.pass && item.quote && !draft.includes(item.quote)) {
+          throw new InkError('INK_PROOF_MISSING', `语义检查引文不在正文：${item.id}`)
+        }
+      }
+    }
+    this.workspace.saveCheck(root, chapterNo, {
+      schema: 'inkcube/check@1',
+      chapter: chapterNo,
+      subjectHash,
+      machine: {
+        total: machine.findings.length,
+        hits: machine.findings.map((finding) => ({
+          code: finding.code,
+          severity: finding.severity,
+          count: 1,
+        })),
+      },
+      semantic,
+      verdict:
+        semantic.some((item) => !item.pass) ||
+        machine.findings.some((finding) => finding.severity === 'blocking')
+          ? 'fail'
+          : 'pass',
+      checkedAt: new Date().toISOString(),
+    })
+
+    const p6Report = evaluateGates({
+      ...preflightContext,
+      stage: 'P6',
+      check: {
+        subjectHash,
+        machine: {
+          hits: machine.findings.map((finding) => ({
+            code: finding.code,
+            severity: finding.severity,
+            count: 1,
+          })),
+        },
+        semantic,
+      },
+      artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
+    })
+    if (!p6Report.pass) {
+      return {
+        score: score.total,
+        words: countChars(draft),
+        rejected: p6Report.blocking.length,
+        costCents: spentCents,
+        gatePass: false,
+        archived: false,
+        report: p6Report,
+        title: plan.title,
+      }
+    }
+
+    if (input.syncLedger) {
+      progress(`第 ${chapterNo} 章：同步八类账本`)
+      const ledgerResponse = await model.complete({
+        purpose: 'ledger',
+        chapterNo,
+        modelRole: 'drafter',
+        temperature: 0.2,
+        maxTokens: 4000,
+        system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+        prompt: ledgerPrompt(project, chapterNo, draft),
+      })
+      spentCents += ledgerResponse.costCents
+      this.workspace.applyLedgerDelta(root, chapterNo, parseLedgerDelta(ledgerResponse.text))
+    }
+    // P7 产物必须真实存在，否则 PG-01 会阻断归档。没有新增状态时也写一张空 delta，
+    // 让人工阶段板与轨迹能看到“本章已做过账本同步”。
+    if (!existsSync(join(root, 'ledger', `ch${String(chapterNo).padStart(3, '0')}.delta.yaml`))) {
+      this.workspace.applyLedgerDelta(root, chapterNo, [])
+    }
+    const p7Report = evaluateGates({
+      ...preflightContext,
+      stage: 'P7',
+      artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
+      ledger: this.workspace.ledgerSnapshot(root),
+    })
+    if (!p7Report.pass) {
+      return {
+        score: score.total,
+        words: countChars(draft),
+        rejected: p7Report.blocking.length,
+        costCents: spentCents,
+        gatePass: false,
+        archived: false,
+        report: p7Report,
+        title: plan.title,
+      }
+    }
 
     progress(`第 ${chapterNo} 章：摘要卡与交接`)
     const summaryResponse = await model.complete({
@@ -210,30 +382,29 @@ export class NightChapterPipeline {
       }
     }
     this.workspace.saveSummary(root, chapterNo, summary.summary, summary.handoff)
+    this.workspace.saveFinal(root, chapterNo, {
+      schema: 'inkcube/final@1',
+      chapter: chapterNo,
+      subjectHash,
+      scores,
+      total: score.total,
+      score: score.total,
+      summary: summary.summary,
+      summary_card: summary.summary,
+      handoff: summary.handoff,
+      finalizedAt: new Date().toISOString(),
+    })
 
     const previousScore =
       input.attempt > 1 && previousReview && typeof previousReview.total === 'number'
         ? previousReview.total
         : undefined
 
-    const artifact = (schema: string): { schema: string; hash: string } => ({
-      schema,
-      hash: subjectHash,
-    })
-    const artifacts = {
-      project: artifact('inkcube/project@1'),
-      world_plan: artifact('inkcube/world-plan@1'),
-      chapter_plan: artifact('inkcube/chapter-plan@1'),
-      draft: artifact('inkcube/draft@1'),
-      review: artifact('inkcube/review@1'),
-      check: artifact('inkcube/check@1'),
-      ledger: artifact('inkcube/ledger@1'),
-      final: artifact('inkcube/final@1'),
-      summary: artifact('inkcube/summary@1'),
-      handoff: artifact('inkcube/handoff@1'),
-    }
+    const artifacts = this.workspace.gateArtifacts(root, chapterNo, subjectHash)
     const gateStages: PipelineStage[] =
-      input.attempt > 1 ? ['P3', 'P4', 'P5', 'P6', 'P8', 'P9'] : ['P3', 'P4', 'P6', 'P8', 'P9']
+      input.attempt > 1
+        ? ['P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']
+        : ['P3', 'P4', 'P6', 'P7', 'P8', 'P9']
     const blocking: GateReport['blocking'] = []
     const advisory: GateReport['advisory'] = []
     for (const gateStage of gateStages) {
@@ -285,6 +456,7 @@ export class NightChapterPipeline {
         minScore: settings.minScore,
         rulepackVersion: RULEPACK_VERSION,
         subjectHash,
+        externalGates: this.workspace.pluginGateDefinitions(),
       })
       blocking.push(...stageReport.blocking)
       advisory.push(...stageReport.advisory)
@@ -470,6 +642,37 @@ proofs 必须恰好 3 条，quote 必须逐字出现在正文中。scores 必须
 ${draft}`
 }
 
+function semanticPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
+  return `对《${project.title}》第 ${chapterNo} 章做 5 项语义连续性检查：
+SEM-01 人物状态（死亡/重伤/失能是否仍常态行动）
+SEM-02 地点（同一时刻是否出现在两处）
+SEM-03 时间线（顺序、时长、昼夜是否矛盾）
+SEM-04 势力关系（敌对/盟友是否无过渡翻转）
+SEM-05 物品状态（损毁/交出后是否再次可用）
+只输出 JSON：
+{"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
+必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 必须逐字引用正文。
+正文：
+${draft}`
+}
+
+function ledgerPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
+  return `从《${project.title}》第 ${chapterNo} 章抽取状态变化。
+只输出 JSON：
+{"delta":[
+{"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
+{"op":"item.upsert","name":"","owner":"","state":"holding|destroyed|transferred","evidence":""},
+{"op":"foreshadow.upsert","code":"FS-001","title":"","state":"planted|advanced|paid|abandoned","plannedPayoff":10},
+{"op":"timeline.add","storyTime":"","summary":"","location":"","cast":[]},
+{"op":"faction.upsert","a":"","b":"","relation":"","since":1,"evidence":""},
+{"op":"power.upsert","owner":"","name":"","level":"","cost":"","limits":"","evidence":""},
+{"op":"address.upsert","from":"","to":"","term":"","context":"","evidence":""}
+]}
+没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
+正文：
+${draft}`
+}
+
 function summaryPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
   return `为《${project.title}》第 ${chapterNo} 章生成归档摘要卡与交接。
 输出 JSON：
@@ -565,6 +768,50 @@ export function parseReview(text: string): ReviewPayload {
     quote: String(proof.quote ?? ''),
   }))
   return { scores, issues, proofs }
+}
+
+function parseSemantic(text: string): SemanticPayload[] {
+  const raw = extractJson(text) as { semantic?: unknown }
+  if (!Array.isArray(raw.semantic) || raw.semantic.length !== 5) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查必须恰好 5 项')
+  }
+  const expected = ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05']
+  const semantic = raw.semantic.map((item) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查项必须是对象')
+    }
+    const entry = item as Record<string, unknown>
+    const id = String(entry.id ?? '').trim()
+    if (!id) throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查缺 id')
+    return {
+      id,
+      pass: Boolean(entry.pass),
+      note: String(entry.note ?? '').trim(),
+      quote: String(entry.quote ?? '').trim() || undefined,
+    }
+  })
+  const ids = new Set(semantic.map((item) => item.id))
+  if (ids.size !== 5 || expected.some((id) => !ids.has(id))) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查 id 必须是 SEM-01..05 且唯一')
+  }
+  return semantic
+}
+
+function parseLedgerDelta(text: string): LedgerDeltaOperation[] {
+  const raw = extractJson(text) as { delta?: unknown }
+  if (!Array.isArray(raw.delta) || raw.delta.length > 100) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
+  }
+  return raw.delta.map((item) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 项必须是对象')
+    }
+    const operation = item as Record<string, unknown>
+    if (typeof operation.op !== 'string') {
+      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 缺 op')
+    }
+    return operation as LedgerDeltaOperation
+  })
 }
 
 function parseSummary(text: string): SummaryPayload {

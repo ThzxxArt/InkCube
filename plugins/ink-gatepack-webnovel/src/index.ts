@@ -6,6 +6,15 @@ export const webnovelGate = defineGate({
   severity: 'advisory',
   order: 100,
   appliesTo: ['P3', 'P5'],
+  rules: [
+    {
+      code: 'R-X-01',
+      pattern: '政治|色情|赌博|毒品',
+      flags: 'u',
+      message: '网文平台禁词命中',
+      severity: 'advisory',
+    },
+  ],
 })
 
 export default definePlugin({

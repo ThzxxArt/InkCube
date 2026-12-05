@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { AppSettings, ThemeMode } from '@inkcube/contract'
+import { i18n } from '@/i18n'
 
 export const useUiStore = defineStore('ui', () => {
   const drawerOpen = ref(true)
@@ -29,6 +30,7 @@ export const useUiStore = defineStore('ui', () => {
     fontScale.value = settings.fontScale
     reducedMotion.value = settings.reducedMotion
     language.value = settings.language
+    i18n.global.locale.value = settings.language
     applyTheme()
   }
 

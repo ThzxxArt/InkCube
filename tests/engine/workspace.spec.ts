@@ -566,6 +566,12 @@ ${[
         'utf8',
       )
       writeFileSync(join(root, 'handoff/ch001.yaml'), 'nextChapter: 2\n', 'utf8')
+      mkdirSync(join(root, 'reviews'), { recursive: true })
+      writeFileSync(
+        join(root, 'reviews/ch001.final.yaml'),
+        'schema: inkcube/final@1\nchapter: 1\n',
+        'utf8',
+      )
       service.markStage(root, 1, 'P8')
       const receipt = await service.archiveChapter(root, 1)
       expect(receipt.idempotent).toBe(false)
@@ -702,6 +708,60 @@ ${[
         count: number
       }
       expect(rows.count).toBe(4)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('WorkspaceService 将插件 XG 门控注入真实提交', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'), {
+      pluginGates: () => [
+        {
+          id: 'XG-integration',
+          title: '集成插件门控',
+          severity: 'blocking',
+          order: 1,
+          appliesTo: ['P3'],
+          rules: [{ code: 'R-X-01', pattern: '雾', message: '插件命中' }],
+        },
+      ],
+    })
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n雾。')
+      const report = service.submitStage(root, 1, 'P3')
+      expect(report.pass).toBe(false)
+      expect(report.blocking.some((finding) => finding.gate === 'XG-integration')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('产物缺失或评审快照过期时 PG-01 真实阻断', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n沈砚走进雾里。')
+      const missing = service.submitStage(root, 1, 'P4')
+      expect(missing.pass).toBe(false)
+      expect(missing.blocking.some((finding) => finding.gate === 'PG-01')).toBe(true)
+
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        subjectHash: 'sha256:stale',
+        scores: {},
+        issues: [],
+        proofs: [],
+      })
+      const stale = service.submitStage(root, 1, 'P4')
+      expect(stale.pass).toBe(false)
+      expect(
+        stale.blocking.some(
+          (finding) => finding.gate === 'PG-01' && finding.code === 'INK_SCHEMA_DIGEST_MISMATCH',
+        ),
+      ).toBe(true)
     } finally {
       service.closeAll()
     }

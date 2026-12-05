@@ -240,6 +240,11 @@ export interface ProjectSampleInput {
   rootPath?: string
 }
 
+export interface ProjectRestoreInput {
+  bundlePath: string
+  targetPath: string
+}
+
 export interface ChapterSnapshot {
   projectId: string
   chapterNo: number
@@ -890,6 +895,8 @@ export interface PluginUiContribution {
   title: string
   description?: string
   kind?: string
+  /** 仅 theme.tokens 使用：CSS 变量到值的映射。 */
+  tokens?: Record<string, string>
 }
 
 export interface ModelCapability {
@@ -1215,6 +1222,7 @@ export const IPC_CHANNELS = {
   projectDelete: 'ink:project:delete',
   projectCopy: 'ink:project:copy',
   projectSample: 'ink:project:sample',
+  projectRestore: 'ink:project:restore',
   projectConfirmStyle: 'ink:project:confirm-style',
   projectRecovery: 'ink:project:recovery',
   projectAcknowledgeRecovery: 'ink:project:acknowledge-recovery',
@@ -1273,7 +1281,6 @@ export const IPC_CHANNELS = {
   importPreview: 'ink:import:preview',
   importCommit: 'ink:import:commit',
   exportProject: 'ink:export:project',
-  exportBundle: 'ink:export:bundle',
   costSummary: 'ink:cost:summary',
   settingsGet: 'ink:settings:get',
   settingsSave: 'ink:settings:save',
@@ -1331,6 +1338,7 @@ export interface InkBridge {
     delete(input: ProjectDeleteInput): Promise<{ movedTo: string }>
     copy(input: ProjectCopyInput): Promise<ProjectSummary>
     createSample(input?: ProjectSampleInput): Promise<ProjectSummary>
+    restore(input: ProjectRestoreInput): Promise<ProjectSummary>
     confirmStyle(id: string): Promise<{ stylePack: StylePackId; confirmedAt: string }>
     reconciliation(id: string): Promise<RecoveryStatus>
     acknowledgeRecovery(id: string): Promise<RecoveryStatus>

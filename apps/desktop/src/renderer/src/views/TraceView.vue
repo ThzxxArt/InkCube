@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NTag, useMessage } from 'naive-ui'
 import type { RunEvent } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
@@ -154,8 +154,36 @@ async function exportDiagnostic(): Promise<void> {
   }
 }
 
+let liveTimer: ReturnType<typeof setInterval> | undefined
+let lastSeq = 0
+
+async function pollEvents(): Promise<void> {
+  if (!window.ink || !projectId.value) return
+  try {
+    const result = await window.ink.events.subscribe(projectId.value, lastSeq)
+    if (result.events.length === 0) return
+    lastSeq = Math.max(lastSeq, ...result.events.map((event) => event.seq))
+    const selected = traceStore.selectedRun
+    await traceStore.load(projectId.value)
+    if (selected && traceStore.runs.some((run) => run.id === selected)) {
+      await traceStore.select(projectId.value, selected)
+    }
+  } catch {
+    // 轨迹轮询失败不打断页面；用户仍可手动刷新。
+  }
+}
+
 onMounted(() => {
-  if (projectId.value) void traceStore.load(projectId.value)
+  if (projectId.value) {
+    void traceStore.load(projectId.value).then(() => {
+      lastSeq = Math.max(0, ...traceStore.events.map((event) => event.seq))
+    })
+    liveTimer = setInterval(() => void pollEvents(), 5000)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (liveTimer) clearInterval(liveTimer)
 })
 </script>
 

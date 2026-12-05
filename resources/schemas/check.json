@@ -7,9 +7,9 @@
   "properties": {
     "schema": { "const": "inkcube/check@1" },
     "chapter": { "type": "integer", "minimum": 1 },
-    "subjectHash": { "type": "string", "pattern": "^sha256:" },
+    "subjectHash": { "type": "string", "pattern": "^(sha256:)?[0-9a-f]{64}$" },
     "machine": { "type": "object" },
-    "semantic": { "type": "array", "minItems": 5, "maxItems": 5 },
+    "semantic": { "type": "array", "maxItems": 5 },
     "verdict": { "enum": ["pass", "fail"] }
   }
 }

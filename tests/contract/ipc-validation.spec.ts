@@ -23,6 +23,12 @@ describe('IPC 参数校验', () => {
     ).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.chapterRead, [projectId, 4])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P4'])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.pipelineArchive, [projectId, 4])).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.projectRestore, [
+        { bundlePath: '/tmp/book.inkproject', targetPath: '/tmp/book-restored' },
+      ]),
+    ).not.toThrow()
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.pipelineSubmit, [projectId, 'P4', { chapterNo: 1 }, 'idem-1']),
     ).not.toThrow()
@@ -86,6 +92,7 @@ describe('IPC 参数校验', () => {
     ).toThrow(InkError)
     expect(() => validateIpcArgs('ink:unknown', [])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.chapterRead, [projectId, 0])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.pipelineArchive, [projectId])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P99'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.appInfo, ['unexpected'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.settingsSave, [{ theme: 'neon' }])).toThrow(InkError)

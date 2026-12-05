@@ -7,7 +7,7 @@
   "properties": {
     "schema": { "const": "inkcube/review@1" },
     "chapter": { "type": "integer", "minimum": 1 },
-    "subjectHash": { "type": "string", "pattern": "^sha256:" },
+    "subjectHash": { "type": "string", "pattern": "^(sha256:)?[0-9a-f]{64}$" },
     "scores": { "type": "object" },
     "issues": { "type": "array" },
     "proofs": { "type": "array", "minItems": 3, "maxItems": 3 }

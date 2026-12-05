@@ -120,6 +120,36 @@ async function generateWorldPlan(): Promise<void> {
   }
 }
 
+async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'): Promise<void> {
+  if (!window.ink || !props.projectId || busy.value) return
+  busy.value = true
+  try {
+    if (action === 'review') {
+      const result = await window.ink.chapter.review(props.projectId, chapterNo.value, {})
+      gateStore.applyReport(result.report)
+      note.value = `P4 评审 ${result.total} 分 · ${result.report.pass ? '通过' : `阻断 ${result.report.blocking.length} 项`}`
+    } else if (action === 'check') {
+      const report = await window.ink.chapter.check(props.projectId, chapterNo.value)
+      gateStore.applyReport(report)
+      note.value = report.pass ? 'P6 机检通过' : `P6 阻断 ${report.blocking.length} 项`
+    } else if (action === 'ledger') {
+      const result = await window.ink.chapter.syncLedger(props.projectId, chapterNo.value, {})
+      gateStore.applyReport(result.report)
+      note.value = `P7 已同步 ${result.entities + result.items + result.foreshadows} 条账本变化`
+    } else {
+      const result = await window.ink.chapter.finalize(props.projectId, chapterNo.value, {})
+      gateStore.applyReport(result.report)
+      note.value = `P8 定稿并归档 · ${result.receipt.committedAt}`
+    }
+    message.success(note.value)
+    await load()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submitCurrent(): Promise<void> {
   if (!window.ink || !props.projectId || busy.value || !canSubmit.value) return
   busy.value = true
@@ -260,6 +290,42 @@ watch(chapterNo, () => {
         :disabled="checkpoint?.pending"
         @click="transitionTo('P0')"
         >开始 P0</n-button
+      >
+      <n-button
+        v-if="stage === 'P3' || stage === 'P4'"
+        size="small"
+        secondary
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="runStageAction('review')"
+        >运行 P4 评审</n-button
+      >
+      <n-button
+        v-if="stage === 'P6'"
+        size="small"
+        secondary
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="runStageAction('check')"
+        >运行 P6 机检</n-button
+      >
+      <n-button
+        v-if="stage === 'P6' || stage === 'P7'"
+        size="small"
+        secondary
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="runStageAction('ledger')"
+        >同步 P7 账本</n-button
+      >
+      <n-button
+        v-if="stage === 'P7' || stage === 'P8'"
+        size="small"
+        secondary
+        :loading="busy"
+        :disabled="checkpoint?.pending"
+        @click="runStageAction('finalize')"
+        >定稿 P8 并归档</n-button
       >
       <n-button
         v-if="canSubmit"

@@ -41,9 +41,13 @@ const foreshadows = ref<ForeshadowLedgerRow[]>([])
 const involved = ref<Array<{ id: string; name: string; kind: string }>>([])
 const qualityAverage = ref<number | null>(null)
 const contributions = ref<PluginUiContribution[]>([])
+const appliedTokenKeys = new Set<string>()
 const acknowledged = ref(false)
 
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const routeProjectId = computed(() =>
+  typeof route.params.projectId === 'string' ? route.params.projectId : '',
+)
 const manuscriptChapter = computed(() => {
   if (route.name === 'manuscript') return Number(route.params.chapterNo ?? 1)
   return Math.max(
@@ -192,31 +196,54 @@ const nextStep = computed(() => {
   }
 })
 
+function applyContributionTokens(list: readonly PluginUiContribution[]): void {
+  if (typeof document === 'undefined') return
+  const nextKeys = new Set<string>()
+  for (const contribution of list) {
+    if (contribution.slot !== 'theme.tokens' || !contribution.tokens) continue
+    for (const [key, value] of Object.entries(contribution.tokens)) {
+      if (!key.startsWith('--ink-') || typeof value !== 'string') continue
+      document.documentElement.style.setProperty(key, value)
+      nextKeys.add(key)
+    }
+  }
+  for (const key of appliedTokenKeys) {
+    if (!nextKeys.has(key)) document.documentElement.style.removeProperty(key)
+  }
+  appliedTokenKeys.clear()
+  for (const key of nextKeys) appliedTokenKeys.add(key)
+}
+
 async function loadShell(): Promise<void> {
   if (!window.ink || !projectId.value) return
   const chapter = manuscriptChapter.value
-  const [nextCost, nextForeshadows, nextInvolved, rows, status, nextContributions, issues] =
-    await Promise.all([
-      window.ink.cost.summary(projectId.value),
-      window.ink.worldbook.foreshadows(projectId.value),
-      window.ink.worldbook.involved(projectId.value, chapter),
-      window.ink.quality.list(projectId.value),
-      window.ink.pipeline.status(projectId.value, chapter),
-      window.ink.plugins.contributions(),
-      window.ink.chapter.issues(projectId.value, chapter),
-    ])
-  cost.value = nextCost
-  foreshadows.value = nextForeshadows
-  involved.value = nextInvolved
-  gateStore.applyIssues(issues)
-  const scored = rows.filter((row) => row.score !== null)
-  qualityAverage.value =
-    scored.length === 0
-      ? null
-      : Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
-  stage.value = (status as PipelineStatus).stage
-  contributions.value = nextContributions
-  acknowledged.value = projectStore.detail?.recovery.needsHumanReview === false
+  try {
+    const [nextCost, nextForeshadows, nextInvolved, rows, status, nextContributions, issues] =
+      await Promise.all([
+        window.ink.cost.summary(projectId.value),
+        window.ink.worldbook.foreshadows(projectId.value),
+        window.ink.worldbook.involved(projectId.value, chapter),
+        window.ink.quality.list(projectId.value),
+        window.ink.pipeline.status(projectId.value, chapter),
+        window.ink.plugins.contributions(),
+        window.ink.chapter.issues(projectId.value, chapter),
+      ])
+    cost.value = nextCost
+    foreshadows.value = nextForeshadows
+    involved.value = nextInvolved
+    gateStore.applyIssues(issues)
+    const scored = rows.filter((row) => row.score !== null)
+    qualityAverage.value =
+      scored.length === 0
+        ? null
+        : Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
+    stage.value = (status as PipelineStatus).stage
+    contributions.value = nextContributions
+    applyContributionTokens(nextContributions)
+    acknowledged.value = projectStore.detail?.recovery.needsHumanReview === false
+  } catch {
+    // 项目尚未打开或刚被删除时，保持上一条壳层状态，不把轮询错误抛到窗口。
+  }
 }
 
 async function acknowledgeRecovery(): Promise<void> {
@@ -231,12 +258,25 @@ async function loadSettings(): Promise<void> {
   ui.applySettings(settingsStore.appSettings)
 }
 
+async function toggleTheme(): Promise<void> {
+  const next = ui.isDark ? 'light' : 'dark'
+  try {
+    await settingsStore.save({ theme: next })
+    ui.applySettings(settingsStore.appSettings)
+  } catch {
+    ui.applySettings({ ...settingsStore.appSettings, theme: next })
+  }
+}
+
 onMounted(() => {
-  void projectStore.load().then(loadShell)
+  void projectStore
+    .load()
+    .then(loadShell)
+    .catch(() => undefined)
   void window.ink?.app.info().then((info) => {
     appVersion.value = info.version
   })
-  void loadSettings()
+  void loadSettings().catch(() => undefined)
   window.addEventListener('keydown', onKeydown)
   timer = setInterval(() => {
     void loadShell()
@@ -255,6 +295,22 @@ watch(
   () => {
     void loadShell()
   },
+)
+
+// 直接打开 /p/:projectId/... 时，以 URL 中的项目为准，避免页面显示书架默认项目。
+watch(
+  [routeProjectId, () => projectStore.projects.length],
+  ([id]) => {
+    if (!id || id === projectStore.activeId) return
+    if (projectStore.projects.some((project) => project.id === id)) {
+      projectStore.select(id)
+      return
+    }
+    if (projectStore.projects.length > 0) {
+      void router.replace('/')
+    }
+  },
+  { immediate: true },
 )
 
 watch(
@@ -323,7 +379,7 @@ function onKeydown(event: KeyboardEvent): void {
             >
               {{ ui.nightRunRunning ? '夜航运行中' : '夜航待机' }}
             </n-tag>
-            <n-button quaternary size="small" @click="ui.toggleTheme()">
+            <n-button quaternary size="small" @click="toggleTheme">
               {{ ui.isDark ? '亮色' : '暗色' }}
             </n-button>
             <n-button quaternary size="small" @click="ui.toggleDrawer()">全景</n-button>

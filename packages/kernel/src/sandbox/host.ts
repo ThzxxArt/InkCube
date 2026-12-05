@@ -200,6 +200,7 @@ export class SandboxRuntime {
             id: ui.id,
             title: ui.title,
             component: undefined,
+            ...(ui.tokens ? { tokens: ui.tokens } : {}),
           },
           this.manifest.id,
         ),

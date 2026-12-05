@@ -79,6 +79,7 @@ import {
   type ProjectCopyInput,
   type ProjectDeleteInput,
   type ProjectDetail,
+  type ProjectRestoreInput,
   type ProjectSampleInput,
   type ProjectSettingsInput,
   type ProjectSummary,
@@ -102,11 +103,13 @@ import {
   fetchMarketIndex,
   parseMarketIndex,
   readProjectExport,
+  restoreProjectBundle,
   splitManuscript,
   verifyMarketArtifact,
   type BlueprintModel,
   type NightModel,
   type NightModelRequest,
+  type PluginGateDefinition,
   type StageModel,
 } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
@@ -144,7 +147,8 @@ let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
 let pluginDevMode = false
 let appSettings: AppSettings
 const activeAbortControllers = new Map<string, AbortController>()
-const SECRET_REF = 'keychain://inkcube/deepseek'
+const activeOperationControllers = new Map<string, AbortController>()
+const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
 
 function settingsPath(): string {
   return join(app.getPath('userData'), 'settings.json')
@@ -546,8 +550,24 @@ function listPlugins(): PluginSummary[] {
           existing.paths.push(pluginPath)
           continue
         }
-        const enabled = !disabledPlugins.has(parsed.manifest.id)
         const resolved = resolve(root)
+        const source: PluginSummary['source'] =
+          resolved === resolve(installedRoot)
+            ? 'installed'
+            : resolved.includes(`${sep}examples${sep}`)
+              ? 'example'
+              : 'builtin'
+        // 示例插件在非开发模式下只作为“可安装/可参考”清单展示，不应伪装成 active。
+        const enabled =
+          !disabledPlugins.has(parsed.manifest.id) && (source !== 'example' || pluginDevMode)
+        const runtime = pluginRuntimeInfo.get(parsed.manifest.id)
+        const status = !enabled
+          ? 'disabled'
+          : runtime?.status === 'failed'
+            ? 'failed'
+            : runtime?.status === 'disabled'
+              ? 'disabled'
+              : 'active'
         groups.set(parsed.manifest.id, {
           summary: {
             id: parsed.manifest.id,
@@ -555,14 +575,10 @@ function listPlugins(): PluginSummary[] {
             version: parsed.manifest.version,
             kinds: parsed.manifest.kind,
             enabled,
-            status: enabled ? 'active' : 'disabled',
+            status,
             permissions: parsed.manifest.permissions as Record<string, unknown>,
-            source:
-              resolved === resolve(installedRoot)
-                ? 'installed'
-                : resolved.includes(`${sep}examples${sep}`)
-                  ? 'example'
-                  : 'builtin',
+            ...(runtime?.error ? { lastError: runtime.error } : {}),
+            source,
             path: pluginPath,
           },
           paths: [pluginPath],
@@ -942,8 +958,18 @@ async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
     catalog = (await provider.listModels()).map((id) => ({ id }))
   }
   const known = configCapabilities()
+  const nonChatTypes = new Set([
+    'embedding',
+    'embeddings',
+    'audio',
+    'image',
+    'tts',
+    'transcription',
+    'moderation',
+    'rerank',
+  ])
   const usable = catalog
-    .filter((model) => model.type === undefined || model.type === 'chat' || model.type === 'model')
+    .filter((model) => !model.type || !nonChatTypes.has(model.type.toLowerCase()))
     .slice(0, 500)
   const models = mergeModelCatalog(usable, known?.models ?? [], fallbackCapability)
   const snapshot: ModelCapabilitySnapshot = {
@@ -974,7 +1000,7 @@ function getApiKey(): string | undefined {
   }
   if (settings.provider === 'deepseek') {
     try {
-      return secrets.getValue(SECRET_REF)
+      return secrets.getValue(LEGACY_SECRET_REF)
     } catch {
       return undefined
     }
@@ -1002,6 +1028,8 @@ interface ModelTraceContext {
   chapterNo?: number
   stage?: string
   agentId?: string
+  /** 长任务级取消信号；与单次 run 的 AbortController 合并。 */
+  signal?: AbortSignal
   budget?: {
     /** 本次操作可用预算（分） */
     limitCents: number
@@ -1018,6 +1046,8 @@ function stageForPurpose(purpose: string): string {
   if (purpose === 'plan') return 'P2'
   if (purpose === 'draft') return 'P3'
   if (purpose === 'review') return 'P4'
+  if (purpose === 'semantic') return 'P6'
+  if (purpose === 'ledger') return 'P7'
   if (purpose === 'summary') return 'P8'
   return 'P3'
 }
@@ -1025,8 +1055,24 @@ function stageForPurpose(purpose: string): string {
 function agentForPurpose(purpose: string, modelRole: NightModelRequest['modelRole']): string {
   if (purpose === 'plan') return 'outliner'
   if (purpose === 'review') return 'reviewer'
+  if (purpose === 'semantic') return 'continuity'
+  if (purpose === 'ledger') return 'showrunner'
   if (purpose === 'summary') return 'showrunner'
   return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
+}
+
+function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  const active = signals.filter((signal): signal is AbortSignal => Boolean(signal))
+  if (active.length <= 1) return active[0]
+  const controller = new AbortController()
+  for (const signal of active) {
+    if (signal.aborted) {
+      controller.abort()
+      break
+    }
+    signal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
+  return controller.signal
 }
 
 function createNightModel(
@@ -1086,6 +1132,7 @@ function createNightModel(
         : null
       const controller = run ? new AbortController() : null
       if (run && controller) activeAbortControllers.set(run.id, controller)
+      const signal = combineSignals(controller?.signal, trace?.signal)
       const messages = [
         { role: 'system' as const, content: prompt.system },
         { role: 'user' as const, content: prompt.prompt },
@@ -1119,7 +1166,7 @@ function createNightModel(
           stream: settings.stream,
           thinking: settings.thinking,
           includeEffort: modelSupportsEffort(model),
-          signal: controller?.signal,
+          signal,
         })
         const price = prices.get(model) ?? FALLBACK_PRICE
         const input = response.usage?.promptTokens ?? 0
@@ -1174,6 +1221,9 @@ async function runBlueprint(
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
   if (blueprintActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有蓝图任务在运行')
   blueprintActive = true
+  const operationKey = `blueprint:${projectId}`
+  const operation = new AbortController()
+  activeOperationControllers.set(operationKey, operation)
   try {
     const root = rootFor(projectId)
     if (!existsSync(join(root, 'state', 'style-gate.yaml'))) {
@@ -1202,6 +1252,7 @@ async function runBlueprint(
       {
         projectId,
         chapterNo: 1,
+        signal: operation.signal,
         budget: {
           limitCents: budgetLimit,
           baselineCents: costSummary.projectCents,
@@ -1237,6 +1288,7 @@ async function runBlueprint(
       },
     })
   } finally {
+    activeOperationControllers.delete(operationKey)
     blueprintActive = false
   }
 }
@@ -1252,6 +1304,9 @@ async function generateChapter(
     throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有章节生成任务在运行')
   }
   chapterGenerationActive = true
+  const operationKey = `chapter:${projectId}:${chapterNo}`
+  const operation = new AbortController()
+  activeOperationControllers.set(operationKey, operation)
   try {
     const root = rootFor(projectId)
     requireCheckpointClear(root)
@@ -1304,6 +1359,7 @@ async function generateChapter(
       {
         projectId,
         chapterNo,
+        signal: operation.signal,
         budget: {
           limitCents: operationLimit,
           baselineCents: costSummary.projectCents,
@@ -1322,6 +1378,8 @@ async function generateChapter(
         attempt: 1,
         model,
         plan,
+        semanticCheck: true,
+        syncLedger: true,
         onProgress: (message) => {
           mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
         },
@@ -1338,6 +1396,8 @@ async function generateChapter(
           attempt: 2,
           model,
           plan,
+          semanticCheck: true,
+          syncLedger: true,
           onProgress: (message) => {
             mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
           },
@@ -1357,6 +1417,7 @@ async function generateChapter(
       status: outcome.archived ? 'done' : 'skipped',
     }
   } finally {
+    activeOperationControllers.delete(operationKey)
     chapterGenerationActive = false
   }
 }
@@ -1876,6 +1937,9 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   if (nightRunActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有夜航在运行')
 
   nightRunActive = true
+  const operationKey = `nightrun:${projectId}`
+  const operation = new AbortController()
+  activeOperationControllers.set(operationKey, operation)
   try {
     const root = rootFor(projectId)
     requireCheckpointClear(root)
@@ -1915,6 +1979,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     const drafterLimit = limitForModel(drafterModel, 'drafter')
     const model = createNightModel(apiKey, request, {
       projectId,
+      signal: operation.signal,
       budget: {
         limitCents: Math.max(
           1,
@@ -1946,6 +2011,8 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
             model,
             contextTokens: drafterLimit.context,
             maxOutputTokens: drafterLimit.maxOutput,
+            semanticCheck: true,
+            syncLedger: true,
             onProgress: (message) => {
               mainWindow?.webContents.send(IPC_CHANNELS.nightRunProgress, message)
             },
@@ -1958,6 +2025,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     workspace.saveNightRunReport(root, report)
     return report
   } finally {
+    activeOperationControllers.delete(operationKey)
     nightRunActive = false
   }
 }
@@ -2016,6 +2084,14 @@ function registerIpc(): void {
     IPC_CHANNELS.projectSample,
     (_event, input?: ProjectSampleInput): Promise<ProjectSummary> =>
       workspace.createSampleProject(input?.rootPath),
+  )
+  handle(
+    IPC_CHANNELS.projectRestore,
+    async (_event, input: ProjectRestoreInput): Promise<ProjectSummary> => {
+      const summary = await restoreProjectBundle(input.bundlePath, input.targetPath)
+      workspace.open(summary.rootPath)
+      return workspace.list().find((item) => item.id === summary.id) ?? summary
+    },
   )
   handle(IPC_CHANNELS.projectConfirmStyle, (_event, id: string) =>
     workspace.confirmStyle(rootFor(id)),
@@ -2258,8 +2334,12 @@ function registerIpc(): void {
     },
   )
   handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {
-    activeAbortControllers.get(runId)?.abort()
+    const runController = activeAbortControllers.get(runId)
+    const operationController = activeOperationControllers.get(runId)
+    runController?.abort()
+    operationController?.abort()
     activeAbortControllers.delete(runId)
+    activeOperationControllers.delete(runId)
   })
   handle(IPC_CHANNELS.runReplay, async (_event, runId: string, model?: string) => {
     const projectId = workspace.projectIdForRun(runId)
@@ -2304,6 +2384,7 @@ function registerIpc(): void {
       slot: entry.slot,
       id: entry.contribution.id,
       title: entry.contribution.title,
+      ...(entry.contribution.tokens ? { tokens: entry.contribution.tokens } : {}),
     }))
   })
   handle(IPC_CHANNELS.blueprintGenerate, (_event, projectId: string, request: BlueprintRequest) =>
@@ -2349,11 +2430,18 @@ function registerIpc(): void {
     if (trimmed.length < 8) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
     }
-    secrets.set(SECRET_REF, trimmed)
+    // 设置页与夜航面板共用同一把当前 Provider 密钥。
+    secrets.set(LLM_SECRET_REF, trimmed)
+    const settings = loadLlmSettings(llmSettingsPath())
+    if (settings.provider === 'deepseek') {
+      // 兼容旧版本仅读取 keychain://inkcube/deepseek 的路径。
+      secrets.set(LEGACY_SECRET_REF, trimmed)
+    }
     return secretStatus()
   })
   handle(IPC_CHANNELS.secretsClear, () => {
-    secrets.delete(SECRET_REF)
+    secrets.delete(LLM_SECRET_REF)
+    secrets.delete(LEGACY_SECRET_REF)
   })
   handle(IPC_CHANNELS.llmStatus, (): LlmStatus => llmStatus())
   handle(IPC_CHANNELS.llmSave, (_event, request: LlmSaveRequest): LlmStatus => {
@@ -2438,6 +2526,10 @@ function registerIpc(): void {
     const zip = new JSZip()
     const shelfPath = join(userData, 'shelf.json')
     if (existsSync(shelfPath)) zip.file('shelf.json', readFileSync(shelfPath))
+    for (const name of ['settings.json', 'llm.json', 'model-capabilities.json']) {
+      const path = join(userData, name)
+      if (existsSync(path)) zip.file(name, readFileSync(path))
+    }
     for (const project of workspace.list()) {
       const bundlePath = join(temporary, `${project.id}.inkproject`)
       await createProjectBundle(project.rootPath, bundlePath)
@@ -2536,6 +2628,7 @@ function registerIpc(): void {
     const previous = appSettings
     const saved = saveAppSettings(settingsPath(), settings)
     appSettings = saved
+    if (pluginKernel) pluginKernel.logger.level = saved.logLevel
     if (previous.devMode !== saved.devMode) {
       closePluginRuntime()
       await initPluginRuntime().catch((error) => {
@@ -2546,15 +2639,32 @@ function registerIpc(): void {
   })
 }
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  smokeLog('another instance is already running')
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  })
+}
+
 app
   .whenReady()
   .then(async () => {
+    if (!gotSingleInstanceLock) return
     smokeLog('app ready')
     electronApp.setAppUserModelId('app.inkcube.desktop')
     workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'), {
       resourcesDir: app.isPackaged
         ? join(process.resourcesPath, 'resources')
         : resolve(__dirname, '../../../..', 'resources'),
+      pluginGates: () =>
+        (pluginKernel?.registry.listGates() ?? []).filter((gate): gate is PluginGateDefinition =>
+          gate.id.startsWith('XG-'),
+        ),
     })
     smokeLog(`workspace shelf: ${join(app.getPath('userData'), 'shelf.json')}`)
     smokeLog('workspace ready')

@@ -233,6 +233,53 @@ async function reveal(path: string): Promise<void> {
   await window.ink?.fs.reveal(path)
 }
 
+/* ---------------------------- 恢复 .inkproject ---------------------------- */
+const showRestore = ref(false)
+const restoreBusy = ref(false)
+const restoreForm = reactive({ bundlePath: '', targetPath: '' })
+
+function openRestore(): void {
+  restoreForm.bundlePath = ''
+  restoreForm.targetPath = ''
+  showRestore.value = true
+}
+
+async function pickRestoreBundle(): Promise<void> {
+  const selected = await window.ink?.fs.pickFile([
+    { name: 'InkCube 项目包', extensions: ['inkproject', 'zip'] },
+  ])
+  if (selected) restoreForm.bundlePath = selected
+}
+
+async function pickRestoreDirectory(): Promise<void> {
+  const selected = await window.ink?.fs.pickDirectory()
+  if (selected) restoreForm.targetPath = selected
+}
+
+async function confirmRestore(): Promise<void> {
+  if (!window.ink || restoreBusy.value) return
+  if (!restoreForm.bundlePath.trim() || !restoreForm.targetPath.trim()) {
+    message.warning('请选择 .inkproject 包和目标空目录')
+    return
+  }
+  restoreBusy.value = true
+  try {
+    const project = await window.ink.project.restore({
+      bundlePath: restoreForm.bundlePath.trim(),
+      targetPath: restoreForm.targetPath.trim(),
+    })
+    await store.load()
+    store.select(project.id)
+    showRestore.value = false
+    message.success(`已恢复《${project.title}》`)
+    void router.push(`/p/${project.id}/command`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    restoreBusy.value = false
+  }
+}
+
 /* ---------------------------- 导入既有稿 ---------------------------- */
 const showImport = ref(false)
 const importModel = ref<'new' | 'active'>('new')
@@ -367,6 +414,7 @@ onMounted(() => {
       </div>
       <div class="page-actions">
         <n-button secondary @click="openImport">导入既有稿件</n-button>
+        <n-button secondary @click="openRestore">恢复项目包</n-button>
         <n-button secondary :loading="busy === 'sample'" @click="createSample"
           >打开示例项目</n-button
         >
@@ -521,6 +569,47 @@ onMounted(() => {
           >打开所在文件夹</n-button
         >
         <n-button type="primary" :loading="exportBusy" @click="confirmExport">导出</n-button>
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showRestore"
+      preset="card"
+      title="恢复 .inkproject 项目包"
+      class="entity-modal"
+      :bordered="false"
+    >
+      <p class="ink-muted">
+        从整包备份还原一本书；目标目录必须为空。包内包含正文、账本、SQLite 快照与 manifest，不含 API
+        Key。
+      </p>
+      <label class="field">
+        <span>项目包</span>
+        <div style="display: flex; gap: 8px">
+          <n-input
+            v-model:value="restoreForm.bundlePath"
+            readonly
+            placeholder="选择 .inkproject / .zip"
+          />
+          <n-button secondary @click="pickRestoreBundle">选择</n-button>
+        </div>
+      </label>
+      <label class="field">
+        <span>还原到空目录</span>
+        <div style="display: flex; gap: 8px">
+          <n-input v-model:value="restoreForm.targetPath" readonly placeholder="选择目标目录" />
+          <n-button secondary @click="pickRestoreDirectory">选择</n-button>
+        </div>
+      </label>
+      <div class="page-actions wrap">
+        <n-button @click="showRestore = false">取消</n-button>
+        <n-button
+          type="primary"
+          :loading="restoreBusy"
+          :disabled="!restoreForm.bundlePath.trim() || !restoreForm.targetPath.trim()"
+          @click="confirmRestore"
+          >恢复项目</n-button
+        >
       </div>
     </n-modal>
 

@@ -96,13 +96,24 @@ async function start(): Promise<void> {
     })
     progress.value = report.value.paused ? '预算或质量触发挂起，保留断点' : '夜航完成'
   } catch (error) {
-    progress.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      /abort|中止/u.test(error instanceof Error ? error.message : String(error))
+    progress.value = aborted ? '夜航已中止，断点已保留' : ''
+    message[aborted ? 'info' : 'error'](
+      aborted ? '夜航已中止' : error instanceof Error ? error.message : String(error),
+    )
   } finally {
     unsubscribe()
     running.value = false
     ui.nightRunRunning = false
   }
+}
+
+async function cancel(): Promise<void> {
+  if (!window.ink || !running.value) return
+  progress.value = '正在中止夜航…'
+  await window.ink.run.cancel(`nightrun:${props.projectId}`)
 }
 
 function statusType(status: 'done' | 'skipped' | 'paused'): 'success' | 'warning' | 'error' {
@@ -178,6 +189,7 @@ watch(
       <n-button type="primary" :loading="running" :disabled="running" @click="start">
         {{ running ? '夜航运行中' : '开始夜航' }}
       </n-button>
+      <n-button v-if="running" type="warning" secondary @click="cancel">中止夜航</n-button>
       <span v-if="progress" class="ink-muted">{{ progress }}</span>
     </div>
 

@@ -41,6 +41,8 @@ interface JournalRecord {
   at: string
   projectId?: string
   chapterNo?: number
+  title?: string
+  score?: number
   files?: ManifestFile[]
   note?: string
 }
@@ -103,7 +105,7 @@ export class ArchiveService {
       // 3. backup
       const backupDir = join(this.projectRoot, 'backups', txid)
       mkdirSync(backupDir, { recursive: true })
-      for (const dir of ['chapters', 'state']) {
+      for (const dir of backupDirectories(manifest)) {
         const source = join(this.projectRoot, dir)
         if (existsSync(source)) cpSync(source, join(backupDir, dir), { recursive: true })
       }
@@ -119,6 +121,8 @@ export class ArchiveService {
         at: new Date().toISOString(),
         projectId: input.projectId,
         chapterNo: input.chapterNo,
+        title: input.title,
+        score: input.score,
         files: manifest,
       })
       this.database.appendJournal({
@@ -137,6 +141,15 @@ export class ArchiveService {
         if (existsSync(target)) rmSync(target)
         renameSync(staged, target)
       }
+      // 6. 文件 readback 放在 DB 提交之前：文件不一致时 DB 完全未被修改。
+      for (const file of manifest) {
+        const target = this.safePath(file.path)
+        if (!existsSync(target) || sha256(readFileSync(target, 'utf8')) !== file.hash) {
+          throw new InkError('INK_TXN_READBACK_MISMATCH', `readback 失败：${file.path}`)
+        }
+      }
+
+      // 5b. DB 写入与 DB readback 在同一事务内；失败由 transaction 自动回滚。
       this.database.transaction(() => {
         const project = this.database.db
           .prepare('SELECT id FROM project WHERE id = ?')
@@ -177,22 +190,14 @@ export class ArchiveService {
             'INSERT INTO archive_digest (project_id, chapter_no, content_hash, txid, created_at) VALUES (?, ?, ?, ?, ?)',
           )
           .run(input.projectId, input.chapterNo, hash, txid, new Date().toISOString())
-      })
-
-      // 6. readback
-      for (const file of manifest) {
-        const target = this.safePath(file.path)
-        if (!existsSync(target) || sha256(readFileSync(target, 'utf8')) !== file.hash) {
-          throw new InkError('INK_TXN_READBACK_MISMATCH', `readback 失败：${file.path}`)
+        const chapter = this.database.db
+          .prepare('SELECT status, content_hash FROM chapter WHERE project_id = ? AND no = ?')
+          .get(input.projectId, input.chapterNo) as
+          { status: string; content_hash: string } | undefined
+        if (!chapter || chapter.status !== 'done' || chapter.content_hash !== hash) {
+          throw new InkError('INK_TXN_READBACK_MISMATCH', 'DB readback 不一致')
         }
-      }
-      const chapter = this.database.db
-        .prepare('SELECT status, content_hash FROM chapter WHERE project_id = ? AND no = ?')
-        .get(input.projectId, input.chapterNo) as
-        { status: string; content_hash: string } | undefined
-      if (!chapter || chapter.status !== 'done' || chapter.content_hash !== hash) {
-        throw new InkError('INK_TXN_READBACK_MISMATCH', 'DB readback 不一致')
-      }
+      })
 
       // 7. committed
       this.appendJournal({
@@ -222,9 +227,13 @@ export class ArchiveService {
     const committed = new Set(
       records.filter((record) => record.type === 'tx.committed').map((record) => record.txid),
     )
+    const rolledBack = new Set(
+      records.filter((record) => record.type === 'tx.rolled_back').map((record) => record.txid),
+    )
     const report: RecoveryReport = { complete: [], untouched: [], partial: [] }
     for (const pending of records.filter(
-      (record) => record.type === 'tx.pending' && !committed.has(record.txid),
+      (record) =>
+        record.type === 'tx.pending' && !committed.has(record.txid) && !rolledBack.has(record.txid),
     )) {
       const backupDir = join(this.projectRoot, 'backups', pending.txid)
       const matches = (pending.files ?? []).filter((file) => {
@@ -234,17 +243,28 @@ export class ArchiveService {
       const total = pending.files?.length ?? 0
       if (total > 0 && matches === total) {
         report.complete.push(pending.txid)
+        this.completeDatabase(pending)
         this.appendJournal({ ...pending, type: 'tx.committed', at: new Date().toISOString() })
         this.database.db
           .prepare("UPDATE journal SET state = 'committed' WHERE txid = ?")
           .run(pending.txid)
+        rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
       } else if (matches === 0) {
         report.untouched.push(pending.txid)
+        this.appendJournal({
+          ...pending,
+          type: 'tx.rolled_back',
+          at: new Date().toISOString(),
+          note: 'untouched',
+        })
+        this.database.db
+          .prepare("UPDATE journal SET state = 'rolled_back', note = 'untouched' WHERE txid = ?")
+          .run(pending.txid)
         rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
       } else {
         report.partial.push(pending.txid)
         if (existsSync(backupDir)) {
-          for (const dir of ['chapters', 'state']) {
+          for (const dir of backupDirsIn(backupDir)) {
             const backup = join(backupDir, dir)
             if (!existsSync(backup)) continue
             rmSync(join(this.projectRoot, dir), { recursive: true, force: true })
@@ -267,15 +287,101 @@ export class ArchiveService {
             "UPDATE journal SET state = 'rolled_back', note = 'needsHumanReview' WHERE txid = ?",
           )
           .run(pending.txid)
+        rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
       }
     }
     return report
   }
 
+  /**
+   * 崩溃恢复 classified=complete 时，文件已经全部落地，但 DB 事务可能没提交。
+   * 这里按 journal 中记录的真实文件 hash 补齐 chapter/archive_digest/revision，
+   * 保证“文件已新、DB 仍旧”的半提交不会留下不可见章节。
+   */
+  private completeDatabase(record: JournalRecord): void {
+    if (!record.projectId || record.chapterNo === undefined) return
+    const chapterFile = (record.files ?? []).find((file) =>
+      /^chapters\/chapter-\d+\.md$/u.test(file.path),
+    )
+    if (!chapterFile) return
+    const target = this.safePath(chapterFile.path)
+    if (!existsSync(target)) return
+    const content = readFileSync(target, 'utf8')
+    const hash = sha256(content)
+    if (hash !== chapterFile.hash) return
+    const title =
+      record.title?.trim() ||
+      content
+        .split('\n')
+        .find((line) => line.trim().startsWith('# '))
+        ?.replace(/^#\s*/u, '')
+        .trim() ||
+      `第${record.chapterNo}章`
+    const archivedAt = record.at
+    this.database.transaction(() => {
+      this.database.db
+        .prepare(
+          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, ?, ?, 'done', ?, ?, ?, ?)
+           ON CONFLICT(project_id, no) DO UPDATE SET
+             title = excluded.title, status = 'done', word_count = excluded.word_count,
+             score = excluded.score, content_hash = excluded.content_hash,
+             archived_at = excluded.archived_at`,
+        )
+        .run(
+          record.projectId,
+          record.chapterNo,
+          title,
+          countChars(content),
+          record.score ?? null,
+          hash,
+          archivedAt,
+        )
+      this.database.db
+        .prepare(
+          `INSERT OR IGNORE INTO archive_digest
+           (project_id, chapter_no, content_hash, txid, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(record.projectId, record.chapterNo, hash, record.txid, archivedAt)
+      this.database.db
+        .prepare(
+          `INSERT INTO revision
+           (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+           SELECT ?, ?, ?, 'draft', ?, ?, NULL, ?, 'engine'
+           WHERE NOT EXISTS (
+             SELECT 1 FROM revision
+             WHERE project_id = ? AND chapter_no = ? AND content_hash = ? AND actor = 'engine'
+           )`,
+        )
+        .run(
+          randomUUID(),
+          record.projectId,
+          record.chapterNo,
+          content,
+          hash,
+          archivedAt,
+          record.projectId,
+          record.chapterNo,
+          hash,
+        )
+      this.database.db
+        .prepare(
+          `INSERT INTO pipeline_state
+           (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, 'done', ?, 0, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = 'done', score = COALESCE(excluded.score, pipeline_state.score),
+             blocking_count = 0, updated_at = excluded.updated_at`,
+        )
+        .run(record.projectId, record.chapterNo, record.score ?? null, Date.now())
+    })
+  }
+
   private rollback(txid: string): void {
     const backupDir = join(this.projectRoot, 'backups', txid)
     if (existsSync(backupDir)) {
-      for (const dir of ['chapters', 'state']) {
+      for (const dir of backupDirsIn(backupDir)) {
         const backup = join(backupDir, dir)
         if (!existsSync(backup)) continue
         rmSync(join(this.projectRoot, dir), { recursive: true, force: true })
@@ -340,6 +446,22 @@ export class ArchiveService {
       rmSync(join(backupRoot, dir), { recursive: true, force: true })
     }
   }
+}
+
+function backupDirectories(files: readonly ManifestFile[]): string[] {
+  const directories = new Set(['chapters', 'state'])
+  for (const file of files) {
+    const [head] = file.path.split('/')
+    if (head && head !== 'journal.jsonl' && head !== 'inkcube.db') directories.add(head)
+  }
+  return [...directories]
+}
+
+function backupDirsIn(backupDir: string): string[] {
+  return readdirSync(backupDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((name) => name !== '.staging' && name !== 'backups')
 }
 
 export function sha256(value: string | Buffer): string {

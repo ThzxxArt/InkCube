@@ -1,6 +1,6 @@
 -- InkCube schema v1
 -- 权威定义见 docs/InkCube-架构书.md §9.2。
--- 24 张表 + 4 个显式索引；8 张 ledger_* 表与规则书 §14 的 8 账本一一对应。
+-- 26 张表 + 5 个显式索引；8 张 ledger_* 表与规则书 §14 的 8 账本一一对应。
 -- 迁移纪律：forward-only；失败整事务回滚；禁止静默降级写。
 
 PRAGMA journal_mode=WAL;

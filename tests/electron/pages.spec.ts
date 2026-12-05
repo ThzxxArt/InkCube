@@ -365,6 +365,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         const cost = await ink.cost.summary(projectId)
         const settings = await ink.settings.get()
         const contributions = await ink.plugins.contributions()
+        await ink.secrets.clear()
+        const llmCleared = await ink.llm.status()
         const copy = await ink.project.copy({
           projectId,
           title: '雾港档案·副本',
@@ -376,6 +378,13 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           source: importPreview.filePath,
         })
         const exported = await ink.export.project(projectId, { format: 'md' })
+        const bundle = await ink.export.project(projectId, { format: 'bundle' })
+        const restored = await ink.project.restore({
+          bundlePath: bundle.path,
+          targetPath: `${userData}/restored`,
+        })
+        const restoredDetail = await ink.project.detail(restored.id)
+        await ink.project.delete({ projectId: restored.id, confirmTitle: restored.title })
         const submission = await ink.export.project(projectId, {
           format: 'submission',
           submission: {
@@ -430,9 +439,12 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           cost,
           settings,
           contributions,
+          llmCleared,
           copy,
           importPreview,
           imported,
+          restored,
+          restoredDetail,
           exported,
           submission,
         }
@@ -503,9 +515,13 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.cost.budgetCents).toBeGreaterThan(0)
     expect(chain.settings.theme).toBe('dark')
     expect(Array.isArray(chain.contributions)).toBe(true)
+    expect(chain.llmCleared.configured).toBe(false)
+    expect(chain.llmCleared.keyTail).toBeNull()
     expect(chain.copy.title).toBe('雾港档案·副本')
     expect(chain.importPreview.chapters.length).toBe(2)
     expect(chain.imported.length).toBe(2)
+    expect(chain.restored.title).toBe(meta.title)
+    expect(chain.restoredDetail.archivedChapters).toBe(3)
     expect(chain.exported.bytes).toBeGreaterThan(0)
     expect(chain.submission.submissionReport).toBeTruthy()
   } finally {

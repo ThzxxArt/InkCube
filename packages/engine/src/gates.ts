@@ -40,6 +40,25 @@ export interface GateArtifact {
   data?: unknown
 }
 
+export interface PluginGateRule {
+  code: string
+  pattern?: string
+  flags?: string
+  message: string
+  severity?: 'blocking' | 'advisory'
+  minMatches?: number
+  kind?: 'regex' | 'pov-absent'
+}
+
+export interface PluginGateDefinition {
+  id: `XG-${string}`
+  title: string
+  severity: 'blocking' | 'advisory'
+  order: number
+  appliesTo: PipelineStage[]
+  rules?: PluginGateRule[]
+}
+
 export interface GateContext {
   stage: PipelineStage
   chapterNo: number
@@ -69,6 +88,8 @@ export interface GateContext {
   styleStrict?: boolean
   minScore?: number
   rulepackVersion?: string
+  /** 由插件运行时注册的 XG-* 门控；按 order 顺序同步求值。 */
+  externalGates?: PluginGateDefinition[]
   journal?: Array<{ txid: string; state: string; manifestHash?: string }>
   runEvents?: Array<{ seq: number }>
   subjectHash?: string
@@ -86,7 +107,7 @@ const REQUIRED_ARTIFACTS: Record<PipelineStage, string[]> = {
   P6: ['check'],
   P7: ['ledger'],
   P8: ['final'],
-  P9: ['summary', 'handoff'],
+  P9: ['final', 'summary', 'handoff'],
 }
 
 function finding(
@@ -146,17 +167,17 @@ function gate01(context: GateContext): GateFinding[] {
     }
   }
   if (context.subjectHash) {
-    for (const artifact of Object.values(context.artifacts ?? {})) {
+    for (const required of REQUIRED_ARTIFACTS[context.stage]) {
+      const artifact = context.artifacts?.[required]
       if (artifact?.hash && artifact.hash !== context.subjectHash) {
         findings.push(
           finding(
             'PG-01',
             'INK_SCHEMA_DIGEST_MISMATCH',
             'blocking',
-            '产物 hash 与 subjectHash 不一致',
+            `产物 hash 与 subjectHash 不一致：${required}`,
           ),
         )
-        break
       }
     }
   }
@@ -536,8 +557,58 @@ const GATES = [
   gate15,
 ]
 
+export function evaluatePluginGates(context: GateContext): GateFinding[] {
+  const gates = [...(context.externalGates ?? [])].sort((left, right) => left.order - right.order)
+  const findings: GateFinding[] = []
+  for (const gate of gates) {
+    if (!gate.appliesTo.includes(context.stage)) continue
+    for (const rule of gate.rules ?? []) {
+      const severity = rule.severity ?? gate.severity
+      if (rule.kind === 'pov-absent') {
+        const pov = context.plan?.pov?.trim()
+        if (pov && !context.text.includes(pov)) {
+          findings.push(
+            finding(gate.id, rule.code, severity, rule.message || `视角人物缺席：${pov}`),
+          )
+        }
+        continue
+      }
+      if (!rule.pattern) continue
+      let regex: RegExp
+      try {
+        const flags = [...new Set(`${(rule.flags ?? 'u').replace(/[^gimuys]/gu, '')}g`)].join('')
+        regex = new RegExp(rule.pattern, flags)
+      } catch {
+        findings.push(
+          finding(
+            gate.id,
+            'INK_RULEPACK_INVALID',
+            'advisory',
+            `插件门控 ${gate.id} 的正则无法编译`,
+          ),
+        )
+        continue
+      }
+      const matches = [...context.text.matchAll(regex)].length
+      const minimum = Math.max(1, rule.minMatches ?? 1)
+      if (matches >= minimum) {
+        findings.push(
+          finding(
+            gate.id,
+            rule.code,
+            severity,
+            `${rule.message}（命中 ${matches} 处）`,
+            '按插件规则修正或豁免',
+          ),
+        )
+      }
+    }
+  }
+  return findings
+}
+
 export function evaluateGates(context: GateContext): GateReport {
-  const findings = GATES.flatMap((gate) => gate(context))
+  const findings = [...GATES.flatMap((gate) => gate(context)), ...evaluatePluginGates(context)]
   const blocking = findings.filter((item) => item.severity === 'blocking')
   const advisory = findings.filter((item) => item.severity !== 'blocking')
   return {

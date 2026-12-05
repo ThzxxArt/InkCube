@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -54,6 +55,28 @@ const review = {
   ],
 }
 
+const semantic = {
+  semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+    id,
+    pass: true,
+    note: '',
+    quote: QUOTE,
+  })),
+}
+const ledgerDelta = {
+  delta: [
+    {
+      op: 'entity.upsert',
+      kind: '人物',
+      name: '沈砚',
+      aliases: ['阿砚'],
+      summary: '主角',
+      locked: '左眼有疤',
+    },
+    { op: 'timeline.add', storyTime: '雾港夜', summary: '沈砚拿到账本' },
+  ],
+}
+
 const summary = {
   summary: {
     主线推进: '拿到账本',
@@ -80,6 +103,8 @@ function fakeModel(overrides: Record<string, unknown> = {}): NightModel {
           draft: DRAFT,
           review,
           summary,
+          semantic,
+          ledger: ledgerDelta,
         }[request.purpose]
       return {
         text: typeof payload === 'string' ? payload : JSON.stringify(payload),
@@ -140,6 +165,71 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('桌面端全流程：语义 P6 / 账本 P7 / 终审 P8 产物真实落盘', async () => {
+    const { service, root, project } = setup()
+    try {
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel(),
+          semanticCheck: true,
+          syncLedger: true,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      expect(outcome.costCents).toBe(42)
+      expect(existsSync(join(root, 'checks/ch001.check.yaml'))).toBe(true)
+      expect(existsSync(join(root, 'ledger/ch001.delta.yaml'))).toBe(true)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(true)
+      expect(service.entities(root).find((entity) => entity.name === '沈砚')?.locked).toBe(
+        '左眼有疤',
+      )
+      expect(service.readChapter(root, 1).status).toBe('done')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('全流程解析器拒绝非法语义项与账本 delta', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model: fakeModel({ semantic: { semantic: [null] } }),
+            semanticCheck: true,
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model: fakeModel({ ledger: { delta: [null] } }),
+            semanticCheck: true,
+            syncLedger: true,
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('已有章卡时跳过 P2 模型调用', async () => {
     const { service, root, project } = setup()
     try {
@@ -147,7 +237,10 @@ describe('night chapter pipeline', () => {
       const model: NightModel = {
         async complete(request) {
           purposes.push(request.purpose)
-          const payload = { plan, draft: DRAFT, review, summary }[request.purpose] ?? plan
+          const payload =
+            { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta }[
+              request.purpose
+            ] ?? plan
           return {
             text: typeof payload === 'string' ? payload : JSON.stringify(payload),
             costCents: 7,

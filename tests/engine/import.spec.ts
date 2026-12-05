@@ -112,6 +112,28 @@ describe('existing manuscript import', () => {
     }
   })
 
+  it('导入到已有项目时追加在最后一章之后，不覆盖旧稿', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      service.create(input(root))
+      service.importChapters(root, [
+        { title: '第一章 雾', content: '旧稿一。', startLine: 1, chars: 4 },
+        { title: '第二章 灯', content: '旧稿二。', startLine: 3, chars: 4 },
+      ])
+      const added = service.importChapters(root, [
+        { title: '第三章 船', content: '新稿三。', startLine: 1, chars: 4 },
+      ])
+      expect(added).toHaveLength(1)
+      expect(added[0]?.chapterNo).toBe(3)
+      expect(service.readChapter(root, 1).text).toContain('旧稿一')
+      expect(service.readChapter(root, 3).text).toContain('新稿三')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('空章节列表拒绝导入', () => {
     const base = tempProject()
     const root = join(base, 'book')

@@ -335,7 +335,10 @@ export class TraceService {
   }
 
   assertSequence(): void {
-    const events = this.since(0)
+    // 必须检查全表；since(0) 有 1000 条上限，无法覆盖 10 万事件的长跑项目。
+    const events = this.database.db
+      .prepare('SELECT seq FROM run_event ORDER BY seq')
+      .all() as Array<{ seq: number }>
     for (let index = 1; index < events.length; index += 1) {
       const previous = events[index - 1]
       const current = events[index]

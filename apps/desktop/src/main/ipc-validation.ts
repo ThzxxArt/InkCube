@@ -210,7 +210,6 @@ const projectIdFirst = new Set<string>([
   IPC_CHANNELS.worldbookForeshadows,
   IPC_CHANNELS.worldbookLedger,
   IPC_CHANNELS.traceRuns,
-  IPC_CHANNELS.pipelineArchive,
   IPC_CHANNELS.checkpointStatus,
   IPC_CHANNELS.dataBackup,
   IPC_CHANNELS.costSummary,
@@ -230,6 +229,7 @@ const projectChapterSecond = new Set<string>([
   IPC_CHANNELS.worldbookReconcile,
   IPC_CHANNELS.worldbookInvolved,
   IPC_CHANNELS.pipelineStatus,
+  IPC_CHANNELS.pipelineArchive,
   IPC_CHANNELS.checkpointSample,
 ])
 
@@ -274,6 +274,14 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.projectSample:
         exact(channel, args, [
           z.object({ rootPath: z.string().trim().min(1).max(4096).optional() }).optional(),
+        ])
+        return
+      case IPC_CHANNELS.projectRestore:
+        exact(channel, args, [
+          z.object({
+            bundlePath: z.string().trim().min(1).max(4096),
+            targetPath: z.string().trim().min(1).max(4096),
+          }),
         ])
         return
       case IPC_CHANNELS.chapterSaveDraft:

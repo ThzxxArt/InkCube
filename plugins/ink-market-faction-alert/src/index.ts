@@ -5,7 +5,16 @@ export const factionGate = defineGate({
   title: '势力关系无过渡翻转提醒',
   severity: 'advisory',
   order: 112,
-  appliesTo: ['P6', 'P9'],
+  appliesTo: ['P3', 'P6', 'P9'],
+  rules: [
+    {
+      code: 'R-C-08',
+      pattern: '(?:敌对|仇敌)[^。！？\\n]{0,40}(?:盟友|结盟|联手)',
+      flags: 'u',
+      message: '势力关系疑似无过渡翻转',
+      severity: 'advisory',
+    },
+  ],
 })
 
 export default definePlugin({
