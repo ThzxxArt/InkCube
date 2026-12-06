@@ -23,11 +23,6 @@ extraResources:
     filter:
       - '**/*'
       - '!**/node_modules/**'
-  - from: ../../examples/plugins
-    to: examples/plugins
-    filter:
-      - '**/*'
-      - '!**/node_modules/**'
   - from: ../../packages/sdk
     to: node_modules/@inkcube/sdk
     filter:

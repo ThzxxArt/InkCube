@@ -34,39 +34,6 @@
       "permissions": { "fs": { "read": ["$plugin/**"], "write": [] } },
       "checksum": "sha256:dev-placeholder",
       "localPath": "plugins/ink-style-cold-suspense"
-    },
-    {
-      "id": "ink-plugin-market-pov-guard",
-      "name": "视角守卫",
-      "version": "0.1.0",
-      "description": "检查视角人物是否在场，避免 POV 漂移。",
-      "author": "InkCube Community",
-      "kinds": ["gate"],
-      "permissions": {},
-      "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-market-pov-guard"
-    },
-    {
-      "id": "ink-plugin-market-dialogue-rhythm",
-      "name": "对话节奏检查",
-      "version": "0.1.0",
-      "description": "提示对话过长、信息倾倒与节奏平坦段落。",
-      "author": "InkCube Community",
-      "kinds": ["gate"],
-      "permissions": {},
-      "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-market-dialogue-rhythm"
-    },
-    {
-      "id": "ink-plugin-market-faction-alert",
-      "name": "势力关系提醒",
-      "version": "0.1.0",
-      "description": "提醒敌对/盟友关系无过渡翻转，联动 R-C-08。",
-      "author": "InkCube Community",
-      "kinds": ["gate", "rulepack"],
-      "permissions": {},
-      "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-market-faction-alert"
     }
   ]
 }

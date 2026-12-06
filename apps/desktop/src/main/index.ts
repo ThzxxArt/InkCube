@@ -785,13 +785,9 @@ function pluginDirectories(): string[] {
   const candidates = [
     ...(devDirectory ? [resolve(devDirectory)] : []),
     installedPluginsDirectory(),
-    join(process.cwd(), 'examples/plugins'),
-    join(app.getAppPath(), '../../examples/plugins'),
-    join(__dirname, '../../../..', 'examples/plugins'),
     join(process.cwd(), 'plugins'),
     join(app.getAppPath(), '../../plugins'),
     join(__dirname, '../../../..', 'plugins'),
-    join(process.resourcesPath, 'examples/plugins'),
     join(process.resourcesPath, 'plugins'),
   ]
   return [

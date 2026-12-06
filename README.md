@@ -59,7 +59,7 @@
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/plugin.svg" width="34" alt="" /><br />
       <strong>一切皆插件</strong><br />
-      <sub>10 类贡献点、16 个 UI 插槽；官方插件与 20 个示例插件可直接装载。</sub>
+      <sub>10 类贡献点、16 个 UI 插槽；应用只内置 3 个正式插件，示例插件留在仓库测试目录。</sub>
     </td>
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/ledger.svg" width="34" alt="" /><br />
@@ -258,8 +258,8 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | --- | --- |
 | 插件类型 | `provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui`、`exporter`、`theme` |
 | UI 插槽 | **16 个**：标题栏、状态栏、侧栏、主舞台、抽屉、底槽、设置、书架角标、稿件右栏、质量列、轨迹详情、编辑器、主题令牌等 |
-| 官方插件 | 6 个：连续性审计、网文门控包、对话节奏、势力关系、视角守卫、冷硬悬疑风格包 |
-| 示例插件 | **20 个**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter |
+| 正式内置插件 | **3 个**：连续性审计、网文门控包、冷硬悬疑风格包；随应用打包并默认加载 |
+| 示例插件 | **20 个开发示例 + 3 个市场示例**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter；只在仓库测试/演示目录，不随应用打包、不被应用运行时扫描 |
 | 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
@@ -356,8 +356,9 @@ inkcube/
 │  ├─ export/                  # MD / TXT / DOCX / EPUB 3
 │  ├─ ui/                      # 设计令牌 / Naive UI 主题
 │  └─ sdk/                     # 插件 SDK
-├─ plugins/                    # 6 个官方插件
-├─ examples/plugins/           # 20 个示例插件
+├─ plugins/                    # 3 个正式内置插件（随应用打包）
+├─ examples/plugins/           # 20 个开发示例（仅测试/契约）
+├─ examples/market-plugins/    # 3 个市场示例（仅演示）
 ├─ resources/                  # agents / briefs / styles / rulepacks / schemas
 ├─ migrations/                 # SQLite DDL
 ├─ tests/                      # unit / integration / e2e / electron

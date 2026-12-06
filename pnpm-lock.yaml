@@ -361,24 +361,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/sdk
 
-  plugins/ink-market-dialogue-rhythm:
-    dependencies:
-      '@inkcube/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-
-  plugins/ink-market-faction-alert:
-    dependencies:
-      '@inkcube/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-
-  plugins/ink-market-pov-guard:
-    dependencies:
-      '@inkcube/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-
   plugins/ink-style-cold-suspense:
     dependencies:
       '@inkcube/contract':
