@@ -15,9 +15,20 @@ import { evaluateGates, type GateContext } from './gates.js'
 import { parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
+import type { ModelBudgetHint } from './model-budget.js'
 import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
 
-export type NightModelPurpose = 'plan' | 'draft' | 'review' | 'summary' | 'semantic' | 'ledger'
+export type NightModelPurpose =
+  | 'plan'
+  | 'draft'
+  | 'review'
+  | 'summary'
+  | 'semantic'
+  | 'ledger'
+  | 'blueprint'
+  | 'plans'
+  | 'world'
+  | 'revise'
 
 export interface NightModelRequest {
   purpose: NightModelPurpose
@@ -28,6 +39,8 @@ export interface NightModelRequest {
   temperature: number
   modelRole: 'drafter' | 'reviewer'
   contextMeta?: ContextMetaV2
+  /** 动态输出预算提示；主进程据此按产物规模计算 max_tokens。 */
+  budget?: ModelBudgetHint
 }
 
 export interface NightModelResponse {
@@ -187,6 +200,7 @@ export class NightChapterPipeline {
         modelRole: 'drafter',
         temperature: 0.7,
         maxTokens: 1800,
+        budget: { wordTargetMax: settings.wordsMax },
         system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
         prompt: planPrompt(project, chapterNo, settings),
       })
@@ -219,6 +233,7 @@ export class NightChapterPipeline {
         input.maxOutputTokens ?? 16_000,
         Math.max(1000, Math.ceil(plan.wordTarget.max * 0.95)),
       ),
+      budget: { wordTargetMax: plan.wordTarget.max },
       system:
         '你是 InkCube 的执笔。只输出章节 Markdown 正文；不要解释过程；不要输出 YAML 或 JSON。',
       prompt: assembled.prompt,
@@ -243,6 +258,7 @@ export class NightChapterPipeline {
       modelRole: 'reviewer',
       temperature: 0.2,
       maxTokens: 5000,
+      budget: { textChars: draft.length },
       system: '你是 InkCube 的评审官。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
       prompt: reviewPrompt(project, chapterNo, draft),
     })
@@ -350,6 +366,7 @@ export class NightChapterPipeline {
         modelRole: 'reviewer',
         temperature: 0.1,
         maxTokens: 3200,
+        budget: { textChars: draft.length },
         system: '你是 InkCube 的连续性审稿员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
         prompt: semanticPrompt(project, chapterNo, draft),
       })
@@ -430,6 +447,7 @@ export class NightChapterPipeline {
         modelRole: 'drafter',
         temperature: 0.2,
         maxTokens: 4000,
+        budget: { textChars: draft.length, entityCount: (ledger.entities ?? []).length },
         system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
         prompt: ledgerPrompt(project, chapterNo, draft, ledger),
       })
@@ -472,6 +490,7 @@ export class NightChapterPipeline {
       modelRole: 'drafter',
       temperature: 0.4,
       maxTokens: 2600,
+      budget: { textChars: draft.length },
       system: '你是 InkCube 的归档整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
       prompt: summaryPrompt(project, chapterNo, draft),
     })
@@ -819,6 +838,28 @@ export class NightChapterPipeline {
           2,
         )}`,
       })
+    }
+    if (attempt > 1) {
+      const previousCheck = this.workspace.readCheck(root, chapterNo)
+      const semanticFailures = Array.isArray(previousCheck?.semantic)
+        ? previousCheck.semantic.filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && item.pass === false,
+          )
+        : []
+      if (semanticFailures.length > 0) {
+        blocks.push({
+          id: 'semantic_issues',
+          kind: 'issues',
+          priority: 11,
+          required: true,
+          content: `上次 P6 语义检查失败项（必须逐条修复，并保持已达标部分）：\n${JSON.stringify(
+            semanticFailures,
+            null,
+            2,
+          )}`,
+        })
+      }
     }
 
     return assembleContext(blocks, {

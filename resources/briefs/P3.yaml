@@ -13,5 +13,5 @@ constraints:
   must_include: [hook, foreshadow_actions]
   must_avoid: [R-L-01, R-L-02]
 output: { schema: schemas/draft.json, format: markdown }
-budget: { maxCalls: 2, maxOutputTokens: 16000 }
+budget: { maxCalls: 2, maxOutputTokens: 64000 }
 digest: 'sha256:placeholder'

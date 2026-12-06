@@ -5,7 +5,7 @@ modelRole: showrunner
 brief: briefs/P8.yaml
 allowedTools: [chapter.read, gate.read, ledger.read, summary.read]
 temperature: 0.6
-maxOutputTokens: 4000
-budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 4000 }
+maxOutputTokens: 40000
+budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 64000 }
 outputSchema: schemas/agent.json
 onFailure: pause

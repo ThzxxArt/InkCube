@@ -395,11 +395,27 @@ export class WorkspaceService {
     this.projectRoots.set(handle.id, handle.rootPath)
     this.register(handle.rootPath)
     this.confirmStyle(handle.rootPath)
-    for (const directory of ['outline', 'ledger']) {
+    for (const directory of ['outline', 'plans', 'ledger']) {
       const from = join(sourceRoot, directory)
       if (existsSync(from)) cpSync(from, join(handle.rootPath, directory), { recursive: true })
     }
     this.copyLedgerTables(handle, sourceRoot, source.id)
+    // 复制项目不复制正文，但章卡属于“新书起点”的一部分。
+    // plans/ 文件复制后必须重建 chapter 索引行，否则章卡表会是空的。
+    const copiedPlans = join(handle.rootPath, 'plans')
+    if (existsSync(copiedPlans)) {
+      for (const file of readdirSync(copiedPlans)) {
+        const match = /^ch(\d+)\.chapter\.yaml$/u.exec(file)
+        if (!match) continue
+        const chapterNo = Number(match[1])
+        const plan = readYamlObject(join(copiedPlans, file))
+        const title =
+          typeof plan?.title === 'string' && plan.title.trim()
+            ? plan.title.trim()
+            : `第${chapterNo}章`
+        this.savePlannedChapter(handle.rootPath, chapterNo, title)
+      }
+    }
     return this.projects.summary(handle.rootPath)
   }
 
@@ -2901,6 +2917,18 @@ export class WorkspaceService {
   ): void {
     const { handle } = this.handleFor(rootPathInput)
     new TraceService(handle.database).finishRun(runId, status, usage)
+  }
+
+  /** 本章某 Agent 已实际消耗的输出 token，用于执行 Agent YAML 的硬上限。 */
+  agentTokensUsed(rootPathInput: string, chapterNo: number, agentId: string): number {
+    const { handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare(
+        `SELECT COALESCE(SUM(tokens_out), 0) AS total
+         FROM run WHERE project_id = ? AND chapter_no = ? AND agent_id = ?`,
+      )
+      .get(handle.id, chapterNo, agentId) as { total: number }
+    return Number(row.total) || 0
   }
 
   traceRetargetModel(rootPathInput: string, runId: string, model: string): void {

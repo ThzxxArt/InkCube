@@ -98,14 +98,12 @@ function fakeModel(overrides: Record<string, unknown> = {}): NightModel {
     async complete(request) {
       const payload =
         overrides[request.purpose] ??
-        {
-          plan,
-          draft: DRAFT,
-          review,
-          summary,
-          semantic,
-          ledger: ledgerDelta,
-        }[request.purpose]
+        (
+          { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
+            string,
+            unknown
+          >
+        )[request.purpose]
       return {
         text: typeof payload === 'string' ? payload : JSON.stringify(payload),
         costCents: 7,
@@ -368,9 +366,12 @@ describe('night chapter pipeline', () => {
         async complete(request) {
           purposes.push(request.purpose)
           const payload =
-            { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta }[
-              request.purpose
-            ] ?? plan
+            (
+              { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
+                string,
+                unknown
+              >
+            )[request.purpose] ?? plan
           return {
             text: typeof payload === 'string' ? payload : JSON.stringify(payload),
             costCents: 7,
@@ -475,6 +476,45 @@ describe('night chapter pipeline', () => {
       )
       expect(second.gatePass).toBe(true)
       expect(service.readReview(root, 1)?.total).toBeTypeOf('number')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('第二次尝试带上次 P6 语义失败项', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        chapter: 1,
+        subjectHash: 'previous',
+        machine: { total: 0, hits: [] },
+        semantic: [
+          {
+            id: 'SEM-05',
+            pass: false,
+            note: '存单位置前后矛盾：先放进里怀，后文仍在柜台。',
+            quote: '存单还在柜台上。',
+          },
+        ],
+        verdict: 'fail',
+      })
+      let draftPrompt = ''
+      const base = fakeModel()
+      const capturing: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft') draftPrompt = request.prompt
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 2, model: capturing },
+        service.projectSettings(root),
+      )
+      expect(outcome.gatePass).toBe(true)
+      expect(draftPrompt).toContain('SEM-05')
+      expect(draftPrompt).toContain('存单位置前后矛盾')
     } finally {
       service.closeAll()
     }

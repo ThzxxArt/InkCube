@@ -10,6 +10,12 @@
 
 ### Fixed
 
+- **动态输出预算与推理预算修复**：`computeModelBudget` 按阶段与产物规模计算可见输出（正文按目标字数、章卡按章数、评审/语义/摘要按正文长度、账本按实体数），并按 `reasoning_effort` 给推理地板（max=32K、xhigh=20K、high/default=12K、low=6K、minimal=4K）；总预算受模型 393,216 与 Agent 硬上限双重约束。修复 thinking=max 把 4,000/6,000 token 全部耗在推理上导致正文为空的阻断；Drafter/Outliner/Reviewer/Continuity/Showrunner/Worldsmith 硬上限同步放大，插件 `ink-agent-continuity` 不再用旧的 6,000 覆盖内置 48,000。
+- **成本守卫后置**：模型调用前不再用 `max_tokens` 的保守预估值提前拦截，只在项目/操作预算**实际花超**或 Agent 本章 token 硬上限已用尽时阻断；真实流程优先，成本只做兜底。Agent YAML 的 `budget.maxTokensPerChapter` 现在由主链按实际 `tokens_out` 执行。
+- **P5/P6 修订闭环**：修订任务书补齐标题、字数、`***` 场景分隔、段落上限、章卡钩子/节拍、锁定事实，并把 P6 语义失败项（含原文引文）带入下一轮修订；新增语义修复回归，第 3 章从 P6 阻断修复到 P8 定稿归档。
+- **连续性误报修复**：R-C-03 只对 30 字以内、无句读的具体 locked 事实做逐字核对；长身份反转/设定说明交给语义校验，避免真实蓝图生成后 P6 永久假阳性。
+- **全模块系统测试补全**：真实 `deepseek-v4-pro`（1M / 384K、stream、thinking、effort=max）全新项目完成蓝图 → 6 章卡 → 3 章归档（自动 / 夜航 / 人工含语义修复）；163 项断言覆盖 6 种导出、导入、bundle 恢复、回滚重归档、插件安装切换卸载、轨迹回放、10 个 UI 页面；44 次真实模型调用、118,454 输入 + 409,071 输出 tokens、成本 201 分、0 失败 run；渲染器控制台 0 错误。
+- **项目复制与阶段 API**：复制项目现在同时复制 `plans/` 并重建章卡索引，副本不再丢失章卡；`pipeline.rollback` 返回新阶段与更新时间，和 `transition` 保持一致；新增 `INKCUBE_AUTOMATION=1` 自动化确认框，系统测试可真实走完插件权限/卸载。
 - **真实 DeepSeek 项目链路修复**：真实 Key 下 2 章从开书蓝图 → P1 世界规则 → P3 初稿 → P4 评审 → P6 语义 → P7 账本 → P8 摘要 → P9 归档全流程跑通，16 个 run 的 `INV-TRACE` / `INV-SEQ` / `INV-TX` 全部通过，bundle 还原与 CLI 导出通过。
 - **生成质量修复**：章卡目标字数改为跟随项目设置，初稿输出预算按目标字数收紧；提示词补齐硬字数、段落、场景、Markdown/标点/乱码约束；正文清理覆盖代码围栏、强调符、二级标题、列表、行尾双空格分段、`...`/`--` 与零宽字符。
 - **机检与评分修复**：机检接入章卡、账本与上一章上下文，修复钩子/目标/节拍误报；机检维度 0 分不再被当作未评；PG-15 与跨阶段门控报告去重；评审阅读证明不可定位时用正文原段接地，issue 锚点不可定位时丢弃锚点而不是阻断整章。
@@ -40,7 +46,7 @@
 - **上下文装配 v2**：`assembleContext` 按 brief → 章卡 → 上一章摘要/交接 → 世界规则 → 账本切片 → 原文引用装配，整块裁剪并写 `context_meta.v2`；轨迹台展示 included/dropped 块与回源文件；生成初稿时真实注入上一章摘要与账本，不再只看章卡。
 - **G-B 蓝图就地编辑**：新增蓝图 detail/save IPC；指挥台可编辑人物、世界规则、卷结构、伏笔与 logline，保存后 digest 更新并重新等待确认；“保留修改重生成”会把已改条目作为不可改写约束交给模型，并合并新增条目。
 - **账本人工纠正**：伏笔状态机强制 planted → advanced → paid，未回收可 abandoned，paid 必须填回收章；八类账本均可补录/纠正，写 `state/ledger-audit.jsonl` 与 `revision(kind=patch)`，稿件台历史版本不混入账本 patch。
-- **模型能力与预算守卫**：设置页展示模型上下文/输出/工具/JSON/thinking/价格并支持真实 `/models` 探测；新增单章、每日、夜航预算上限与 `pause/warn` 策略，每次模型调用前按 prompt + 输出上限预估硬闸；打包携带 `config/` 模型价格表。
+- **模型能力与预算守卫**：设置页展示模型上下文/输出/工具/JSON/thinking/价格并支持真实 `/models` 探测；新增单章、每日、夜航预算上限与 `pause/warn` 策略；模型调用按实际已花预算与本章 Agent 实际 `tokens_out` 硬上限阻断，不再用 `max_tokens` 保守预估提前打断流程；打包携带 `config/` 模型价格表。
 - **模型目录动态化**：四类 Provider 的可用模型统一来自实时 `GET /models`；OpenCode Go 解析 `limit`/`cost`/`reasoning.effort`，DeepSeek 解析 `context_window`/`max_output_tokens`/`effort.supported_levels`，Anthropic 解析 `max_input_tokens`/`max_tokens`/`capabilities.effort`/`thinking` 并自动翻页；目录缺字段才回退 `models.yaml`，本地配置只作为上下文/输出上限。设置页模型 ID 支持从目录联想，reasoning effort 选项按当前模型能力收窄，请求前再次裁剪。
 - **DeepSeek 官方真实链路**：用真实 Key 验证 `deepseek-flash` / `deepseek-v4-pro` 的 OpenAI Chat、OpenAI Responses、Anthropic Messages 流式/非流式、思考开关与 low/high/max effort；真实目录为 1,048,576 上下文 / 393,216 输出。修复 OpenAI Chat 连 DeepSeek 时 `max_completion_tokens` 被忽略（可选 `max_tokens`）、Anthropic Base `/anthropic` 下模型目录 404（自动回退根 `/models`），并映射 Anthropic `output_tokens_details.thinking_tokens`。
 - **第三方兼容与上限配置**：模型目录默认请求 `{baseUrl}/models`，404/405 时逐级去掉 `/v1`、`/anthropic`、`/openai` 等后缀回退父路径与根目录；设置页可显式填写模型目录 URL。OpenAI Chat 输出上限字段可选 `auto`/`max_tokens`/`max_completion_tokens`。执笔/评审模型可分别覆盖上下文与最大输出，覆盖值应用到 `assembleContext`、`max_tokens`/`max_output_tokens`、测试连接与轨迹回放，保存前校验 `maxOutput ≤ context`。
@@ -55,7 +61,7 @@
 - **数据安全与设置**：新建项目拒绝非空目录；数据库 `user_version` 高于代码时拒绝打开；目标章数不得低于已有最大章号；新增“校验并压缩数据库”IPC 与 UI；每日首次启动自动 `VACUUM INTO` 备份（按项目 ID 区分、保留 7 份）；全部数据导出包含插件状态/授权/审计。
 - **导入与交互补全**：Markdown `# 第N章` 标题可切分，导入字数改用统一 `countChars`；放弃伏笔强制 ≥10 字理由；开书向导新增 8 个灵感骰子与风格严格模式；书籍导入可选题材/平台/风格包；夜航按目标章数截断并回传异常原因；全局快捷键补齐提交/评审/夜航；轨迹台支持从被裁剪块回源到正文/设定/章卡。
 - **系统测试补全**：新增 9 个 headless CLI 全命令链路测试（version / rules / schema / count / lint / 四种导出 / import 预览与追加落盘 / report / bundle / restore / submission / 失败路径 / 非法用法）；新增 IPC 通道完整性契约检查；新增真实 Electron 端到端测试（开书向导、编辑器自动保存、IPC 工作流、插件启停、备份 / 诊断 / 全量导出、恢复 / 删除、单实例锁）。修复 `.inkproject` 还原沿用旧项目 ID 导致同一书架 ID 冲突、按 ID 操作误命中或误删原项目的问题；还原时同步换发所有表的 `project_id` 并校验外键。
-- **测试基线**：473 个 Vitest / 63 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.15% / 分支 89.28% / 函数 97.18% / 行 97.18%。
+- **测试基线**：484 个 Vitest / 64 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.11% / 分支 89.23% / 函数 97.04% / 行 97.14%。
 - **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。真实 Agnes 网关实测矩阵见 `docs/provider-compatibility.md`。
 - **测试基线（历史）**：基线从 410 个 Vitest / 26 个 Chromium E2E 增长到本轮 422 / 27；历史覆盖率记录见上方最新一条。
 

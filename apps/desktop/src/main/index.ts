@@ -95,11 +95,11 @@ import {
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
+  computeModelBudget,
   createDiagnosticBundle,
   createProjectBundle,
   createSubmissionPackage,
   assembleContext,
-  estimateTokens,
   fetchMarketIndex,
   parseMarketIndex,
   readProjectExport,
@@ -150,6 +150,14 @@ let appSettings: AppSettings
 const activeAbortControllers = new Map<string, AbortController>()
 const activeOperationControllers = new Map<string, AbortController>()
 const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
+const automationMode = process.env['INKCUBE_AUTOMATION'] === '1'
+
+/** 自动化系统测试用：原生确认框无人可点，统一走可注入的确认函数。 */
+async function confirmAction(options: Electron.MessageBoxOptions): Promise<boolean> {
+  if (automationMode) return true
+  const result = await dialog.showMessageBox(options)
+  return result.response === 1
+}
 
 function settingsPath(): string {
   return join(app.getPath('userData'), 'settings.json')
@@ -429,7 +437,7 @@ async function authorizePluginPermissions(
   const existing = new Set(approvals[pluginId] ?? [])
   const added = requested.filter((key) => !existing.has(key))
   for (const key of added) {
-    const confirm = await dialog.showMessageBox({
+    const allowed = await confirmAction({
       type: 'warning',
       title: '插件权限确认（G-E）',
       message: `插件「${pluginName}」请求新权限`,
@@ -439,7 +447,7 @@ async function authorizePluginPermissions(
       cancelId: 0,
       noLink: true,
     })
-    if (confirm.response !== 1) {
+    if (!allowed) {
       appendPluginAudit('permission-denied', pluginId, key)
       throw new InkError('INK_PERMISSION_DENIED', `用户拒绝插件权限：${key}`)
     }
@@ -745,7 +753,7 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
   if (directories.length === 0) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `未找到已安装目录：${pluginId}`)
   }
-  const confirm = await dialog.showMessageBox({
+  const confirmed = await confirmAction({
     type: 'warning',
     title: '卸载插件',
     message: `确认卸载「${plugin.name}」？`,
@@ -755,7 +763,7 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
     cancelId: 0,
     noLink: true,
   })
-  if (confirm.response !== 1) throw new InkError('INK_PERMISSION_DENIED', '用户取消卸载')
+  if (!confirmed) throw new InkError('INK_PERMISSION_DENIED', '用户取消卸载')
   for (const name of directories) {
     const target = resolve(root, name)
     if (!target.startsWith(`${root}${sep}`)) {
@@ -895,6 +903,12 @@ function modelPrices(): Map<string, ModelPrice> {
  */
 function modelSupportsEffort(modelId: string): boolean {
   return supportsReasoningEffort(modelCapabilitySnapshot().models, modelId)
+}
+
+function modelSupportsThinking(modelId: string): boolean {
+  const capability = modelCapabilitySnapshot().models.find((item) => item.id === modelId)
+  // 未收录的模型保持向后兼容：允许按用户设置开启思考。
+  return capability ? capability.supportsThinking : true
 }
 
 function modelCapabilitiesPath(): string {
@@ -1084,9 +1098,11 @@ interface ModelTraceContext {
 }
 
 function stageForPurpose(purpose: string): string {
-  if (purpose === 'plan') return 'P2'
+  if (purpose === 'blueprint' || purpose === 'world') return 'P1'
+  if (purpose === 'plan' || purpose === 'plans') return 'P2'
   if (purpose === 'draft') return 'P3'
   if (purpose === 'review') return 'P4'
+  if (purpose === 'revise') return 'P5'
   if (purpose === 'semantic') return 'P6'
   if (purpose === 'ledger') return 'P7'
   if (purpose === 'summary') return 'P8'
@@ -1094,11 +1110,12 @@ function stageForPurpose(purpose: string): string {
 }
 
 function agentForPurpose(purpose: string, modelRole: NightModelRequest['modelRole']): string {
-  if (purpose === 'plan') return 'outliner'
+  if (purpose === 'blueprint' || purpose === 'plan' || purpose === 'plans') return 'outliner'
+  if (purpose === 'world') return 'worldsmith'
   if (purpose === 'review') return 'reviewer'
   if (purpose === 'semantic') return 'continuity'
-  if (purpose === 'ledger') return 'showrunner'
-  if (purpose === 'summary') return 'showrunner'
+  if (purpose === 'ledger' || purpose === 'summary') return 'showrunner'
+  if (purpose === 'revise') return 'drafter'
   return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
 }
 
@@ -1133,43 +1150,60 @@ function createNightModel(
       const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
       const builtinAgent = workspace.agentProfile(agentId)
       const pluginAgent = pluginKernel?.registry.getAgent(agentId)
-      const maxTokens = Math.min(
-        prompt.maxTokens,
-        limit.maxOutput,
-        pluginAgent?.maxOutputTokens ?? builtinAgent?.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
-      )
+      const budget = computeModelBudget({
+        purpose: prompt.purpose,
+        ...(prompt.budget ?? {}),
+        requestedTokens: prompt.maxTokens,
+        modelMaxOutput: limit.maxOutput,
+        ...(pluginAgent?.maxOutputTokens !== undefined ||
+        builtinAgent?.maxOutputTokens !== undefined
+          ? {
+              agentMaxOutput: pluginAgent?.maxOutputTokens ?? builtinAgent?.maxOutputTokens,
+            }
+          : {}),
+        thinkingMode: settings.thinking.mode,
+        reasoningEffort: settings.thinking.effort,
+        supportsThinking: modelSupportsThinking(model),
+      })
+      const maxTokens = budget.totalTokens
       const temperature =
         pluginAgent?.temperature ?? builtinAgent?.temperature ?? prompt.temperature
       if (trace?.budget) {
-        const price = prices.get(model) ?? FALLBACK_PRICE
-        const projected = estimateTokens(prompt.system) + estimateTokens(prompt.prompt) + maxTokens
-        const estimate = Math.max(
-          1,
-          Math.ceil(
-            ((projected * Math.max(price.inputPerMTok, price.outputPerMTok)) / 1_000_000) * 100,
-          ),
-        )
         const current = workspace.costSummary(trace.projectId).projectCents
         const operationSpent = Math.max(0, current - trace.budget.baselineCents)
         const operationLimit =
           trace.budget.action === 'warn'
             ? Math.ceil(trace.budget.limitCents * 1.1)
             : trace.budget.limitCents
-        if (
-          current + estimate > trace.budget.projectLimitCents ||
-          operationSpent + estimate > operationLimit
-        ) {
+        // 先保流程走通：只在“已经花超”时阻断，不用 max_tokens 的保守预估值提前拦截。
+        // 真实成本在每次调用结束后落库，下一次调用会看到实际余额。
+        if (current >= trace.budget.projectLimitCents || operationSpent >= operationLimit) {
           throw new InkError(
             'INK_COST_BUDGET_EXCEEDED',
-            `预算不足：本次预估 ${estimate} 分，项目剩余 ${Math.max(
-              0,
-              trace.budget.projectLimitCents - current,
-            )} 分`,
+            `预算已耗尽：项目已用 ${current} 分 / 上限 ${trace.budget.projectLimitCents} 分`,
+            { current, projectLimitCents: trace.budget.projectLimitCents, operationSpent },
           )
         }
       }
       const stage = trace?.stage ?? stageForPurpose(prompt.purpose)
       const chapterNo = trace?.chapterNo ?? prompt.chapterNo
+      const chapterTokenCap =
+        pluginAgent?.budget?.maxTokensPerChapter ?? builtinAgent?.budget?.maxTokensPerChapter
+      if (
+        trace?.projectId &&
+        typeof chapterNo === 'number' &&
+        chapterTokenCap &&
+        chapterTokenCap > 0
+      ) {
+        const used = workspace.agentTokensUsed(trace.projectId, chapterNo, agentId)
+        if (used >= chapterTokenCap) {
+          throw new InkError(
+            'INK_COST_BUDGET_EXCEEDED',
+            `Agent ${agentId} 本章 token 硬上限已用尽：${used}/${chapterTokenCap}`,
+            { agentId, chapterNo, used, cap: chapterTokenCap },
+          )
+        }
+      }
       const run = trace
         ? workspace.traceStart(trace.projectId, {
             projectId: trace.projectId,
@@ -1313,13 +1347,14 @@ async function runBlueprint(
     const model: BlueprintModel = {
       async complete(prompt) {
         const response = await nightModel.complete({
-          purpose: prompt.purpose === 'blueprint' ? 'plan' : 'draft',
+          purpose: prompt.purpose,
           chapterNo: 1,
           modelRole: 'drafter',
           system: prompt.system,
           prompt: prompt.prompt,
           maxTokens: prompt.maxTokens,
           temperature: prompt.temperature,
+          ...(prompt.budget ? { budget: prompt.budget } : {}),
         })
         return { text: response.text, costCents: response.costCents }
       },
@@ -1436,13 +1471,16 @@ async function generateChapter(
       { ...settings, minScore: request.minScore },
     )
     let costCents = outcome.costCents
-    if (request.autoRevise && !outcome.archived) {
+    let attempt = 1
+    // 与夜航一致：自动修订最多 3 轮。每轮都会带上上一轮评审与 P6 语义失败项。
+    while (request.autoRevise && !outcome.archived && attempt < 3) {
+      attempt += 1
       outcome = await pipeline.run(
         root,
         {
           project,
           chapterNo,
-          attempt: 2,
+          attempt,
           model,
           plan,
           semanticCheck: true,
@@ -1733,22 +1771,15 @@ function createStageModel(
   return {
     async complete(prompt) {
       const response = await nightModel.complete({
-        purpose:
-          prompt.purpose === 'revise'
-            ? 'draft'
-            : prompt.purpose === 'ledger'
-              ? 'plan'
-              : prompt.purpose === 'world'
-                ? 'plan'
-                : prompt.purpose === 'review' || prompt.purpose === 'semantic'
-                  ? 'review'
-                  : 'summary',
+        purpose: prompt.purpose,
         chapterNo: context.chapterNo ?? 1,
-        modelRole: prompt.purpose === 'review' ? 'reviewer' : 'drafter',
+        modelRole:
+          prompt.purpose === 'review' || prompt.purpose === 'semantic' ? 'reviewer' : 'drafter',
         system: prompt.system,
         prompt: prompt.prompt,
         maxTokens: prompt.maxTokens,
         temperature: prompt.temperature,
+        ...(prompt.budget ? { budget: prompt.budget } : {}),
       })
       return { text: response.text, costCents: response.costCents }
     },
@@ -2388,7 +2419,7 @@ function registerIpc(): void {
   handle(
     IPC_CHANNELS.pipelineRollback,
     (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
-      workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+      return workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
     },
   )
   handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {

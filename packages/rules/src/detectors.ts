@@ -490,6 +490,28 @@ function storyTimeRegressed(previous: string, current: string): boolean {
   return false
 }
 
+function lockedConflict(field: string, canonical: string, paragraph: string): boolean {
+  if (field === 'eye') {
+    const lockedSide = /左眼|右眼/u.exec(canonical)?.[0]
+    const statedSide = /左眼|右眼/u.exec(paragraph)?.[0]
+    return Boolean(lockedSide && statedSide && lockedSide !== statedSide)
+  }
+  if (field === 'age') {
+    const lockedAge = /(\d+|[一二三四五六七八九十百]+)\s*岁/u.exec(canonical)?.[1]
+    const statedAge = /(\d+|[一二三四五六七八九十百]+)\s*岁/u.exec(paragraph)?.[1]
+    return Boolean(lockedAge && statedAge && lockedAge !== statedAge)
+  }
+  if (field === 'identity') {
+    if (paragraph.includes(`不是${canonical}`) || paragraph.includes(`并非${canonical}`)) {
+      return true
+    }
+    const stated = /(?:真实身份|身份)(?:是|为)([^。！？\n]{1,20})/u.exec(paragraph)?.[1]?.trim()
+    if (stated) return !stated.includes(canonical) && !canonical.includes(stated)
+    return false
+  }
+  return paragraph.includes(`不是${canonical}`) || paragraph.includes(`并非${canonical}`)
+}
+
 function detectContinuity(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const entities = context.ledger?.entities ?? []
@@ -505,18 +527,23 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     const mentionsEntity = paragraphList.some((paragraph) => paragraph.includes(entity.name))
     if (!mentionsEntity) continue
     for (const [field, value] of Object.entries(entity.locked ?? {})) {
+      const canonical = String(value ?? '').trim()
+      // 长的 locked 文本是设定说明/剧情反转，不是可逐字核对的具体事实。
+      // 这类内容应由语义校验判断，逐字包含检查只会制造假阳性。
+      if (canonical.length < 2 || canonical.length > 30 || /[，。；！？\n]/u.test(canonical))
+        continue
       const fieldWords: Record<string, string[]> = {
-        eye: ['左眼', '右眼', '眼睛'],
-        age: ['岁'],
-        identity: ['身份', '是'],
+        eye: ['左眼', '右眼', '眼睛', '眼'],
+        age: ['岁', '年龄'],
+        identity: ['身份', '真实身份'],
       }
       const words = fieldWords[field] ?? [field]
       const related = paragraphList.filter(
         (paragraph) =>
           paragraph.includes(entity.name) && words.some((word) => paragraph.includes(word)),
       )
-      if (related.length > 0 && !related.some((paragraph) => paragraph.includes(value))) {
-        out.push(finding('R-C-03', `锁定字段漂移：${entity.name}.${field}`, value))
+      if (related.some((paragraph) => lockedConflict(field, canonical, paragraph))) {
+        out.push(finding('R-C-03', `锁定字段漂移：${entity.name}.${field}`, canonical))
       }
     }
   }

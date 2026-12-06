@@ -167,7 +167,14 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const choice = payload.choices?.[0]
     const text = choice?.message?.content ?? ''
-    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+    if (!text.trim()) {
+      throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', {
+        finishReason: choice?.finish_reason ?? null,
+        reasoningChars: (choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? '')
+          .length,
+        usage: payload.usage ?? null,
+      })
+    }
     return {
       text,
       reasoning: choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? undefined,
@@ -205,7 +212,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       if (choice?.finish_reason) finishReason = choice.finish_reason
       if (payload?.usage) usage = mapChatUsage(payload.usage)
     })
-    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+    if (!text.trim()) {
+      throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', {
+        finishReason,
+        reasoningChars: reasoning.length,
+        usage: usage ?? null,
+      })
+    }
     return { text, reasoning: reasoning || undefined, finishReason, usage }
   }
 

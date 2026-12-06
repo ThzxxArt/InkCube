@@ -12,5 +12,5 @@ constraints:
   handoff_required: true
   must_avoid: [R-C-03, R-P-01]
 output: { schema: schemas/final.json, format: yaml }
-budget: { maxCalls: 1, maxOutputTokens: 4000 }
+budget: { maxCalls: 1, maxOutputTokens: 40000 }
 digest: 'sha256:placeholder'

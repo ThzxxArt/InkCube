@@ -5,7 +5,7 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-473%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-484%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-96.15%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
 [![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
@@ -22,7 +22,7 @@
 
 </div>
 
-> **工程预览 · v0.1.0**：核心链路已经可运行，真实 DeepSeek 项目完成 2 章 P0–P9 归档，桌面安装包与多平台 CI 已通过。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
+> **工程预览 · v0.1.0**：核心链路已经可运行，真实 DeepSeek 项目完成 3 章 P0–P9 归档与全模块系统测试，桌面安装包与多平台 CI 已通过。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -296,7 +296,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（473 个 / 63 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（484 个 / 64 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（27 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -359,20 +359,24 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **473 个测试 / 63 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.15%** / 分支 **89.28%** / 函数 **97.18%** / 行 **97.18%** |
+| Vitest | **484 个测试 / 64 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.11%** / 分支 **89.23%** / 函数 **97.04%** / 行 **97.14%** |
 | Chromium E2E | **27 个**（15 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **14 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟 |
 
-**真实链路验证（2026-12-05）：**
+**真实 DeepSeek 全模块系统测试（2026-12-06）：**
 
-- DeepSeek 真实 Key 下完成 2 章 **P0–P9 全流程归档**，两章均 `done`、阻断 0。
-- 16 个真实模型 run 的 `INV-TRACE` / `INV-SEQ` / `INV-TX` 全部通过。
-- `.inkproject` bundle 打包/还原内容一致；CLI 导出 Markdown / EPUB 与审稿报告通过。
-- 真实项目最终轮成本约 **33 分钱**（不含前期迭代）。
+- 模型配置：`deepseek-v4-pro`，**1,048,576** 上下文 / **393,216** 最大输出，`stream=true`、`thinking=on`、`reasoning_effort=max`。
+- 全新项目《潮汐公证人》完成：蓝图、6 张章卡、3 章归档（第 1 章自动 P0–P9、第 2 章夜航、第 3 章人工 P5–P8，含 P6 语义修复回路）。
+- 全模块覆盖：8 类账本、6 种导出、导入、bundle 恢复、回滚/重新归档、插件安装/切换/卸载、轨迹回放、10 个 UI 页面与命令面板。
+- 系统测试覆盖 **163 项断言**：初始化/蓝图 **39**、单章生成 **25**、夜航 **8**、人工阶段 **35**、导出/恢复 **19**、插件/轨迹 **22**、UI **15**。首轮 8 项失败定位为 3 个根因；修复后第 1 章夜航归档、第 2 章自动修订归档、第 3 章语义修复归档，最终 3 章均为 `done`、阻断 0、控制台错误 0。
+- 每条真实模型 run 的 `stream` / `thinking` / `reasoning_effort` 与最终 `max_tokens` 均从轨迹逐条核对；`INV-TRACE` / `INV-SEQ` / `INV-TX` 全部通过。
+- 全项目 **44 次真实模型调用**、**118,454** 输入 + **409,071** 输出 tokens、成本 **201 分（¥2.01）**、**0 失败 run**；3 章分数 **118.5 / 115.5 / 116**，字数 **2,401 / 2,604 / 3,196**。这也说明 384K 是单次能力上限，不是每次请求应申请的目标值——44 次调用合计输出才 409K。
+- 自动修订与夜航均最多 3 轮；第 2 章在自动修订中修复“铜章戴上又摘下”的事实矛盾后归档，第 3 章通过 P6 语义修复回路归档。
+- 动态输出预算按阶段与产物规模计算：正文 2,940 + 推理 32,000，蓝图 4,300 + 32,000，50 章章卡最高 47,000 + 32,000；Agent YAML 只保留硬上限，成本守卫改为“实际花超才阻断”。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 

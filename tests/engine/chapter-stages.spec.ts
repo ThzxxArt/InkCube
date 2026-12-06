@@ -256,6 +256,37 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 修订会把 P6 语义失败项带入任务书', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      service.markStage(root, 1, 'P4')
+      service.saveCheck(root, 1, {
+        subjectHash: service.readChapter(root, 1).contentHash,
+        semantic: [
+          {
+            id: 'SEM-01',
+            pass: false,
+            note: '前文声音被夺走，入厅后未交代恢复却正常对话。',
+            quote: QUOTE,
+          },
+        ],
+      })
+      let prompt = ''
+      await stages.suggest(root, project, 1, {
+        async complete(request) {
+          prompt = request.prompt
+          return { text: DRAFT, costCents: 1 }
+        },
+      })
+      expect(prompt).toContain('SEM-01')
+      expect(prompt).toContain('声音被夺走')
+      expect(prompt).toContain('P6 语义连续性问题')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 独立评审写入 review 并推进状态', async () => {
     const { service, root, project } = setup()
     try {
@@ -646,7 +677,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           plannedPayoff: 1,
         },
       ])
-      service.saveDraft(root, 2, `${DRAFT}\n\n沈砚的左眼在雾里发亮。`)
+      service.saveDraft(root, 2, `${DRAFT}\n\n沈砚的右眼在雾里发亮。`)
       const snapshot = service.ledgerSnapshot(root)
       expect(snapshot.items?.[0]).toMatchObject({ name: '账本', state: 'destroyed' })
       expect(snapshot.entities?.[0]).toMatchObject({

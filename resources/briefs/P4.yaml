@@ -12,5 +12,5 @@ constraints:
   min_quote: 12
   must_avoid: [R-P-01, R-C-03, R-L-01]
 output: { schema: schemas/review.json, format: yaml }
-budget: { maxCalls: 1, maxOutputTokens: 8000 }
+budget: { maxCalls: 1, maxOutputTokens: 48000 }
 digest: 'sha256:placeholder'

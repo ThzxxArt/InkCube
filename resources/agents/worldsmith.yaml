@@ -5,7 +5,7 @@ modelRole: worldsmith
 brief: briefs/P1.yaml
 allowedTools: [ledger.read, worldbook.read, worldbook.write]
 temperature: 0.8
-maxOutputTokens: 6000
-budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 6000 }
+maxOutputTokens: 48000
+budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 48000 }
 outputSchema: schemas/agent.json
 onFailure: retry(2, exponential)

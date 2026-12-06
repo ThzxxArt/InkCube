@@ -130,7 +130,7 @@
 
 1. **OpenAI Chat 连 DeepSeek 时必须用 `max_tokens`**：DeepSeek 会接受 `max_completion_tokens` 但不生效。实测传 128，实际生成 2902 个 token。InkCube 不按域名硬编码，设置页可把“OpenAI Chat 输出上限字段”显式改为 `max_tokens`。
 2. **DeepSeek Anthropic Base 下没有 `/anthropic/models`**：模型目录在根 `https://api.deepseek.com/models`。InkCube 会先试 `/anthropic/models`，404 后自动回退根目录；其他第三方 Anthropic 兼容网关走同一套回退逻辑，也可显式填写模型目录 URL。
-3. `deepseek-v4-pro` 的思考内容可能很长：256 token 上限会被思考全部吃掉，正文为空。短推理测试建议至少 8192 token；正式写作要按模型能力和预算设置 `max_tokens`。
+3. **推理 token 与正文共享 `max_tokens`**：`deepseek-v4-pro` 在 `reasoning_effort=max` 下，单次推理可稳定用到 4.5K–7K tokens；旧的 4,000/6,000 输出上限会被思考全部吃光，正文为空。InkCube 现在按产物规模计算可见预算，再按强度追加推理地板（max=32K、xhigh=20K、high/default=12K、low=6K、minimal=4K），总预算受模型 393,216 上限约束；短推理测试仍建议至少 8192 token。该策略已在 1M 上下文 / 384K 输出的真实项目 SIT 中验证。
 
 > 以上为真实 Key 实测；密钥未写入仓库、日志或截图。
 

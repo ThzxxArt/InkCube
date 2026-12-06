@@ -1524,7 +1524,12 @@ export interface InkBridge {
       to: Stage,
       reason?: string,
     ): Promise<{ stage: Stage; updatedAt: string }>
-    rollback(projectId: string, chapterNo: number, to: PipelineStage, reason: string): Promise<void>
+    rollback(
+      projectId: string,
+      chapterNo: number,
+      to: PipelineStage,
+      reason: string,
+    ): Promise<{ stage: Stage; updatedAt: string }>
   }
   run: {
     cancel(runId: string): Promise<void>

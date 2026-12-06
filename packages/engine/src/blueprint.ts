@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { InkError } from '@inkcube/contract'
 import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
 import { parseModelJson } from './model-json.js'
+import type { ModelBudgetHint } from './model-budget.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
 export interface BlueprintModelRequest {
@@ -12,6 +13,7 @@ export interface BlueprintModelRequest {
   prompt: string
   maxTokens: number
   temperature: number
+  budget?: ModelBudgetHint
 }
 
 export interface BlueprintModelResponse {
@@ -106,6 +108,7 @@ export class BlueprintPipeline {
       prompt: blueprintPrompt(project, settings, chapterCount, options, previous),
       maxTokens: 6000,
       temperature: 0.8,
+      budget: { chapterCount },
     })
     costCents += blueprintResponse.costCents
     const generated = parseBlueprint(blueprintResponse.text)
@@ -124,6 +127,7 @@ export class BlueprintPipeline {
       prompt: plansPrompt(project, settings, chapterCount, blueprint),
       maxTokens: Math.min(16000, chapterCount * 900),
       temperature: 0.9,
+      budget: { chapterCount },
     })
     costCents += plansResponse.costCents
     const plans = parsePlans(plansResponse.text, chapterCount, settings)
@@ -229,7 +233,7 @@ ${preference}${preserved}
 只输出 JSON：
 {"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":""}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
 硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。
-locked 只在剧情确实需要不可漂移细节时填写；没有明确必要时留空，避免后续正文被模型自造锁死。`
+locked 只在剧情确实需要不可漂移细节时填写，且必须是 20 字以内、可逐字核对的具体事实（如“左眼有疤”）；没有明确必要时留空，不要写剧情说明、身份反转或长段落，避免后续正文被模型自造锁死。`
 }
 
 function plansPrompt(

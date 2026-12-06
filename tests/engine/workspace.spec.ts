@@ -39,7 +39,7 @@ describe('workspace service', () => {
       expect(service.agentProfile('drafter')).toMatchObject({
         id: 'drafter',
         temperature: 1.4,
-        maxOutputTokens: 16000,
+        maxOutputTokens: 64000,
       })
       expect(service.agentProfile('continuity')?.temperature).toBe(0.2)
       expect(service.agentProfile('missing-agent')).toBeNull()
@@ -47,6 +47,42 @@ describe('workspace service', () => {
     } finally {
       service.closeAll()
       broken.closeAll()
+    }
+  })
+
+  it('Agent 本章 token 用量可按章节/角色汇总', () => {
+    const { service, root } = workspace()
+    try {
+      const project = service.create(input(root))
+      const drafter = service.traceStart(root, {
+        projectId: project.id,
+        chapterNo: 2,
+        agentId: 'drafter',
+        stage: 'P3',
+        model: 'fake',
+      })
+      service.traceFinish(root, drafter.id, 'ok', {
+        tokensIn: 10,
+        tokensOut: 120,
+        costCents: 1,
+      })
+      const reviewer = service.traceStart(root, {
+        projectId: project.id,
+        chapterNo: 2,
+        agentId: 'reviewer',
+        stage: 'P4',
+        model: 'fake',
+      })
+      service.traceFinish(root, reviewer.id, 'ok', {
+        tokensIn: 5,
+        tokensOut: 30,
+        costCents: 1,
+      })
+      expect(service.agentTokensUsed(root, 2, 'drafter')).toBe(120)
+      expect(service.agentTokensUsed(root, 2, 'reviewer')).toBe(30)
+      expect(service.agentTokensUsed(root, 1, 'drafter')).toBe(0)
+    } finally {
+      service.closeAll()
     }
   })
 

@@ -964,7 +964,7 @@ constraints:
 output:
   schema: 'schemas/draft.json'
   format: markdown
-budget: {maxCalls: 2, maxOutputTokens: 16000}
+budget: {maxCalls: 2, maxOutputTokens: 64000}
 digest: 'sha256:...'
 ```
 
@@ -989,7 +989,7 @@ digest: 'sha256:...'
 ```yaml
 context_meta:
   version: 2
-  budget: {total: 64000, used: 61320, reserved_out: 16000}
+  budget: {total: 64000, used: 61320, reserved_out: 34940}
   included: [{block: chapter_plan, tokens: 820}, ...]
   dropped:  [{block: timeline_full, reason: 'over_budget', tokens: 4200, where: 'ledger/timeline.yaml'}]
   truncated: [{block: prev_summary, fields_dropped: ['情绪曲线', '风险']}]

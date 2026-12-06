@@ -11,5 +11,5 @@ constraints:
   must_include: [patch, reason]
   must_avoid: [R-P-01, R-C-03, R-L-01]
 output: { schema: schemas/draft.json, format: markdown }
-budget: { maxCalls: 3, maxOutputTokens: 12000 }
+budget: { maxCalls: 3, maxOutputTokens: 64000 }
 digest: 'sha256:placeholder'

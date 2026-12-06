@@ -471,8 +471,8 @@ interface GateReport {
   brief: briefs/P3.yaml
   allowedTools: ['ledger.read', 'worldbook.read', 'summary.read', 'chapter.write']
   temperature: 1.4
-  maxOutputTokens: 16000
-  budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 60000 }
+  maxOutputTokens: 64000
+  budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 128000 }
   outputSchema: schemas/draft.json
   onFailure: retry(2, backoff=exponential)
 
@@ -486,6 +486,8 @@ interface GateReport {
 ```
 
 默认 8 个内置角色：`planner`（策划/蓝图）、`worldsmith`（世界观）、`caster`（人物）、`outliner`（章卡）、`drafter`（执笔）、`reviewer`（评审）、`continuity`（连续性审计）、`showrunner`（总编/终审）。均可被同名插件覆盖（后加载者生效，且在插件台可见"谁覆盖了谁"）。
+
+> `maxOutputTokens` 是 Agent 的**硬上限**，不是每次请求的目标值。主进程按阶段与产物规模计算可见输出预算（正文按目标字数、章卡按章数、评审/语义/摘要按正文长度、账本按实体数），再按 `reasoning_effort` 追加推理预算；总 `max_tokens` 同时受模型输出上限与 Agent 硬上限约束。推理模型的 reasoning tokens 与正文共享 `max_tokens`，因此不能用“正文预算”直接当总预算；成本守卫只在实际花超后阻断，避免保守预估打断真实流程。
 
 ### 7.2 循环（Agent Loop，可实现 PTC 风格）
 

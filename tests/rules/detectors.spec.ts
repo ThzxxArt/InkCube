@@ -163,6 +163,44 @@ describe('67 条机检码逐码夹具', () => {
     expect(naturalSameTime.has('R-C-05')).toBe(false)
   })
 
+  it('超长 locked 设定说明不触发逐字漂移假阳性', () => {
+    const entities = [
+      {
+        name: '沈潮生',
+        status: 'active',
+        locked: {
+          identity:
+            '主角最终发现自己是前代公证人尹雾的担保契约，并非自然出生；此身份反转不可漂移。',
+        },
+      },
+    ]
+    expect(
+      codes(`${title}沈潮生的真实身份是雾港新晋公证人。`, { ledger: { entities } }).has('R-C-03'),
+    ).toBe(false)
+    const short = [{ name: '沈潮生', status: 'active', locked: { identity: '公证人' } }]
+    expect(
+      codes(`${title}沈潮生的真实身份是巡夜人。`, { ledger: { entities: short } }).has('R-C-03'),
+    ).toBe(true)
+    const eyeParaphrase = [{ name: '独眼婶', status: 'active', locked: { eye: '左眼有白色翳' } }]
+    expect(
+      codes(`${title}独眼婶的左眼蒙着白翳。`, { ledger: { entities: eyeParaphrase } }).has(
+        'R-C-03',
+      ),
+    ).toBe(false)
+    expect(
+      codes(`${title}独眼婶的右眼蒙着白翳。`, { ledger: { entities: eyeParaphrase } }).has(
+        'R-C-03',
+      ),
+    ).toBe(true)
+    const age = [{ name: '沈潮生', status: 'active', locked: { age: '三十岁' } }]
+    expect(codes(`${title}沈潮生今年三十岁。`, { ledger: { entities: age } }).has('R-C-03')).toBe(
+      false,
+    )
+    expect(codes(`${title}沈潮生今年二十岁。`, { ledger: { entities: age } }).has('R-C-03')).toBe(
+      true,
+    )
+  })
+
   it('第一人称主导时“他”开头不误判视角跳变', () => {
     const firstPerson = `${title}我走进码头。\n\n他站在灯下。\n\n我抬头看雾。\n\n他转过身。\n\n我继续往前走。\n\n我听见潮声。\n\n我停下脚步。\n\n我回头看了一眼。\n\n我压低帽檐。`
     expect(codes(firstPerson).has('R-L-11')).toBe(false)

@@ -6,8 +6,8 @@ export const continuityAgent = defineAgent({
   modelRole: 'continuity',
   allowedTools: ['chapter.read', 'ledger.read', 'rules.lint', 'ledger.reconcile'],
   temperature: 0.2,
-  maxOutputTokens: 6000,
-  budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 6000 },
+  maxOutputTokens: 48000,
+  budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 48000 },
 })
 
 export default definePlugin({

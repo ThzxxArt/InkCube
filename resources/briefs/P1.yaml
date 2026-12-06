@@ -10,5 +10,5 @@ constraints:
   must_include: [scope, slices, rules, open_questions]
   must_avoid: [R-C-10, R-C-11]
 output: { schema: schemas/brief.json, format: yaml }
-budget: { maxCalls: 1, maxOutputTokens: 6000 }
+budget: { maxCalls: 1, maxOutputTokens: 48000 }
 digest: 'sha256:placeholder'

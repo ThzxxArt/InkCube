@@ -11,5 +11,5 @@ constraints:
   beats: 5-8
   must_avoid: [R-P-01, R-P-05, R-P-11]
 output: { schema: schemas/brief.json, format: yaml }
-budget: { maxCalls: 1, maxOutputTokens: 4000 }
+budget: { maxCalls: 1, maxOutputTokens: 96000 }
 digest: 'sha256:placeholder'

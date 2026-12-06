@@ -12,6 +12,7 @@ import {
 } from '@inkcube/domain'
 import { groundReview, parseReview, sanitizeGeneratedMarkdown } from './nightrun-pipeline.js'
 import { parseModelJson } from './model-json.js'
+import type { ModelBudgetHint } from './model-budget.js'
 import { scoreMachine } from './scoring.js'
 import type {
   ChapterSnapshot,
@@ -27,6 +28,7 @@ export interface StageModelRequest {
   prompt: string
   maxTokens: number
   temperature: number
+  budget?: ModelBudgetHint
 }
 
 export interface StageModelResponse {
@@ -128,17 +130,60 @@ export class ChapterStageService {
     }
     const issues = Array.isArray(review.issues) ? review.issues : []
     const plan = this.workspace.readChapterPlan(root, chapterNo)
+    const settings = this.workspace.projectSettings(root)
+    const ledger = this.workspace.ledgerSnapshot(root)
+    const check = this.workspace.readCheck(root, chapterNo)
+    const semanticIssues =
+      check &&
+      typeof check.subjectHash === 'string' &&
+      check.subjectHash === chapter.contentHash &&
+      Array.isArray(check.semantic)
+        ? check.semantic
+            .filter(
+              (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+            )
+            .filter((item) => item.pass === false)
+            .map((item) => ({
+              id: String(item.id ?? ''),
+              note: String(item.note ?? ''),
+              quote: String(item.quote ?? ''),
+            }))
+        : []
+    const locked = (ledger.entities ?? [])
+      .filter((entity) => entity.locked && Object.keys(entity.locked).length > 0)
+      .slice(0, 12)
+      .map((entity) => ({ name: entity.name, locked: entity.locked }))
+    const hardRules = [
+      `- 章标题保持：# 第${chapterNo}章 ${chapter.title}`,
+      `- 总字数保持 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）`,
+      '- 保留至少 2 个场景，场景之间用单独一行 *** 分隔；不得删除已有分隔符',
+      '- 12–40 个自然段，单段不超过 220 字',
+      plan?.goal ? `- 正文必须出现本章目标：${plan.goal}` : '',
+      plan?.hook ? `- 章末最后一段必须原样包含章卡钩子：${plan.hook}` : '',
+      plan?.beats?.length
+        ? `- 保留章卡节拍的目标短语：${plan.beats.map((beat) => beat.goal).join('、')}`
+        : '',
+      locked.length ? `- 以下锁定事实不得改动：${JSON.stringify(locked)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
     const response = await model.complete({
       purpose: 'revise',
       system: '你是 InkCube 的修订执笔。只输出修订后的 Markdown 正文，不要解释。',
-      prompt: `修订《${project.title}》第 ${chapterNo} 章，保持标题与字数区间。
+      prompt: `修订《${project.title}》第 ${chapterNo} 章。只做必要的定向修改，保留已达标段落与结构。
+${hardRules}
 必须逐条修复以下评审问题：
 ${JSON.stringify(issues)}
-保留已达标段落，不要新增解释性文字。
+${
+  semanticIssues.length
+    ? `必须修复以下 P6 语义连续性问题（这些是阻断项，不得忽略）：\n${JSON.stringify(semanticIssues)}`
+    : ''
+}
 当前正文：
 ${chapter.text}`,
       maxTokens: Math.min(16_000, Math.max(1200, plan?.wordTarget?.max ?? 3400)),
       temperature: 1.1,
+      budget: { wordTargetMax: plan?.wordTarget?.max },
     })
     const text = normalizeRevision(response.text, chapterNo, chapter.title)
     return { text, costCents: response.costCents, issues: issues.length }
@@ -248,6 +293,7 @@ scores 必须覆盖全部 15 维；proofs 必须逐字引用正文，建议直�
 ${chapter.text}`,
       maxTokens: 5000,
       temperature: 0.2,
+      budget: { textChars: chapter.text.length },
     })
     const review = groundReview(parseReview(response.text), chapter.text)
     const total = computeScore(chapterNo, review.scores).total
@@ -295,6 +341,7 @@ ${chapter.text}`,
 rules 1–20 条，title/detail 非空；constraints/forbidden 各 0–10 条。`,
       maxTokens: 3200,
       temperature: 0.4,
+      budget: { entityCount: entities.length },
     })
     const parsed = parseWorldPlan(response.text)
     this.workspace.saveWorldPlan(root, chapterNo, {
@@ -337,6 +384,7 @@ SEM-05 物品状态（损毁/交出后是否再次可用）
 ${chapter.text}`,
       maxTokens: 3200,
       temperature: 0.1,
+      budget: { textChars: chapter.text.length },
     })
     const semantic = parseSemantic(response.text).map((item) =>
       item.quote && !chapter.text.includes(item.quote)
@@ -434,6 +482,7 @@ ${chapter.text}`,
 ${chapter.text}`,
       maxTokens: 2600,
       temperature: 0.4,
+      budget: { textChars: chapter.text.length },
     })
     const parsed = parseSummary(response.text)
     this.workspace.saveSummary(root, chapterNo, parsed.summary, parsed.handoff)
@@ -495,6 +544,7 @@ ${chapter.text}`,
 ${chapter.text}`,
       maxTokens: 4000,
       temperature: 0.2,
+      budget: { textChars: chapter.text.length, entityCount: (ledger.entities ?? []).length },
     })
     const delta = parseDelta(response.text)
     const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta)

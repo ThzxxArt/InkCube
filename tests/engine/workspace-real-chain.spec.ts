@@ -100,8 +100,15 @@ describe('workspace real project chain', () => {
       })
       expect(copied.title).toBe('雾港档案·副本')
       expect(readFileSync(join(copyRoot, 'outline/blueprint.yaml'), 'utf8')).toContain('雾港')
+      expect(service.outline(copyRoot)).toHaveLength(1)
+      expect(readFileSync(join(copyRoot, 'plans/ch001.chapter.yaml'), 'utf8')).toContain('找到账本')
       expect(service.entities(copyRoot).map((entity) => entity.name)).toContain('沈砚')
-      expect(service.quality(copyRoot)).toHaveLength(0)
+      expect(service.quality(copyRoot)).toHaveLength(1)
+      expect(service.quality(copyRoot)[0]).toMatchObject({
+        chapterNo: 1,
+        status: 'P2',
+        wordCount: 0,
+      })
 
       expect(() => service.deleteProject({ projectId: project.id, confirmTitle: '错名' })).toThrow(
         InkError,
