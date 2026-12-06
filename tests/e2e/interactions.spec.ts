@@ -13,6 +13,269 @@ test('命令面板搜索并跳转到章节', async ({ page }) => {
   await expect(page.locator('.page-header h1')).toContainText('雾里的第七码头')
 })
 
+test('生成中活动面板显示呼吸灯、计时与流式预览', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.page-header')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitActivity?: (activity: unknown) => void })
+      .__emitActivity
+    emit?.({
+      scope: 'chapter',
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      active: true,
+      kind: 'text',
+      stage: '正在撰写正文…',
+      textTail: '雾把码头吃掉了，连灯都只剩一团黄。',
+      textChars: 18,
+      reasoningChars: 862,
+      elapsedMs: 12_000,
+    })
+  })
+  const panel = page.locator('.model-activity')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('正在撰写正文')
+  await expect(panel).toContainText('正文 18 字')
+  await expect(panel).toContainText('思考 862 字')
+  await expect(page.locator('.model-activity-preview')).toContainText('雾把码头吃掉了')
+  const animation = await page
+    .locator('.model-activity-pulse i')
+    .evaluate((element) => getComputedStyle(element).animationName)
+  expect(animation).toContain('model-activity-breathe')
+
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitActivity?: (activity: unknown) => void })
+      .__emitActivity
+    emit?.({
+      scope: 'chapter',
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      active: false,
+      kind: 'done',
+      stage: '第 4 章已归档 · 128 分',
+      textTail: '雾把码头吃掉了。',
+      textChars: 9,
+      reasoningChars: 900,
+      elapsedMs: 63_000,
+    })
+  })
+  await expect(panel).toHaveClass(/is-done/)
+  await expect(panel).toContainText('第 4 章已归档')
+})
+
+test('P0–P9 阶段事件实时更新灯带与运行条', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P7',
+      status: 'running',
+      message: '同步八类账本',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.pipeline-live')).toContainText('P7')
+  await expect(page.locator('.pipeline-live')).toContainText('运行中')
+  await expect(page.locator('.pipeline-live')).toContainText('同步八类账本')
+  await expect(page.locator('.pipeline-board .stage-node.running .stage-label')).toHaveText('P7')
+  expect(await page.locator('.pipeline-board .stage-node.done').count()).toBeGreaterThanOrEqual(7)
+
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P8',
+      status: 'running',
+      message: '摘要卡与交接',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.pipeline-live')).toContainText('P8')
+  await expect(page.locator('.pipeline-board .stage-node.running .stage-label')).toHaveText('P8')
+
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P9',
+      status: 'passed',
+      message: '归档 · 128 分',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.pipeline-live')).toContainText('P9')
+  await expect(page.locator('.pipeline-live')).toContainText('已完成')
+})
+
+test('质量台趋势图有坐标、门槛线与说明', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/quality')
+  await page.waitForSelector('.trend-chart')
+  await expect(page.locator('.trend-chart .trend-dot')).toHaveCount(4)
+  expect(await page.locator('.trend-chart .trend-axis-text').count()).toBeGreaterThan(4)
+  await expect(page.locator('.trend-threshold-label')).toContainText('门槛 120')
+  await expect(page.locator('.trend-caption')).toContainText('横轴为章节')
+  const box = await page.locator('.trend-chart').boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThan(150)
+})
+
+test('单章流程运行时可从全局状态条中止', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'running',
+      message: '评审与机检',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+  })
+  const cancel = page.locator('.global-live-cancel')
+  await expect(cancel).toBeVisible()
+  await expect(cancel).toContainText('中止')
+  await cancel.click()
+  await expect(cancel).toContainText('请求中')
+})
+
+test('流程运行中稿件台阶段按钮禁用，结束后恢复', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.stage-toolbar')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'running',
+      message: '评审与机检',
+      at: new Date().toISOString(),
+    })
+  })
+  for (const name of ['评审 P4', '修订 P5', '一致性 P6', '语义 P6', '同步账本 P7', '定稿 P8']) {
+    await expect(page.getByRole('button', { name })).toBeDisabled()
+  }
+  await expect(page.getByRole('button', { name: '生成这一章' })).toBeDisabled()
+  await expect(page.locator('.manuscript-page')).toContainText('流程运行中')
+
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P9',
+      status: 'passed',
+      message: '归档 · 128 分',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.getByRole('button', { name: '评审 P4' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '生成这一章' })).toBeEnabled()
+})
+
+test('底部栏右侧文案跟随实时阶段，不与左侧灯带错位', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P6',
+      status: 'running',
+      message: '语义一致性校验',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.dock')).toContainText('一致性校验第 4 章')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'running',
+      message: '评审与机检',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.dock')).toContainText('评审第 4 章')
+})
+
+test('稿件台自动跟随下一章生成，底部栏显示生成章而不是旧路由章', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/3')
+  await page.waitForSelector('.page-header')
+  await expect(page).toHaveURL(/\/manuscript\/3/)
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P0',
+      status: 'running',
+      message: '立项与项目约束',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page).toHaveURL(/\/manuscript\/4/)
+  await expect(page.locator('.global-live')).toContainText('第 4 章')
+  await expect(page.locator('.dock .stage-node.running .stage-label')).toHaveText('P0')
+})
+
+test('数据变更广播会触发当前项目失效刷新', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  const before = await page.evaluate(
+    () => (window as unknown as { __projectListCalls?: number }).__projectListCalls ?? 0,
+  )
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitDataChanged?: (event: unknown) => void })
+      .__emitDataChanged
+    emit?.({
+      channel: 'ink:chapter:finalize',
+      scopes: ['project', 'chapter', 'quality'],
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      at: new Date().toISOString(),
+    })
+  })
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __projectListCalls?: number }).__projectListCalls ?? 0,
+      ),
+    )
+    .toBeGreaterThan(before)
+})
+
+test('归档章数在侧栏与指挥台同步实时更新，无需切换页面', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await expect(page.locator('.sidebar')).toContainText('3 / 120 章')
+  await page.evaluate(() => {
+    ;(window as unknown as { __setArchived?: (value: number) => void }).__setArchived?.(7)
+    const emit = (window as unknown as { __emitDataChanged?: (event: unknown) => void })
+      .__emitDataChanged
+    emit?.({
+      channel: 'ink:chapter:finalize',
+      scopes: ['project', 'chapter', 'quality'],
+      projectId: 'demo-wugang',
+      chapterNo: 7,
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.sidebar')).toContainText('7 / 120 章')
+  await expect(page.locator('.stat-card', { hasText: '已归档章数' })).toContainText('7')
+  await expect(page.locator('.titlebar-project')).toBeVisible()
+})
+
 test('设定集编辑实体并保存', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/world')
   await page.waitForSelector('.entity-card')
@@ -127,7 +390,7 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await expect(page.locator('.snapshot-modal')).toBeHidden()
   await page.getByRole('button', { name: '修订 P5' }).click()
   await expect(page.locator('.suggestion-modal')).toContainText('逐段接受')
-  await expect(page.locator('.suggestion-hunk')).toHaveCount(1)
+  await expect(page.locator('.suggestion-hunk').first()).toBeVisible()
   await page.getByRole('button', { name: /接受所选/ }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P5 已接受')
   await page.getByRole('button', { name: '一致性 P6' }).click()

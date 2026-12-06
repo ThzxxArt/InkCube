@@ -379,6 +379,18 @@ function povSwitches(text: string): boolean {
   return sequence.length >= 4 && switches >= 3 && dominant <= 0.7
 }
 
+/**
+ * 已销毁物品被“没有/不见/已销毁”等否定句提及时，不应判为复活。
+ * 只检查名字附近 6 个字，避免把“钟芯没有出现，但另一件物品还在”误判。
+ */
+function negatedDestroyedMention(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    `(?:没有|没|无|不见|找不到|未发现|已毁|已销毁|已取走|不在|空).{0,6}${escaped}|${escaped}.{0,6}(?:不在|没有|已毁|已销毁|被毁|被销毁|被取走|没了|化成灰|只剩白灰)`,
+    'u',
+  ).test(text)
+}
+
 function sixShortParagraphs(text: string): boolean {
   let streak = 0
   for (const paragraph of paragraphs(text)) {
@@ -399,7 +411,8 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
       (last.includes(hook.slice(0, 4)) || text.slice(-300).includes(hook.slice(0, 4)))) ||
     HOOK_WORDS.some((word) => last.includes(word))
   if (!hasHook) out.push(finding('R-P-01', '章末无钩子'))
-  const sceneCount = text.split(/\n\s*\*\*\*\s*\n/u).length
+  // Markdown 场景分隔既可能是 ***，也可能是 ---；两者都算独立场景。
+  const sceneCount = text.split(/\n\s*(?:\*\*\*|---)\s*\n/u).length
   if (sceneCount < 2) out.push(finding('R-P-02', '场景数不足'))
   const goal = context.plan?.goal?.trim()
   const hasGoal =
@@ -570,7 +583,12 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   }
   for (const item of context.ledger?.items ?? []) {
     const earlier = !item.chapterNo || !context.chapterNo || item.chapterNo < context.chapterNo
-    if (item.state === 'destroyed' && text.includes(item.name) && earlier) {
+    if (
+      item.state === 'destroyed' &&
+      text.includes(item.name) &&
+      earlier &&
+      !negatedDestroyedMention(text, item.name)
+    ) {
       out.push(finding('R-C-07', `物品状态冲突：${item.name}`))
     }
   }

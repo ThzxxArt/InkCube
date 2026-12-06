@@ -98,6 +98,51 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('章卡超过 6 张时按批生成，单批坏 JSON 只重试该批', async () => {
+    const { service, root, project } = setup()
+    try {
+      let plansCalls = 0
+      const model: BlueprintModel = {
+        async complete(request) {
+          if (request.purpose === 'blueprint') {
+            return { text: JSON.stringify(blueprint), costCents: 7 }
+          }
+          plansCalls += 1
+          const range = /第 (\d+)–(\d+) 章章卡/u.exec(request.prompt)
+          if (!range) throw new Error('missing range in plans prompt')
+          const start = Number(range[1])
+          const end = Number(range[2])
+          // 第二批第一次故意返回断掉的 JSON，验证只重试该批。
+          if (plansCalls === 2) return { text: '{"plans":[', costCents: 7 }
+          return {
+            text: JSON.stringify({
+              plans: Array.from({ length: end - start + 1 }, (_, index) => plan(start + index)),
+            }),
+            costCents: 7,
+          }
+        },
+      }
+      const progress: string[] = []
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        { chapterCount: 12, onProgress: (message) => progress.push(message) },
+      )
+      expect(report.chapters).toBe(12)
+      expect(service.outline(root)).toHaveLength(12)
+      expect(service.outline(root).map((row) => row.chapterNo)).toEqual(
+        Array.from({ length: 12 }, (_, index) => index + 1),
+      )
+      // 12 章分两批：第 1 批成功，第 2 批失败一次后重试成功。
+      expect(plansCalls).toBe(3)
+      expect(progress.some((message) => message.includes('重试本批'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('G-B 可读取/保存蓝图，重生成保留作者修改', async () => {
     const { service, root, project } = setup()
     try {

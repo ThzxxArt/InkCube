@@ -1,6 +1,9 @@
 import type { LlmReasoningEffort, ModelCapability } from '@inkcube/contract'
 import type { ProviderModelInfo } from './types.js'
 
+/** Provider 目录价格按美元计价，内部统一折算为人民币元/百万 token。 */
+const USD_TO_CNY = 7.2
+
 const REASONING_EFFORTS = new Set<string>([
   'none',
   'minimal',
@@ -82,6 +85,9 @@ export function parseModelInfo(raw: unknown): ProviderModelInfo | null {
   const inputPrice = numberOf(inputCost?.price)
   const outputPrice = numberOf(outputCost?.price)
   const cachePrice = numberOf(cacheCost?.read) ?? 0
+  // Provider 目录（OpenCode / OpenRouter / LiteLLM）价格是美元/百万 token；
+  // InkCube 内部统一用人民币元/百万 token。DeepSeek 官方价直接写在 models.yaml。
+  const toCny = (value: number): number => Math.round(value * USD_TO_CNY * 10_000) / 10_000
   const context = firstNumber(
     limit?.context,
     value.context_window,
@@ -140,9 +146,9 @@ export function parseModelInfo(raw: unknown): ProviderModelInfo | null {
     ...(inputPrice !== undefined && outputPrice !== undefined
       ? {
           price: {
-            inputPerMTok: inputPrice,
-            outputPerMTok: outputPrice,
-            cacheHitPerMTok: cachePrice,
+            inputPerMTok: toCny(inputPrice),
+            outputPerMTok: toCny(outputPrice),
+            cacheHitPerMTok: toCny(cachePrice),
           },
         }
       : {}),

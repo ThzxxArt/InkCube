@@ -6,6 +6,6 @@ brief: briefs/P3.yaml
 allowedTools: [ledger.read, worldbook.read, summary.read, chapter.write]
 temperature: 1.4
 maxOutputTokens: 64000
-budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 128000 }
+budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 512000 }
 outputSchema: schemas/agent.json
 onFailure: retry(2, exponential)

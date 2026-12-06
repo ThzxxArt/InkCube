@@ -45,7 +45,7 @@ export interface ModelBudget {
   totalTokens: number
 }
 
-const MAX_REASONING_TOKENS = 40_000
+const MAX_REASONING_TOKENS = 64_000
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -127,7 +127,7 @@ export function reasoningOutputBudget(input: ModelBudgetInput): number {
   const effort = input.reasoningEffort ?? 'default'
   const floor =
     effort === 'max'
-      ? 32_000
+      ? 48_000
       : effort === 'xhigh'
         ? 20_000
         : effort === 'high' || effort === 'medium' || effort === 'default'

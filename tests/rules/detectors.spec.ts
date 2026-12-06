@@ -47,6 +47,15 @@ describe('67 条机检码逐码夹具', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
+  it('Markdown --- 场景分隔与已销毁物品的否定提及不误报', () => {
+    expect(codes(`${title}第一段足够长。\n\n---\n\n第二段足够长。`).has('R-P-02')).toBe(false)
+    expect(
+      codes(`${title}盒子里没有霜行。`, {
+        ledger: { items: [{ name: '霜行', state: 'destroyed' }] },
+      }).has('R-C-07'),
+    ).toBe(false)
+  })
+
   it('R-P 情节组 12 条', () => {
     const cases: Array<[string, DetectionContext, string]> = [
       ['R-P-01', {}, `${title}他走了。`],

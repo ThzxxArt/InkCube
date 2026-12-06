@@ -17,6 +17,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   budgetAction: 'pause',
   backupDirectory: '',
   logLevel: 'warn',
+  autoReviseRounds: 2,
+  unattendedMode: false,
 }
 
 export function loadAppSettings(path: string): AppSettings {
@@ -59,6 +61,13 @@ function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
     raw.logLevel === 'debug' || raw.logLevel === 'info' || raw.logLevel === 'error'
       ? raw.logLevel
       : 'warn'
+  const autoReviseRounds =
+    typeof raw.autoReviseRounds === 'number' &&
+    Number.isInteger(raw.autoReviseRounds) &&
+    raw.autoReviseRounds >= 0 &&
+    raw.autoReviseRounds <= 5
+      ? raw.autoReviseRounds
+      : DEFAULT_APP_SETTINGS.autoReviseRounds
   return {
     theme,
     fontScale,
@@ -78,5 +87,7 @@ function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
     backupDirectory:
       typeof raw.backupDirectory === 'string' ? raw.backupDirectory.trim().slice(0, 4096) : '',
     logLevel,
+    autoReviseRounds,
+    unattendedMode: raw.unattendedMode === true,
   }
 }

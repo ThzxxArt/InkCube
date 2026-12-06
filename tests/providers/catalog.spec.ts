@@ -132,7 +132,7 @@ describe('provider model catalog', () => {
       supportsJson: true,
       supportsThinking: true,
       reasoningEfforts: ['low', 'high', 'max'],
-      price: { inputPerMTok: 0.15, outputPerMTok: 0.6, cacheHitPerMTok: 0.003 },
+      price: { inputPerMTok: 1.08, outputPerMTok: 4.32, cacheHitPerMTok: 0.0216 },
     })
     expect(models[1]).toMatchObject({
       id: 'mimo-v2.6-pro',

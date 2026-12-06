@@ -1,22 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NModal, useMessage } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 import type {
   BlueprintDocument,
   BlueprintGateStatus,
   ForeshadowLedgerRow,
+  ModelActivity,
   QualityRow,
 } from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
+import ModelActivityPanel from '@/components/ModelActivity.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import PipelineBoard from '@/components/PipelineBoard.vue'
 import PluginSlot from '@/components/PluginSlot.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
+import { useSyncStore } from '@/stores/sync'
+import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
 const store = useProjectStore()
+const sync = useSyncStore()
 const pluginStore = usePluginStore()
 const router = useRouter()
 const route = useRoute()
@@ -25,7 +31,13 @@ const nightOpen = ref(false)
 const blueprintLoading = ref(false)
 const blueprintProgress = ref('')
 const blueprintResult = ref('')
+const blueprintActivity = ref<ModelActivity | null>(null)
+const blueprintStages = computed(() =>
+  expandStageStatuses(projectId.value ? sync.progressFor(projectId.value, 1) : null),
+)
+let unsubscribeActivity: (() => void) | null = null
 const projectId = computed(() => store.activeProject?.id ?? '')
+const operationBusy = computed(() => (projectId.value ? sync.isBusy(projectId.value) : false))
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
 const qualityRows = ref<QualityRow[]>([])
 const blueprintGate = ref<BlueprintGateStatus | null>(null)
@@ -76,7 +88,7 @@ async function loadData(): Promise<void> {
 }
 
 async function acceptBlueprint(): Promise<void> {
-  if (!window.ink || !projectId.value || confirmingBlueprint.value) return
+  if (!window.ink || !projectId.value || confirmingBlueprint.value || operationBusy.value) return
   confirmingBlueprint.value = true
   try {
     blueprintGate.value = await window.ink.blueprint.confirm(projectId.value)
@@ -103,8 +115,9 @@ async function regenerateBlueprint(): Promise<void> {
 }
 
 async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
-  if (!window.ink || !projectId.value || blueprintLoading.value) return
+  if (!window.ink || !projectId.value || blueprintLoading.value || operationBusy.value) return
   blueprintLoading.value = true
+  blueprintActivity.value = null
   blueprintProgress.value = preserveEdits ? '保留已改条目并重新生成…' : '准备生成蓝图…'
   const unsubscribe = window.ink.blueprint.onProgress((text) => {
     blueprintProgress.value = text
@@ -182,8 +195,22 @@ async function saveBlueprint(): Promise<void> {
 }
 
 onMounted(() => {
+  unsubscribeActivity =
+    window.ink?.model?.onActivity((activity) => {
+      if (activity.scope !== 'blueprint') return
+      if (projectId.value && activity.projectId !== projectId.value) return
+      blueprintActivity.value = activity
+    }) ?? null
   void loadData()
   if (route.query.nightrun === '1') nightOpen.value = true
+})
+
+onBeforeUnmount(() => {
+  unsubscribeActivity?.()
+})
+
+useDataRefresh(['project', 'quality', 'pipeline', 'outline'], () => {
+  if (projectId.value) return loadData()
 })
 
 watch(
@@ -310,7 +337,15 @@ watch(
           上方流水线可逐阶段提交门控、迁移、回退与归档；也可在稿件台直接生成整章。当前下一章为第
           {{ nextChapter }} 章。
         </p>
-        <p v-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
+        <ModelActivityPanel
+          v-if="blueprintLoading && (blueprintActivity || blueprintProgress)"
+          :activity="blueprintActivity"
+          title="AI 正在生成蓝图与章卡"
+          :fallback="blueprintProgress || '正在连接模型…'"
+          :active="blueprintLoading"
+          :stages="blueprintStages"
+        />
+        <p v-else-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
         <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>
       </div>
       <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/${nextChapter}`)">

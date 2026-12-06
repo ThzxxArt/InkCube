@@ -15,8 +15,8 @@ describe('动态模型输出预算', () => {
       supportsThinking: true,
     })
     expect(budget.visibleTokens).toBe(2940)
-    expect(budget.reasoningTokens).toBe(32_000)
-    expect(budget.totalTokens).toBe(34_940)
+    expect(budget.reasoningTokens).toBe(48_000)
+    expect(budget.totalTokens).toBe(50_940)
   })
 
   it('蓝图与 50 章章卡按规模放大，不再被固定 4000/16000 卡死', () => {
@@ -29,7 +29,7 @@ describe('动态模型输出预算', () => {
       supportsThinking: true,
     })
     expect(blueprint.visibleTokens).toBe(4300)
-    expect(blueprint.totalTokens).toBe(36_300)
+    expect(blueprint.totalTokens).toBe(52_300)
 
     const plans = computeModelBudget({
       purpose: 'plans',
@@ -41,8 +41,8 @@ describe('动态模型输出预算', () => {
       supportsThinking: true,
     })
     expect(plans.visibleTokens).toBe(47_000)
-    expect(plans.reasoningTokens).toBe(32_000)
-    expect(plans.totalTokens).toBe(79_000)
+    expect(plans.reasoningTokens).toBe(48_000)
+    expect(plans.totalTokens).toBe(95_000)
   })
 
   it('推理强度决定推理地板，关闭思考时为零', () => {
@@ -60,7 +60,7 @@ describe('动态模型输出预算', () => {
       20_000,
     )
     expect(reasoningOutputBudget({ ...base, thinkingMode: 'on', reasoningEffort: 'max' })).toBe(
-      32_000,
+      48_000,
     )
     expect(
       reasoningOutputBudget({
@@ -142,7 +142,7 @@ describe('动态模型输出预算', () => {
       reasoningEffort: 'max',
       supportsThinking: true,
     })
-    expect(noAgentCap.totalTokens).toBe(34_940)
+    expect(noAgentCap.totalTokens).toBe(50_940)
     const cappedByOne = computeModelBudget({
       purpose: 'draft',
       wordTargetMax: 2800,

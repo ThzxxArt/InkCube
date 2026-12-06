@@ -68,6 +68,27 @@ describe('OpenAI-compatible provider', () => {
     })
   })
 
+  it('DeepSeek prompt_cache_hit_tokens 映射为缓存命中 token', async () => {
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://api.deepseek.com',
+      fetchImpl: (async () =>
+        json({
+          choices: [{ message: { content: '正文' }, finish_reason: 'stop' }],
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 2,
+            prompt_cache_hit_tokens: 7,
+            prompt_cache_miss_tokens: 3,
+          },
+        })) as typeof fetch,
+    })
+    expect(await provider.complete({ model: 'deepseek-flash', messages: [] })).toMatchObject({
+      text: '正文',
+      usage: { promptTokens: 10, completionTokens: 2, cachedTokens: 7 },
+    })
+  })
+
   it('uses the configured max_tokens field for compatible gateways', async () => {
     const calls: Call[] = []
     const provider = new OpenAICompatibleProvider({

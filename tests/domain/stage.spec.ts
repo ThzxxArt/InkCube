@@ -7,6 +7,8 @@ describe('状态机（架构书 §8.2）', () => {
     expect(isLegalTransition('idle', 'P0')).toBe(true)
     expect(isLegalTransition('P0', 'P1')).toBe(true)
     expect(isLegalTransition('P4', 'P6')).toBe(true)
+    expect(isLegalTransition('P5', 'P6')).toBe(true)
+    expect(isLegalTransition('P5', 'P3')).toBe(true)
     expect(isLegalTransition('P6', 'P3')).toBe(true)
     expect(isLegalTransition('P9', 'done')).toBe(true)
     expect(isLegalTransition('done', 'P3')).toBe(true)

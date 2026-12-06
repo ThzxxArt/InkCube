@@ -107,6 +107,8 @@ const appSettings = z.object({
   budgetAction: z.enum(['pause', 'warn']),
   backupDirectory: z.string().max(4096),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']),
+  autoReviseRounds: z.number().int().min(0).max(5),
+  unattendedMode: z.boolean(),
 })
 
 const importedChapter = z.object({

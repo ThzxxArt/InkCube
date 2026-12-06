@@ -337,6 +337,65 @@ export interface ChapterGenerateReport {
   status: 'done' | 'skipped' | 'paused'
 }
 
+/**
+ * 模型实时活动事件。
+ *
+ * 长任务里单次模型调用可能持续数分钟；只发“阶段开始”会让界面长时间静止。
+ * 这里把思考/正文增量、已用时长和阶段一起送到渲染层，让用户能看见模型在动。
+ */
+export interface ModelActivity {
+  scope: 'chapter' | 'blueprint' | 'nightrun'
+  projectId: string
+  chapterNo?: number
+  active: boolean
+  kind: 'stage' | 'reasoning' | 'text' | 'done' | 'error'
+  stage?: string
+  message?: string
+  /** 仅 text 事件携带，最近一小段正文，用于界面预览。 */
+  textTail?: string
+  textChars: number
+  reasoningChars: number
+  elapsedMs: number
+}
+
+export type DataScope =
+  | 'project'
+  | 'chapter'
+  | 'quality'
+  | 'outline'
+  | 'worldbook'
+  | 'cost'
+  | 'trace'
+  | 'pipeline'
+  | 'checkpoint'
+  | 'plugins'
+  | 'settings'
+
+/** 主进程在数据变更后广播；渲染层按 scope 做失效刷新，避免各页面各拿一份旧快照。 */
+export interface DataChangedEvent {
+  channel: string
+  scopes: DataScope[]
+  projectId?: string
+  chapterNo?: number
+  at: string
+}
+
+export type PipelineProgressStatus = 'running' | 'passed' | 'failed'
+
+/** P0–P9 的结构化进度；与字符串 progress 并存，UI 用它驱动阶段灯带。 */
+export interface PipelineProgressEvent {
+  projectId: string
+  chapterNo: number
+  stage: Stage
+  status: PipelineProgressStatus
+  message?: string
+  /** 自动修订的尝试序号；从 1 开始。 */
+  attempt?: number
+  /** 运行来源；用于全局中止选择正确的 run key。 */
+  operation?: 'chapter' | 'nightrun' | 'blueprint'
+  at: string
+}
+
 export interface ChapterReviseRequest {
   drafterModel?: string
 }
@@ -460,6 +519,8 @@ export interface NightRunRequest {
   budgetCents: number
   minScore: number
   autoRevise: boolean
+  /** 自动修订轮数；缺省使用应用设置。 */
+  maxReviseRounds?: number
   onError: 'pause' | 'skip'
   drafterModel?: string
   reviewerModel?: string
@@ -897,6 +958,10 @@ export interface AppSettings {
   budgetAction: 'pause' | 'warn'
   backupDirectory: string
   logLevel: 'debug' | 'info' | 'warn' | 'error'
+  /** 自动修订轮数（0–5）；总尝试次数 = 轮数 + 1。 */
+  autoReviseRounds: number
+  /** 无人值守：自动通过 G-B / G-C 人工闸门。默认关闭。 */
+  unattendedMode: boolean
 }
 
 export interface PluginUiContribution {
@@ -947,6 +1012,8 @@ export interface ModelsConfig {
   schema: 'inkcube/models@1'
   defaults: Record<string, string>
   models: ModelCapability[]
+  /** 价格口径；缺省视为旧版美元配置，加载时折算为人民币。 */
+  priceCurrency?: 'CNY' | 'USD'
 }
 
 export interface ModelCapabilitySnapshot {
@@ -958,6 +1025,8 @@ export interface ModelCapabilitySnapshot {
   baseUrl?: string
   probedAt?: string
   available?: string[]
+  /** 价格口径；旧快照没有该字段时视为美元，重新探测后写入 CNY。 */
+  priceCurrency?: 'CNY'
 }
 
 export interface PluginPermissions {
@@ -1137,6 +1206,7 @@ export type InkErrorCode =
   | 'INK_STAGE_ILLEGAL_TRANSITION'
   | 'INK_STAGE_REVISE_LIMIT'
   | 'INK_PIPE_ALREADY_RUNNING'
+  | 'INK_RUN_CANCELLED'
   | 'INK_GATE_BLOCKED'
   | 'INK_GATE_EXEMPTION_DENIED'
   | 'INK_SCORE_BELOW_THRESHOLD'
@@ -1188,6 +1258,7 @@ export const INK_ERROR_META: Record<InkErrorCode, InkErrorMeta> = {
   INK_STAGE_ILLEGAL_TRANSITION: { domain: 'STAGE', retryable: false, hint: '查看阶段轨' },
   INK_STAGE_REVISE_LIMIT: { domain: 'STAGE', retryable: false, hint: '人工接管/回滚' },
   INK_PIPE_ALREADY_RUNNING: { domain: 'PIPE', retryable: true, hint: '等待或取消' },
+  INK_RUN_CANCELLED: { domain: 'PIPE', retryable: true, hint: '当前阶段已完成，可继续或回滚' },
   INK_GATE_BLOCKED: { domain: 'GATE', retryable: true, hint: '一键"按建议修"' },
   INK_GATE_EXEMPTION_DENIED: { domain: 'GATE', retryable: false, hint: '改正文' },
   INK_SCORE_BELOW_THRESHOLD: { domain: 'SCORE', retryable: true, hint: '定向修订' },
@@ -1259,6 +1330,9 @@ export const IPC_CHANNELS = {
   chapterSaveDraft: 'ink:chapter:save-draft',
   chapterGenerate: 'ink:chapter:generate',
   chapterGenerateProgress: 'ink:chapter:generate-progress',
+  modelActivity: 'ink:model:activity',
+  dataChanged: 'ink:data:changed',
+  pipelineProgress: 'ink:pipeline:progress',
   chapterRevise: 'ink:chapter:revise',
   chapterReview: 'ink:chapter:review',
   chapterWorldPlan: 'ink:chapter:world-plan',
@@ -1358,6 +1432,12 @@ export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 export interface InkBridge {
   app: {
     info(): Promise<AppInfo>
+  }
+  model: {
+    onActivity(listener: (activity: ModelActivity) => void): () => void
+  }
+  sync: {
+    onChanged(listener: (event: DataChangedEvent) => void): () => void
   }
   project: {
     list(): Promise<ProjectSummary[]>
@@ -1510,6 +1590,7 @@ export interface InkBridge {
   }
   pipeline: {
     status(projectId: string, chapterNo: number): Promise<PipelineStatus>
+    onProgress(listener: (event: PipelineProgressEvent) => void): () => void
     brief(projectId: string, stage: PipelineStage): Promise<BriefInfo>
     submit(
       projectId: string,

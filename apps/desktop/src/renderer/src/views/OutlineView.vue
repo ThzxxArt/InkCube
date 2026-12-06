@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { NButton, NInput, NInputNumber, NModal, NTag, useMessage } from 'naive-ui'
 import type { ChapterPlanInput, OutlineRow } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
@@ -117,6 +118,8 @@ async function save(): Promise<void> {
 onMounted(() => {
   void load()
 })
+
+useDataRefresh(['outline'], () => load())
 </script>
 
 <template>

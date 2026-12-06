@@ -133,9 +133,29 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
     request.on('data', (chunk) => (body += chunk))
     request.on('end', () => {
       calls += 1
-      const payload = JSON.parse(body) as ChatPayload
+      const payload = JSON.parse(body) as ChatPayload & { stream?: boolean }
       const system = payload.messages?.find((message) => message.role === 'system')?.content ?? ''
       const content = replyFor(system)
+      if (payload.stream === true) {
+        response.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+        })
+        for (const chunk of content.match(/[\s\S]{1,24}/gu) ?? [content]) {
+          response.write(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: chunk }, finish_reason: null }] })}\n\n`,
+          )
+        }
+        response.write(
+          `data: ${JSON.stringify({
+            choices: [{ delta: {}, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 },
+          })}\n\n`,
+        )
+        response.end('data: [DONE]\n\n')
+        return
+      }
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(
         JSON.stringify({
@@ -179,6 +199,28 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
                 confirmStyle(id: string): Promise<unknown>
               }
               llm: { save(request: unknown): Promise<unknown> }
+              model: {
+                onActivity(
+                  listener: (activity: {
+                    kind: string
+                    active: boolean
+                    stage?: string
+                    textChars: number
+                    reasoningChars: number
+                    textTail?: string
+                  }) => void,
+                ): () => void
+              }
+              sync: {
+                onChanged(
+                  listener: (event: {
+                    channel: string
+                    scopes: string[]
+                    projectId?: string
+                    chapterNo?: number
+                  }) => void,
+                ): () => void
+              }
               chapter: {
                 generate(
                   projectId: string,
@@ -193,6 +235,14 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
               }
               pipeline: {
                 status(projectId: string, chapterNo: number): Promise<{ stage: string }>
+                onProgress(
+                  listener: (event: {
+                    stage: string
+                    status: string
+                    message?: string
+                    attempt?: number
+                  }) => void,
+                ): () => void
               }
               cost: { summary(projectId: string): Promise<{ projectCents: number }> }
               trace: { runs(projectId: string): Promise<unknown[]> }
@@ -223,7 +273,7 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
           opencodeFamily: 'openai',
           models: { drafter: 'fake-model', reviewer: 'fake-model' },
           maxTokensField: 'max_tokens',
-          stream: false,
+          stream: true,
           thinking: {
             mode: 'auto',
             effort: 'default',
@@ -233,13 +283,45 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
           limits: { drafter: null, reviewer: null },
           apiKey: 'sk-local-fake-12345678',
         })
+        const activities: Array<{
+          kind: string
+          active: boolean
+          stage?: string
+          textChars: number
+          reasoningChars: number
+          textTail?: string
+        }> = []
+        const changes: Array<{
+          channel: string
+          scopes: string[]
+          projectId?: string
+          chapterNo?: number
+        }> = []
+        const stages: Array<{ stage: string; status: string; message?: string; attempt?: number }> =
+          []
+        const unsubscribeActivity = ink.model.onActivity((activity) => {
+          activities.push(activity)
+        })
+        const unsubscribeSync = ink.sync.onChanged((event) => {
+          changes.push(event)
+        })
+        const unsubscribeStages = ink.pipeline.onProgress((event) => {
+          stages.push(event)
+        })
         const report = await ink.chapter.generate(project.id, 1, {
           minScore: 90,
           autoRevise: false,
         })
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        unsubscribeActivity()
+        unsubscribeSync()
+        unsubscribeStages()
         return {
           projectId: project.id,
           report,
+          activities,
+          changes,
+          stages,
           status: await ink.pipeline.status(project.id, 1),
           cost: await ink.cost.summary(project.id),
           runs: await ink.trace.runs(project.id),
@@ -261,6 +343,30 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
     expect(result.detail?.total).toBeGreaterThanOrEqual(90)
     expect(
       result.issues.every((issue) => (issue as { severity?: string }).severity !== 'blocking'),
+    ).toBe(true)
+    // 模型活动必须真的从主进程流到渲染层：有阶段、有正文增量、有结束。
+    expect(result.activities.some((activity) => activity.kind === 'stage')).toBe(true)
+    expect(result.activities.some((activity) => activity.stage?.includes('撰写正文'))).toBe(true)
+    const finished = result.activities.filter((activity) => activity.kind === 'done')
+    expect(finished.length).toBeGreaterThanOrEqual(1)
+    expect(finished.at(-1)?.active).toBe(false)
+    expect(finished.at(-1)?.textChars ?? 0).toBeGreaterThan(100)
+    expect(finished.at(-1)?.textTail?.length ?? 0).toBeGreaterThan(0)
+
+    // P0–P9 结构化事件必须真实经过 IPC；数据变更也必须广播到渲染层。
+    const passedStages = new Set(
+      result.stages.filter((event) => event.status === 'passed').map((event) => event.stage),
+    )
+    expect([...passedStages]).toEqual(
+      expect.arrayContaining(['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']),
+    )
+    expect(result.stages.some((event) => event.status === 'running')).toBe(true)
+    expect(result.changes.some((event) => event.scopes.includes('cost'))).toBe(true)
+    expect(result.changes.some((event) => event.scopes.includes('project'))).toBe(true)
+    expect(
+      result.changes.some(
+        (event) => event.channel === 'ink:chapter:generate' && event.projectId === result.projectId,
+      ),
     ).toBe(true)
   } finally {
     try {

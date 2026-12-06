@@ -6,6 +6,6 @@ brief: briefs/P8.yaml
 allowedTools: [chapter.read, gate.read, ledger.read, summary.read]
 temperature: 0.6
 maxOutputTokens: 40000
-budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 64000 }
+budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 256000 }
 outputSchema: schemas/agent.json
 onFailure: pause

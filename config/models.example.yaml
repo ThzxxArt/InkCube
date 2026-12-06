@@ -1,14 +1,16 @@
 # InkCube 模型能力表（示例）
 # 复制到 ~/.inkcube/config/models.yaml 后按实际探测结果修改。
 # 代码不得硬编码模型 ID；启动时 ModelProbe 会覆盖 context / maxOutput / price。
+# 所有 price 统一为人民币元 / 百万 tokens。
 schema: inkcube/models@1
+priceCurrency: CNY
 defaults:
   drafter: deepseek-flash
   reviewer: deepseek-v4-pro
   archivist: deepseek-flash
 models:
-  # DeepSeek 官方目录实测（2026-12-05）：1M 上下文 / 384K 输出。
-  # 价格按高峰价保守估算；低谷为一半。
+  # DeepSeek 官方人民币价（2026-12）：1M 上下文 / 384K 输出。
+  # 这里写高峰价；闲时（北京时间工作日 9-12、14-18 之外）减半。
   - id: deepseek-flash
     context: 1048576
     maxOutput: 393216
@@ -17,9 +19,9 @@ models:
     supportsThinking: true
     reasoningEfforts: [low, high, max]
     price:
-      inputPerMTok: 0.3
-      outputPerMTok: 1.2
-      cacheHitPerMTok: 0.006
+      inputPerMTok: 2
+      outputPerMTok: 8
+      cacheHitPerMTok: 0.04
   - id: deepseek-v4-pro
     context: 1048576
     maxOutput: 393216
@@ -28,10 +30,10 @@ models:
     supportsThinking: true
     reasoningEfforts: [low, high, max]
     price:
-      inputPerMTok: 1.32
-      outputPerMTok: 3.96
-      cacheHitPerMTok: 0.044
-  # OpenCode Go 实测模型：只使用这两个模型。
+      inputPerMTok: 9
+      outputPerMTok: 27
+      cacheHitPerMTok: 0.3
+  # OpenCode Go 实测模型：目录价格为美元，按 1 USD = 7.2 CNY 折算后的人民币价。
   - id: deepseek-v4.1-flash
     context: 1000000
     maxOutput: 128000
@@ -40,9 +42,9 @@ models:
     supportsThinking: true
     reasoningEfforts: [low, high, max]
     price:
-      inputPerMTok: 0.15
-      outputPerMTok: 0.6
-      cacheHitPerMTok: 0.003
+      inputPerMTok: 1.08
+      outputPerMTok: 4.32
+      cacheHitPerMTok: 0.0216
   - id: mimo-v2.6-pro
     context: 1000000
     maxOutput: 128000
@@ -51,6 +53,6 @@ models:
     supportsThinking: true
     reasoningEfforts: []
     price:
-      inputPerMTok: 0.435
-      outputPerMTok: 0.87
-      cacheHitPerMTok: 0.003625
+      inputPerMTok: 3.132
+      outputPerMTok: 6.264
+      cacheHitPerMTok: 0.0261

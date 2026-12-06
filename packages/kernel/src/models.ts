@@ -30,6 +30,7 @@ const configSchema = z
     schema: z.literal('inkcube/models@1'),
     defaults: z.record(z.string(), z.string()),
     models: z.array(modelSchema).min(1),
+    priceCurrency: z.enum(['CNY', 'USD']).optional(),
   })
   .strict()
 

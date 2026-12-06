@@ -4,6 +4,7 @@ import { NButton, NInput, NInputNumber, NSelect, NTag, useMessage } from 'naive-
 import { useRouter } from 'vue-router'
 import type { RunEvent } from '@inkcube/contract'
 import PluginSlot from '@/components/PluginSlot.vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useProjectStore } from '@/stores/project'
 import { useTraceStore } from '@/stores/trace'
 
@@ -205,6 +206,10 @@ async function pollEvents(): Promise<void> {
     // 轨迹轮询失败不打断页面；用户仍可手动刷新。
   }
 }
+
+useDataRefresh(['trace'], () => {
+  if (projectId.value) return traceStore.load(projectId.value)
+})
 
 onMounted(() => {
   if (projectId.value) {

@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
 import type { Genre, Platform, StylePackId } from '@inkcube/contract'
+import type { ModelActivity } from '@inkcube/contract'
+import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
+import { useSyncStore } from '@/stores/sync'
+import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
 const router = useRouter()
 const projectStore = useProjectStore()
+const sync = useSyncStore()
 const step = ref(0)
 const title = ref('雾港档案')
 const genre = ref<Genre>('悬疑')
@@ -31,6 +36,11 @@ const strictStyle = ref(false)
 const progress = ref('')
 const generated = ref(false)
 const createdProjectId = ref('')
+const modelActivity = ref<ModelActivity | null>(null)
+const blueprintStages = computed(() =>
+  expandStageStatuses(createdProjectId.value ? sync.progressFor(createdProjectId.value, 1) : null),
+)
+let unsubscribeActivity: (() => void) | null = null
 
 const steps = ['题材与平台', '一句话与卖点', '文风层（G-A）', '蓝图偏好', '预算与确认']
 const inspirations = [
@@ -212,8 +222,17 @@ function goImport(): void {
   void router.push({ path: '/', query: { import: '1' } })
 }
 
+onMounted(() => {
+  unsubscribeActivity =
+    window.ink?.model?.onActivity((activity) => {
+      if (activity.scope !== 'blueprint') return
+      modelActivity.value = activity
+    }) ?? null
+})
+
 onBeforeUnmount(() => {
   unsubscribe?.()
+  unsubscribeActivity?.()
 })
 </script>
 
@@ -368,7 +387,15 @@ onBeforeUnmount(() => {
         <p class="ink-muted">
           将生成全书蓝图 + 卷结构 + 前 {{ chapterCards }} 张章卡；生成后停在 G-B 人工闸门。
         </p>
-        <p v-if="progress" class="panel-note">{{ progress }}</p>
+        <p v-if="progress && !modelActivity" class="panel-note">{{ progress }}</p>
+        <ModelActivityPanel
+          v-if="creating && (modelActivity || progress)"
+          :activity="modelActivity"
+          title="AI 正在搭建这本书"
+          :fallback="progress || '正在连接模型…'"
+          :active="creating"
+          :stages="blueprintStages"
+        />
         <p v-if="generated" class="panel-note">
           已停在 G-B：请在指挥台编辑蓝图、接受或保留修改重生成。
         </p>

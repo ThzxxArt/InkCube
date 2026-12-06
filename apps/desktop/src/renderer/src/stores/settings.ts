@@ -17,6 +17,8 @@ const FALLBACK: AppSettings = {
   budgetAction: 'pause',
   backupDirectory: '',
   logLevel: 'warn',
+  autoReviseRounds: 2,
+  unattendedMode: false,
 }
 
 const STORAGE_KEY = 'inkcube.app-settings.v1'

@@ -15,7 +15,7 @@ describe('契约常量', () => {
   it('阶段与错误码', () => {
     expect(STAGES).toHaveLength(12)
     expect(PIPELINE_STAGES).toHaveLength(10)
-    expect(Object.keys(INK_ERROR_META)).toHaveLength(43)
+    expect(Object.keys(INK_ERROR_META)).toHaveLength(44)
   })
 
   it('枚举闭合', () => {

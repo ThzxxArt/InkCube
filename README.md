@@ -5,8 +5,8 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-484%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.15%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Tests](https://img.shields.io/badge/tests-497%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.13%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
 [![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
@@ -97,6 +97,20 @@
 </table>
 
 ---
+
+## 实时反馈与数据一致性
+
+长任务最容易伤体验的不是慢，而是“界面看起来卡死、不同页面数字对不上”。InkCube 现在把这件事当成基础设施：
+
+- **单一变更广播**：主进程在每次写操作后广播 `ink:data:changed`，带 `project/chapter/quality/outline/worldbook/cost/trace/pipeline/checkpoint/plugins/settings` 作用域；书架、指挥台、质量台、章卡表、设定集、轨迹台、顶栏成本按作用域防抖刷新，不再依赖“离开页面再回来”。
+- **P0–P9 结构化事件**：`ink:pipeline:progress` 逐阶段发送 `running / passed / failed` 与自动修订尝试序号；顶部全局状态条、单章流水线灯带、页脚阶段轨、稿件台活动面板共享同一份事件。
+- **运行中章节优先**：底部栏与门控灯带按“正在生成的章节”取状态，而不是当前路由停留的旧章；稿件台在当前章已归档且下一章开写时自动跟随（有未保存修改时不打断）。
+- **流式活动面板**：`ink:model:activity` 推送思考/正文字符数、正文尾部预览与已用时长；呼吸灯、扫描进度条和本地计时器保证模型短暂静默时界面仍在动。
+- **兜底轮询**：阶段运行中 5 秒兜底刷新，空闲 20 秒；推送是主路径，轮询只做断线保险。
+- **自动修订可配**：设置页可调 0–5 轮，总尝试次数 = 轮数 + 1；人工 P5 修订仍保留 3 轮硬上限。
+- **可选无人值守**：开启后自动通过 G-B 蓝图确认与 G-C 归档抽查，配合“生成这一章/夜航”即可不逐阶段人工点击；闸门失败仍会停下，不会无限重试。
+- **全局写锁**：整章生成、人工阶段、夜航、蓝图任一运行中，所有写 IPC 统一返回 `INK_PIPE_ALREADY_RUNNING`；稿件台正文只读、阶段按钮禁用，标准操作区在界面上同步置灰，只放行“中止生成/中止夜航”。
+- **协作式中止**：单章生成第一次点中止只登记请求，当前 P 阶段完成并落盘后在阶段边界停下；再次点击才强制中止。P9 归档一旦开始会完成，避免半归档。
 
 ## 界面一览
 
@@ -262,7 +276,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | **Anthropic 兼容** | Messages API | 默认 `anthropic-version: 2026-10-21`；支持 adaptive / manual thinking budget |
 | **OpenCode Go** | OpenAI Chat / OpenAI Responses / Anthropic Messages | 三种接口族；自动携带 `x-opencode-session` 稳定会话头 |
 
-- 模型清单来自实时 `GET /models`，解析上下文、输出上限、价格与 reasoning effort；缺失能力才回退本地模型表。
+- 模型清单来自实时 `GET /models`，解析上下文、输出上限、价格与 reasoning effort；缺失能力才回退本地模型表。价格统一为人民币元/百万 tokens：DeepSeek 使用官方高峰价（闲时减半），Provider 目录美元价按 1 USD = 7.2 CNY 折算。
 - 执笔/评审模型可分别覆盖上下文长度与最大输出 token；覆盖值用于任务书装配、请求上限与轨迹回放。
 - 设置页“测试连接”会真实读取 `/models`，并各发一次最小非流式/流式补全。
 - API Key 只写系统钥匙串，不落明文到项目目录、日志、轨迹或导出包。
@@ -296,9 +310,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（484 个 / 64 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（497 个 / 65 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（27 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（36 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -359,9 +373,9 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **484 个测试 / 64 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.11%** / 分支 **89.23%** / 函数 **97.04%** / 行 **97.14%** |
-| Chromium E2E | **27 个**（15 交互 + 12 视觉基线） |
+| Vitest | **497 个测试 / 65 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.13%** / 分支 **89.32%** / 函数 **97.07%** / 行 **97.13%** |
+| Chromium E2E | **36 个**（24 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |

@@ -65,8 +65,12 @@ import {
   type LlmModelLimit,
   type MarketPlugin,
   type ModelCapability,
+  type DataChangedEvent,
+  type DataScope,
+  type ModelActivity,
   type ModelCapabilitySnapshot,
   type ModelsConfig,
+  type PipelineProgressEvent,
   type NightRunReport,
   type NightRunRequest,
   type PipelineStage,
@@ -95,6 +99,7 @@ import {
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
+  ModelActivityReporter,
   computeModelBudget,
   createDiagnosticBundle,
   createProjectBundle,
@@ -107,6 +112,7 @@ import {
   splitManuscript,
   verifyMarketArtifact,
   type BlueprintModel,
+  type ModelDeltaEvent,
   type NightModel,
   type NightModelRequest,
   type PluginGateDefinition,
@@ -149,14 +155,244 @@ let pluginDevMode = false
 let appSettings: AppSettings
 const activeAbortControllers = new Map<string, AbortController>()
 const activeOperationControllers = new Map<string, AbortController>()
+/** 协作式中止请求：先登记，等当前阶段落盘后在阶段边界停下。 */
+const cancelRequests = new Set<string>()
 const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
 const automationMode = process.env['INKCUBE_AUTOMATION'] === '1'
+
+/** 整章生成、人工阶段与夜航共用同一章写锁，避免并发写正文/账本。 */
+/** 无人值守模式自动通过 G-C；默认关闭，人工确认仍是默认行为。 */
+function clearCheckpointForUnattended(root: string): void {
+  if (appSettings.unattendedMode && workspace.checkpointStatus(root).pending) {
+    workspace.passCheckpoint(root, '无人值守模式：自动通过 G-C 归档抽查')
+  }
+  requireCheckpointClear(root)
+}
+
+function assertChapterOperationFree(): void {
+  if (chapterGenerationActive) {
+    throw new InkError(
+      'INK_PIPE_ALREADY_RUNNING',
+      '章节生成正在运行；请等待完成或先中止生成，再执行阶段操作',
+    )
+  }
+  if (chapterStageActive) {
+    throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行；请等待完成后再操作')
+  }
+  if (nightRunActive) {
+    throw new InkError('INK_PIPE_ALREADY_RUNNING', '夜航正在运行；请等待完成或先中止夜航')
+  }
+}
 
 /** 自动化系统测试用：原生确认框无人可点，统一走可注入的确认函数。 */
 async function confirmAction(options: Electron.MessageBoxOptions): Promise<boolean> {
   if (automationMode) return true
   const result = await dialog.showMessageBox(options)
   return result.response === 1
+}
+
+interface NightModelHooks {
+  /** 每次模型调用开始时触发，用于把“正在做什么”推到界面。 */
+  onCallStart?: (purpose: string) => void
+  /** 流式增量。thinking 模式下推理内容也会以 reasoning 事件到达。 */
+  onDelta?: (event: ModelDeltaEvent) => void
+}
+
+function sendModelActivity(activity: ModelActivity): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.webContents.send(IPC_CHANNELS.modelActivity, activity)
+}
+
+const MUTATING_CHANNELS = new Set<string>([
+  IPC_CHANNELS.projectCreate,
+  IPC_CHANNELS.projectUpdate,
+  IPC_CHANNELS.projectDelete,
+  IPC_CHANNELS.projectCopy,
+  IPC_CHANNELS.projectSample,
+  IPC_CHANNELS.projectRestore,
+  IPC_CHANNELS.projectConfirmStyle,
+  IPC_CHANNELS.projectAcknowledgeRecovery,
+  IPC_CHANNELS.chapterSaveDraft,
+  IPC_CHANNELS.chapterGenerate,
+  IPC_CHANNELS.chapterRevise,
+  IPC_CHANNELS.chapterReview,
+  IPC_CHANNELS.chapterWorldPlan,
+  IPC_CHANNELS.chapterSemanticCheck,
+  IPC_CHANNELS.chapterSuggest,
+  IPC_CHANNELS.chapterApplyRevision,
+  IPC_CHANNELS.chapterRejectSuggestion,
+  IPC_CHANNELS.chapterRestoreRevision,
+  IPC_CHANNELS.chapterExempt,
+  IPC_CHANNELS.chapterSnapshot,
+  IPC_CHANNELS.chapterSyncLedger,
+  IPC_CHANNELS.chapterFinalize,
+  IPC_CHANNELS.outlinePlan,
+  IPC_CHANNELS.outlineSavePlan,
+  IPC_CHANNELS.blueprintGenerate,
+  IPC_CHANNELS.blueprintConfirm,
+  IPC_CHANNELS.blueprintSave,
+  IPC_CHANNELS.worldbookSave,
+  IPC_CHANNELS.worldbookSaveForeshadow,
+  IPC_CHANNELS.worldbookSaveLedger,
+  IPC_CHANNELS.worldbookReconcile,
+  IPC_CHANNELS.pipelineSubmit,
+  IPC_CHANNELS.pipelineArchive,
+  IPC_CHANNELS.pipelineTransition,
+  IPC_CHANNELS.pipelineRollback,
+  IPC_CHANNELS.checkpointPass,
+  IPC_CHANNELS.checkpointSaveSettings,
+  IPC_CHANNELS.importCommit,
+  IPC_CHANNELS.pluginsToggle,
+  IPC_CHANNELS.pluginsInstall,
+  IPC_CHANNELS.pluginsInstallMarket,
+  IPC_CHANNELS.pluginsUninstall,
+  IPC_CHANNELS.settingsSave,
+  IPC_CHANNELS.llmSave,
+  IPC_CHANNELS.secretsSave,
+  IPC_CHANNELS.secretsClear,
+  IPC_CHANNELS.dataBackup,
+  IPC_CHANNELS.dataMaintain,
+  IPC_CHANNELS.dataExportAll,
+  IPC_CHANNELS.traceReplay,
+  IPC_CHANNELS.traceFork,
+  IPC_CHANNELS.nightRunStart,
+])
+
+function scopesForChannel(channel: string): DataScope[] {
+  if (channel === 'ink:model:cost') return ['cost']
+  if (channel.startsWith('ink:project:')) return ['project']
+  if (channel.startsWith('ink:chapter:')) {
+    return ['chapter', 'quality', 'outline', 'worldbook', 'project', 'pipeline', 'cost', 'trace']
+  }
+  if (channel.startsWith('ink:blueprint:') || channel.startsWith('ink:outline:')) {
+    return ['outline', 'project']
+  }
+  if (channel.startsWith('ink:worldbook:')) return ['worldbook', 'project']
+  if (channel.startsWith('ink:pipeline:')) return ['pipeline', 'project', 'quality']
+  if (channel.startsWith('ink:checkpoint:')) return ['checkpoint', 'project']
+  if (channel.startsWith('ink:import:')) return ['project', 'outline']
+  if (channel.startsWith('ink:plugins:')) return ['plugins']
+  if (
+    channel.startsWith('ink:settings:') ||
+    channel.startsWith('ink:llm:') ||
+    channel.startsWith('ink:secrets:')
+  )
+    return ['settings']
+  if (channel.startsWith('ink:nightrun:')) {
+    return ['pipeline', 'project', 'chapter', 'quality', 'cost']
+  }
+  if (channel.startsWith('ink:trace:')) return ['trace', 'cost']
+  if (channel.startsWith('ink:data:')) return ['project', 'settings']
+  return []
+}
+
+function eventContext(
+  args: unknown[],
+  result: unknown,
+): { projectId?: string; chapterNo?: number } {
+  const first = args[0]
+  const second = args[1]
+  let projectId: string | undefined
+  if (typeof first === 'string') projectId = first
+  else if (
+    first &&
+    typeof first === 'object' &&
+    typeof (first as { projectId?: unknown }).projectId === 'string'
+  ) {
+    projectId = (first as { projectId: string }).projectId
+  }
+  if (!projectId && result && typeof result === 'object') {
+    const record = result as { id?: unknown; projectId?: unknown }
+    if (typeof record.id === 'string') projectId = record.id
+    else if (typeof record.projectId === 'string') projectId = record.projectId
+  }
+  let chapterNo: number | undefined
+  if (typeof second === 'number') chapterNo = second
+  else if (
+    second &&
+    typeof second === 'object' &&
+    typeof (second as { chapterNo?: unknown }).chapterNo === 'number'
+  ) {
+    chapterNo = (second as { chapterNo: number }).chapterNo
+  }
+  return {
+    ...(projectId ? { projectId } : {}),
+    ...(chapterNo !== undefined ? { chapterNo } : {}),
+  }
+}
+
+function broadcastDataChanged(channel: string, args: unknown[], result: unknown): void {
+  const scopes = scopesForChannel(channel)
+  if (scopes.length === 0 || !mainWindow || mainWindow.isDestroyed()) return
+  const context = eventContext(args, result)
+  const event: DataChangedEvent = {
+    channel,
+    scopes,
+    ...context,
+    at: new Date().toISOString(),
+  }
+  mainWindow.webContents.send(IPC_CHANNELS.dataChanged, event)
+}
+
+function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const payload: PipelineProgressEvent = {
+    operation: 'chapter',
+    ...event,
+    at: new Date().toISOString(),
+  }
+  mainWindow.webContents.send(IPC_CHANNELS.pipelineProgress, payload)
+  // 初稿/评审/摘要/归档会改变字数、评分或章数；其余阶段只走灯带，避免反复拉库。
+  const dataStages: string[] = ['P3', 'P4', 'P8', 'P9']
+  if (
+    event.status === 'failed' ||
+    (event.status === 'passed' && dataStages.includes(event.stage))
+  ) {
+    broadcastDataChanged('ink:pipeline:stage', [event.projectId, event.chapterNo], null)
+  }
+}
+
+async function runWithStage<T>(
+  projectId: string,
+  chapterNo: number,
+  stage: PipelineStage,
+  message: string,
+  work: (activity: ModelActivityReporter, signal: AbortSignal) => Promise<T>,
+  success?: (result: T) => boolean,
+): Promise<T> {
+  const activity = new ModelActivityReporter('chapter', projectId, chapterNo, sendModelActivity)
+  const controller = new AbortController()
+  const operationKey = `chapter:${projectId}:${chapterNo}`
+  activeOperationControllers.set(operationKey, controller)
+  sendPipelineProgress({ projectId, chapterNo, stage, status: 'running', message })
+  try {
+    const result = await work(activity, controller.signal)
+    const passed = success ? success(result) : true
+    activity.end(passed ? `${stage} 完成` : `${stage} 门控未通过`)
+    sendPipelineProgress({
+      projectId,
+      chapterNo,
+      stage,
+      status: passed ? 'passed' : 'failed',
+      ...(passed ? {} : { message: '门控未通过' }),
+    })
+    return result
+  } catch (error) {
+    activity.fail(error instanceof Error ? error.message : String(error))
+    sendPipelineProgress({
+      projectId,
+      chapterNo,
+      stage,
+      status: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    })
+    throw error
+  } finally {
+    cancelRequests.delete(operationKey)
+    if (activeOperationControllers.get(operationKey) === controller) {
+      activeOperationControllers.delete(operationKey)
+    }
+  }
 }
 
 function settingsPath(): string {
@@ -856,9 +1092,15 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
 interface ModelPrice {
   inputPerMTok: number
   outputPerMTok: number
+  cacheHitPerMTok: number
 }
 
-const FALLBACK_PRICE: ModelPrice = { inputPerMTok: 1, outputPerMTok: 3 }
+/** 兜底价按人民币高峰价保守估算；未知模型不应被当成免费。 */
+const FALLBACK_PRICE: ModelPrice = {
+  inputPerMTok: 2,
+  outputPerMTok: 8,
+  cacheHitPerMTok: 0.04,
+}
 
 function loadModelConfig(): ModelsConfig | null {
   const candidates = [
@@ -870,7 +1112,28 @@ function loadModelConfig(): ModelsConfig | null {
   for (const path of candidates) {
     if (!existsSync(path)) continue
     try {
-      return loadModelsConfig(path)
+      const config = loadModelsConfig(path)
+      if (config.priceCurrency === 'CNY') return config
+      // 旧版 models.yaml 没有币种字段，价格按美元写入；加载时统一折算成人民币。
+      const officialCny: Record<
+        string,
+        { inputPerMTok: number; outputPerMTok: number; cacheHitPerMTok: number }
+      > = {
+        'deepseek-flash': { inputPerMTok: 2, outputPerMTok: 8, cacheHitPerMTok: 0.04 },
+        'deepseek-v4-pro': { inputPerMTok: 9, outputPerMTok: 27, cacheHitPerMTok: 0.3 },
+      }
+      return {
+        ...config,
+        priceCurrency: 'CNY',
+        models: config.models.map((model) => ({
+          ...model,
+          price: officialCny[model.id] ?? {
+            inputPerMTok: Math.round(model.price.inputPerMTok * 7.2 * 10_000) / 10_000,
+            outputPerMTok: Math.round(model.price.outputPerMTok * 7.2 * 10_000) / 10_000,
+            cacheHitPerMTok: Math.round(model.price.cacheHitPerMTok * 7.2 * 10_000) / 10_000,
+          },
+        })),
+      }
     } catch {
       // 配置损坏时继续找下一份，最终回退到通用价格
     }
@@ -885,6 +1148,7 @@ function modelPrices(): Map<string, ModelPrice> {
     prices.set(model.id, {
       inputPerMTok: model.price.inputPerMTok,
       outputPerMTok: model.price.outputPerMTok,
+      cacheHitPerMTok: model.price.cacheHitPerMTok,
     })
   }
   // 实时探测到的价格优先于本地配置。
@@ -892,6 +1156,7 @@ function modelPrices(): Map<string, ModelPrice> {
     prices.set(model.id, {
       inputPerMTok: model.price.inputPerMTok,
       outputPerMTok: model.price.outputPerMTok,
+      cacheHitPerMTok: model.price.cacheHitPerMTok,
     })
   }
   return prices
@@ -923,7 +1188,7 @@ function fallbackCapability(id: string): ModelCapability {
     supportsTools: false,
     supportsJson: false,
     supportsThinking: false,
-    price: { inputPerMTok: 1, outputPerMTok: 3, cacheHitPerMTok: 0 },
+    price: { inputPerMTok: 2, outputPerMTok: 8, cacheHitPerMTok: 0.04 },
   }
 }
 
@@ -934,6 +1199,8 @@ function storedCapabilities(): ModelCapabilitySnapshot | null {
       readFileSync(modelCapabilitiesPath(), 'utf8'),
     ) as Partial<ModelCapabilitySnapshot>
     if (!Array.isArray(raw.models) || !raw.models.length) return null
+    // 旧版本探测快照是美元价；忽略它，避免把美元价格当人民币展示/计费。
+    if (raw.priceCurrency !== 'CNY') return null
     const settings = loadLlmSettings(llmSettingsPath())
     if (raw.provider !== undefined && raw.provider !== settings.provider) return null
     if (raw.baseUrl !== undefined && raw.baseUrl !== settings.baseUrl) return null
@@ -945,6 +1212,7 @@ function storedCapabilities(): ModelCapabilitySnapshot | null {
       baseUrl: raw.baseUrl,
       probedAt: raw.probedAt,
       available: raw.available,
+      priceCurrency: 'CNY',
     }
   } catch {
     return null
@@ -958,6 +1226,7 @@ function configCapabilities(): ModelCapabilitySnapshot | null {
     defaults: config.defaults,
     models: config.models,
     source: 'config',
+    priceCurrency: 'CNY',
   }
 }
 
@@ -969,6 +1238,7 @@ function rawModelCapabilitySnapshot(): ModelCapabilitySnapshot {
       defaults: {},
       models: [fallbackCapability('deepseek-flash'), fallbackCapability('deepseek-v4-pro')],
       source: 'config',
+      priceCurrency: 'CNY',
     }
   )
 }
@@ -1035,6 +1305,7 @@ async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
     baseUrl: settings.baseUrl,
     probedAt: new Date().toISOString(),
     available: models.map((model) => model.id),
+    priceCurrency: 'CNY',
   }
   const path = modelCapabilitiesPath()
   mkdirSync(dirname(path), { recursive: true })
@@ -1137,6 +1408,7 @@ function createNightModel(
   apiKey: string,
   request: NightRunRequest,
   trace?: ModelTraceContext,
+  hooks?: NightModelHooks,
 ): NightModel {
   const settings = loadLlmSettings(llmSettingsPath())
   const provider = createLlmProvider(settings, apiKey)
@@ -1241,6 +1513,7 @@ function createNightModel(
         })
       }
       try {
+        hooks?.onCallStart?.(prompt.purpose)
         const response = await provider.complete({
           model,
           messages,
@@ -1250,12 +1523,19 @@ function createNightModel(
           thinking: settings.thinking,
           includeEffort: modelSupportsEffort(model),
           signal,
+          ...(hooks?.onDelta ? { onDelta: hooks.onDelta } : {}),
         })
         const price = prices.get(model) ?? FALLBACK_PRICE
         const input = response.usage?.promptTokens ?? 0
         const output = response.usage?.completionTokens ?? 0
+        const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
+        const uncached = Math.max(0, input - cached)
         const costCents = Math.ceil(
-          ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
+          ((uncached * price.inputPerMTok +
+            cached * price.cacheHitPerMTok +
+            output * price.outputPerMTok) /
+            1_000_000) *
+            100,
         )
         if (run) {
           workspace.traceAppend(trace!.projectId, run.id, 'assistant', {
@@ -1274,6 +1554,9 @@ function createNightModel(
             tokensOut: output,
             costCents,
           })
+          // 长任务里每完成一次模型调用就刷新成本与轨迹，用户不必等整章结束。
+          broadcastDataChanged('ink:model:cost', [trace!.projectId, chapterNo], null)
+          broadcastDataChanged('ink:trace:run', [trace!.projectId], null)
         }
         return {
           text: response.text,
@@ -1285,6 +1568,9 @@ function createNightModel(
         if (run) {
           workspace.traceAppend(trace!.projectId, run.id, 'error', {
             message: error instanceof Error ? error.message : String(error),
+            ...(error instanceof InkError
+              ? { code: error.code, details: error.details ?? null }
+              : {}),
           })
           workspace.traceFinish(trace!.projectId, run.id, 'failed')
         }
@@ -1306,6 +1592,8 @@ async function runBlueprint(
   blueprintActive = true
   const operationKey = `blueprint:${projectId}`
   const operation = new AbortController()
+  const activity = new ModelActivityReporter('blueprint', projectId, 1, sendModelActivity)
+  let lastStage: PipelineStage = 'P1'
   activeOperationControllers.set(operationKey, operation)
   try {
     const root = rootFor(projectId)
@@ -1343,6 +1631,10 @@ async function runBlueprint(
           action: appSettings.budgetAction,
         },
       },
+      {
+        onCallStart: (purpose) => activity.callStart(purpose),
+        onDelta: (event) => activity.delta(event),
+      },
     )
     const model: BlueprintModel = {
       async complete(prompt) {
@@ -1359,7 +1651,7 @@ async function runBlueprint(
         return { text: response.text, costCents: response.costCents }
       },
     }
-    return await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
+    const report = await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
       chapterCount: request.chapterCount,
       premise: request.premise,
       sellingPoint: request.sellingPoint,
@@ -1369,8 +1661,48 @@ async function runBlueprint(
       preserveEdits: request.preserveEdits,
       onProgress: (message) => {
         mainWindow?.webContents.send(IPC_CHANNELS.blueprintProgress, message)
+        activity.stage(message)
+        const stage: PipelineStage | null = message.startsWith('P1')
+          ? 'P1'
+          : message.startsWith('P2')
+            ? 'P2'
+            : null
+        if (stage) {
+          lastStage = stage
+          sendPipelineProgress({
+            operation: 'blueprint',
+            projectId,
+            chapterNo: 1,
+            stage,
+            status: 'running',
+            message,
+          })
+        }
       },
     })
+    sendPipelineProgress({
+      operation: 'blueprint',
+      projectId,
+      chapterNo: 1,
+      stage: 'P2',
+      status: 'passed',
+      message: `${report.chapters} 张章卡`,
+    })
+    if (appSettings.unattendedMode) workspace.confirmBlueprint(root)
+    activity.end(`蓝图完成：${report.chapters} 张章卡 · ${report.entities} 个实体`)
+    return report
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    activity.fail(message)
+    sendPipelineProgress({
+      operation: 'blueprint',
+      projectId,
+      chapterNo: 1,
+      stage: lastStage,
+      status: 'failed',
+      message,
+    })
+    throw error
   } finally {
     activeOperationControllers.delete(operationKey)
     blueprintActive = false
@@ -1384,16 +1716,18 @@ async function generateChapter(
 ): Promise<ChapterGenerateReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterGenerationActive) {
-    throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有章节生成任务在运行')
-  }
+  assertChapterOperationFree()
   chapterGenerationActive = true
   const operationKey = `chapter:${projectId}:${chapterNo}`
   const operation = new AbortController()
+  const activity = new ModelActivityReporter('chapter', projectId, chapterNo, sendModelActivity)
+  let currentAttempt = 1
+  let lastStage: PipelineStage = 'P0'
   activeOperationControllers.set(operationKey, operation)
+  cancelRequests.delete(operationKey)
   try {
     const root = rootFor(projectId)
-    requireCheckpointClear(root)
+    clearCheckpointForUnattended(root)
     const project = requireProject(projectId)
     const current = workspace.readChapter(root, chapterNo)
     if (current.status === 'done') {
@@ -1451,9 +1785,28 @@ async function generateChapter(
           action: appSettings.budgetAction,
         },
       },
+      {
+        onCallStart: (purpose) => activity.callStart(purpose),
+        onDelta: (event) => activity.delta(event),
+      },
     )
     const pipeline = new NightChapterPipeline(workspace)
     const plan = workspace.readChapterPlan(root, chapterNo) ?? undefined
+    const onStage = (event: {
+      stage: PipelineStage
+      status: 'running' | 'passed' | 'failed'
+      message?: string
+    }): void => {
+      lastStage = event.stage
+      sendPipelineProgress({
+        projectId,
+        chapterNo,
+        stage: event.stage,
+        status: event.status,
+        ...(event.message ? { message: event.message } : {}),
+        attempt: currentAttempt,
+      })
+    }
     let outcome = await pipeline.run(
       root,
       {
@@ -1464,8 +1817,11 @@ async function generateChapter(
         plan,
         semanticCheck: true,
         syncLedger: true,
+        onStage,
+        shouldStop: () => cancelRequests.has(operationKey),
         onProgress: (message) => {
           mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+          activity.stage(message)
         },
       },
       { ...settings, minScore: request.minScore },
@@ -1473,8 +1829,10 @@ async function generateChapter(
     let costCents = outcome.costCents
     let attempt = 1
     // 与夜航一致：自动修订最多 3 轮。每轮都会带上上一轮评审与 P6 语义失败项。
-    while (request.autoRevise && !outcome.archived && attempt < 3) {
+    while (request.autoRevise && !outcome.archived && attempt < 1 + appSettings.autoReviseRounds) {
       attempt += 1
+      currentAttempt = attempt
+      activity.stage(`第 ${attempt} 次尝试：带着上一轮评审与语义失败项重新生成`)
       outcome = await pipeline.run(
         root,
         {
@@ -1485,8 +1843,11 @@ async function generateChapter(
           plan,
           semanticCheck: true,
           syncLedger: true,
+          onStage,
+          shouldStop: () => cancelRequests.has(operationKey),
           onProgress: (message) => {
             mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+            activity.stage(message)
           },
         },
         { ...settings, minScore: request.minScore },
@@ -1494,6 +1855,14 @@ async function generateChapter(
       costCents += outcome.costCents
     }
     cost.settle(reservation, costCents, { agentId: 'drafter', projectId })
+    if (appSettings.unattendedMode && outcome.archived) {
+      workspace.passCheckpoint(root, '无人值守模式：归档后自动抽查')
+    }
+    activity.end(
+      outcome.archived
+        ? `第 ${chapterNo} 章已归档 · ${outcome.score} 分 · ${outcome.costCents} 分钱`
+        : `第 ${chapterNo} 章未归档 · ${outcome.score} 分 · ${outcome.report.blocking.length} 个阻断项`,
+    )
     return {
       chapterNo,
       score: outcome.score,
@@ -1503,7 +1872,22 @@ async function generateChapter(
       blocking: outcome.report.blocking.length,
       status: outcome.archived ? 'done' : 'skipped',
     }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const cancelled = error instanceof InkError && error.code === 'INK_RUN_CANCELLED'
+    if (cancelled) activity.end(`已中止：${lastStage} 已完成并落盘`)
+    else activity.fail(message)
+    sendPipelineProgress({
+      projectId,
+      chapterNo,
+      stage: lastStage,
+      status: cancelled ? 'passed' : 'failed',
+      message,
+      attempt: currentAttempt,
+    })
+    throw error
   } finally {
+    cancelRequests.delete(operationKey)
     activeOperationControllers.delete(operationKey)
     chapterGenerationActive = false
   }
@@ -1624,8 +2008,14 @@ async function replayTraceRun(
     const price = modelPrices().get(model) ?? FALLBACK_PRICE
     const input = response.usage?.promptTokens ?? 0
     const output = response.usage?.completionTokens ?? 0
+    const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
+    const uncached = Math.max(0, input - cached)
     const costCents = Math.ceil(
-      ((input * price.inputPerMTok + output * price.outputPerMTok) / 1_000_000) * 100,
+      ((uncached * price.inputPerMTok +
+        cached * price.cacheHitPerMTok +
+        output * price.outputPerMTok) /
+        1_000_000) *
+        100,
     )
     workspace.traceAppend(root, run.id, 'assistant', {
       content: response.text,
@@ -1740,6 +2130,8 @@ function createStageModel(
   apiKey: string,
   drafterModel: string | undefined,
   context: ModelTraceContext,
+  activity?: ModelActivityReporter,
+  signal?: AbortSignal,
 ): StageModel {
   const root = workspace.rootFor(context.projectId)
   if (root) {
@@ -1756,6 +2148,7 @@ function createStageModel(
       action: appSettings.budgetAction,
     }
   }
+  const traceContext: ModelTraceContext = signal ? { ...context, signal } : context
   const nightModel = createNightModel(
     apiKey,
     {
@@ -1766,7 +2159,11 @@ function createStageModel(
       onError: 'pause',
       drafterModel,
     },
-    context,
+    traceContext,
+    {
+      onCallStart: (purpose) => activity?.callStart(purpose),
+      onDelta: (event) => activity?.delta(event),
+    },
   )
   return {
     async complete(prompt) {
@@ -1793,21 +2190,29 @@ async function reviseChapter(
 ): Promise<ChapterReviseReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).revise(
-      root,
-      project,
-      chapterNo,
-      createStageModel(apiKey, request.drafterModel, {
-        projectId,
+    return await runWithStage(projectId, chapterNo, 'P5', '定向修订', (activity, signal) =>
+      new ChapterStageService(workspace).revise(
+        root,
+        project,
         chapterNo,
-        stage: 'P5',
-        agentId: 'drafter',
-      }),
+        createStageModel(
+          apiKey,
+          request.drafterModel,
+          {
+            projectId,
+            chapterNo,
+            stage: 'P5',
+            agentId: 'drafter',
+          },
+          activity,
+          signal,
+        ),
+      ),
     )
   } finally {
     chapterStageActive = false
@@ -1821,21 +2226,29 @@ async function suggestChapter(
 ): Promise<ChapterReviseReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).suggest(
-      root,
-      project,
-      chapterNo,
-      createStageModel(apiKey, request.drafterModel, {
-        projectId,
+    return await runWithStage(projectId, chapterNo, 'P5', '生成修订建议', (activity, signal) =>
+      new ChapterStageService(workspace).suggest(
+        root,
+        project,
         chapterNo,
-        stage: 'P5',
-        agentId: 'drafter',
-      }),
+        createStageModel(
+          apiKey,
+          request.drafterModel,
+          {
+            projectId,
+            chapterNo,
+            stage: 'P5',
+            agentId: 'drafter',
+          },
+          activity,
+          signal,
+        ),
+      ),
     )
   } finally {
     chapterStageActive = false
@@ -1849,22 +2262,36 @@ async function reviewChapter(
 ): Promise<ChapterReviewReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
-    requireCheckpointClear(root)
+    clearCheckpointForUnattended(root)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).review(
-      root,
-      project,
+    return await runWithStage(
+      projectId,
       chapterNo,
-      createStageModel(apiKey, request.reviewerModel, {
-        projectId,
-        chapterNo,
-        stage: 'P4',
-        agentId: 'reviewer',
-      }),
+      'P4',
+      '评审与机检',
+      (activity, signal) =>
+        new ChapterStageService(workspace).review(
+          root,
+          project,
+          chapterNo,
+          createStageModel(
+            apiKey,
+            request.reviewerModel,
+            {
+              projectId,
+              chapterNo,
+              stage: 'P4',
+              agentId: 'reviewer',
+            },
+            activity,
+            signal,
+          ),
+        ),
+      (result) => result.report.pass,
     )
   } finally {
     chapterStageActive = false
@@ -1878,22 +2305,36 @@ async function worldPlanChapter(
 ): Promise<ChapterWorldPlanReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
-    requireCheckpointClear(root)
+    clearCheckpointForUnattended(root)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).worldPlan(
-      root,
-      project,
+    return await runWithStage(
+      projectId,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel, {
-        projectId,
-        chapterNo,
-        stage: 'P1',
-        agentId: 'worldsmith',
-      }),
+      'P1',
+      '世界观与规则',
+      (activity, signal) =>
+        new ChapterStageService(workspace).worldPlan(
+          root,
+          project,
+          chapterNo,
+          createStageModel(
+            apiKey,
+            request.drafterModel,
+            {
+              projectId,
+              chapterNo,
+              stage: 'P1',
+              agentId: 'worldsmith',
+            },
+            activity,
+            signal,
+          ),
+        ),
+      (result) => result.report.pass,
     )
   } finally {
     chapterStageActive = false
@@ -1907,43 +2348,66 @@ async function semanticCheckChapter(
 ): Promise<ChapterSemanticReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
-    requireCheckpointClear(root)
+    clearCheckpointForUnattended(root)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).semanticCheck(
-      root,
-      project,
+    return await runWithStage(
+      projectId,
       chapterNo,
-      createStageModel(apiKey, request.reviewerModel, {
-        projectId,
-        chapterNo,
-        stage: 'P6',
-        agentId: 'continuity',
-      }),
+      'P6',
+      '语义一致性校验',
+      (activity, signal) =>
+        new ChapterStageService(workspace).semanticCheck(
+          root,
+          project,
+          chapterNo,
+          createStageModel(
+            apiKey,
+            request.reviewerModel,
+            {
+              projectId,
+              chapterNo,
+              stage: 'P6',
+              agentId: 'continuity',
+            },
+            activity,
+            signal,
+          ),
+        ),
+      (result) => result.report.pass,
     )
   } finally {
     chapterStageActive = false
   }
 }
 
-function applyChapterRevision(projectId: string, chapterNo: number, text: string) {
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+async function applyChapterRevision(projectId: string, chapterNo: number, text: string) {
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
-    return new ChapterStageService(workspace).applyRevision(rootFor(projectId), chapterNo, text)
+    return await runWithStage(projectId, chapterNo, 'P5', '应用修订', async () =>
+      new ChapterStageService(workspace).applyRevision(rootFor(projectId), chapterNo, text),
+    )
   } finally {
     chapterStageActive = false
   }
 }
 
-function checkChapter(projectId: string, chapterNo: number): GateReport {
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+async function checkChapter(projectId: string, chapterNo: number): Promise<GateReport> {
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
-    return new ChapterStageService(workspace).check(rootFor(projectId), chapterNo)
+    return await runWithStage(
+      projectId,
+      chapterNo,
+      'P6',
+      '一致性机检',
+      async () => new ChapterStageService(workspace).check(rootFor(projectId), chapterNo),
+      (result) => result.pass,
+    )
   } finally {
     chapterStageActive = false
   }
@@ -1956,24 +2420,37 @@ async function syncChapterLedger(
 ): Promise<ChapterLedgerReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
-    const result = await new ChapterStageService(workspace).syncLedger(
-      root,
-      project,
-      workspace.projectSettings(root),
+    return await runWithStage(
+      projectId,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel, {
-        projectId,
-        chapterNo,
-        stage: 'P7',
-        agentId: 'showrunner',
-      }),
+      'P7',
+      '同步八类账本',
+      (activity, signal) =>
+        new ChapterStageService(workspace).syncLedger(
+          root,
+          project,
+          workspace.projectSettings(root),
+          chapterNo,
+          createStageModel(
+            apiKey,
+            request.drafterModel,
+            {
+              projectId,
+              chapterNo,
+              stage: 'P7',
+              agentId: 'showrunner',
+            },
+            activity,
+            signal,
+          ),
+        ),
+      (result) => result.report.pass,
     )
-    return result
   } finally {
     chapterStageActive = false
   }
@@ -1986,22 +2463,47 @@ async function finalizeChapter(
 ): Promise<ChapterFinalizeReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (chapterStageActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行')
+  assertChapterOperationFree()
   chapterStageActive = true
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
-    return await new ChapterStageService(workspace).finalize(
-      root,
-      project,
+    const result = await runWithStage(
+      projectId,
       chapterNo,
-      createStageModel(apiKey, request.drafterModel, {
-        projectId,
-        chapterNo,
-        stage: 'P8',
-        agentId: 'showrunner',
-      }),
+      'P8',
+      '摘要卡与定稿',
+      (activity, signal) =>
+        new ChapterStageService(workspace).finalize(
+          root,
+          project,
+          chapterNo,
+          createStageModel(
+            apiKey,
+            request.drafterModel,
+            {
+              projectId,
+              chapterNo,
+              stage: 'P8',
+              agentId: 'showrunner',
+            },
+            activity,
+            signal,
+          ),
+        ),
+      (report) => report.report.pass,
     )
+    if (appSettings.unattendedMode && result.report.pass) {
+      workspace.passCheckpoint(root, '无人值守模式：定稿归档后自动抽查')
+    }
+    sendPipelineProgress({
+      projectId,
+      chapterNo,
+      stage: 'P9',
+      status: result.report.pass ? 'passed' : 'failed',
+      message: result.report.pass ? '已归档' : `阻断 ${result.report.blocking.length} 项`,
+    })
+    return result
   } finally {
     chapterStageActive = false
   }
@@ -2014,15 +2516,16 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   if (request.budgetCents <= 0) {
     throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
   }
-  if (nightRunActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有夜航在运行')
+  assertChapterOperationFree()
 
   nightRunActive = true
   const operationKey = `nightrun:${projectId}`
   const operation = new AbortController()
+  const activity = new ModelActivityReporter('nightrun', projectId, undefined, sendModelActivity)
   activeOperationControllers.set(operationKey, operation)
   try {
     const root = rootFor(projectId)
-    requireCheckpointClear(root)
+    clearCheckpointForUnattended(root)
     const project = requireProject(projectId)
     const projectSettings = workspace.projectSettings(root)
     const costSummary = workspace.costSummary(root)
@@ -2066,19 +2569,27 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     const llmSettings = loadLlmSettings(llmSettingsPath())
     const drafterModel = request.drafterModel ?? llmSettings.models.drafter
     const drafterLimit = limitForModel(drafterModel, 'drafter')
-    const model = createNightModel(apiKey, request, {
-      projectId,
-      signal: operation.signal,
-      budget: {
-        limitCents: Math.max(
-          1,
-          Math.min(nightBudget, appSettings.dayBudgetCents - costSummary.todayCents),
-        ),
-        baselineCents: costSummary.projectCents,
-        projectLimitCents: projectSettings.budgetCents,
-        action: appSettings.budgetAction,
+    const model = createNightModel(
+      apiKey,
+      request,
+      {
+        projectId,
+        signal: operation.signal,
+        budget: {
+          limitCents: Math.max(
+            1,
+            Math.min(nightBudget, appSettings.dayBudgetCents - costSummary.todayCents),
+          ),
+          baselineCents: costSummary.projectCents,
+          projectLimitCents: projectSettings.budgetCents,
+          action: appSettings.budgetAction,
+        },
       },
-    })
+      {
+        onCallStart: (purpose) => activity.callStart(purpose),
+        onDelta: (event) => activity.delta(event),
+      },
+    )
 
     const report = await night.run(
       {
@@ -2087,10 +2598,12 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         budgetCents: nightBudget,
         minScore: request.minScore,
         autoRevise: request.autoRevise,
+        maxReviseRounds: request.maxReviseRounds ?? appSettings.autoReviseRounds,
         onError: request.onError,
         shouldPause: () => workspace.checkpointStatus(root).pending,
       },
       async (chapterNo, attempt) => {
+        activity.setChapter(chapterNo)
         const outcome = await pipeline.run(
           root,
           {
@@ -2102,17 +2615,38 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
             maxOutputTokens: drafterLimit.maxOutput,
             semanticCheck: true,
             syncLedger: true,
+            onStage: (event) => {
+              sendPipelineProgress({
+                operation: 'nightrun',
+                projectId,
+                chapterNo,
+                stage: event.stage,
+                status: event.status,
+                ...(event.message ? { message: event.message } : {}),
+                attempt,
+              })
+            },
             onProgress: (message) => {
               mainWindow?.webContents.send(IPC_CHANNELS.nightRunProgress, message)
+              activity.stage(message)
             },
           },
           settings,
         )
+        if (appSettings.unattendedMode && outcome.archived) {
+          workspace.passCheckpoint(root, '无人值守模式：夜航归档后自动抽查')
+        }
         return outcome
       },
     )
     workspace.saveNightRunReport(root, report)
+    activity.end(
+      `夜航结束：完成 ${report.completed} 章 / 跳过 ${report.skipped} 章 · ¥${(report.costCents / 100).toFixed(2)}`,
+    )
     return report
+  } catch (error) {
+    activity.fail(error instanceof Error ? error.message : String(error))
+    throw error
   } finally {
     activeOperationControllers.delete(operationKey)
     nightRunActive = false
@@ -2125,9 +2659,28 @@ function registerIpc(): void {
     channel: string,
     listener: (event: IpcMainInvokeEvent, ...args: any[]) => any,
   ): void => {
-    ipcMain.handle(channel, (event, ...args) => {
+    ipcMain.handle(channel, async (event, ...args) => {
       validateIpcArgs(channel, args)
-      return listener(event, ...args)
+      const busy =
+        chapterGenerationActive || chapterStageActive || nightRunActive || blueprintActive
+      // 阶段操作开始前允许先把未保存正文落盘；整章生成/夜航期间连保存也锁住。
+      const allowDraftSave =
+        channel === IPC_CHANNELS.chapterSaveDraft && !chapterGenerationActive && !nightRunActive
+      if (busy && MUTATING_CHANNELS.has(channel) && !allowDraftSave) {
+        throw new InkError(
+          'INK_PIPE_ALREADY_RUNNING',
+          'AI 流程正在运行；写操作已锁定，请等待完成或先中止当前流程',
+        )
+      }
+      try {
+        const result = await listener(event, ...args)
+        if (MUTATING_CHANNELS.has(channel)) broadcastDataChanged(channel, args, result)
+        return result
+      } catch (error) {
+        // 部分失败的写操作也可能已落盘（例如生成到一半保存了草稿），失败同样要让界面失效刷新。
+        if (MUTATING_CHANNELS.has(channel)) broadcastDataChanged(channel, args, null)
+        throw error
+      }
     })
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -2386,45 +2939,104 @@ function registerIpc(): void {
 
   handle(
     IPC_CHANNELS.pipelineSubmit,
-    (_event, projectId: string, stage: string, payload: unknown, idemKey?: string): GateReport => {
+    async (
+      _event,
+      projectId: string,
+      stage: string,
+      payload: unknown,
+      idemKey?: string,
+    ): Promise<GateReport> => {
+      assertChapterOperationFree()
       const request = payload as
         { text?: string; chapterNo?: number; briefDigest?: string } | undefined
       if (!request?.briefDigest) {
         throw new InkError('INK_BRIEF_STALE', '提交缺少任务书 digest')
       }
       const chapterNo = request?.chapterNo ?? 1
-      return workspace.submitStage(
-        rootFor(projectId),
+      return runWithStage(
+        projectId,
         chapterNo,
         stage as PipelineStage,
-        request?.text,
-        idemKey,
-        request.briefDigest,
+        '提交阶段门控',
+        async () =>
+          workspace.submitStage(
+            rootFor(projectId),
+            chapterNo,
+            stage as PipelineStage,
+            request?.text,
+            idemKey,
+            request.briefDigest,
+          ),
+        (result) => result.pass,
       )
     },
   )
 
   handle(
     IPC_CHANNELS.pipelineArchive,
-    async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> =>
-      workspace.archiveChapter(rootFor(projectId), chapterNo),
+    async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> => {
+      assertChapterOperationFree()
+      const receipt = await runWithStage(projectId, chapterNo, 'P9', '归档', async () =>
+        workspace.archiveChapter(rootFor(projectId), chapterNo),
+      )
+      if (appSettings.unattendedMode) {
+        workspace.passCheckpoint(rootFor(projectId), '无人值守模式：手动归档后自动抽查')
+      }
+      return receipt
+    },
   )
 
   handle(
     IPC_CHANNELS.pipelineTransition,
-    (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) =>
-      workspace.transitionStage(rootFor(projectId), chapterNo, to, reason),
+    async (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) => {
+      assertChapterOperationFree()
+      const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+      if (to !== 'done' && to !== 'idle') {
+        sendPipelineProgress({
+          projectId,
+          chapterNo,
+          stage: to as PipelineStage,
+          status: 'passed',
+          message: '人工迁移',
+        })
+      }
+      return result
+    },
   )
 
   handle(
     IPC_CHANNELS.pipelineRollback,
-    (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
-      return workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+    async (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
+      assertChapterOperationFree()
+      const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+      sendPipelineProgress({
+        projectId,
+        chapterNo,
+        stage: to,
+        status: 'passed',
+        message: '回滚',
+      })
+      return result
     },
   )
   handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {
-    const runController = activeAbortControllers.get(runId)
     const operationController = activeOperationControllers.get(runId)
+    if (operationController && runId.startsWith('chapter:')) {
+      if (!cancelRequests.has(runId)) {
+        cancelRequests.add(runId)
+        mainWindow?.webContents.send(
+          IPC_CHANNELS.chapterGenerateProgress,
+          '已请求中止：等待当前阶段完成并落盘…再次点击可强制中止',
+        )
+        return
+      }
+      // 第二次点击：用户确认强制中止。
+      cancelRequests.delete(runId)
+      operationController.abort()
+      activeOperationControllers.delete(runId)
+      return
+    }
+    const runController = activeAbortControllers.get(runId)
     runController?.abort()
     operationController?.abort()
     activeAbortControllers.delete(runId)

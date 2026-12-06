@@ -29,6 +29,7 @@ import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
 import { usePluginStore } from './stores/plugins'
 import { useSettingsStore } from './stores/settings'
+import { useSyncStore } from './stores/sync'
 import { useUiStore } from './stores/ui'
 import { createThemeOverrides } from './theme'
 
@@ -39,6 +40,7 @@ const projectStore = useProjectStore()
 const gateStore = useGateStore()
 const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
+const sync = useSyncStore()
 const ui = useUiStore()
 const appVersion = ref('0.1.0')
 const stage = ref('idle')
@@ -48,20 +50,85 @@ const involved = ref<Array<{ id: string; name: string; kind: string }>>([])
 const qualityAverage = ref<number | null>(null)
 const appliedTokenKeys = new Set<string>()
 const acknowledged = ref(false)
+const PIPELINE_STAGES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const
 
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const routeProjectId = computed(() =>
   typeof route.params.projectId === 'string' ? route.params.projectId : '',
 )
+const activePipelineChapter = computed<number | null>(() => {
+  const active = Object.values(sync.pipelineByChapter)
+    .filter(
+      (event) =>
+        event.projectId === projectId.value &&
+        (event.status === 'running' || event.status === 'failed'),
+    )
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
+  return active[0]?.chapterNo ?? null
+})
 const manuscriptChapter = computed(() => {
   if (route.name === 'manuscript') return Number(route.params.chapterNo ?? 1)
-  return Math.max(
-    1,
-    Math.min(
-      projectStore.activeProject?.totalChapters ?? 1,
-      (projectStore.activeProject?.archivedChapters ?? 0) + 1,
-    ),
+  return (
+    activePipelineChapter.value ??
+    Math.max(
+      1,
+      Math.min(
+        projectStore.activeProject?.totalChapters ?? 1,
+        (projectStore.activeProject?.archivedChapters ?? 0) + 1,
+      ),
+    )
   )
+})
+// 底部栏/门控灯带永远跟随“正在生成的章节”，而不是当前路由停留的旧章节。
+const dockChapter = computed(() => activePipelineChapter.value ?? manuscriptChapter.value)
+const operationRunning = computed(() =>
+  Object.values(sync.pipelineByChapter).some(
+    (event) => event.projectId === projectId.value && event.status === 'running',
+  ),
+)
+const cancelling = ref(false)
+
+async function cancelActiveOperation(): Promise<void> {
+  const event = liveProgress.value
+  if (!event || event.status !== 'running' || !window.ink) return
+  const key =
+    event.operation === 'nightrun'
+      ? `nightrun:${projectId.value}`
+      : event.operation === 'blueprint'
+        ? `blueprint:${projectId.value}`
+        : `chapter:${projectId.value}:${event.chapterNo}`
+  cancelling.value = true
+  try {
+    await window.ink.run.cancel(key)
+  } finally {
+    window.setTimeout(() => {
+      cancelling.value = false
+    }, 1500)
+  }
+}
+const liveProgress = computed(() =>
+  projectId.value ? sync.progressFor(projectId.value, dockChapter.value) : null,
+)
+const shellStage = computed(() => liveProgress.value?.stage ?? stage.value)
+const liveStageLabel = computed(() => {
+  const event = liveProgress.value
+  if (!event || (event.status !== 'running' && event.status !== 'failed')) return ''
+  return `第 ${event.chapterNo} 章 · ${event.stage} ${
+    event.status === 'failed' ? '失败' : (event.message ?? '运行中')
+  }${event.status === 'running' ? ' · 写操作锁定' : ''}`
+})
+const shellStageStatuses = computed<Record<string, 'running' | 'passed' | 'failed'>>(() => {
+  const event = liveProgress.value
+  if (!event) return {}
+  const statuses: Record<string, 'running' | 'passed' | 'failed'> = {}
+  if (event.stage === 'done') {
+    for (const item of PIPELINE_STAGES) statuses[item] = 'passed'
+    return statuses
+  }
+  const index = PIPELINE_STAGES.indexOf(event.stage as (typeof PIPELINE_STAGES)[number])
+  for (let cursor = 0; cursor < index; cursor += 1) statuses[PIPELINE_STAGES[cursor]!] = 'passed'
+  statuses[event.stage] = event.status
+  return statuses
 })
 function projectTo(suffix: string): string {
   return projectId.value ? `/p/${projectId.value}/${suffix}` : '/onboarding'
@@ -72,7 +139,7 @@ const navItems = computed(() => [
   {
     key: 'manuscript',
     labelKey: 'nav.manuscript',
-    to: projectTo(`manuscript/${manuscriptChapter.value}`),
+    to: projectTo(`manuscript/${dockChapter.value}`),
   },
   { key: 'outline', labelKey: 'nav.outline', to: projectTo('outline') },
   { key: 'world', labelKey: 'nav.world', to: projectTo('world') },
@@ -122,8 +189,8 @@ const nextStep = computed(() => {
       to: '/onboarding',
     }
   }
-  const chapter = manuscriptChapter.value
-  switch (stage.value) {
+  const chapter = dockChapter.value
+  switch (shellStage.value) {
     case 'idle':
       return {
         title: '开始 P0 立项检查',
@@ -238,7 +305,7 @@ function applyContributionTokens(list: readonly PluginUiContribution[]): void {
 
 async function loadShell(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  const chapter = manuscriptChapter.value
+  const chapter = dockChapter.value
   try {
     const [nextCost, nextForeshadows, nextInvolved, rows, status, issues] = await Promise.all([
       window.ink.cost.summary(projectId.value),
@@ -289,6 +356,7 @@ async function toggleTheme(): Promise<void> {
 }
 
 onMounted(() => {
+  sync.bind()
   void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
   void projectStore
     .load()
@@ -300,9 +368,13 @@ onMounted(() => {
   void loadSettings().catch(() => undefined)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('inkcube:plugins-changed', onPluginsChanged)
+  let tick = 0
   timer = setInterval(() => {
-    void loadShell()
-  }, 20_000)
+    tick += 1
+    // 有阶段事件时 5 秒兜底刷新；空闲时 20 秒一次，避免无意义拉库。
+    const active = liveProgress.value?.status === 'running'
+    if (active || tick % 4 === 0) void loadShell()
+  }, 5_000)
 })
 
 function onPluginsChanged(): void {
@@ -310,11 +382,57 @@ function onPluginsChanged(): void {
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
+let shellRefreshTimer: ReturnType<typeof setTimeout> | undefined
+let projectRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+function scheduleShellRefresh(): void {
+  if (shellRefreshTimer) clearTimeout(shellRefreshTimer)
+  shellRefreshTimer = setTimeout(() => void loadShell(), 180)
+}
+
+watch(
+  () => sync.versions.project,
+  () => {
+    if (projectRefreshTimer) clearTimeout(projectRefreshTimer)
+    projectRefreshTimer = setTimeout(() => {
+      void projectStore.refresh()
+      scheduleShellRefresh()
+    }, 180)
+  },
+)
+
+watch(
+  () => [
+    sync.versions.chapter,
+    sync.versions.quality,
+    sync.versions.cost,
+    sync.versions.worldbook,
+    sync.versions.checkpoint,
+    sync.versions.pipeline,
+  ],
+  scheduleShellRefresh,
+)
+
+watch(
+  () => sync.versions.plugins,
+  () => {
+    void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
+  },
+)
+
+watch(
+  () => sync.versions.settings,
+  () => {
+    void settingsStore.load().then(() => ui.applySettings(settingsStore.appSettings))
+  },
+)
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('inkcube:plugins-changed', onPluginsChanged)
   if (timer) clearInterval(timer)
+  if (shellRefreshTimer) clearTimeout(shellRefreshTimer)
+  if (projectRefreshTimer) clearTimeout(projectRefreshTimer)
 })
 
 watch(
@@ -388,7 +506,7 @@ function onKeydown(event: KeyboardEvent): void {
   ) {
     event.preventDefault()
     void router.push({
-      path: `/p/${projectId.value}/manuscript/${manuscriptChapter.value}`,
+      path: `/p/${projectId.value}/manuscript/${dockChapter.value}`,
       query: { review: '1' },
     })
   }
@@ -403,7 +521,11 @@ function onKeydown(event: KeyboardEvent): void {
     :date-locale="isEnglish ? dateEnUS : dateZhCN"
   >
     <n-message-provider>
-      <div class="app-shell" :class="{ 'drawer-closed': !ui.drawerOpen }">
+      <div
+        class="app-shell"
+        :class="{ 'drawer-closed': !ui.drawerOpen }"
+        :data-ai-busy="operationRunning ? 'true' : 'false'"
+      >
         <header class="titlebar">
           <div class="brand">
             <span class="brand-mark">墨</span>
@@ -418,6 +540,23 @@ function onKeydown(event: KeyboardEvent): void {
             <n-tag v-if="projectStore.activeProject" size="small" :bordered="false" type="warning">
               {{ projectStore.activeProject.genre }} · {{ projectStore.activeProject.platform }}
             </n-tag>
+            <span
+              v-if="liveStageLabel"
+              class="global-live"
+              :class="{ 'is-failed': liveProgress?.status === 'failed' }"
+            >
+              <i aria-hidden="true" />
+              {{ liveStageLabel }}
+              <button
+                type="button"
+                class="global-live-cancel"
+                :disabled="cancelling"
+                title="第一次点击等待当前阶段完成后中止；再次点击强制中止"
+                @click.stop="cancelActiveOperation"
+              >
+                {{ cancelling ? '请求中…' : '中止' }}
+              </button>
+            </span>
           </div>
 
           <div class="titlebar-actions">
@@ -550,8 +689,8 @@ function onKeydown(event: KeyboardEvent): void {
           <section class="drawer-card">
             <div class="drawer-card-title">质量摘要</div>
             <p class="ink-muted">
-              全项目均分 {{ qualityAverage ?? '—' }}；当前第 {{ manuscriptChapter }} 章阶段
-              {{ stage }}。
+              全项目均分 {{ qualityAverage ?? '—' }}；当前第 {{ dockChapter }} 章阶段
+              {{ shellStage }}。
             </p>
             <n-button size="tiny" secondary @click="router.push(`/p/${projectId}/quality`)"
               >打开质量台</n-button
@@ -580,8 +719,8 @@ function onKeydown(event: KeyboardEvent): void {
         </aside>
 
         <footer class="dock">
-          <stage-rail :current="stage" />
-          <gate-strip :chapter-no="manuscriptChapter" />
+          <stage-rail :current="shellStage" :statuses="shellStageStatuses" />
+          <gate-strip :chapter-no="dockChapter" />
           <next-step-card
             :title="nextStep.title"
             :description="nextStep.description"

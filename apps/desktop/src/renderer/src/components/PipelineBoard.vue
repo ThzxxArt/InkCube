@@ -13,6 +13,8 @@ import type {
 import { nextStages, STAGE_INDEX } from '@inkcube/domain'
 import StageRail from '@/components/StageRail.vue'
 import { useGateStore } from '@/stores/gates'
+import { useSyncStore } from '@/stores/sync'
+import { expandStageStatuses } from '@/utils/stage-progress'
 
 const props = defineProps<{
   projectId: string
@@ -23,6 +25,7 @@ const props = defineProps<{
 const message = useMessage()
 const router = useRouter()
 const gateStore = useGateStore()
+const sync = useSyncStore()
 const chapterNo = ref(1)
 const status = ref<PipelineStatus | null>(null)
 const busy = ref(false)
@@ -36,6 +39,18 @@ const sampleLoading = ref(false)
 const checkpointNote = ref('')
 
 const stage = computed<Stage>(() => (status.value?.stage ?? 'idle') as Stage)
+const liveProgress = computed(() =>
+  props.projectId ? sync.progressFor(props.projectId, chapterNo.value) : null,
+)
+const liveStage = computed(() => liveProgress.value?.stage ?? stage.value)
+const operationBusy = computed(() => sync.isBusy(props.projectId))
+const liveStatuses = computed(() => expandStageStatuses(liveProgress.value))
+const liveStatusLabel = computed(() => {
+  const status = liveProgress.value?.status
+  const label = status === 'running' ? '运行中' : status === 'failed' ? '失败' : '已完成'
+  const attempt = liveProgress.value?.attempt
+  return attempt && attempt > 1 ? `${label} · 第 ${attempt} 次尝试` : label
+})
 const targets = computed(() => nextStages(stage.value).filter((target) => target !== 'idle'))
 const needsReason = computed(
   () =>
@@ -66,7 +81,7 @@ async function load(): Promise<void> {
 }
 
 async function passCheckpoint(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   busy.value = true
   try {
     checkpoint.value = await window.ink.checkpoint.pass(
@@ -105,7 +120,7 @@ function formatSample(value: unknown): string {
 }
 
 async function generateWorldPlan(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   busy.value = true
   try {
     const result = await window.ink.chapter.worldPlan(props.projectId, chapterNo.value, {})
@@ -121,7 +136,7 @@ async function generateWorldPlan(): Promise<void> {
 }
 
 async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   busy.value = true
   try {
     if (action === 'review') {
@@ -159,7 +174,8 @@ async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'
 }
 
 async function submitCurrent(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || !canSubmit.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value || !canSubmit.value)
+    return
   busy.value = true
   try {
     const brief = await window.ink.pipeline.brief(props.projectId, stage.value as PipelineStage)
@@ -183,7 +199,7 @@ async function submitCurrent(): Promise<void> {
 }
 
 async function transitionTo(target: Stage): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   const requiresReason =
     stage.value === 'done' ||
     (STAGE_INDEX[target] < STAGE_INDEX[stage.value] &&
@@ -213,7 +229,7 @@ async function transitionTo(target: Stage): Promise<void> {
 }
 
 async function archive(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value) return
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   busy.value = true
   try {
     const receipt = await window.ink.pipeline.archive(props.projectId, chapterNo.value)
@@ -239,6 +255,13 @@ watch(chapterNo, () => {
   report.value = null
   void load()
 })
+watch(
+  liveProgress,
+  (event) => {
+    if (event && event.status !== 'running') void load()
+  },
+  { deep: true },
+)
 
 onMounted(() => window.addEventListener('inkcube:submit-stage', submitCurrent))
 onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitCurrent))
@@ -254,7 +277,14 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
       <n-input-number v-model:value="chapterNo" :min="1" :max="totalChapters" size="small" />
     </div>
 
-    <stage-rail :current="stage" />
+    <stage-rail :current="liveStage" :statuses="liveStatuses" />
+
+    <div v-if="liveProgress" class="pipeline-live" :class="liveProgress.status">
+      <span class="pipeline-live-dot" />
+      <strong>{{ liveProgress.stage }}</strong>
+      <span>{{ liveStatusLabel }}</span>
+      <span v-if="liveProgress.message" class="ink-muted">{{ liveProgress.message }}</span>
+    </div>
 
     <div v-if="checkpoint?.pending" class="checkpoint-banner">
       <div>
@@ -284,7 +314,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
       <span class="ink-muted">{{ status?.updatedAt }}</span>
     </div>
 
-    <div class="pipeline-actions">
+    <div class="pipeline-actions" :class="{ 'is-locked': operationBusy }">
       <n-button
         v-if="stage === 'P1'"
         size="small"

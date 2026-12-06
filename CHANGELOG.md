@@ -10,7 +10,17 @@
 
 ### Fixed
 
-- **动态输出预算与推理预算修复**：`computeModelBudget` 按阶段与产物规模计算可见输出（正文按目标字数、章卡按章数、评审/语义/摘要按正文长度、账本按实体数），并按 `reasoning_effort` 给推理地板（max=32K、xhigh=20K、high/default=12K、low=6K、minimal=4K）；总预算受模型 393,216 与 Agent 硬上限双重约束。修复 thinking=max 把 4,000/6,000 token 全部耗在推理上导致正文为空的阻断；Drafter/Outliner/Reviewer/Continuity/Showrunner/Worldsmith 硬上限同步放大，插件 `ink-agent-continuity` 不再用旧的 6,000 覆盖内置 48,000。
+- **实时数据总线**：新增 `ink:data:changed` 广播与渲染层 scope 失效刷新，修复“正在写第 7 章，侧栏/指挥台/质量台分别显示 4/5/6 章”的跨页面快照不一致；书架、项目详情、质量行、章卡、设定集、成本、轨迹、检查点、插件与设置统一在写操作后刷新，阶段运行中 5 秒兜底轮询。
+- **P0–P9 实时阶段反馈**：新增 `ink:pipeline:progress` 结构化事件（阶段、`running/passed/failed`、自动修订尝试序号），驱动顶部全局状态条、单章流水线灯带、页脚阶段轨与稿件台活动面板；补齐 `P5 → P6`、`P5 → P3` 迁移，修订后可正常进入 P6。
+- **运行中章节优先**：底部栏/门控灯带不再取当前路由的旧章，而是优先取正在生成的章节；稿件台在当前章归档、下一章开写时自动跟随，存在未保存正文时不强制跳转。
+- **自动修订轮数可配**：新增 `autoReviseRounds`（0–5），整章生成与夜航按“轮数 + 1 次尝试”执行；人工 P5 修订仍保留 3 轮硬上限。新增夜航轮数单测。
+- **可选无人值守**：新增 `unattendedMode`，开启后自动通过 G-B 蓝图确认与 G-C 归档抽查；默认关闭，闸门失败仍会停止，不会无限重试。
+- **全局写锁**：整章生成、人工阶段、夜航、蓝图运行期间，所有写 IPC 统一锁定并返回 `INK_PIPE_ALREADY_RUNNING`；稿件台正文只读、阶段按钮禁用，标准操作区置灰，只放行中止按钮。人工阶段模型调用接入流式活动事件，不再显示“正文 0 字 / 思考 0 字”。
+- **机检误报修复**：场景分隔同时接受 `***` 与 Markdown `---`；已销毁物品被“没有/不见/已销毁”等否定句提及时不再触发 R-C-07 复活误报。
+- **质量台评分趋势重做**：纵轴改为围绕真实分数动态取值，不再把 110–125 分挤在 0–150 坐标顶部；新增纵轴刻度、章节横轴、实际门槛虚线及标签、图例、图注与数据点悬停提示；趋势面板改为全宽。
+- **协作式中止**：单章生成第一次点中止只登记请求，当前 P 阶段完成并落盘后在阶段边界停止；再次点击才强制中止。全局状态条与稿件台都提供中止入口；P9 归档开始后允许完成，避免半归档。
+- **价格统一人民币**：模型价格、设置页与成本栏统一为人民币元/百万 tokens；DeepSeek 采用官方 2026-12 高峰价（flash 入 2 / 出 8 / 命中 0.04，v4-pro 入 9 / 出 27 / 命中 0.30，闲时减半），Provider 目录美元价按 1 USD = 7.2 CNY 折算；成本计算现在会使用缓存命中 token 与命中价。
+- **动态输出预算与推理预算修复**：`computeModelBudget` 按阶段与产物规模计算可见输出（正文按目标字数、章卡按章数、评审/语义/摘要按正文长度、账本按实体数），并按 `reasoning_effort` 给推理地板（max=48K、xhigh=20K、high/default=12K、low=6K、minimal=4K）；总预算受模型 393,216 与 Agent 硬上限双重约束。修复 thinking=max 把 4,000/6,000 token 全部耗在推理上导致正文为空的阻断；Drafter/Outliner/Reviewer/Continuity/Showrunner/Worldsmith 硬上限同步放大，插件 `ink-agent-continuity` 不再用旧的 6,000 覆盖内置 48,000。
 - **成本守卫后置**：模型调用前不再用 `max_tokens` 的保守预估值提前拦截，只在项目/操作预算**实际花超**或 Agent 本章 token 硬上限已用尽时阻断；真实流程优先，成本只做兜底。Agent YAML 的 `budget.maxTokensPerChapter` 现在由主链按实际 `tokens_out` 执行。
 - **P5/P6 修订闭环**：修订任务书补齐标题、字数、`***` 场景分隔、段落上限、章卡钩子/节拍、锁定事实，并把 P6 语义失败项（含原文引文）带入下一轮修订；新增语义修复回归，第 3 章从 P6 阻断修复到 P8 定稿归档。
 - **连续性误报修复**：R-C-03 只对 30 字以内、无句读的具体 locked 事实做逐字核对；长身份反转/设定说明交给语义校验，避免真实蓝图生成后 P6 永久假阳性。
@@ -61,7 +71,7 @@
 - **数据安全与设置**：新建项目拒绝非空目录；数据库 `user_version` 高于代码时拒绝打开；目标章数不得低于已有最大章号；新增“校验并压缩数据库”IPC 与 UI；每日首次启动自动 `VACUUM INTO` 备份（按项目 ID 区分、保留 7 份）；全部数据导出包含插件状态/授权/审计。
 - **导入与交互补全**：Markdown `# 第N章` 标题可切分，导入字数改用统一 `countChars`；放弃伏笔强制 ≥10 字理由；开书向导新增 8 个灵感骰子与风格严格模式；书籍导入可选题材/平台/风格包；夜航按目标章数截断并回传异常原因；全局快捷键补齐提交/评审/夜航；轨迹台支持从被裁剪块回源到正文/设定/章卡。
 - **系统测试补全**：新增 9 个 headless CLI 全命令链路测试（version / rules / schema / count / lint / 四种导出 / import 预览与追加落盘 / report / bundle / restore / submission / 失败路径 / 非法用法）；新增 IPC 通道完整性契约检查；新增真实 Electron 端到端测试（开书向导、编辑器自动保存、IPC 工作流、插件启停、备份 / 诊断 / 全量导出、恢复 / 删除、单实例锁）。修复 `.inkproject` 还原沿用旧项目 ID 导致同一书架 ID 冲突、按 ID 操作误命中或误删原项目的问题；还原时同步换发所有表的 `project_id` 并校验外键。
-- **测试基线**：484 个 Vitest / 64 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.11% / 分支 89.23% / 函数 97.04% / 行 97.14%。
+- **测试基线**：497 个 Vitest / 65 文件；36 个 Chromium E2E（24 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.13% / 分支 89.32% / 函数 97.07% / 行 97.13%。
 - **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。真实 Agnes 网关实测矩阵见 `docs/provider-compatibility.md`。
 - **测试基线（历史）**：基线从 410 个 Vitest / 26 个 Chromium E2E 增长到本轮 422 / 27；历史覆盖率记录见上方最新一条。
 

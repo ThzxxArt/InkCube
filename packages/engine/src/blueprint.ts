@@ -120,17 +120,42 @@ export class BlueprintPipeline {
       ...blueprint,
     })
 
-    progress('P2：生成章卡')
-    const plansResponse = await model.complete({
-      purpose: 'plans',
-      system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: plansPrompt(project, settings, chapterCount, blueprint),
-      maxTokens: Math.min(16000, chapterCount * 900),
-      temperature: 0.9,
-      budget: { chapterCount },
-    })
-    costCents += plansResponse.costCents
-    const plans = parsePlans(plansResponse.text, chapterCount, settings)
+    // 一次性生成几十张章卡时，模型容易在长 JSON 中间写坏一个括号，导致整批作废。
+    // 按批生成：每批 6 张，单批解析失败只重试该批，避免 30 章项目被一个字符拖垮。
+    const PLAN_BATCH = 6
+    const plans: PlannedChapter[] = []
+    for (let startNo = 1; startNo <= chapterCount; startNo += PLAN_BATCH) {
+      const endNo = Math.min(chapterCount, startNo + PLAN_BATCH - 1)
+      const expected = endNo - startNo + 1
+      progress(`P2：生成章卡 ${startNo}–${endNo}/${chapterCount}`)
+      let batchPlans: PlannedChapter[] | null = null
+      let lastError: unknown = null
+      for (let attempt = 1; attempt <= 2 && !batchPlans; attempt += 1) {
+        const plansResponse = await model.complete({
+          purpose: 'plans',
+          system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
+          prompt: plansPrompt(project, settings, startNo, endNo, blueprint),
+          maxTokens: Math.min(16000, expected * 900),
+          temperature: 0.9,
+          budget: { chapterCount: expected },
+        })
+        costCents += plansResponse.costCents
+        try {
+          batchPlans = parsePlans(plansResponse.text, expected, startNo, settings)
+        } catch (error) {
+          lastError = error
+          if (attempt < 2) {
+            progress(`P2：第 ${startNo}–${endNo} 章章卡解析失败，重试本批`)
+          }
+        }
+      }
+      if (!batchPlans) {
+        throw lastError instanceof Error
+          ? lastError
+          : new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${startNo}–${endNo} 章章卡生成失败`)
+      }
+      plans.push(...batchPlans)
+    }
     for (const plan of plans) {
       const { no, ...chapterPlan } = plan
       this.workspace.saveChapterPlan(root, no, chapterPlan)
@@ -239,15 +264,17 @@ locked 只在剧情确实需要不可漂移细节时填写，且必须是 20 字
 function plansPrompt(
   project: ProjectSummary,
   settings: ProjectSettings,
-  chapterCount: number,
+  startNo: number,
+  endNo: number,
   blueprint: BlueprintPayload,
 ): string {
-  return `为《${project.title}》生成前 ${chapterCount} 章章卡。
+  const count = endNo - startNo + 1
+  return `为《${project.title}》生成第 ${startNo}–${endNo} 章章卡（共 ${count} 章）。
 蓝图：${JSON.stringify(blueprint)}
 单章目标 ${settings.wordsMin}–${settings.wordsMax} 字。
 只输出 JSON：
-{"plans":[{"no":1,"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
-硬约束：plans 恰好 ${chapterCount} 个且 no 从 1 连续；每章 beats 恰好 5 个；字段不能为空。
+{"plans":[{"no":${startNo},"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
+硬约束：plans 恰好 ${count} 个且 no 从 ${startNo} 连续到 ${endNo}；每章 beats 恰好 5 个；字段不能为空。
 beats 的 goal 必须是 4–8 字短语，obstacle/turn 各不超过 24 字；不要写成整句剧情梗概。
 hook 必须是 8–24 字、可直接放在章末的短句；不要写成剧情摘要。
 wordTarget 必须使用 ${settings.wordsMin}–${settings.wordsMax}，不得自行放大。`
@@ -363,6 +390,7 @@ function parseBlueprint(text: string): BlueprintPayload {
 function parsePlans(
   text: string,
   chapterCount: number,
+  startNo: number,
   settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
 ): PlannedChapter[] {
   const raw = extractJson(text) as { plans?: unknown }
@@ -372,11 +400,13 @@ function parsePlans(
   const defaultTarget = { min: settings.wordsMin, max: settings.wordsMax }
   return raw.plans.map((item, index) => {
     if (!item || typeof item !== 'object') {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${index + 1} 个章卡不是对象`)
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${startNo + index} 个章卡不是对象`)
     }
     const plan = item as Record<string, unknown>
-    const no = Number(plan.no ?? index + 1)
-    if (no !== index + 1) throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 no 必须连续')
+    const no = Number(plan.no ?? startNo + index)
+    if (no !== startNo + index) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `章卡 no 必须从 ${startNo} 连续`)
+    }
     if (typeof plan.title !== 'string' || !plan.title.trim()) {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章缺 title`)
     }

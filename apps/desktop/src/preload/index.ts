@@ -6,6 +6,22 @@ const api: InkBridge = {
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
   },
+  model: {
+    onActivity: (listener) => {
+      const handler = (_event: unknown, activity: Parameters<typeof listener>[0]): void =>
+        listener(activity)
+      ipcRenderer.on(IPC_CHANNELS.modelActivity, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.modelActivity, handler)
+    },
+  },
+  sync: {
+    onChanged: (listener) => {
+      const handler = (_event: unknown, changed: Parameters<typeof listener>[0]): void =>
+        listener(changed)
+      ipcRenderer.on(IPC_CHANNELS.dataChanged, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.dataChanged, handler)
+    },
+  },
   project: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.projectList),
     create: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectCreate, input),
@@ -131,6 +147,12 @@ const api: InkBridge = {
   pipeline: {
     status: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineStatus, projectId, chapterNo),
+    onProgress: (listener) => {
+      const handler = (_event: unknown, progress: Parameters<typeof listener>[0]): void =>
+        listener(progress)
+      ipcRenderer.on(IPC_CHANNELS.pipelineProgress, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.pipelineProgress, handler)
+    },
     brief: (projectId, stage) => ipcRenderer.invoke(IPC_CHANNELS.pipelineBrief, projectId, stage),
     submit: (projectId, stage, payload, idemKey) =>
       ipcRenderer.invoke(IPC_CHANNELS.pipelineSubmit, projectId, stage, payload, idemKey),

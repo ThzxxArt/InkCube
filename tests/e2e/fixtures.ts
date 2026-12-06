@@ -18,6 +18,11 @@ export const test = base.extend({
         status: 'writing',
         rootPath: '/tmp/inkcube-demo',
       }
+      ;(window as unknown as { __setArchived?: (value: number) => void }).__setArchived = (
+        value: number,
+      ) => {
+        project.archivedChapters = value
+      }
       const chapter = (no: number) => ({
         projectId: project.id,
         chapterNo: no,
@@ -33,7 +38,7 @@ export const test = base.extend({
 管事老刁拦住了路，阿棠从雾里走出来。
 
 账本最后一页写着他自己的名字。`,
-        status: 'P4',
+        status: no <= 3 ? 'done' : 'P4',
         wordCount: 2680,
         score: 118,
         contentHash: 'sha256-demo',
@@ -124,8 +129,28 @@ export const test = base.extend({
             platform: 'linux',
           }),
         },
+        model: {
+          onActivity: (listener: (activity: unknown) => void) => {
+            ;(
+              window as unknown as { __emitActivity?: (activity: unknown) => void }
+            ).__emitActivity = listener
+            return () => undefined
+          },
+        },
+        sync: {
+          onChanged: (listener: (event: unknown) => void) => {
+            ;(
+              window as unknown as { __emitDataChanged?: (event: unknown) => void }
+            ).__emitDataChanged = listener
+            return () => undefined
+          },
+        },
         project: {
-          list: async () => [project],
+          list: async () => {
+            const state = window as unknown as { __projectListCalls?: number }
+            state.__projectListCalls = (state.__projectListCalls ?? 0) + 1
+            return [project]
+          },
           create: async () => ({ id: project.id }),
           open: async () => undefined,
           detail: async () => ({
@@ -667,6 +692,11 @@ export const test = base.extend({
           ],
         },
         pipeline: {
+          onProgress: (listener: (event: unknown) => void) => {
+            ;(window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline =
+              listener
+            return () => undefined
+          },
           status: async () => ({
             projectId: project.id,
             chapterNo: 4,
@@ -765,6 +795,8 @@ export const test = base.extend({
             pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
             devMode: false,
             backupRetention: 5,
+            autoReviseRounds: 2,
+            unattendedMode: false,
           }),
           save: async (settings: Record<string, unknown>) => settings,
         },

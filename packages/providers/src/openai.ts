@@ -42,6 +42,9 @@ interface ChatPayload {
     completion_tokens?: number
     total_tokens?: number
     prompt_tokens_details?: { cached_tokens?: number }
+    /** DeepSeek 兼容字段：缓存命中/未命中的输入 token。 */
+    prompt_cache_hit_tokens?: number
+    prompt_cache_miss_tokens?: number
     completion_tokens_details?: { reasoning_tokens?: number }
   }
   error?: { message?: string }
@@ -376,13 +379,13 @@ function deepSeekThinking(thinking: LlmThinkingSettings | undefined): { type: st
 function mapChatUsage(payload: NonNullable<ChatPayload['usage']>): CompletionResponse['usage'] {
   const prompt = payload.prompt_tokens ?? 0
   const completion = payload.completion_tokens ?? 0
+  const cachedTokens =
+    payload.prompt_tokens_details?.cached_tokens ?? payload.prompt_cache_hit_tokens
   return {
     promptTokens: prompt,
     completionTokens: completion,
     totalTokens: payload.total_tokens ?? prompt + completion,
-    ...(payload.prompt_tokens_details?.cached_tokens !== undefined
-      ? { cachedTokens: payload.prompt_tokens_details.cached_tokens }
-      : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(payload.completion_tokens_details?.reasoning_tokens !== undefined
       ? { reasoningTokens: payload.completion_tokens_details.reasoning_tokens }
       : {}),

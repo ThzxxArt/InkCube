@@ -14,6 +14,7 @@ import {
 import type { SubmissionReport } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
 import ScoreRadar from '@/components/ScoreRadar.vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
@@ -53,18 +54,49 @@ const filteredRows = computed(() => {
   })
 })
 const trendRows = computed(() => rows.value.filter((row) => row.score !== null).slice(-20))
-const trendPoints = computed(() => {
-  if (trendRows.value.length === 0) return ''
-  const width = 600
-  const height = 100
-  return trendRows.value
-    .map((row, index) => {
-      const x =
-        trendRows.value.length === 1 ? width / 2 : (index / (trendRows.value.length - 1)) * width
-      const y = height - ((row.score ?? 0) / 150) * height
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
+const trendChart = computed(() => {
+  const data = trendRows.value
+  if (data.length === 0) return null
+  const width = 640
+  const height = 220
+  const pad = { left: 46, right: 18, top: 18, bottom: 36 }
+  const scores = data.map((row) => row.score ?? 0)
+  // 不再用 0–150 的整幅坐标，否则 110–125 分会全部挤在顶部。
+  const domainMin = Math.max(0, Math.floor((Math.min(...scores, minScore.value) - 8) / 10) * 10)
+  const domainMax = Math.min(150, Math.ceil((Math.max(...scores, minScore.value) + 8) / 10) * 10)
+  const span = Math.max(10, domainMax - domainMin)
+  const innerWidth = width - pad.left - pad.right
+  const innerHeight = height - pad.top - pad.bottom
+  const xAt = (index: number): number =>
+    pad.left + (data.length === 1 ? innerWidth / 2 : (index / (data.length - 1)) * innerWidth)
+  const yAt = (score: number): number => pad.top + (1 - (score - domainMin) / span) * innerHeight
+  const dots = data.map((row, index) => ({
+    chapterNo: row.chapterNo,
+    score: row.score ?? 0,
+    x: xAt(index),
+    y: yAt(row.score ?? 0),
+  }))
+  const points = dots.map((dot) => `${dot.x.toFixed(1)},${dot.y.toFixed(1)}`).join(' ')
+  const yTicks = Array.from({ length: 4 }, (_, index) => {
+    const value = Math.round(domainMin + (span * index) / 3)
+    return { value, y: yAt(value) }
+  })
+  const step = Math.max(1, Math.ceil(data.length / 5))
+  const xTicks = dots.filter(
+    (dot, index) => index === 0 || index === dots.length - 1 || index % step === 0,
+  )
+  return {
+    width,
+    height,
+    pad,
+    points,
+    dots,
+    yTicks,
+    xTicks,
+    thresholdY: yAt(minScore.value),
+    domainMin,
+    domainMax,
+  }
 })
 const average = computed(() => {
   const scored = rows.value.filter((row) => row.score !== null)
@@ -195,6 +227,10 @@ async function createSubmission(): Promise<void> {
 onMounted(() => {
   if (projectId.value) void qualityStore.load(projectId.value)
 })
+
+useDataRefresh(['quality', 'chapter'], () => {
+  if (projectId.value) return qualityStore.load(projectId.value)
+})
 </script>
 
 <template>
@@ -210,6 +246,15 @@ onMounted(() => {
           >已归档 {{ rows.filter((row) => row.status === 'done').length }} 章</n-tag
         >
         <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
+        <n-button
+          secondary
+          :disabled="!qualityStore.selectedChapter"
+          @click="
+            qualityStore.selectedChapter &&
+            router.push(`/p/${projectId}/manuscript/${qualityStore.selectedChapter}`)
+          "
+          >查看选中章正文</n-button
+        >
         <n-button secondary @click="exportReport">导出审稿报告</n-button>
         <n-button type="primary" @click="openSubmission">生成投稿包</n-button>
       </div>
@@ -260,25 +305,90 @@ onMounted(() => {
         <score-radar v-if="qualityStore.detail" :values="values" :max="radarMax" />
         <div v-else class="empty-panel">该章还没有 review.yaml；完成 P4 评审后出现。</div>
       </section>
-      <section class="panel">
-        <div class="panel-head">
-          <h2>评分趋势</h2>
-          <span class="ink-muted">最近 {{ trendRows.length }} 个已评分章</span>
-        </div>
-        <svg
-          v-if="trendPoints"
-          class="trend-chart"
-          viewBox="0 0 600 100"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="最近 20 章评分趋势"
-        >
-          <line x1="0" y1="20" x2="600" y2="20" class="trend-threshold" />
-          <polyline :points="trendPoints" class="trend-line" />
-        </svg>
-        <div v-else class="empty-panel">暂无评分趋势。</div>
-      </section>
     </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>评分趋势</h2>
+        <span class="ink-muted">最近 {{ trendRows.length }} 个已评分章</span>
+      </div>
+      <svg
+        v-if="trendChart"
+        class="trend-chart"
+        :viewBox="`0 0 ${trendChart.width} ${trendChart.height}`"
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        :aria-label="`最近 ${trendRows.length} 章评分趋势，纵轴 ${trendChart.domainMin} 到 ${trendChart.domainMax} 分，虚线为门槛 ${minScore} 分`"
+      >
+        <g class="trend-grid">
+          <line
+            v-for="tick in trendChart.yTicks"
+            :key="`grid-${tick.value}`"
+            :x1="trendChart.pad.left"
+            :x2="trendChart.width - trendChart.pad.right"
+            :y1="tick.y"
+            :y2="tick.y"
+            class="trend-grid-line"
+          />
+          <text
+            v-for="tick in trendChart.yTicks"
+            :key="`ylabel-${tick.value}`"
+            :x="trendChart.pad.left - 8"
+            :y="tick.y + 3"
+            text-anchor="end"
+            class="trend-axis-text"
+          >
+            {{ tick.value }}
+          </text>
+        </g>
+        <line
+          :x1="trendChart.pad.left"
+          :x2="trendChart.width - trendChart.pad.right"
+          :y1="trendChart.thresholdY"
+          :y2="trendChart.thresholdY"
+          class="trend-threshold"
+        />
+        <text
+          :x="trendChart.width - trendChart.pad.right"
+          :y="trendChart.thresholdY - 5"
+          text-anchor="end"
+          class="trend-threshold-label"
+        >
+          门槛 {{ minScore }}
+        </text>
+        <polyline :points="trendChart.points" class="trend-line" />
+        <circle
+          v-for="dot in trendChart.dots"
+          :key="`dot-${dot.chapterNo}`"
+          :cx="dot.x"
+          :cy="dot.y"
+          r="3"
+          class="trend-dot"
+        >
+          <title>第 {{ dot.chapterNo }} 章 · {{ dot.score }} 分</title>
+        </circle>
+        <text
+          v-for="tick in trendChart.xTicks"
+          :key="`xlabel-${tick.chapterNo}`"
+          :x="tick.x"
+          :y="trendChart.height - 10"
+          text-anchor="middle"
+          class="trend-axis-text"
+        >
+          第{{ tick.chapterNo }}章
+        </text>
+      </svg>
+      <div v-if="trendChart" class="trend-legend">
+        <span><i class="trend-legend-dot" />章节得分</span>
+        <span><i class="trend-legend-threshold" />门槛 {{ minScore }} 分</span>
+        <span class="ink-muted">悬停数据点查看章节与分数</span>
+      </div>
+      <p v-if="trendChart" class="trend-caption">
+        横轴为章节，纵轴为评分（{{ trendChart.domainMin }}–{{ trendChart.domainMax }} 分）；虚线是
+        {{ minScore }} 分门槛，不是 0 分基线。
+      </p>
+      <div v-else class="empty-panel">暂无评分趋势。</div>
+    </section>
 
     <section class="panel">
       <div class="panel-head">

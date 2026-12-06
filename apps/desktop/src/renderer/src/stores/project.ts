@@ -47,6 +47,20 @@ export const useProjectStore = defineStore('project', () => {
     return inflightLoad
   }
 
+  /** 失效刷新：不改变当前项目，只更新书架列表与当前项目详情。 */
+  async function refresh(): Promise<void> {
+    if (!window.ink) return
+    try {
+      projects.value = await window.ink.project.list()
+      if (!projects.value.some((item) => item.id === activeId.value)) {
+        activeId.value = projects.value[0]?.id ?? null
+      }
+      await loadDetail()
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  }
+
   async function loadDetail(): Promise<void> {
     if (!activeId.value || !window.ink) {
       detail.value = null
@@ -92,6 +106,7 @@ export const useProjectStore = defineStore('project', () => {
     loading,
     error,
     load,
+    refresh,
     loadDetail,
     create,
     createSample,

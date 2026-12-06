@@ -67,6 +67,33 @@ describe('night run', () => {
     }
   })
 
+  it('自动修订轮数可配置：0 轮只跑一次，1 轮允许第二次尝试', async () => {
+    const { night, close } = setup()
+    try {
+      const zero: number[] = []
+      await night.run(
+        { ...options, chapters: 1, autoRevise: true, maxReviseRounds: 0, onError: 'skip' },
+        async (_no, attempt) => {
+          zero.push(attempt)
+          return { score: 100, words: 100, rejected: 1, costCents: 1 }
+        },
+      )
+      expect(zero).toEqual([1])
+
+      const one: number[] = []
+      await night.run(
+        { ...options, chapters: 1, autoRevise: true, maxReviseRounds: 1, onError: 'skip' },
+        async (_no, attempt) => {
+          one.push(attempt)
+          return { score: attempt === 1 ? 100 : 130, words: 100, rejected: 0, costCents: 1 }
+        },
+      )
+      expect(one).toEqual([1, 2])
+    } finally {
+      close()
+    }
+  })
+
   it('外部暂停条件在章节完成后生效', async () => {
     const { night, close } = setup()
     try {

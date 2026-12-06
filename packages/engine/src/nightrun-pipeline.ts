@@ -69,6 +69,14 @@ export interface NightChapterInput {
   /** 额外调用模型抽取 P7 账本 delta；默认关闭；桌面端生成时开启 */
   syncLedger?: boolean
   onProgress?: (message: string) => void
+  /** P0–P9 结构化阶段事件；用于界面实时灯带，不替代 onProgress 文本。 */
+  onStage?: (event: {
+    stage: PipelineStage
+    status: 'running' | 'passed' | 'failed'
+    message?: string
+  }) => void
+  /** 协作式中止：当前阶段完成后在安全边界停下，避免截断产物。 */
+  shouldStop?: () => boolean
 }
 
 export interface NightChapterOutcome extends NightRunChapterResult {
@@ -139,6 +147,17 @@ export class NightChapterPipeline {
     const { project, chapterNo, model } = input
     let spentCents = 0
     const progress = input.onProgress ?? (() => undefined)
+    const stageEvent = input.onStage ?? (() => undefined)
+    const mark = (
+      stage: PipelineStage,
+      status: 'running' | 'passed' | 'failed',
+      message?: string,
+    ): void => stageEvent({ stage, status, ...(message ? { message } : {}) })
+    const stopIfRequested = (): void => {
+      if (input.shouldStop?.()) {
+        throw new InkError('INK_RUN_CANCELLED', '已请求中止；当前阶段已完成并落盘')
+      }
+    }
 
     progress(`第 ${chapterNo} 章：P0 立项与 P1 世界观约束`)
     const emptyHash = createHash('sha256').update('').digest('hex')
@@ -170,9 +189,11 @@ export class NightChapterPipeline {
       externalGates: this.workspace.pluginGateDefinitions(),
     }
     for (const stage of ['P0', 'P1'] as const) {
+      mark(stage, 'running', stage === 'P0' ? '立项与项目约束' : '世界观与风格约束')
       const report = evaluateGates({ ...baseGateContext, stage })
       this.workspace.recordGateReport(root, chapterNo, stage, report, { pipelineStage: stage })
       if (!report.pass) {
+        mark(stage, 'failed', `阻断 ${report.blocking.length} 项`)
         this.workspace.markStage(root, chapterNo, stage)
         return {
           score: 0,
@@ -186,9 +207,12 @@ export class NightChapterPipeline {
         }
       }
       this.workspace.markStage(root, chapterNo, stage)
+      mark(stage, 'passed')
+      stopIfRequested()
     }
 
     progress(`第 ${chapterNo} 章：生成章卡`)
+    mark('P2', 'running', '生成章卡')
     let plan: ChapterPlan
     if (input.plan) {
       plan = normalizePlan(input.plan, settings)
@@ -209,8 +233,11 @@ export class NightChapterPipeline {
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     }
     this.workspace.markStage(root, chapterNo, 'P2')
+    mark('P2', 'passed', plan.title)
+    stopIfRequested()
 
     progress(`第 ${chapterNo} 章：生成初稿`)
+    mark(input.attempt > 1 ? 'P5' : 'P3', 'running', input.attempt > 1 ? '定向修订' : '撰写初稿')
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
     const assembled = this.draftContext(
       root,
@@ -250,8 +277,11 @@ export class NightChapterPipeline {
     )
     const subjectHash = createHash('sha256').update(draft).digest('hex')
     this.workspace.markStage(root, chapterNo, 'P3')
+    mark(input.attempt > 1 ? 'P5' : 'P3', 'passed', `${countChars(draft)} 字`)
+    stopIfRequested()
 
     progress(`第 ${chapterNo} 章：评审与机检`)
+    mark('P4', 'running', '评审与机检')
     const reviewResponse = await model.complete({
       purpose: 'review',
       chapterNo,
@@ -294,6 +324,10 @@ export class NightChapterPipeline {
       machine: { dimensions: machine.dimensions, hits: machine.hits },
     })
     this.workspace.markStage(root, chapterNo, 'P4')
+    mark('P4', 'passed', `${score.total} 分`)
+    if (input.attempt === 1) mark('P5', 'passed', '首稿无需修订')
+    stopIfRequested()
+
     // P3/P4 未通过时不得继续 P6/P7，否则会把失败草稿写进账本。
     const preflightContext = {
       chapterNo,
@@ -344,6 +378,7 @@ export class NightChapterPipeline {
         evaluatedAt: new Date().toISOString(),
         rulepackVersion: RULEPACK_VERSION,
       }
+      mark(failedStage, 'failed', `预检阻断 ${preflightFindings.length} 项`)
       this.workspace.markStage(root, chapterNo, failedStage)
       return {
         score: score.total,
@@ -358,6 +393,7 @@ export class NightChapterPipeline {
     }
 
     let semantic: SemanticPayload[] = []
+    mark('P6', 'running', '语义一致性校验')
     if (input.semanticCheck) {
       progress(`第 ${chapterNo} 章：语义一致性校验`)
       const semanticResponse = await model.complete({
@@ -427,6 +463,7 @@ export class NightChapterPipeline {
     })
     this.workspace.markStage(root, chapterNo, 'P6')
     if (!p6Report.pass) {
+      mark('P6', 'failed', `阻断 ${p6Report.blocking.length} 项`)
       return {
         score: score.total,
         words: countChars(draft),
@@ -439,6 +476,9 @@ export class NightChapterPipeline {
       }
     }
 
+    mark('P6', 'passed')
+    stopIfRequested()
+    mark('P7', 'running', '同步八类账本')
     if (input.syncLedger) {
       progress(`第 ${chapterNo} 章：同步八类账本`)
       const ledgerResponse = await model.complete({
@@ -470,6 +510,7 @@ export class NightChapterPipeline {
       pipelineStage: p7Report.pass ? 'P7' : 'P6',
     })
     if (!p7Report.pass) {
+      mark('P7', 'failed', `阻断 ${p7Report.blocking.length} 项`)
       return {
         score: score.total,
         words: countChars(draft),
@@ -482,8 +523,11 @@ export class NightChapterPipeline {
       }
     }
     this.workspace.markStage(root, chapterNo, 'P7')
+    mark('P7', 'passed')
+    stopIfRequested()
 
     progress(`第 ${chapterNo} 章：摘要卡与交接`)
+    mark('P8', 'running', '摘要卡与交接')
     const summaryResponse = await model.complete({
       purpose: 'summary',
       chapterNo,
@@ -521,12 +565,15 @@ export class NightChapterPipeline {
       finalizedAt: new Date().toISOString(),
     })
     this.workspace.markStage(root, chapterNo, 'P8')
+    mark('P8', 'passed')
+    stopIfRequested()
 
     const previousScore =
       input.attempt > 1 && previousReview && typeof previousReview.total === 'number'
         ? previousReview.total
         : undefined
 
+    mark('P9', 'running', '终检与归档')
     const artifacts = this.workspace.gateArtifacts(root, chapterNo, subjectHash)
     const gateStages: PipelineStage[] =
       input.attempt > 1
@@ -620,7 +667,9 @@ export class NightChapterPipeline {
       this.workspace.markStage(root, chapterNo, 'P9')
       await this.workspace.archive(root, chapterNo, plan.title, draft, score.total)
       this.workspace.markStage(root, chapterNo, 'done')
+      mark('P9', 'passed', `归档 · ${score.total} 分`)
     } else {
+      mark('P9', 'failed', `阻断 ${report.blocking.length} 项`)
       progress(`第 ${chapterNo} 章：门控未通过，保留草稿待人工`)
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NAlert,
   NButton,
@@ -11,10 +11,13 @@ import {
   NTag,
   useMessage,
 } from 'naive-ui'
-import type { NightRunReport } from '@inkcube/contract'
+import type { ModelActivity, NightRunReport } from '@inkcube/contract'
+import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSettingsStore } from '@/stores/settings'
+import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
+import { expandStageStatuses } from '@/utils/stage-progress'
 
 const props = defineProps<{
   projectId: string
@@ -28,6 +31,7 @@ const message = useMessage()
 const ui = useUiStore()
 const projectStore = useProjectStore()
 const settingsStore = useSettingsStore()
+const sync = useSyncStore()
 const visible = computed({
   get: () => props.show,
   set: (value) => emit('update:show', value),
@@ -39,6 +43,14 @@ const autoRevise = ref(true)
 const onError = ref<'pause' | 'skip'>('pause')
 const running = ref(false)
 const progress = ref('')
+const activity = ref<ModelActivity | null>(null)
+const operationBusy = computed(() => sync.isBusy(props.projectId))
+const activityStages = computed(() =>
+  expandStageStatuses(
+    props.projectId ? sync.progressFor(props.projectId, activity.value?.chapterNo ?? 1) : null,
+  ),
+)
+let unsubscribeActivity: (() => void) | null = null
 const report = ref<NightRunReport | null>(null)
 const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
@@ -74,7 +86,7 @@ async function saveKey(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  if (!window.ink || !props.projectId || running.value) return
+  if (!window.ink || !props.projectId || running.value || operationBusy.value) return
   if (!keyConfigured.value) {
     message.warning('请先在设置中配置模型 API Key')
     return
@@ -82,6 +94,7 @@ async function start(): Promise<void> {
   running.value = true
   ui.nightRunRunning = true
   report.value = null
+  activity.value = null
   progress.value = '准备夜航…'
   const unsubscribe = window.ink.nightRun.onProgress((text) => {
     progress.value = text
@@ -92,6 +105,7 @@ async function start(): Promise<void> {
       budgetCents: Math.max(1, Math.round((budgetYuan.value ?? 8) * 100)),
       minScore: Math.max(90, Math.round(minScore.value ?? 120)),
       autoRevise: autoRevise.value,
+      maxReviseRounds: settingsStore.appSettings.autoReviseRounds,
       onError: onError.value,
     })
     progress.value = report.value.error
@@ -125,6 +139,19 @@ function statusType(status: 'done' | 'skipped' | 'paused'): 'success' | 'warning
   if (status === 'done') return 'success'
   return status === 'paused' ? 'error' : 'warning'
 }
+
+onMounted(() => {
+  unsubscribeActivity =
+    window.ink?.model?.onActivity((event) => {
+      if (event.scope !== 'nightrun') return
+      if (props.projectId && event.projectId !== props.projectId) return
+      activity.value = event
+    }) ?? null
+})
+
+onBeforeUnmount(() => {
+  unsubscribeActivity?.()
+})
 
 watch(
   () => props.show,
@@ -167,7 +194,10 @@ watch(
         <n-select v-model:value="onError" :options="onErrorOptions" />
       </label>
       <div class="switch-row">
-        <span>自动修订（最多 2 轮，总计 3 次尝试）</span>
+        <span
+          >自动修订（最多 {{ settingsStore.appSettings.autoReviseRounds }} 轮，总计
+          {{ settingsStore.appSettings.autoReviseRounds + 1 }} 次尝试）</span
+        >
         <n-switch v-model:value="autoRevise" />
       </div>
       <div class="switch-row">
@@ -190,12 +220,29 @@ watch(
     </n-alert>
     <p v-else class="panel-note">密钥已配置 · 尾号 {{ keyTail }}</p>
 
+    <ModelActivityPanel
+      v-if="running && (activity || progress)"
+      :activity="activity"
+      title="夜航正在推进"
+      :fallback="progress || '正在连接模型…'"
+      :active="running"
+      :stages="activityStages"
+      class="nightrun-activity"
+    />
+
     <div class="page-actions wrap nightrun-actions">
-      <n-button type="primary" :loading="running" :disabled="running" @click="start">
+      <n-button
+        type="primary"
+        :loading="running"
+        :disabled="running || operationBusy"
+        @click="start"
+      >
         {{ running ? '夜航运行中' : '开始夜航' }}
       </n-button>
-      <n-button v-if="running" type="warning" secondary @click="cancel">中止夜航</n-button>
-      <span v-if="progress" class="ink-muted">{{ progress }}</span>
+      <n-button v-if="running" type="warning" secondary data-allow-busy @click="cancel"
+        >中止夜航</n-button
+      >
+      <span v-if="progress && !running" class="ink-muted">{{ progress }}</span>
     </div>
 
     <template v-if="report">

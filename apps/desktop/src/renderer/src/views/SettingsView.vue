@@ -88,6 +88,8 @@ const appSettings = ref<AppSettings>({
   budgetAction: 'pause',
   backupDirectory: '',
   logLevel: 'warn',
+  autoReviseRounds: 2,
+  unattendedMode: false,
 })
 
 const providerOptions: Array<{ label: string; value: LlmProviderId }> = [
@@ -742,6 +744,9 @@ watch(
         <p class="panel-note">
           模型清单来自各 Provider 的实时 `/models`；推理强度等能力只在接口返回元数据时实时更新，
           否则回退本地模型表。上下文与输出上限取“实时目录”和“本地模型表”的较小值。
+          价格统一为人民币元 / 百万 tokens：DeepSeek
+          使用官方高峰价（闲时减半），实时目录的美元价格按 1 USD = 7.2 CNY
+          折算；没有价格元数据时回退本地表。
         </p>
         <div v-if="capabilities" class="entity-chip-row">
           <span v-for="(model, role) in capabilities.defaults" :key="role" class="ink-chip"
@@ -764,8 +769,8 @@ watch(
                 {{ model.supportsThinking ? '✓' : '×' }}
               </p>
               <p class="mono ink-muted">
-                价格 入 {{ model.price.inputPerMTok }} / 出 {{ model.price.outputPerMTok }} / 命中
-                {{ model.price.cacheHitPerMTok }} 每百万 tok
+                价格（元 / 百万 tok）入 {{ model.price.inputPerMTok }} / 出
+                {{ model.price.outputPerMTok }} / 命中 {{ model.price.cacheHitPerMTok }}
               </p>
               <p class="ink-muted">
                 推理强度：
@@ -882,6 +887,18 @@ watch(
           <span>超限策略</span>
           <n-select v-model:value="appSettings.budgetAction" :options="budgetActionOptions" />
         </label>
+        <label class="field">
+          <span>自动修订轮数</span>
+          <n-input-number v-model:value="appSettings.autoReviseRounds" :min="0" :max="5" />
+        </label>
+        <div class="switch-row">
+          <span>无人值守：自动通过 G-B / G-C 人工闸门</span>
+          <n-switch v-model:value="appSettings.unattendedMode" />
+        </div>
+        <p class="panel-note">
+          自动修订轮数 0–5，总尝试次数 = 轮数 + 1；人工 P5 修订仍保留 3
+          轮硬上限。无人值守会跳过蓝图确认与归档抽查，仅建议在受控自动化环境使用。
+        </p>
         <p class="panel-note">
           每次模型调用前按 prompt + 输出上限预估；项目预算永远硬停，单章/日/夜航按策略在 10%
           缓冲后硬停。

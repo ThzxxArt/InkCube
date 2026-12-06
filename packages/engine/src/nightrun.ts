@@ -8,6 +8,8 @@ export interface NightRunOptions {
   budgetCents: number
   minScore: number
   autoRevise: boolean
+  /** 自动修订轮数；总尝试次数 = 轮数 + 1。 */
+  maxReviseRounds?: number
   onError: 'pause' | 'skip'
   shouldPause?: () => boolean
 }
@@ -82,7 +84,11 @@ export class NightRunService {
         let result = await runChapter(chapterNo, 1)
         let attempts = 1
         if (options.autoRevise) {
-          while (attempts < 3 && (result.score < options.minScore || result.gatePass === false)) {
+          const maxAttempts = 1 + Math.max(0, options.maxReviseRounds ?? 2)
+          while (
+            attempts < maxAttempts &&
+            (result.score < options.minScore || result.gatePass === false)
+          ) {
             attempts += 1
             result = await runChapter(chapterNo, attempts)
           }

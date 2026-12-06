@@ -49,6 +49,8 @@ describe('IPC 参数校验', () => {
           budgetAction: 'pause',
           backupDirectory: '',
           logLevel: 'warn',
+          autoReviseRounds: 2,
+          unattendedMode: false,
         },
       ]),
     ).not.toThrow()
@@ -110,6 +112,9 @@ describe('IPC 参数校验', () => {
       IPC_CHANNELS.chapterGenerateProgress,
       IPC_CHANNELS.blueprintProgress,
       IPC_CHANNELS.nightRunProgress,
+      IPC_CHANNELS.modelActivity,
+      IPC_CHANNELS.dataChanged,
+      IPC_CHANNELS.pipelineProgress,
     ])
     const unregistered: string[] = []
     for (const channel of Object.values(IPC_CHANNELS)) {

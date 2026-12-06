@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { NButton, NInput, NInputNumber, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
   ForeshadowLedgerRow,
@@ -313,6 +314,8 @@ function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
   if (kind === '设定规则' || kind === '设定') return 'warning'
   return 'default'
 }
+
+useDataRefresh(['worldbook'], () => load())
 
 onMounted(() => {
   chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)

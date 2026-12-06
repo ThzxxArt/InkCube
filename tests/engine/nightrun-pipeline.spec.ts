@@ -165,6 +165,75 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P0–P9 每个阶段都有结构化运行/完成事件', async () => {
+    const { service, root, project } = setup()
+    try {
+      const events: Array<{ stage: string; status: string; message?: string }> = []
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel(),
+          onStage: (event) => events.push(event),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      const passed = new Set(
+        events.filter((event) => event.status === 'passed').map((event) => event.stage),
+      )
+      expect([...passed]).toEqual(
+        expect.arrayContaining(['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']),
+      )
+      for (const stage of ['P0', 'P1', 'P2', 'P3', 'P4', 'P6', 'P7', 'P8', 'P9']) {
+        const running = events.findIndex(
+          (event) => event.stage === stage && event.status === 'running',
+        )
+        const done = events.findIndex((event) => event.stage === stage && event.status === 'passed')
+        expect(running, `${stage} 应先 running`).toBeGreaterThanOrEqual(0)
+        expect(done, `${stage} 应再 passed`).toBeGreaterThan(running)
+      }
+      expect(
+        events.find((event) => event.stage === 'P5' && event.status === 'passed')?.message,
+      ).toBe('首稿无需修订')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('协作式中止在当前阶段落盘后停止，不截断正文', async () => {
+    const { service, root, project } = setup()
+    try {
+      let stop = false
+      const events: Array<{ stage: string; status: string }> = []
+      const run = new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel(),
+          shouldStop: () => stop,
+          onStage: (event) => {
+            events.push(event)
+            if (event.stage === 'P3' && event.status === 'passed') stop = true
+          },
+        },
+        service.projectSettings(root),
+      )
+      await expect(run).rejects.toMatchObject({ code: 'INK_RUN_CANCELLED' })
+      expect(service.readChapter(root, 1).status).toBe('P3')
+      expect(service.readChapterPlan(root, 1)).not.toBeNull()
+      expect(service.readChapter(root, 1).text.length).toBeGreaterThan(100)
+      expect(service.readReview(root, 1)).toBeNull()
+      expect(events.some((event) => event.stage === 'P4')).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('桌面端全流程：语义 P6 / 账本 P7 / 终审 P8 产物真实落盘', async () => {
     const { service, root, project } = setup()
     try {
