@@ -47,8 +47,9 @@ describe('67 条机检码逐码夹具', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
-  it('Markdown --- 场景分隔与已销毁物品的否定提及不误报', () => {
-    expect(codes(`${title}第一段足够长。\n\n---\n\n第二段足够长。`).has('R-P-02')).toBe(false)
+  it('…… 场景转场不算 R-P-02 缺失，Markdown --- 会记 R-F-01', () => {
+    expect(codes(`${title}第一段足够长。\n\n……\n\n第二段足够长。`).has('R-P-02')).toBe(false)
+    expect(codes(`${title}第一段足够长。\n\n---\n\n第二段足够长。`).has('R-F-01')).toBe(true)
     expect(
       codes(`${title}盒子里没有霜行。`, {
         ledger: { items: [{ name: '霜行', state: 'destroyed' }] },
@@ -252,7 +253,7 @@ describe('67 条机检码逐码夹具', () => {
 
   it('干净文本不产生 blocking', () => {
     const text =
-      '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n***\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'
+      '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n……\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'
     const findings = detectAll(text, { chapterNo: 1, plan: { pov: '沈砚' } })
     expect(findings.filter((finding) => finding.severity === 'blocking')).toEqual([])
   })

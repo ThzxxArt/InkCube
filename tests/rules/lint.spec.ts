@@ -83,9 +83,16 @@ describe('rules lint branches', () => {
     expect(codesByGroup('S')).toHaveLength(8)
   })
 
-  it('场景分隔符 *** 不算 Markdown 残留', () => {
-    const text = '# 第1章 雾\n\n第一场。\n\n***\n\n第二场。'
+  it('场景分隔符 …… 不算 Markdown 残留，旧稿 *** / --- 会被标记', () => {
+    const text = '# 第1章 雾\n\n第一场。\n\n……\n\n第二场。'
     expect(lintText(text).filter((finding) => finding.code === 'R-F-01')).toHaveLength(0)
+    for (const separator of ['***', '---', '___', '* * *']) {
+      const legacy = `# 第1章 雾\n\n第一场。\n\n${separator}\n\n第二场。`
+      expect(
+        lintText(legacy).some((finding) => finding.code === 'R-F-01'),
+        separator,
+      ).toBe(true)
+    }
     expect(lintText('# 第1章 雾\n\n**粗体**').some((finding) => finding.code === 'R-F-01')).toBe(
       true,
     )

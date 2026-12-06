@@ -23,7 +23,7 @@ function input(root: string) {
 }
 
 function text(extra = ''): string {
-  return `# 第1章 雾\n\n${quote}\n\n沈砚想要找到账本，却听见身后有人喊他。\n\n***\n\n账本最后一页写着他自己的名字。${extra}`
+  return `# 第1章 雾\n\n${quote}\n\n沈砚想要找到账本，却听见身后有人喊他。\n\n……\n\n账本最后一页写着他自己的名字。${extra}`
 }
 
 function setup() {

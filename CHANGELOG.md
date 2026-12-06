@@ -6,6 +6,23 @@
 
 （暂无）
 
+## [0.1.1] - 2026-12-07
+
+### Changed
+
+- **正文零 Markdown 标签**：章节正文不再允许出现 Markdown 标记；生成、修订与导入统一经过 `sanitizeGeneratedMarkdown`，标题、强调、列表、引用、代码、链接、图片、表格、HTML 与分割线全部降级为纯文本，仅保留系统生成的单行章节标题 `# 第N章 标题`。
+- **转场统一为 `……`**：Markdown 分割线 `***` / `---` / `___` / `* * *` 在清洗时转成单独一行 `……`；提示词要求模型只用 `……` 转场；PG-03 与 R-P-02 识别 `……`，旧稿分割线仍可识别但会被 R-F-01 标记为 Markdown 残留。
+- **导入稿清洗**：`importChapters` 对导入正文执行同一套清洗，旧 Markdown 稿导入后不会把 `**`、`***`、`##`、列表、引用、链接、表格等带进新项目。
+- **R-F-01 扩展**：机检从强调/列表/代码围栏扩展到标题、引用、有序列表、链接、图片、表格与 `***`/`---`/`___` 分割线；系统章节标题行不误报。
+- **版本**：`0.1.1` 补丁版本，聚焦正文格式纪律，不改变数据 schema 与规则包版本。
+- **测试基线**：505 个 Vitest / 65 文件；36 个 Chromium E2E；真实 Electron 4 个；覆盖率语句 96.10% / 分支 89.27% / 函数 97.09% / 行 97.11%。
+
+### Fixed
+
+- 修复模型把 Markdown 分割线当转场导致正文残留 Markdown 的问题。
+- 修复导入既有 Markdown 稿时正文标签未清洗的问题。
+- 修复 `v0.1.0` Release 说明中的 Linux 资产名笔误（`x86_64.AppImage` / `amd64.deb`）。
+
 ## [0.1.0] - 2026-12-07
 
 ### Changed
@@ -183,7 +200,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.1
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
 [0.1.0-alpha]: https://github.com/ThzxxArt/InkCube/commits/main
 

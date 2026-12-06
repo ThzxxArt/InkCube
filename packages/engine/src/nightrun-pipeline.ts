@@ -12,6 +12,7 @@ import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
 import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
+import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
@@ -799,17 +800,17 @@ export class NightChapterPipeline {
       content: [
         `- 硬性字数区间：${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）；建议写到 ${suggestedMin}–${suggestedMax} 字；不足 ${settings.wordsMin} 字必须补写场景，不得提前收束；达到 ${settings.wordsMax} 字必须立即收束到 hook，不得继续扩写`,
         '- 12–40 个自然段；单段 60–220 字；段间只空一行',
-        '- 至少 2 个场景，用单独一行 *** 分隔',
-        '- 场景分隔符必须单独成行（*** / --- / ___ 均可），前后各空一行；修订时不得删除已有分隔符',
+        '- 至少 2 个场景；场景转场只用单独一行 ……（两个省略号字符），禁止使用 ***、---、___、* * * 等 Markdown 分割线',
+        '- 转场 …… 必须单独成行，前后各空一行；修订时不得删除已有转场',
         '- 开头直接入戏；章末落实 hook',
         `- 章末最后一段必须原样包含章卡钩子：${plan.hook}`,
         `- 正文必须出现本章目标的前 6 个字：${plan.goal.slice(0, 6)}`,
         '- 每个 beat.goal 的前 4 个字必须出现在正文对应场景里；不要为了逐字复述长句而牺牲可读性',
         `- 标题行格式：# 第${chapterNo}章 ${plan.title}；正文中不得再出现其它 # 标题`,
-        '- 正文不得使用 **、__、*、列表符号、代码围栏、HTML、链接',
-        '- 省略号只能用……，破折号只能用——；不得出现 ... 或 --',
+        '- 正文不得出现任何 Markdown 标签/标记：不得使用 # 标题（系统标题行除外）、**/__/* 强调、列表符号、引用 >、代码围栏/反引号、链接/图片、表格、HTML、***/---/___ 分割线',
+        '- 省略号只能使用……，破折号只能使用——；不得出现 ... 或 --',
         '- 对话使用中文弯引号“”；正文必须连贯可读，禁止重复、乱码与无意义字符',
-        '- 只输出正文 Markdown，不要解释过程',
+        '- 只输出纯文本正文；系统会在最前面补章节标题行',
       ].join('\n'),
     })
     blocks.push({
@@ -1138,7 +1139,7 @@ export function groundReview(review: ReviewPayload, text: string): ReviewPayload
     .filter(
       (paragraph) =>
         paragraph &&
-        paragraph !== '***' &&
+        !isSceneSeparator(paragraph) &&
         !paragraph.startsWith('#') &&
         countChars(paragraph) >= 12,
     )
@@ -1213,35 +1214,6 @@ function parseSummary(text: string): SummaryPayload {
 
 function extractJson(text: string): unknown {
   return parseModelJson(text)
-}
-
-/**
- * 清理模型正文的 Markdown/排版残留。
- *
- * 只做“保留语义”的规范化：去强调符、去二级标题/列表、统一省略号与破折号、
- * 合并多余空行、去行首缩进。不删改正文句子，避免把模型内容静默改写。
- */
-export function sanitizeGeneratedMarkdown(text: string): string {
-  return (
-    text
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .replace(/[\u200B-\u200F\uFEFF]/gu, '')
-      .replace(/^\s*```[a-zA-Z0-9_-]*\s*$/gmu, '')
-      .replace(/\*\*([^*\n]+)\*\*/gu, '$1')
-      .replace(/__([^_\n]+)__/gu, '$1')
-      .replace(/^#{2,6}\s+/gmu, '')
-      .replace(/^[ \t]*[-+*]\s+/gmu, '')
-      // 模型常用“行尾两个空格 + 换行”表示分段；统一成真正的自然段。
-      .replace(/[ \t]{2,}\n/gu, '\n\n')
-      .replace(/([^\n])\n(?!\n)/gu, '$1\n\n')
-      .replace(/^[ \t]+/gmu, '')
-      .replace(/\.{3,}/gu, '……')
-      .replace(/(?<!—)—(?!—)/gu, '——')
-      .replace(/(?<!-)--(?!-)/gu, '——')
-      .replace(/\n{3,}/gu, '\n\n')
-      .trim()
-  )
 }
 
 function normalizeDraft(text: string, chapterNo: number, title: string): string {

@@ -7,6 +7,7 @@ import {
   NightChapterPipeline,
   WorkspaceService,
   parseReview,
+  sanitizeGeneratedMarkdown,
   type NightModel,
 } from '@inkcube/engine'
 import { tempProject } from '../kernel/helpers.js'
@@ -21,7 +22,7 @@ ${[
   '目标三：与管事对峙。目标四：拿到账本。',
   '目标五：离开雾港。',
   '阿棠从雾里走出来。',
-  '***',
+  '……',
   '管事老刁拦住了路。',
   '沈砚必须做出选择。',
   '他向前一步。',
@@ -133,6 +134,30 @@ function setup() {
 }
 
 describe('night chapter pipeline', () => {
+  it('正文清洗去掉全部 Markdown 标签，分割线转成 ……', () => {
+    const raw = [
+      '# 第1章 雾',
+      '**粗体**和*斜体*，还有`代码`。',
+      '---',
+      '## 小标题',
+      '- 列表项',
+      '> 引用',
+      '[链接](https://example.com) 和 ![图](cover.png)',
+      '| 甲 | 乙 |',
+      '| --- | --- |',
+      '***',
+      '结尾。',
+    ].join('\n\n')
+    const clean = sanitizeGeneratedMarkdown(raw)
+    expect(clean).not.toMatch(/\*\*|^#{1,6}\s|^\s*[-+*]\s|^\s*>|`|\[[^\]]+\]\(|^\s*\|/mu)
+    expect(clean).not.toContain('---')
+    expect(clean).not.toContain('***')
+    expect(clean).toContain('……')
+    expect(clean).toContain('粗体')
+    expect(clean).toContain('链接')
+    expect(clean).toContain('甲 乙')
+  })
+
   it('章卡 → 初稿 → 评审 → 摘要 → 门控 → 归档', async () => {
     const { service, root, project } = setup()
     try {

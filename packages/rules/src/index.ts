@@ -15,7 +15,7 @@ export const RULE_CODES: readonly RuleCodeDefinition[] = [
   {
     code: 'R-F-01',
     group: 'F',
-    title: 'Markdown 残留（#、**、- 、代码围栏）',
+    title: 'Markdown 残留（#、**、列表、引用、代码、分割线）',
     severity: 'blocking',
     exempt: false,
   },
@@ -494,7 +494,8 @@ const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const HALF_WIDTH_PUNCT = /[\u4e00-\u9fff][,.?!:;][\u4e00-\u9fff]/u
 const ZERO_WIDTH = /[\u200B-\u200F\uFEFF]/u
 const HTML_TAG = /<[a-zA-Z/][^>]*>/u
-const MARKDOWN_RESIDUE = /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s)/mu
+const MARKDOWN_RESIDUE =
+  /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s|^\s*\d+[.)]\s|^\s*>|^\s*#{1,6}\s|^\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*$|`|!\[[^\]]*\]\(|\[[^\]]+\]\(|^\s*\|)/mu
 const CHAPTER_TITLE = /^# 第[0-9]+章\s+.+/u
 
 function finding(code: string, message: string, quote?: string): LintFinding {
@@ -531,7 +532,9 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
       .find((line) => line.trim().length > 0)
       ?.trim() ?? ''
 
-  if (MARKDOWN_RESIDUE.test(text)) {
+  const body = text.replace(/^# 第\d+章[^\n]*\n?/u, '')
+
+  if (MARKDOWN_RESIDUE.test(body)) {
     findings.push(finding('R-F-01', '正文含 Markdown 残留'))
   }
   if (HTML_TAG.test(text)) findings.push(finding('R-F-02', '正文含 HTML 标签'))

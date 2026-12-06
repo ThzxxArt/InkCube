@@ -76,6 +76,35 @@ describe('existing manuscript import', () => {
     expect(chapters[0]?.content).toBe('甲')
   })
 
+  it('导入正文清洗 Markdown 标签与分割线', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      service.create(input(root))
+      service.importChapters(
+        root,
+        [
+          {
+            title: '第一章 雾',
+            content: '**粗体**第一场。\n\n***\n\n## 小标题\n\n第二场。',
+            startLine: 1,
+            chars: 20,
+          },
+        ],
+        'legacy.md',
+      )
+      const text = service.readChapter(root, 1).text
+      expect(text).toContain('粗体')
+      expect(text).toContain('……')
+      expect(text).not.toContain('***')
+      expect(text).not.toContain('**')
+      expect(text).not.toContain('##')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('导入落盘为 P3、human:import，并写待复核账本', () => {
     const base = tempProject()
     const root = join(base, 'book')

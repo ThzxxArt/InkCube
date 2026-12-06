@@ -269,10 +269,10 @@ function gate03(context: GateContext): GateFinding[] {
     .find((paragraph) => countChars(paragraph) > 260)
   if (longParagraph) findings.push(finding('PG-03', 'R-W-14', 'blocking', '单段超过 260 字'))
   const sceneSeparators = context.text.split(
-    /\n\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/gu,
+    /\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/gu,
   ).length
   if (sceneSeparators < 2) {
-    findings.push(finding('PG-03', 'R-W-14', 'blocking', '场景数不足 2'))
+    findings.push(finding('PG-03', 'R-W-14', 'blocking', '场景数不足 2（转场请用单独一行 ……）'))
   }
   return findings
 }

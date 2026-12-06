@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-503%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.16%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-505%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.1-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.0**：真实 DeepSeek `deepseek-flash` 完成 6 章 P0–P9 全流程回归与 30 章旧项目兼容验收，三平台安装包由 CI 原生构建。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.1**：正文零 Markdown，场景转场统一使用单独一行 `……`；真实 DeepSeek `deepseek-flash` 完成 0.1.1 专项回归，三平台安装包由 CI 原生构建。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -310,7 +310,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（503 个 / 65 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（505 个 / 65 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（36 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -374,13 +374,21 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **503 个测试 / 65 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.16%** / 分支 **89.37%** / 函数 **97.08%** / 行 **97.18%** |
+| Vitest | **505 个测试 / 65 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.10%** / 分支 **89.27%** / 函数 **97.09%** / 行 **97.11%** |
 | Chromium E2E | **36 个**（24 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.1 正文零 Markdown 专项回归（2026-12-07）：**
+
+- 模型仍是 `deepseek-flash`（1,048,576 上下文 / 393,216 输出，`stream=true`、`thinking=on`、`reasoning_effort=max`）。
+- 新项目《无声校对》2 章归档：**4,147 字**、均分 **118.5**、分数 123 / 114、阻断 **0**；48 个 run 全部 `ok`，控制台错误 **0**。
+- 正文逐字扫描 **22/22 项断言通过**：两章正文均无 `#`（系统标题除外）、`**`、`__`、列表、引用、代码、链接、图片、表格、HTML 与 `***` / `---` / `___` 分割线；两章都使用单独一行 `……` 转场。
+- 导入旧 Markdown 稿测试通过：`**粗体**`、`***`、`##`、列表、引用、链接、表格全部降级为纯文本，分割线转成 `……`，章节标题保留。
+- 全项目 48 次真实模型调用、46,108 输入 + 128,530 输出 tokens、成本 **121 分（¥1.21）**、0 失败 run。
 
 **v0.1.0 真实 DeepSeek 发行回归（2026-12-07）：**
 
@@ -423,7 +431,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.0** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.1** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

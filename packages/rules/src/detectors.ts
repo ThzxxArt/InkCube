@@ -259,11 +259,20 @@ function bodyOf(text: string): string {
     .join('\n')
 }
 
+const SCENE_SEPARATOR = /^(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)$/u
+
+function isSceneSeparator(paragraph: string): boolean {
+  return SCENE_SEPARATOR.test(paragraph.trim())
+}
+
 function paragraphs(text: string): string[] {
   return text
     .split(/\n\s*\n/)
     .map((paragraph) => paragraph.trim())
-    .filter((paragraph) => paragraph.length > 0 && !paragraph.startsWith('# '))
+    .filter(
+      (paragraph) =>
+        paragraph.length > 0 && !paragraph.startsWith('# ') && !isSceneSeparator(paragraph),
+    )
 }
 
 function occurrences(text: string, word: string): number {
@@ -282,7 +291,12 @@ function detectFormat(text: string, _context: DetectionContext): DetectionFindin
       .split('\n')
       .find((line) => line.trim())
       ?.trim() ?? ''
-  if (/((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s)/mu.test(text))
+  const body = text.replace(/^# 第\d+章[^\n]*\n?/u, '')
+  if (
+    /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s|^\s*\d+[.)]\s|^\s*>|^\s*#{1,6}\s|^\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*$|`|!\[[^\]]*\]\(|\[[^\]]+\]\(|^\s*\|)/mu.test(
+      body,
+    )
+  )
     out.push(finding('R-F-01', 'Markdown 残留'))
   if (/<[a-zA-Z/][^>]*>|&[a-z]+;/u.test(text)) out.push(finding('R-F-02', 'HTML 标签/实体'))
   if (text.includes('"') && (text.includes('“') || text.includes('”'))) {
@@ -361,7 +375,6 @@ function detectLanguage(text: string, _context: DetectionContext): DetectionFind
 function povSwitches(text: string): boolean {
   const sequence: Array<'first' | 'third'> = []
   for (const paragraph of paragraphs(text)) {
-    if (paragraph === '***') continue
     const start = paragraph.trimStart()
     if (start.startsWith('我')) sequence.push('first')
     else if (start.startsWith('他') || start.startsWith('她')) sequence.push('third')
@@ -411,8 +424,9 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
       (last.includes(hook.slice(0, 4)) || text.slice(-300).includes(hook.slice(0, 4)))) ||
     HOOK_WORDS.some((word) => last.includes(word))
   if (!hasHook) out.push(finding('R-P-01', '章末无钩子'))
-  // Markdown 场景分隔既可能是 ***，也可能是 ---；两者都算独立场景。
-  const sceneCount = text.split(/\n\s*(?:\*\*\*|---)\s*\n/u).length
+  // 场景转场统一用单独一行 ……；旧稿的 *** / --- 仍识别为转场，
+  // 但会被 R-F-01 标记为 Markdown 残留。
+  const sceneCount = text.split(/\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/u).length
   if (sceneCount < 2) out.push(finding('R-P-02', '场景数不足'))
   const goal = context.plan?.goal?.trim()
   const hasGoal =

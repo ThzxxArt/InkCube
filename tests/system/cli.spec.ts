@@ -114,7 +114,7 @@ describe('headless CLI 全命令真实链路', { timeout: 120_000 }, () => {
   it('version / rules / schema 返回真实版本与规则包状态', () => {
     const version = runCli(['version'])
     expect(version.status).toBe(0)
-    expect(version.stdout).toContain('inkcube 0.1.0')
+    expect(version.stdout).toMatch(/inkcube \d+\.\d+\.\d+/u)
     expect(version.stdout).toContain('rulepack')
 
     const rules = runCli(['rules', '--json'])

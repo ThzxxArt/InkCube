@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { InkError, RULEPACK_VERSION } from '@inkcube/contract'
+import { sanitizeGeneratedMarkdown } from './markdown.js'
 import type {
   BriefInfo,
   BlueprintDocument,
@@ -4093,12 +4094,10 @@ export class WorkspaceService {
     const snapshots = chapters.map((chapter, index) => {
       const chapterNo = startChapter + index
       const title = importHeading(chapter.title, chapterNo)
-      return this.saveDraft(
-        root,
-        chapterNo,
-        `# ${title}\n\n${chapter.content}`.trimEnd(),
-        'human:import',
-      )
+      // 导入稿同样遵守“正文零 Markdown 标签”：分割线转 ……，强调/列表/引用/
+      // 链接/表格/HTML 降级为纯文本，避免旧稿把 Markdown 带进新项目。
+      const content = sanitizeGeneratedMarkdown(chapter.content)
+      return this.saveDraft(root, chapterNo, `# ${title}\n\n${content}`.trimEnd(), 'human:import')
     })
     const maxImported = snapshots.at(-1)?.chapterNo ?? startChapter
     const projectRow = handle.database.db
@@ -4474,7 +4473,7 @@ function sampleChapterText(chapterNo: number): string {
     '沈砚把鱼筐往上提了提，筐底压着那本账册。他数着自己的脚步，一、二、三，数到第十七步时，管事老刁的影子从雾里浮出来。',
     '沈砚想要找到账本，却听见身后有人喊他。阿棠从雾里走出来，把一张旧船票塞进他手里。',
     '管事老刁拦住了路。沈砚必须做出选择，他向前一步，雾更浓了。',
-    '***',
+    '……',
     '东区的灯忽然灭了。黑暗里只剩煤油灯的一小团黄，沈砚听见铁链拖过石板的声音。',
     '阿棠低声说，旧船票只能开一次门。沈砚把票按在账本锁扣上，铜簧轻轻一响。',
     '老刁在雾里喊他的名字。沈砚没有回头，他翻开账本，纸页上全是潮湿的盐味。',

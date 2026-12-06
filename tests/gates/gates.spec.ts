@@ -13,7 +13,7 @@ function baseContext(stage: GateContext['stage'] = 'P3'): GateContext {
     '目标三：与管事对峙。目标四：拿到账本。',
     '目标五：离开雾港。',
     '阿棠从雾里走出来。',
-    '***',
+    '……',
     '管事老刁拦住了路。',
     '沈砚必须做出选择。',
     '他向前一步。',
@@ -172,7 +172,7 @@ const fixtures: Fixture[] = [
     c.text = `# 第1章 雾\n\n${QUOTE}`
   }),
   fixture('PG-03', '场景不足', 'blocking', (c) => {
-    c.text = c.text.replace('***', '')
+    c.text = c.text.replace('……', '')
   }),
 
   fixture('PG-04', '通过', 'pass'),
@@ -572,15 +572,15 @@ describe('15 门控 × 4 夹具', () => {
     }
   })
 
-  it('PG-03 接受 ***、---、___ 与 * * * 场景分隔', () => {
-    for (const separator of ['***', '---', '___', '* * *']) {
+  it('PG-03 识别 …… 与旧稿 *** / --- / ___ 转场', () => {
+    for (const separator of ['……', '***', '---', '___', '* * *']) {
       const context = baseContext()
-      context.text = context.text.replace('\n\n***\n\n', `\n\n${separator}\n\n`)
+      context.text = context.text.replace('\n\n……\n\n', `\n\n${separator}\n\n`)
       const blocking = evaluateGate('PG-03', context).filter((item) => item.severity === 'blocking')
       expect(blocking, separator).toHaveLength(0)
     }
     const missing = baseContext()
-    missing.text = missing.text.replace('\n\n***\n\n', '\n\n')
+    missing.text = missing.text.replace('\n\n……\n\n', '\n\n')
     expect(
       evaluateGate('PG-03', missing).filter((item) => item.severity === 'blocking'),
     ).toHaveLength(1)

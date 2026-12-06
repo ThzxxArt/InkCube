@@ -10,7 +10,8 @@ import {
   isPassingScore,
   SCORE_DIMENSIONS,
 } from '@inkcube/domain'
-import { groundReview, parseReview, sanitizeGeneratedMarkdown } from './nightrun-pipeline.js'
+import { groundReview, parseReview } from './nightrun-pipeline.js'
+import { sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import { scoreMachine } from './scoring.js'
@@ -156,7 +157,8 @@ export class ChapterStageService {
     const hardRules = [
       `- 章标题保持：# 第${chapterNo}章 ${chapter.title}`,
       `- 总字数保持 ${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）`,
-      '- 保留至少 2 个场景，场景之间用单独一行 *** 分隔；不得删除已有分隔符',
+      '- 保留至少 2 个场景，场景之间只用单独一行 ……（两个省略号字符）；不得使用 ***、---、___ 等 Markdown 分割线',
+      '- 正文不得出现任何 Markdown 标签/标记：不得使用 # 标题（系统标题行除外）、**/__/* 强调、列表符号、引用 >、代码围栏/反引号、链接/图片、表格、HTML',
       '- 12–40 个自然段，单段不超过 220 字',
       plan?.goal ? `- 正文必须出现本章目标：${plan.goal}` : '',
       plan?.hook ? `- 章末最后一段必须原样包含章卡钩子：${plan.hook}` : '',
