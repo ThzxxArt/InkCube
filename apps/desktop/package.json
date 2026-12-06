@@ -2,6 +2,7 @@
   "name": "@inkcube/desktop",
   "version": "0.1.0",
   "description": "InkCube（墨方）— AI 多智能体长篇小说创作桌面应用",
+  "desktopName": "inkcube",
   "author": {
     "name": "ThzxxArt",
     "email": "thzxxart@users.noreply.github.com"

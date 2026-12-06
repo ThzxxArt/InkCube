@@ -18,6 +18,7 @@
 
 ### Added
 
+- **品牌与文档**：重写 README，加入 SVG 横幅、徽章、8 个能力图标与 6 张真实 Electron 界面截图；生成「墨方 / InkCube」应用图标（矢量源 + PNG/ICO/ICNS），接入 electron-builder、BrowserWindow、Linux 桌面入口与渲染进程 favicon。
 - **真实工作台全链路补全**：书架排序/筛选/复制项目/删除回收区/示例项目《雾港档案》/真实 `createdAt` 与状态；项目详情、项目预算/门槛/字数设置；同一项目锁陈旧恢复；启动扫描 journal 并对 `partial` 写 `state/recovery.json` 与 UI 复核横幅。
 - **真实导入 / 导出 / 投稿包入口**：书架选择 `.txt/.md` 预览章节边界并可新建或导入现有项目；Markdown / TXT / DOCX / EPUB 3 / `.inkproject` / 13 项投稿包全部可从 UI 真实导出；导出写入项目 `exports/` 并可打开所在目录。
 - **真实稿件台**：标题/章卡 beats/目标字数/章节状态读取真实数据；issue 来自最新 `gate_result` 或 `review.yaml`，带锚点定位、豁免理由与机检/自评信息；历史 revision 可查看、载入或恢复；归档章后端强制只读，重开走 G-D 原因；拒绝 P5 建议写入审计理由；修订 3 轮硬闸；自动保存尊重设置。

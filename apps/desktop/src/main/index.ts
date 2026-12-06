@@ -464,6 +464,12 @@ function persistDisabledPlugins(): void {
   writeFileSync(disabledPluginsPath(), JSON.stringify([...disabledPlugins].sort(), null, 2), 'utf8')
 }
 
+function brandIconPath(): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, 'resources', 'branding', 'icon.png')
+    : resolve(__dirname, '../../../..', 'resources', 'branding', 'icon.png')
+}
+
 function createWindow(): void {
   const window = new BrowserWindow({
     width: 1440,
@@ -472,6 +478,8 @@ function createWindow(): void {
     minHeight: 700,
     show: false,
     autoHideMenuBar: true,
+    title: 'InkCube · 墨方',
+    icon: brandIconPath(),
     backgroundColor: '#0E1013',
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),

@@ -1,77 +1,326 @@
-# InkCube · 墨方
+<div align="center">
+  <img src="./docs/assets/readme-banner.svg" alt="InkCube 墨方 — 小说创作的操作系统" width="100%" />
+</div>
 
-> 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用：**模型负责写，引擎负责裁决、记账和兜底，作者负责拍板。**
+<div align="center">
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-C8A15A.svg)](./LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A524.9-4FAE7A.svg)](https://nodejs.org/)
-[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A511-5B8CFF.svg)](https://pnpm.io/)
-[![Status](https://img.shields.io/badge/status-engineering%20scaffold-D9A23B.svg)](./docs/InkCube-需求书.md)
+[![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-459%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.00%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
-InkCube 不是「一键出书机」，而是一个**确定性的创作工作台**：把状态机、门控、账本、事务从提示词搬进代码，让长篇写作的「状态漂移、质量不可裁决、过程不可追溯、成本不可控」四个问题有工程解。
+[![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
+[![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![Node](https://img.shields.io/badge/node-%E2%89%A524.9-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A511-F69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io/)
+[![DeepSeek](https://img.shields.io/badge/DeepSeek-real%20API%20verified-4D6BFE?style=flat-square)](./docs/provider-compatibility.md)
+[![PRs](https://img.shields.io/badge/PRs-welcome-C8A15A?style=flat-square&logo=github&logoColor=white)](./CONTRIBUTING.md)
 
-- **确定性优先**：能用代码判定的，绝不让模型「记得」。
-- **一切皆插件**：模型、工具、智能体、阶段、门控、规则包、导出器、面板、主题都可装卸。
-- **作者主权**：AI 可以跑一夜，但每个关键跃迁都留人工闸门，任何一步可回退。
-- **本地优先**：项目就是一个目录，可 git、可手改、可整包带走；零遥测。
+**模型负责写，引擎负责裁决、记账和兜底，作者负责拍板。**
 
-## 当前状态
+[产品定位](#为什么是-inkcube) · [核心能力](#核心能力) · [界面一览](#界面一览) · [确定性流水线](#确定性流水线) · [架构](#架构) · [快速开始](#快速开始) · [测试与质量](#测试与质量) · [文档导航](#文档导航)
 
-| 项 | 状态 |
+</div>
+
+> **工程预览 · v0.1.0**：核心链路已经可运行，真实 DeepSeek 项目完成 2 章 P0–P9 归档，桌面安装包与多平台 CI 已通过。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
+
+---
+
+## 为什么是 InkCube
+
+通用大模型写长篇小说，前 3 章往往惊艳，第 30 章开始崩。崩的方式高度可复现：
+
+| 失败模式 | 表现 | InkCube 的工程解法 |
+| --- | --- | --- |
+| **状态遗忘** | 上一章丢的剑又出现、地点瞬移、时间倒退 | 八类账本 + 正文唯一真相 + 连续性机检/语义校验 |
+| **人设漂移** | 冷峻角色忽然话痨、配角性格互换 | 实体锁定字段 + P6 一致性门控 + 可回滚修订 |
+| **伏笔黑洞** | 埋了 40 个坑，回收 6 个 | 伏笔状态机 `planted → advanced → paid` + 逾期提醒 |
+| **质量滑坡** | 越写越水，字数越写越短 | 15 维 / 150 分评分 + 5 维机检覆盖模型自评 + 15 门控 |
+| **无法追溯** | 改坏了，不知道改了什么、为什么被拒 | append-only 轨迹 + 回放/分叉 + 事务化归档 |
+| **成本失控** | 一夜跑 300 次调用，账单惊人 | 单章/每日/夜航预算硬闸 + token/费用实时可见 |
+
+**三条主张：**
+
+1. **确定性优先**：能用代码判定的，绝不让模型“记得”。
+2. **一切皆插件**：模型、工具、智能体、阶段、门控、规则包、导出器、面板、主题都可装卸。
+3. **作者主权**：AI 可以跑一夜，但关键跃迁保留人工闸门，任何一步可回退。
+
+---
+
+## 核心能力
+
+<table>
+  <tr>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/determinism.svg" width="34" alt="" /><br />
+      <strong>确定性引擎</strong><br />
+      <sub>字数、格式、结构、连续性由代码判定；门控一次返回全部阻塞项。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/plugin.svg" width="34" alt="" /><br />
+      <strong>一切皆插件</strong><br />
+      <sub>10 类贡献点、16 个 UI 插槽；官方插件与 20 个示例插件可直接装载。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/ledger.svg" width="34" alt="" /><br />
+      <strong>八类账本</strong><br />
+      <sub>实体、物品、伏笔、时间线、势力、能力、称谓、禁忌全部可对账。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/gate.svg" width="34" alt="" /><br />
+      <strong>15 道门控</strong><br />
+      <sub>PG-01…PG-15 + 可扩展 XG；67 条机检码、29 条 blocking 规则。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/trace.svg" width="34" alt="" /><br />
+      <strong>可追溯轨迹</strong><br />
+      <sub>每次模型请求可回放；run 支持分叉、校验 INV-TRACE / INV-SEQ / INV-TX。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/cost.svg" width="34" alt="" /><br />
+      <strong>成本硬预算</strong><br />
+      <sub>单章、每日、夜航预算；超限即停，token 与费用写入成本账本。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/local.svg" width="34" alt="" /><br />
+      <strong>本地优先</strong><br />
+      <sub>项目就是一个目录，可 git、可手改、可整包带走；零遥测。</sub>
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="./docs/assets/icons/model.svg" width="34" alt="" /><br />
+      <strong>四类 Provider</strong><br />
+      <sub>DeepSeek / OpenAI 兼容 / Anthropic 兼容 / OpenCode Go，流式与非流式。</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 界面一览
+
+> 以下截图来自真实 Electron 窗口（1280×900），项目数据为测试种子。
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/shelf.webp" alt="书架" width="100%" /><br />
+      <sub><b>书架</b> · 多项目卡片、导入、恢复、复制与健康度</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/command.webp" alt="指挥台" width="100%" /><br />
+      <sub><b>指挥台</b> · 下一步、P0–P9 阶段轨、门控灯带与质量趋势</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/manuscript.webp" alt="稿件台" width="100%" /><br />
+      <sub><b>稿件台</b> · Tiptap 编辑、批注、diff、版本与 P4–P8 阶段操作</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/quality.webp" alt="质量台" width="100%" /><br />
+      <sub><b>质量台</b> · 15 维雷达、评分趋势、issue 清单与投稿包</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/trace.webp" alt="轨迹台" width="100%" /><br />
+      <sub><b>轨迹台</b> · run 列表、事件流、回放/分叉与不变量校验</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/assets/screenshots/plugins.webp" alt="插件台" width="100%" /><br />
+      <sub><b>插件台</b> · 运行时、贡献点、权限、生命周期日志与市场</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 品牌资产
+
+<p align="center">
+  <img src="./docs/assets/branding/inkcube-icon.png" width="96" alt="InkCube 应用图标" />
+</p>
+
+应用图标以「墨方 / InkCube」为母题：深墨色立方体、金色顶面与一滴墨，冷蓝边光对应「墨与光」视觉系统。矢量源文件为 `resources/branding/inkcube-icon.svg`，构建产物位于 `apps/desktop/build/`，用于安装包、窗口图标与渲染进程 favicon。
+
+| 使用场景 | 文件 |
 | --- | --- |
-| 文档基线 | **v1.0.0**（需求 / 设计 / 架构 / 规则四册，2026-12-03 修订） |
-| 工程版本 | **0.1.0**（版本基线；M2 工作台 + M3 多智能体核心开发中） |
-| 可运行内容 | Electron + Vue 工作台、Cordis 插件内核、权限/审计、子进程沙箱、20 个示例插件 + 6 个官方插件、真实书架/项目/章节 IPC、Tiptap Markdown 编辑器 + diff、质量台、轨迹台、开书向导、P0–P2 蓝图/实体/章卡生成、G-B 蓝图就地编辑 / 保留修改重生成、单章生成（复用章卡 → P3–P9）、P0–P9 人工编排板（动态阶段 / 门控 / 迁移 / 回退 / 归档）、任务书 digest 校验、G-A 风格确认 / G-B 蓝图确认 / G-C 每 N 章归档抽查（摘要、交接、账本与门控详情）、P1 世界规则、P4 独立评审、P5 修订建议（逐段接受 / 拒绝）、revision 命名快照 / P6 机检 + 语义校验 / P7 七类账本同步 / P8 摘要定稿、账本对账与连续性冲突标记、稿件台本章涉及实体、指挥台潜伏笔与逾期提示、章卡表 / 设定集真实数据与编辑、伏笔状态机与八类账本人工纠正 + `ledger-audit.jsonl` / `revision(kind=patch)` 审计、真实 P4 提交 / idempotent / pipeline_state / 阶段迁移 / P9 归档硬闸、67 条机检码、15 门控、15 维评分、七步归档 + 崩溃恢复、Markdown / TXT / DOCX / EPUB 3 导出（可选目录）、headless CLI、夜航单章流水线、项目备份 / `.inkproject` 打包还原 / 诊断包、平台投稿包、本地与市场插件安装 / 卸载 / G-E 逐项权限授权 / 生命周期日志 / 同名覆盖提示 / 沙箱运行时与开发模式热重载、既有稿切分导入、Ctrl+K 统一检索、审稿报告 / run 报告、Agent 工具白名单与参数校验、项目复制 / 删除回收 / 示例项目、导入导出与投稿包 UI、八类账本展示、真实模型调用轨迹 / 回放 / 分叉、四类 Provider 流式与非流式 / 思考与非思考 / reasoning effort、模型能力表 / 价格探测 / 日/章/夜航预算硬闸、`context_meta.v2` 上下文按块裁剪、IPC zod 参数校验、`.inkproject` UI 恢复、插件声明式 `XG-*` 门控、章节/夜航/蓝图真实中止、门控产物真实存在性与归档崩溃补偿 |
-| 测试门槛 | **85% per-file** + Chromium 11 张基线 + 真实 Electron 20 张 1280×900 页面基线，当前语句 96.00% / 分支 88.92% |
-| 插件 UI | 16 个插槽全部有渲染路径；官方插件已注册 `stage.views` / `quality.column` / `manuscript.right.tab` / `theme.tokens`，渲染侧只执行声明式元数据，不执行第三方组件代码 |
-| 已登记偏离 | 单实例锁、声明式 UI 插件、固定 P0–P9 阶段器，见 [docs/deviations.md](./docs/deviations.md) |
-| 尚未实现 | 插件 HMR 的内存状态保持（DB 状态仍会保留）、更多第三方市场内容 |
+| Windows 安装包 / 启动器 | `apps/desktop/build/icon.ico` |
+| macOS DMG / Dock | `apps/desktop/build/icon.icns` |
+| Linux AppImage / deb / 窗口 | `apps/desktop/build/icon.png`、`resources/branding/icon.png` |
+| 渲染进程 favicon | `apps/desktop/src/renderer/public/icon.png` |
+| README / 品牌展示 | `docs/assets/readme-banner.svg`、`docs/assets/branding/inkcube-icon.png` |
 
-> 重要：**《规则书》是唯一判定权威**。代码、文档、提示词与规则书冲突时，以规则书为准。四册效力顺序：**规则书 > 架构书 > 设计书**。
+---
+
+## 确定性流水线
+
+InkCube 把“写作”拆成可判定、可回滚的 10 个阶段。P5 是修订回路，不占主链。
+
+```mermaid
+flowchart LR
+  P0[P0 立项] --> P1[P1 世界观] --> P2[P2 章卡] --> P3[P3 初稿] --> P4[P4 评审]
+  P4 -->|过线| P6[P6 一致性] --> P7[P7 账本] --> P8[P8 终审] --> P9[P9 归档] --> DONE[done]
+  P4 -->|未过线| P5[P5 修订] --> P4
+  P6 -->|结构性问题| P3
+  P6 -->|局部问题| P5
+```
+
+| 层 | 规模 | 说明 |
+| --- | ---: | --- |
+| 流水线 | **P0–P9** | 立项、世界观、章卡、初稿、评审、修订、一致性、账本、终审、归档 |
+| 人工闸门 | **5 个** | G-A 风格、G-B 蓝图、G-C 归档抽查、G-D 重开、G-E 插件权限 |
+| 门控 | **15 条** | PG-01…PG-15；插件可注册 `XG-*` 扩展门控 |
+| 机检码 | **67 条** | R-F / R-L / R-P / R-C / R-X / R-S 六组，29 条 blocking |
+| 评分 | **15 维 / 150 分** | A 组 90、B 组 45、C 组 15；机检覆盖 5 维 29 分 |
+| 账本 | **8 类** | 实体、物品、伏笔、时间线、势力、能力、称谓、禁忌 |
+| 数据表 | **26 表 + 5 索引** | SQLite 索引 + 文件真相，WAL 单写者 |
+| 归档事务 | **七步** | staging → validate → backup → pending → rename → readback → committed |
+
+**关键设计：**
+
+- **正文是唯一真相**：`chapters/*.md` 为准，SQLite 与 YAML 账本是影子层，不能反向覆盖作者手改。
+- **单一写入口**：正文与账本只能经 `PipelineService` 事务写入，其他路径会被 `INK_WRITE_FORBIDDEN` 拒绝。
+- **一次返回全部阻塞项**：门控收集所有失败，作者一次改完，不用“修一个、跑一次”。
+- **可逆与可回放**：阶段可 rollback，归档有 journal，run 可 replay / fork。
+- **反假绿**：机检结果不得被模型覆盖；评分必须有 3 段可定位的阅读证明。
+
+---
+
+## 架构
+
+```mermaid
+flowchart TB
+  subgraph Desktop[Electron 桌面]
+    R[Vue 3 Renderer<br/>五区工作台]
+    M[Main Process<br/>窗口 · 密钥 · 文件 · SQLite · IPC]
+    A[Agent Host<br/>Cordis Context]
+    S[Plugin Sandboxes<br/>utilityProcess]
+  end
+
+  R <-->|typed IPC + zod| M
+  M <--> A
+  A --> E[Engine<br/>Pipeline · Gates · Ledger · Cost]
+  A --> RU[Rules<br/>67 条机检码]
+  A --> PR[Providers<br/>DeepSeek / OpenAI / Anthropic / OpenCode]
+  A --> S
+  E --> DB[(SQLite<br/>26 表 / 5 索引)]
+  E --> FS[(项目目录<br/>chapters / plans / reviews / ledger)]
+```
+
+**进程边界：**
+
+- **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
+- **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
+- **Agent Host**：Cordis 根 Context，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`。
+- **Plugin Sandbox**：第三方插件在独立 `utilityProcess` 中运行，默认无网络、无任意文件系统。
+
+**Monorepo 分层：**
+
+| 包 | 职责 |
+| --- | --- |
+| `packages/domain` | 纯领域：字数、阶段状态机、15 维评分算术、文本工具 |
+| `packages/rules` | 67 条机检码、检测器、规则包编译与 lint |
+| `packages/engine` | Pipeline / Gate / Ledger / Cost / Archive / Trace / Blueprint |
+| `packages/store` | SQLite 迁移、事务、WAL、journal 与恢复 |
+| `packages/agent` | Agent Runtime、上下文预算、子代理循环 |
+| `packages/kernel` | Cordis 引导、插件装载、配置层、沙箱宿主 |
+| `packages/providers` | DeepSeek / OpenAI / Anthropic / OpenCode 兼容 Provider |
+| `packages/export` | Markdown / TXT / DOCX / EPUB 3 导出 |
+| `packages/tools` | 内置工具适配器与参数校验 |
+| `packages/ui` | 设计令牌与 Naive UI 主题 |
+| `packages/sdk` | 插件 SDK |
+| `packages/contract` | 共享类型、IPC 契约、错误码 |
+
+---
+
+## 插件体系
+
+InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供。
+
+| 维度 | 当前实现 |
+| --- | --- |
+| 插件类型 | `provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui`、`exporter`、`theme` |
+| UI 插槽 | **16 个**：标题栏、状态栏、侧栏、主舞台、抽屉、底槽、设置、书架角标、稿件右栏、质量列、轨迹详情、编辑器、主题令牌等 |
+| 官方插件 | 6 个：连续性审计、网文门控包、对话节奏、势力关系、视角守卫、冷硬悬疑风格包 |
+| 示例插件 | **20 个**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter |
+| 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
+| 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
+
+插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
+
+---
 
 ## 模型接入
 
-设置页支持四种 Provider：
+| Provider | 接口族 | 说明 |
+| --- | --- | --- |
+| **DeepSeek** | OpenAI Chat / OpenAI Responses / Anthropic Messages | 默认 `https://api.deepseek.com`；Anthropic 兼容 Base 为 `/anthropic`；真实 Key 已实测三套接口的流式/非流式、思考开关与 low/high/max effort |
+| **OpenAI 兼容** | Chat Completions / Responses | 自定义 Base URL；可选 `max_tokens` / `max_completion_tokens` |
+| **Anthropic 兼容** | Messages API | 默认 `anthropic-version: 2026-10-21`；支持 adaptive / manual thinking budget |
+| **OpenCode Go** | OpenAI Chat / OpenAI Responses / Anthropic Messages | 三种接口族；自动携带 `x-opencode-session` 稳定会话头 |
 
-- **DeepSeek**：默认 `https://api.deepseek.com`，支持 OpenAI Chat / OpenAI Responses；Anthropic Messages 使用 `https://api.deepseek.com/anthropic` 作为 Anthropic 兼容 Base URL。`deepseek-flash` / `deepseek-v4-pro` 已于 2026-12-05 用真实 Key 实测三套接口的流式/非流式、思考开关与 low/high/max effort；OpenAI Chat 连 DeepSeek 时可在设置页把输出上限字段改为 `max_tokens`，Anthropic Base 的模型目录会从 `/anthropic/models` 自动回退根 `/models`。
-- **OpenAI 兼容**：Chat Completions 或 Responses，自定义 Base URL
-- **Anthropic 兼容**：Messages API，默认 `anthropic-version: 2026-10-21`，新模型默认不发送 temperature
-- **OpenCode Go**：OpenAI Chat / OpenAI Responses / Anthropic Messages 三种接口族；默认 `https://opencode.ai/inference/go/openai/v1`，Anthropic 族使用 `/inference/go/anthropic/v1`；自动为每个 provider 实例生成并发送 `x-opencode-session` 稳定会话头，避免 `MissingSessionID`。默认模型 `deepseek-v4.1-flash` / `mimo-v2.6-pro`，上下文 1M、输出上限 128K。
+- 模型清单来自实时 `GET /models`，解析上下文、输出上限、价格与 reasoning effort；缺失能力才回退本地模型表。
+- 执笔/评审模型可分别覆盖上下文长度与最大输出 token；覆盖值用于任务书装配、请求上限与轨迹回放。
+- 设置页“测试连接”会真实读取 `/models`，并各发一次最小非流式/流式补全。
+- API Key 只写系统钥匙串，不落明文到项目目录、日志、轨迹或导出包。
 
-可配置 Base URL、模型目录 URL、模型 ID、API Key，并使用“测试连接”读取 `/models` 并各发一次最小非流式/流式补全验证。密钥只写系统钥匙串。设置页还可开关 SSE 流式、选择思考模式和推理强度；模型清单来自各 Provider 的实时 `/models`，OpenCode Go / DeepSeek / Anthropic 会解析目录里的上下文、输出上限与 effort 档位，Anthropic 自动翻页；第三方 Anthropic/OpenAI 兼容网关在 `/models` 404 时会自动回退到父路径/根目录，也可显式填写模型目录 URL。执笔/评审模型可分别覆盖上下文长度与最大输出 token，覆盖值用于任务书装配、请求上限与轨迹回放。目录未返回的能力才回退本地模型表。不同模型支持的 effort 值不同，界面会按当前模型能力收窄选项，并明确提示 `none/minimal` 或 `thinking.disabled` 可能被特定模型拒绝。
+> DeepSeek 目录实测：1,048,576 上下文 / 393,216 最大输出；`deepseek-flash` / `deepseek-v4-pro` 均可用。真实项目链路验证记录见 [Provider 实测矩阵](./docs/provider-compatibility.md)。
+
+---
 
 ## 快速开始
 
-环境要求：**Node.js ≥ 24.9**、**pnpm ≥ 11**。
+**环境要求：** Node.js ≥ 24.9、pnpm ≥ 11。
 
 ```bash
 pnpm install
 pnpm rebuild:electron   # 首次运行 Electron 前重建 better-sqlite3 原生 ABI
 pnpm dev                # 启动 Electron + Vue 工作台
-pnpm test               # 领域 / 规则 / 迁移测试
-pnpm typecheck          # Node + 主进程 + 渲染进程三端类型检查
-pnpm check:docs         # 校验四册文档的计数与交叉引用
-pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 索引
 ```
 
-常用脚本：
+首次启动后：
+
+1. 打开 **设置 → 模型**，选择 Provider，填写 Base URL、API Key 与模型 ID。
+2. 点击 **测试连接**，确认 `/models` 与流式补全均可用。
+3. 回到 **书架 → 新建项目**，走 5 步开书向导。
+4. 在 **指挥台** 生成蓝图与章卡，在 **稿件台** 生成/编辑第 1 章。
+5. 在 **质量台** 查看 15 维评分与门控，P9 归档后写入 `done`。
+
+### 常用脚本
 
 | 命令 | 说明 |
 | --- | --- |
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
-| `pnpm package` | electron-builder 打包（需先构建） |
-| `pnpm rebuild:electron` | 重建 better-sqlite3 的 Electron ABI |
-| `pnpm test` | Vitest 单测 / 集成测试 |
-| `pnpm test:e2e` | Playwright E2E + 视觉回归（27 个测试 / 11 张基线） |
-| `pnpm test:e2e:update` | 更新视觉基线（需 WenQuanYi Zen Hei 字体） |
-| `pnpm test:electron` | 3 个真实 Electron 测试：启动冒烟 + 10 页面 / 命令面板 / 功能弹窗共 20 张 1280×900 截图基线 + 1024/1440/1920 逐页布局边界断言 + IPC 主链路 + 开书向导/自动保存/单实例/恢复删除全流程 |
-| `pnpm package` | electron-builder 打包；CI 启动 `linux-unpacked`、AppImage、deb、DMG 与 NSIS 做安装级冒烟 |
-| `pnpm coverage` | 覆盖率报告 |
-| `pnpm lint` / `pnpm format:check` | 代码规范 |
-| `pnpm cli --help` | headless CLI（lint / count / schema / export） |
-| `pnpm cli export <项目目录> --out book.epub` | 批量导出 Markdown / TXT / DOCX / EPUB 3 |
-| `pnpm check:contract` | 插件清单 / 资源契约校验 |
-| `pnpm check:scale` | 600 章夹具性能基准入口 |
+| `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
+| `pnpm test` | Vitest 单测 / 集成测试（459 个 / 63 文件） |
+| `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（27 个测试） |
+| `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
+| `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
+| `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
+| `pnpm check:docs` | 校验四册文档计数与交叉引用 |
+| `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
+| `pnpm check:contract` | 插件清单 / 资源契约 |
+| `pnpm check:scale` | 600 章夹具性能基准 |
+| `pnpm cli --help` | Headless CLI：lint / count / schema / export / import / report / bundle / restore / submission |
+
+### Headless CLI
+
+```bash
+pnpm cli lint chapters/chapter-001.md
+pnpm cli count chapters/chapter-001.md
+pnpm cli export ./my-book -o book.epub
+pnpm cli report ./my-book -o report.md
+pnpm cli bundle ./my-book
+pnpm cli restore book.inkproject
+pnpm cli submission ./my-book -o submission.zip --tags 悬疑,群像,民俗
+```
+
+---
 
 ## 目录结构
 
@@ -79,50 +328,86 @@ pnpm check:schema       # 在内存 SQLite 中执行迁移并校验 26 表 / 5 �
 inkcube/
 ├─ apps/
 │  ├─ desktop/                 # Electron 主进程 + preload + Vue 渲染进程
-│  └─ cli/                     # headless CLI（CI / 夜航 / 批量导出）
+│  └─ cli/                     # headless CLI
 ├─ packages/
-│  ├─ contract/                # 共享类型、错误码、IPC 契约
-│  ├─ domain/                  # 纯领域：字数、状态机、评分算术
-│  ├─ rules/                   # 67 条机检码、lint、门控求值
-│  ├─ store/                   # SQLite 迁移、事务、journal
-│  ├─ engine/                  # Pipeline / Gate / Ledger / Cost 服务
-│  ├─ agent/                   # Agent Runtime、上下文预算、子代理
-│  ├─ kernel/                  # Cordis 引导、插件装载、配置层
-│  ├─ providers/               # DeepSeek / OpenAI / Anthropic / OpenCode 兼容 provider
+│  ├─ contract/                # 共享类型 / IPC 契约 / 错误码
+│  ├─ domain/                  # 纯领域：字数 / 状态机 / 评分算术
+│  ├─ rules/                   # 67 条机检码 / lint / 门控求值
+│  ├─ store/                   # SQLite 迁移 / 事务 / journal
+│  ├─ engine/                  # Pipeline / Gate / Ledger / Cost / Trace
+│  ├─ agent/                   # Agent Runtime / 上下文预算 / 子代理
+│  ├─ kernel/                  # Cordis 引导 / 插件装载 / 沙箱
+│  ├─ providers/               # DeepSeek / OpenAI / Anthropic / OpenCode
 │  ├─ tools/                   # 内置工具适配器
-│  ├─ export/                  # Markdown / TXT / EPUB / DOCX 导出
-│  ├─ ui/                      # 设计令牌与 Naive UI 主题
+│  ├─ export/                  # MD / TXT / DOCX / EPUB 3
+│  ├─ ui/                      # 设计令牌 / Naive UI 主题
 │  └─ sdk/                     # 插件 SDK
-├─ plugins/                    # 官方示例插件
-├─ resources/                  # briefs / rulepacks / styles / agents
+├─ plugins/                    # 6 个官方插件
+├─ examples/plugins/           # 20 个示例插件
+├─ resources/                  # agents / briefs / styles / rulepacks / schemas
 ├─ migrations/                 # SQLite DDL
-├─ tests/                      # unit / integration / fixtures
-├─ scripts/                    # docs / schema / contract / scale 检查
-├─ config/                     # 用户配置示例（profile / patch / models）
-└─ docs/                       # 四册规范 + ADR + 索引
+├─ tests/                      # unit / integration / e2e / electron
+├─ scripts/                    # docs / schema / contract / scale
+├─ config/                     # 用户配置示例
+├─ docs/                       # 四册规范 + ADR + 实测矩阵
+└─ docs/assets/                # README 横幅、图标与界面截图
 ```
 
-## 文档
+---
+
+## 测试与质量
+
+| 类别 | 当前基线 |
+| --- | --- |
+| Vitest | **459 个测试 / 63 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.00%** / 分支 **88.92%** / 函数 **97.38%** / 行 **97.01%** |
+| Chromium E2E | **27 个**（15 交互 + 12 视觉基线） |
+| Electron | **3 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 |
+| 门控夹具 | 15 门控 × 4 夹具 = **60** |
+| 机检码 | **67 条**，blocking **29 条** |
+| CI | **14 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟 |
+
+**真实链路验证（2026-12-05）：**
+
+- DeepSeek 真实 Key 下完成 2 章 **P0–P9 全流程归档**，两章均 `done`、阻断 0。
+- 16 个真实模型 run 的 `INV-TRACE` / `INV-SEQ` / `INV-TX` 全部通过。
+- `.inkproject` bundle 打包/还原内容一致；CLI 导出 Markdown / EPUB 与审稿报告通过。
+- 真实项目最终轮成本约 **33 分钱**（不含前期迭代）。
+
+> 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
+
+---
+
+## 文档导航
 
 | 文档 | 回答什么问题 |
 | --- | --- |
-| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（96 条 FR / 41 条 NFR / 11 条 AC） |
-| [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / 视觉系统） |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（96 FR / 41 NFR / 11 AC） |
+| [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / “墨与光”视觉系统） |
 | [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
-| [规则书](./docs/InkCube-规则书.md) | 唯一判定权威（15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码） |
+| [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码 |
 | [Provider 实测矩阵](./docs/provider-compatibility.md) | OpenAI Chat/Responses、Anthropic Messages、DeepSeek 与 OpenCode 的真实流式 / 思考 / effort 差异 |
+| [文档导航](./docs/README.md) | 四册阅读顺序、效力顺序与关键数字 |
+| [ADR](./docs/adr/) | 不可逆架构决策记录 |
+| [偏离登记](./docs/deviations.md) | 与规范不一致的行为、理由与回滚方案 |
 
-从 [docs/README.md](./docs/README.md) 进入文档导航；架构决策记录见 [docs/adr](./docs/adr/)。
+> 冲突时效力顺序：**规则书 > 架构书 > 设计书**；需求书只引用，不重定义。
+
+---
 
 ## 路线图
 
 | 里程碑 | 范围 | 出口标准 |
 | --- | --- | --- |
-| **M0 内核**（4 周） | Cordis 引导、配置层、SQLite、插件装载、权限 | 20 个示例插件装卸零残留 |
-| **M1 引擎**（6 周） | 状态机、15 门控、规则包、评分、七步归档、轨迹 | headless 全流程归档 + 崩溃恢复 |
-| **M2 工作台**（6 周） | 五区 UI、稿件台、质量台、轨迹台、开书向导 | 设计验收 10 项全绿 |
-| **M3 多智能体**（4 周） | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
-| **M4 生态**（持续） | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
+| **M0 内核** | Cordis 引导、配置层、SQLite、插件装载、权限 | 20 个示例插件装卸零残留 |
+| **M1 引擎** | 状态机、15 门控、规则包、评分、七步归档、轨迹 | headless 全流程归档 + 崩溃恢复 |
+| **M2 工作台** | 五区 UI、稿件台、质量台、轨迹台、开书向导 | 设计验收 10 项全绿 |
+| **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
+| **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
+
+当前版本 **0.1.0** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+
+---
 
 ## 参与贡献
 
@@ -132,8 +417,15 @@ inkcube/
 pnpm lint && pnpm typecheck && pnpm test && pnpm check:docs
 ```
 
-安全问题请按 [SECURITY.md](./SECURITY.md) 私下报告，不要在公开 issue 中贴密钥或正文。
+- 规则/阈值变更必须同步升 `rulepackVersion` 并跑全部门控夹具。
+- 涉及架构或数据变更时，请附 ADR。
+- 插件贡献请先跑 `pnpm check:contract`，并确保装卸 3 轮零残留。
+- 安全问题请按 [SECURITY.md](./SECURITY.md) 私下报告，不要在公开 issue 中贴密钥或正文。
 
 ## 许可
 
 [MIT](./LICENSE) © 2026 ThzxxArt
+
+<div align="center">
+  <sub>InkCube · 墨方 — deterministic engine around a stochastic writer.</sub>
+</div>

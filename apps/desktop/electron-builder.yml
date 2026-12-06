@@ -38,11 +38,15 @@ asarUnpack:
   - out/main/runner.js
   - '**/*.node'
 win:
+  icon: build/icon.ico
   target: nsis
 mac:
+  icon: build/icon.icns
   target: dmg
   category: public.app-category.productivity
 linux:
+  icon: build/icon.png
+  syncDesktopName: true
   target:
     - AppImage
     - deb
