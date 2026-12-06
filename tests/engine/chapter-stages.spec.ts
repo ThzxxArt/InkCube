@@ -795,4 +795,60 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       service.closeAll()
     }
   })
+
+  it('过期评审、P6 门槛、P8 门槛与 P7 delta 非法项全部拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const chapter = service.readChapter(root, 1)
+
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        subjectHash: 'sha256:stale',
+      })
+      await expect(stages.suggest(root, project, 1, fakeModel())).rejects.toThrow(InkError)
+
+      service.markStage(root, 1, 'P7')
+      await expect(stages.finalize(root, project, 1, fakeModel())).rejects.toThrow(InkError)
+
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        scores: { 'R-W-01': 1 },
+        subjectHash: chapter.contentHash,
+      })
+      service.markStage(root, 1, 'P4')
+      expect(() => stages.check(root, 1)).toThrow(InkError)
+      service.markStage(root, 1, 'P7')
+      await expect(stages.finalize(root, project, 1, fakeModel())).rejects.toThrow(InkError)
+
+      service.markStage(root, 1, 'P6')
+      for (const ledger of [
+        { delta: 'not-array' },
+        { delta: [null] },
+        { delta: [{}] },
+        { delta: Array.from({ length: 101 }, () => ({ op: 'timeline.add' })) },
+      ]) {
+        await expect(
+          stages.syncLedger(root, project, service.projectSettings(root), 1, fakeModel({ ledger })),
+        ).rejects.toThrow(InkError)
+      }
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 阶段在合法摘要下真实落盘并归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      service.markStage(root, 1, 'P7')
+      const result = await stages.finalize(root, project, 1, fakeModel({ summary: summaryPayload }))
+      expect(result.receipt.txid).toBeTruthy()
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(true)
+      expect(existsSync(join(root, 'handoff/ch001.yaml'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
 })

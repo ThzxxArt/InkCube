@@ -354,4 +354,44 @@ describe('P0–P2 blueprint pipeline', () => {
       service.closeAll()
     }
   })
+
+  it('蓝图文档字段缺失/越界时拒绝保存', () => {
+    const { service, root } = setup()
+    try {
+      const base = {
+        logline: '有效',
+        themes: [],
+        worldRules: [{ title: '规则', detail: '细节' }],
+        factions: [],
+        characters: [{ name: '沈砚', role: '主角', motivation: '查案' }],
+        volumes: [{ title: '第一卷', chapters: 3, arc: '起' }],
+        foreshadows: [],
+      }
+      for (const document of [
+        { ...base, logline: '' },
+        { ...base, characters: [] },
+        {
+          ...base,
+          characters: Array.from({ length: 13 }, (_, index) => ({
+            name: `角色${index}`,
+            role: '配角',
+            motivation: '推进',
+          })),
+        },
+        { ...base, worldRules: [] },
+        { ...base, volumes: [] },
+        { ...base, characters: [{ ...base.characters[0], name: '' }] },
+      ]) {
+        expect(() =>
+          service.saveBlueprintDocument(
+            root,
+            document as Parameters<WorkspaceService['saveBlueprintDocument']>[1],
+          ),
+        ).toThrow(InkError)
+      }
+      expect(service.blueprintDetail(root)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
 })

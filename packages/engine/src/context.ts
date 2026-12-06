@@ -152,16 +152,14 @@ export function assembleContext(
       continue
     }
     if (block.fields?.length && block.kind === 'prev_summary') {
-      try {
-        const original = JSON.parse(sourceBlock.content) as Record<string, unknown>
+      const original = parseSummaryJson(sourceBlock.content)
+      if (original) {
         const fieldsDropped = Object.keys(original).filter(
           (field) => !block.fields!.includes(field),
         )
         if (fieldsDropped.length > 0 && !truncated.some((item) => item.block === block.id)) {
           truncated.push({ block: block.id, fieldsDropped, reason: 'over_budget' })
         }
-      } catch {
-        // 非 JSON 摘要保持原文，不伪造 truncated 记录
       }
     }
     used += tokens
@@ -199,7 +197,8 @@ function truncateSummaryBlock(
   block: ContextBlock,
 ): { block: ContextBlock; fieldsDropped: string[] } | null {
   try {
-    const parsed = JSON.parse(block.content) as Record<string, unknown>
+    const parsed = parseSummaryJson(block.content)
+    if (!parsed) return null
     const optional = ['情绪曲线', '风险']
     const keep = block.fields ?? Object.keys(parsed).filter((field) => !optional.includes(field))
     const fieldsDropped = Object.keys(parsed).filter((field) => !keep.includes(field))
@@ -210,15 +209,29 @@ function truncateSummaryBlock(
   }
 }
 
+/**
+ * 摘要块可能由 jsonBlock() 包成 ```json 围栏；裁剪与字段投影都必须先
+ * 剥掉围栏再解析，否则“超预算按字段截断”会在真实链路里静默失效。
+ */
+function parseSummaryJson(content: string): Record<string, unknown> | null {
+  const trimmed = content.trim()
+  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/u.exec(trimmed)
+  try {
+    const value = JSON.parse(fenced?.[1] ?? trimmed) as unknown
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
 function renderBlock(block: ContextBlock): string {
   if (block.fields?.length && block.kind === 'prev_summary') {
-    try {
-      const parsed = JSON.parse(block.content) as Record<string, unknown>
-      const kept = Object.fromEntries(block.fields.map((field) => [field, parsed[field]]))
-      return JSON.stringify(kept, null, 2)
-    } catch {
-      return block.content
-    }
+    const parsed = parseSummaryJson(block.content)
+    if (!parsed) return block.content
+    const kept = Object.fromEntries(block.fields.map((field) => [field, parsed[field]]))
+    return JSON.stringify(kept, null, 2)
   }
   return block.content
 }

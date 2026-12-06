@@ -59,6 +59,16 @@ describe('text anchors', () => {
     expect(diffText('相同', '相同').every((op) => op.type === 'equal')).toBe(true)
   })
 
+  it('长文本 diff 退化为段落级，不产生平方级内存', () => {
+    const paragraphs = Array.from({ length: 80 }, (_, index) => `第${index}段${'雾'.repeat(40)}`)
+    const before = paragraphs.join('\n\n')
+    const after = paragraphs
+      .map((paragraph, index) => (index === 40 ? `${paragraph}改写` : paragraph))
+      .join('\n\n')
+    const ops = diffText(before, after)
+    expect(applyDiff(before, ops)).toBe(after)
+  })
+
   it('段落级建议 diff 支持逐段接受与拒绝', () => {
     const before = '# 标题\n\n第一段\n\n第二段\n\n第三段'
     const after = '# 标题\n\n第一段改\n\n第二段\n\n新增段\n\n第三段'

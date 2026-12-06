@@ -10,6 +10,7 @@ import PluginsView from '@/views/PluginsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import OnboardingView from '@/views/OnboardingView.vue'
 import PluginStageView from '@/views/PluginStageView.vue'
+import { useProjectStore } from '@/stores/project'
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -31,4 +32,22 @@ export const router = createRouter({
     { path: '/onboarding', name: 'onboarding', component: OnboardingView },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+})
+
+/**
+ * 深链进入 /p/:projectId/... 时，视图会在 onMounted 里读取当前项目。
+ * 如果此时 Pinia 尚未加载书架，activeProject 还是空，页面会先渲染空态，
+ * 且不会因为后续书架加载而自动重取数据。这里在导航守卫内先完成书架加载
+ * 与项目选择，保证任何直达页面都拿到正确的 activeProject。
+ */
+router.beforeEach(async (to) => {
+  const routeProjectId = typeof to.params.projectId === 'string' ? to.params.projectId : ''
+  if (!routeProjectId) return true
+  const projectStore = useProjectStore()
+  if (projectStore.projects.length === 0) await projectStore.load()
+  if (!projectStore.projects.some((project) => project.id === routeProjectId)) {
+    return { path: '/', replace: true }
+  }
+  if (projectStore.activeId !== routeProjectId) projectStore.select(routeProjectId)
+  return true
 })

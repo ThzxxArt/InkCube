@@ -268,4 +268,70 @@ describe('ledger manual correction', () => {
       service.closeAll()
     }
   })
+
+  it('实体 / 伏笔 / 其他账本变更都会同步 YAML 镜像', () => {
+    const { service, root } = workspace()
+    try {
+      create(service, root)
+      service.saveEntity(root, {
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚'],
+        summary: '主角',
+        locked: '左眼有疤',
+      })
+      service.saveEntity(root, {
+        kind: '人物',
+        name: '阿棠',
+        aliases: [],
+        summary: '引路人',
+        locked: '三十岁',
+      })
+      service.saveEntity(root, {
+        kind: '人物',
+        name: '老刁',
+        aliases: [],
+        summary: '管事',
+        locked: '身份是码头管事',
+      })
+      service.saveEntity(root, {
+        kind: '地点',
+        name: '第七码头',
+        aliases: [],
+        summary: '雾港码头',
+        locked: '分东西两区',
+      })
+      expect(
+        service.ledgerSnapshot(root).entities?.find((entity) => entity.name === '阿棠')?.locked,
+      ).toEqual({ age: '三十岁' })
+      expect(
+        service.ledgerSnapshot(root).entities?.find((entity) => entity.name === '老刁')?.locked,
+      ).toEqual({ identity: '身份是码头管事' })
+      expect(
+        service.ledgerSnapshot(root).entities?.find((entity) => entity.name === '第七码头')?.locked,
+      ).toEqual({ detail: '分东西两区' })
+      service.saveForeshadow(root, {
+        code: 'FS-003',
+        title: '账本名字',
+        state: 'planted',
+        plantedChapter: 1,
+      })
+      service.saveLedgerEntry(root, {
+        table: 'item',
+        data: { name: '账本', owner: '沈砚', state: 'holding', chapterNo: 1 },
+      })
+      const entities = readFileSync(join(root, 'ledger/entities.yaml'), 'utf8')
+      expect(entities).toContain('沈砚')
+      expect(entities).toContain('阿砚')
+      const foreshadows = readFileSync(join(root, 'ledger/foreshadows.yaml'), 'utf8')
+      expect(foreshadows).toContain('FS-003')
+      const items = readFileSync(join(root, 'ledger/items.yaml'), 'utf8')
+      expect(items).toContain('账本')
+      const mirror = readFileSync(join(root, 'state/ledger.yaml'), 'utf8')
+      expect(mirror).toContain('inkcube/ledger-mirror@1')
+      expect(mirror).toContain('entities: 4')
+    } finally {
+      service.closeAll()
+    }
+  })
 })

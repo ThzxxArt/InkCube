@@ -9,6 +9,7 @@ export const useUiStore = defineStore('ui', () => {
   const systemDark = ref(true)
   const fontScale = ref(100)
   const reducedMotion = ref(false)
+  const systemReducedMotion = ref(false)
   const language = ref<'zh-CN' | 'en-US'>('zh-CN')
   const commandOpen = ref(false)
   const nightRunRunning = ref(false)
@@ -21,9 +22,13 @@ export const useUiStore = defineStore('ui', () => {
   function applyTheme(): void {
     if (typeof document === 'undefined') return
     document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
-    document.documentElement.dataset.motion = reducedMotion.value ? 'reduced' : 'full'
+    document.documentElement.dataset.motion =
+      reducedMotion.value || systemReducedMotion.value ? 'reduced' : 'full'
     document.documentElement.lang = language.value
     document.documentElement.style.setProperty('--ink-font-scale', String(fontScale.value / 100))
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', isDark.value ? '#0E1013' : '#FBFAF7')
   }
 
   function applySettings(settings: AppSettings): void {
@@ -62,10 +67,16 @@ export const useUiStore = defineStore('ui', () => {
   }
   if (typeof window !== 'undefined' && window.matchMedia) {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    if (media.matches) reducedMotion.value = true
+    systemReducedMotion.value = media.matches
+    media.addEventListener('change', (event) => {
+      systemReducedMotion.value = event.matches
+      applyTheme()
+    })
   }
 
-  watch([themeMode, fontScale, reducedMotion, language], applyTheme, { immediate: true })
+  watch([themeMode, fontScale, reducedMotion, systemReducedMotion, language], applyTheme, {
+    immediate: true,
+  })
 
   return {
     drawerOpen,

@@ -1,0 +1,273 @@
+import { createServer } from 'node:http'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron as electron } from 'playwright'
+import { expect, test } from '@playwright/test'
+
+const DRAFT = `# 第1章 雾港来客
+
+雾把码头吃掉了，连灯都只剩一团黄。
+
+沈砚想要找到账本，却听见身后有人喊他。
+
+阿棠从雾里走出来，把一张旧船票塞进他手里。
+
+目标一：混入码头。
+
+目标二：找到账本。
+
+目标三：与管事对峙。
+
+目标四：拿到账本。
+
+***
+
+目标五：离开雾港。
+
+管事老刁拦住了路，沈砚必须做出选择。
+
+沈砚向前一步，雾更浓了。
+
+他听见铁链拖过石板的声音。
+
+账本最后一页写着他自己的名字。
+
+他忽然明白，这本账不是记货的。
+`
+
+interface ChatPayload {
+  messages?: Array<{ role: string; content: string }>
+}
+
+function replyFor(system: string): string {
+  if (system.includes('章卡策划')) {
+    return JSON.stringify({
+      title: '雾港来客',
+      pov: '沈砚',
+      goal: '找到账本',
+      obstacle: '管事阻拦',
+      beats: [
+        { goal: '目标一', obstacle: '盘查', turn: '掩护' },
+        { goal: '目标二', obstacle: '管事', turn: '引开' },
+        { goal: '目标三', obstacle: '对峙', turn: '断电' },
+        { goal: '目标四', obstacle: '账本', turn: '拿到' },
+        { goal: '目标五', obstacle: '雾', turn: '离开' },
+      ],
+      hook: '账本最后一页写着他自己的名字。',
+      wordTarget: { min: 100, max: 1000 },
+    })
+  }
+  if (system.includes('评审官')) {
+    return JSON.stringify({
+      scores: {
+        'R-W-01': 15,
+        'R-W-02': 15,
+        'R-W-03': 15,
+        'R-W-04': 15,
+        'R-W-05': 15,
+        'R-W-06': 15,
+        'R-W-07': 10,
+        'R-W-08': 8,
+        'R-W-09': 10,
+        'R-W-10': 6,
+        'R-W-11': 6,
+        'R-W-12': 5,
+        'R-W-13': 6,
+        'R-W-14': 5,
+        'R-W-15': 4,
+      },
+      issues: [],
+      proofs: [
+        { kind: 'opening', quote: '雾把码头吃掉了，连灯都只剩一团黄。' },
+        { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
+        { kind: 'ending', quote: '账本最后一页写着他自己的名字。' },
+      ],
+    })
+  }
+  if (system.includes('连续性审稿员')) {
+    return JSON.stringify({
+      semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+        id,
+        pass: true,
+        note: '',
+        quote: '雾把码头吃掉了，连灯都只剩一团黄。',
+      })),
+    })
+  }
+  if (system.includes('账本整理员')) return JSON.stringify({ delta: [] })
+  if (system.includes('归档整理员')) {
+    return JSON.stringify({
+      summary: {
+        主线推进: '沈砚拿到账本',
+        场景: '雾港码头',
+        cast: ['沈砚', '阿棠'],
+        道具变动: '账本出现',
+        时间跨度: '一夜',
+        伏笔动作: '名字首次出现',
+        情绪曲线: '紧张',
+        钩子: '账本最后一页写着他自己的名字。',
+        风险: '老刁追来',
+        下章接口: '沈砚离开码头',
+      },
+      handoff: { nextChapter: 2, openThreads: ['账本名字'], notes: '继续追查' },
+    })
+  }
+  return DRAFT
+}
+
+test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async () => {
+  let calls = 0
+  const server = createServer((request, response) => {
+    if (request.method === 'GET' && request.url?.endsWith('/models')) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ data: [{ id: 'fake-model' }] }))
+      return
+    }
+    if (request.method !== 'POST') {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      calls += 1
+      const payload = JSON.parse(body) as ChatPayload
+      const system = payload.messages?.find((message) => message.role === 'system')?.content ?? ''
+      const content = replyFor(system)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          choices: [{ message: { content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 },
+        }),
+      )
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const userData = mkdtempSync(join(tmpdir(), 'inkcube-live-main-'))
+  const rootPath = join(userData, 'book')
+  const app = await electron.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-gpu-compositing',
+      '--disable-dev-shm-usage',
+      `--user-data-dir=${userData}`,
+      join(process.cwd(), 'tests/electron/wrapper'),
+    ],
+    chromiumSandbox: false,
+    env: {
+      ...process.env,
+      INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+    },
+  })
+  try {
+    const page = await app.firstWindow({ timeout: 60_000 })
+    await page.waitForSelector('.app-shell')
+    const result = await page.evaluate(
+      async ({ baseUrl, projectRoot }) => {
+        const ink = (
+          globalThis as unknown as {
+            ink: {
+              project: {
+                create(input: unknown): Promise<{ id: string }>
+                confirmStyle(id: string): Promise<unknown>
+              }
+              llm: { save(request: unknown): Promise<unknown> }
+              chapter: {
+                generate(
+                  projectId: string,
+                  chapterNo: number,
+                  request: unknown,
+                ): Promise<{
+                  archived: boolean
+                  score: number
+                  status: string
+                }>
+                issues(projectId: string, chapterNo: number): Promise<unknown[]>
+              }
+              pipeline: {
+                status(projectId: string, chapterNo: number): Promise<{ stage: string }>
+              }
+              cost: { summary(projectId: string): Promise<{ projectCents: number }> }
+              trace: { runs(projectId: string): Promise<unknown[]> }
+              quality: {
+                list(projectId: string): Promise<Array<{ status: string; score: number | null }>>
+                detail(projectId: string, chapterNo: number): Promise<{ total: number } | null>
+              }
+            }
+          }
+        ).ink
+        const project = await ink.project.create({
+          title: '实时主链验证',
+          genre: '悬疑',
+          platform: 'fanqie',
+          stylePack: 'cold-suspense',
+          totalChapters: 5,
+          wordsMin: 100,
+          wordsMax: 1000,
+          budgetCents: 1000,
+          rootPath: projectRoot,
+        })
+        await ink.project.confirmStyle(project.id)
+        await ink.llm.save({
+          provider: 'openai',
+          baseUrl,
+          apiVersion: '2026-10-21',
+          openaiMode: 'chat',
+          opencodeFamily: 'openai',
+          models: { drafter: 'fake-model', reviewer: 'fake-model' },
+          maxTokensField: 'max_tokens',
+          stream: false,
+          thinking: {
+            mode: 'auto',
+            effort: 'default',
+            budgetTokens: null,
+            display: 'summarized',
+          },
+          limits: { drafter: null, reviewer: null },
+          apiKey: 'sk-local-fake-12345678',
+        })
+        const report = await ink.chapter.generate(project.id, 1, {
+          minScore: 90,
+          autoRevise: false,
+        })
+        return {
+          projectId: project.id,
+          report,
+          status: await ink.pipeline.status(project.id, 1),
+          cost: await ink.cost.summary(project.id),
+          runs: await ink.trace.runs(project.id),
+          quality: await ink.quality.list(project.id),
+          detail: await ink.quality.detail(project.id, 1),
+          issues: await ink.chapter.issues(project.id, 1),
+        }
+      },
+      { baseUrl: `http://127.0.0.1:${port}/v1`, projectRoot: rootPath },
+    )
+    expect(calls).toBeGreaterThanOrEqual(6)
+    expect(result.report.archived).toBe(true)
+    expect(result.report.status).toBe('done')
+    expect(result.report.score).toBeGreaterThanOrEqual(90)
+    expect(result.status.stage).toBe('done')
+    expect(result.cost.projectCents).toBeGreaterThan(0)
+    expect(result.runs.length).toBeGreaterThanOrEqual(6)
+    expect(result.quality[0]?.status).toBe('done')
+    expect(result.detail?.total).toBeGreaterThanOrEqual(90)
+    expect(
+      result.issues.every((issue) => (issue as { severity?: string }).severity !== 'blocking'),
+    ).toBe(true)
+  } finally {
+    try {
+      await app.close()
+    } finally {
+      server.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  }
+})

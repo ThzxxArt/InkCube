@@ -125,7 +125,7 @@ async function refreshAncillary(): Promise<void> {
   await loadRevisions()
 }
 
-async function save(): Promise<void> {
+async function saveChapter(saveChapterNo: number): Promise<void> {
   if (!projectId.value || !canEdit.value) return
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
@@ -134,17 +134,32 @@ async function save(): Promise<void> {
   firstDirtyAt = 0
   saveState.value = 'saving'
   saveError.value = ''
-  const saved = await chapterStore.save(projectId.value, chapterNo.value, text.value)
+  const saved = await chapterStore.save(projectId.value, saveChapterNo, text.value)
   if (saved) {
     saveState.value = 'saved'
-    await loadRevisions()
+    await loadRevisions(saveChapterNo)
     if (window.ink) {
-      comparison.value = await window.ink.chapter.compare(projectId.value, chapterNo.value)
+      comparison.value = await window.ink.chapter.compare(projectId.value, saveChapterNo)
     }
   } else {
     saveState.value = 'error'
     saveError.value = chapterStore.error ?? '保存失败'
   }
+}
+
+async function save(): Promise<void> {
+  await saveChapter(chapterNo.value)
+}
+
+async function saveIfDirty(): Promise<boolean> {
+  if (!projectId.value || !canEdit.value) return true
+  const current = chapterStore.current?.text ?? ''
+  if (text.value !== current) await save()
+  if (saveState.value === 'error') {
+    message.error(saveError.value || '保存失败，已取消当前操作')
+    return false
+  }
+  return true
 }
 
 function flushAutosave(): void {
@@ -160,6 +175,7 @@ function flushAutosave(): void {
 async function submit(): Promise<void> {
   if (!projectId.value || !window.ink) return
   try {
+    if (!(await saveIfDirty())) return
     const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
     const report = await window.ink.pipeline.submit(
       projectId.value,
@@ -171,6 +187,7 @@ async function submit(): Promise<void> {
     message[report.pass ? 'success' : 'warning'](
       report.pass ? 'P4 门控通过' : `P4 阻断 ${report.blocking.length} 项`,
     )
+    await chapterStore.load(projectId.value, chapterNo.value)
     await refreshAncillary()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -182,6 +199,7 @@ async function review(): Promise<void> {
   stageBusy.value = 'review'
   stageMessage.value = 'P4 评审中…'
   try {
+    if (!(await saveIfDirty())) return
     const result = await window.ink.chapter.review(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
     stageMessage.value = `P4 评审 ${result.total} 分 · ${result.issues} 条 issue · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
@@ -201,7 +219,7 @@ async function revise(): Promise<void> {
   stageBusy.value = 'revise'
   stageMessage.value = 'P5 生成修订建议中…'
   try {
-    await save()
+    if (!(await saveIfDirty())) return
     const original = text.value
     const result = await window.ink.chapter.suggest(projectId.value, chapterNo.value, {})
     suggestionHunks.value = diffParagraphs(original, result.text)
@@ -216,11 +234,11 @@ async function revise(): Promise<void> {
   }
 }
 
-async function loadRevisions(): Promise<void> {
+async function loadRevisions(revisionChapterNo = chapterNo.value): Promise<void> {
   if (!window.ink || !projectId.value) return
-  revisions.value = await window.ink.chapter.revisions(projectId.value, chapterNo.value)
-  if (!selectedRevision.value && revisions.value[0]) {
-    selectedRevision.value = revisions.value[0].id
+  revisions.value = await window.ink.chapter.revisions(projectId.value, revisionChapterNo)
+  if (!revisions.value.some((revision) => revision.id === selectedRevision.value)) {
+    selectedRevision.value = revisions.value[0]?.id ?? null
   }
 }
 
@@ -408,6 +426,7 @@ async function check(): Promise<void> {
   stageBusy.value = 'check'
   stageMessage.value = 'P6 一致性校验中…'
   try {
+    if (!(await saveIfDirty())) return
     const report = await window.ink.chapter.check(projectId.value, chapterNo.value)
     gateStore.applyReport(report)
     stageMessage.value = report.pass ? 'P6 通过' : `P6 阻断 ${report.blocking.length} 项`
@@ -426,6 +445,7 @@ async function semanticCheck(): Promise<void> {
   stageBusy.value = 'semantic'
   stageMessage.value = 'P6 语义校验中…'
   try {
+    if (!(await saveIfDirty())) return
     const result = await window.ink.chapter.semanticCheck(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
     stageMessage.value =
@@ -447,6 +467,7 @@ async function syncLedger(): Promise<void> {
   stageBusy.value = 'ledger'
   stageMessage.value = 'P7 账本同步中…'
   try {
+    if (!(await saveIfDirty())) return
     const result = await window.ink.chapter.syncLedger(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
     stageMessage.value = result.report.pass
@@ -467,11 +488,13 @@ async function finalize(): Promise<void> {
   stageBusy.value = 'finalize'
   stageMessage.value = 'P8 摘要与定稿中…'
   try {
+    if (!(await saveIfDirty())) return
     const result = await window.ink.chapter.finalize(projectId.value, chapterNo.value, {})
     gateStore.applyReport(result.report)
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
+    await projectStore.load()
     stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`
     message.success('本章已定稿归档')
   } catch (error) {
@@ -497,6 +520,7 @@ async function generate(): Promise<void> {
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
+    await projectStore.load()
     generationProgress.value = report.archived
       ? `已归档 · ${report.score} 分`
       : `未归档 · ${report.score} 分 / ${report.blocking} 个阻断项`
@@ -539,6 +563,7 @@ async function confirmReopen(): Promise<void> {
     await chapterStore.load(projectId.value, chapterNo.value)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
+    await projectStore.load()
     message.success('已重开为 P3，可继续修订')
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -590,10 +615,17 @@ watch(
 
 watch(
   () => route.params.chapterNo,
-  async () => {
+  async (_value, previous) => {
     if (!projectId.value) return
+    // 切换章节前必须先把上一章尚未落盘的输入写回“上一章”。
+    // 否则 800ms 自动保存会在路由切换后才触发，把旧正文写进新章号。
+    if (previous !== undefined && ready.value && canEdit.value) {
+      const current = chapterStore.current?.text ?? ''
+      if (text.value !== current) await saveChapter(Number(previous))
+    }
     await chapterStore.load(projectId.value, chapterNo.value)
     text.value = chapterStore.current?.text ?? ''
+    selectedRevision.value = null
     await refreshAncillary()
     await nextTick()
     focusGateQuery()

@@ -97,7 +97,18 @@ describe('existing manuscript import', () => {
       expect(snapshots[3]?.title).toBe('第4章')
       expect(snapshots[0]?.status).toBe('P3')
       expect(service.readChapter(root, 1).title).toBe('雾')
+      expect(service.readChapter(root, 1).text).toContain('# 第1章 雾')
+      expect(service.readChapter(root, 1).text).not.toContain('# 第一章')
+      expect(service.readChapter(root, 3).text).toContain('# 第3章 正文')
       expect(service.readChapter(root, 2).text).toContain('导入正文二')
+      expect(readFileSync(join(root, 'ledger/entities.yaml'), 'utf8')).toContain(
+        'inkcube/ledger-entities@1',
+      )
+      expect(readFileSync(join(root, 'state/ledger.yaml'), 'utf8')).toContain(
+        'inkcube/ledger-mirror@1',
+      )
+      const report = service.submitStage(root, 1, 'P3')
+      expect(report.blocking.some((finding) => finding.code === 'R-F-08')).toBe(false)
       const handle = (
         service as unknown as { handles: Map<string, { database: InkDatabase }> }
       ).handles.get(root)

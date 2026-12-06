@@ -11,7 +11,7 @@ import {
 import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
 import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
-import { evaluateGates } from './gates.js'
+import { evaluateGates, type GateContext } from './gates.js'
 import { parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
@@ -127,6 +127,54 @@ export class NightChapterPipeline {
     let spentCents = 0
     const progress = input.onProgress ?? (() => undefined)
 
+    progress(`第 ${chapterNo} 章：P0 立项与 P1 世界观约束`)
+    const emptyHash = createHash('sha256').update('').digest('hex')
+    const worldPlan = this.ensureWorldPlan(root, project, chapterNo)
+    const baseProject = {
+      genre: project.genre,
+      platform: project.platform,
+      stylePack: project.stylePack,
+      wordsMin: settings.wordsMin,
+      wordsMax: settings.wordsMax,
+      totalChapters: project.totalChapters,
+      minScore: settings.minScore,
+      budgetCents: settings.budgetCents,
+      rootPath: project.rootPath,
+      schemaVersion: 1,
+    }
+    const baseGateContext = {
+      chapterNo,
+      projectId: project.id,
+      text: '',
+      project: baseProject,
+      worldPlan: (worldPlan ?? undefined) as GateContext['worldPlan'],
+      ledger: this.workspace.ledgerSnapshot(root),
+      artifacts: this.workspace.gateArtifacts(root, chapterNo, emptyHash),
+      stylePack: project.stylePack,
+      minScore: settings.minScore,
+      rulepackVersion: RULEPACK_VERSION,
+      subjectHash: emptyHash,
+      externalGates: this.workspace.pluginGateDefinitions(),
+    }
+    for (const stage of ['P0', 'P1'] as const) {
+      const report = evaluateGates({ ...baseGateContext, stage })
+      this.workspace.recordGateReport(root, chapterNo, stage, report, { pipelineStage: stage })
+      if (!report.pass) {
+        this.workspace.markStage(root, chapterNo, stage)
+        return {
+          score: 0,
+          words: 0,
+          rejected: report.blocking.length,
+          costCents: 0,
+          gatePass: false,
+          archived: false,
+          report,
+          title: this.workspace.readChapter(root, chapterNo).title,
+        }
+      }
+      this.workspace.markStage(root, chapterNo, stage)
+    }
+
     progress(`第 ${chapterNo} 章：生成章卡`)
     let plan: ChapterPlan
     if (input.plan) {
@@ -146,6 +194,7 @@ export class NightChapterPipeline {
       plan = parsePlan(planResponse.text, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     }
+    this.workspace.markStage(root, chapterNo, 'P2')
 
     progress(`第 ${chapterNo} 章：生成初稿`)
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
@@ -185,6 +234,7 @@ export class NightChapterPipeline {
       input.attempt > 1 ? 'revise' : 'draft',
     )
     const subjectHash = createHash('sha256').update(draft).digest('hex')
+    this.workspace.markStage(root, chapterNo, 'P3')
 
     progress(`第 ${chapterNo} 章：评审与机检`)
     const reviewResponse = await model.complete({
@@ -227,6 +277,7 @@ export class NightChapterPipeline {
       proofs: review.proofs,
       machine: { dimensions: machine.dimensions, hits: machine.hits },
     })
+    this.workspace.markStage(root, chapterNo, 'P4')
     // P3/P4 未通过时不得继续 P6/P7，否则会把失败草稿写进账本。
     const preflightContext = {
       chapterNo,
@@ -257,10 +308,27 @@ export class NightChapterPipeline {
       externalGates: this.workspace.pluginGateDefinitions(),
     }
     const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
-    const preflightFindings = preflightStages.flatMap(
-      (stage) => evaluateGates({ ...preflightContext, stage }).blocking,
-    )
+    const preflightReports = preflightStages.map((stage) => ({
+      stage,
+      report: evaluateGates({ ...preflightContext, stage }),
+    }))
+    const preflightFindings = preflightReports.flatMap((entry) => entry.report.blocking)
+    const failedStage = preflightReports.find((entry) => !entry.report.pass)?.stage ?? 'P4'
+    for (const entry of preflightReports) {
+      this.workspace.recordGateReport(root, chapterNo, entry.stage, entry.report, {
+        score: score.total,
+        pipelineStage: failedStage,
+      })
+    }
     if (preflightFindings.length > 0) {
+      const report: GateReport = {
+        pass: false,
+        blocking: preflightFindings,
+        advisory: preflightReports.flatMap((entry) => entry.report.advisory),
+        evaluatedAt: new Date().toISOString(),
+        rulepackVersion: RULEPACK_VERSION,
+      }
+      this.workspace.markStage(root, chapterNo, failedStage)
       return {
         score: score.total,
         words: countChars(draft),
@@ -268,13 +336,7 @@ export class NightChapterPipeline {
         costCents: spentCents,
         gatePass: false,
         archived: false,
-        report: {
-          pass: false,
-          blocking: preflightFindings,
-          advisory: [],
-          evaluatedAt: new Date().toISOString(),
-          rulepackVersion: RULEPACK_VERSION,
-        },
+        report,
         title: plan.title,
       }
     }
@@ -342,6 +404,11 @@ export class NightChapterPipeline {
       },
       artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
     })
+    this.workspace.recordGateReport(root, chapterNo, 'P6', p6Report, {
+      score: score.total,
+      pipelineStage: 'P6',
+    })
+    this.workspace.markStage(root, chapterNo, 'P6')
     if (!p6Report.pass) {
       return {
         score: score.total,
@@ -380,6 +447,10 @@ export class NightChapterPipeline {
       artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
       ledger: this.workspace.ledgerSnapshot(root),
     })
+    this.workspace.recordGateReport(root, chapterNo, 'P7', p7Report, {
+      score: score.total,
+      pipelineStage: p7Report.pass ? 'P7' : 'P6',
+    })
     if (!p7Report.pass) {
       return {
         score: score.total,
@@ -392,6 +463,7 @@ export class NightChapterPipeline {
         title: plan.title,
       }
     }
+    this.workspace.markStage(root, chapterNo, 'P7')
 
     progress(`第 ${chapterNo} 章：摘要卡与交接`)
     const summaryResponse = await model.complete({
@@ -429,6 +501,7 @@ export class NightChapterPipeline {
       handoff: summary.handoff,
       finalizedAt: new Date().toISOString(),
     })
+    this.workspace.markStage(root, chapterNo, 'P8')
 
     const previousScore =
       input.attempt > 1 && previousReview && typeof previousReview.total === 'number'
@@ -495,6 +568,12 @@ export class NightChapterPipeline {
       })
       blocking.push(...stageReport.blocking)
       advisory.push(...stageReport.advisory)
+      if (gateStage === 'P8' || gateStage === 'P9') {
+        this.workspace.recordGateReport(root, chapterNo, gateStage, stageReport, {
+          score: score.total,
+          pipelineStage: 'P8',
+        })
+      }
     }
     const dedupe = (items: GateReport['blocking']): GateReport['blocking'] => {
       const seen = new Set<string>()
@@ -513,8 +592,13 @@ export class NightChapterPipeline {
       rulepackVersion: RULEPACK_VERSION,
     }
     const passed = report.pass && score.total >= settings.minScore
+    this.workspace.recordGateReport(root, chapterNo, 'P9', report, {
+      score: score.total,
+      pipelineStage: 'P8',
+    })
     if (passed) {
       progress(`第 ${chapterNo} 章：门控通过，归档`)
+      this.workspace.markStage(root, chapterNo, 'P9')
       await this.workspace.archive(root, chapterNo, plan.title, draft, score.total)
       this.workspace.markStage(root, chapterNo, 'done')
     } else {
@@ -531,6 +615,62 @@ export class NightChapterPipeline {
       report,
       title: plan.title,
     }
+  }
+
+  /**
+   * P1 产物是 P2/P3 的硬前提。整章生成若只从 P2 开始，P0/P1 会永远缺产物，
+   * 真实链路也就无法声称覆盖 P0–P9。这里优先复用已有 world plan；没有时从
+   * 蓝图的主题/世界规则和账本实体组装一份确定性的本章世界切片（不再额外计费），
+   * 让 P0/P1 门控真实执行、产物真实落盘。
+   */
+  private ensureWorldPlan(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+  ): Record<string, unknown> | null {
+    const existing = this.workspace.readWorldPlan(root, chapterNo)
+    if (existing) return existing
+    let blueprint: ReturnType<WorkspaceService['blueprintDetail']> = null
+    try {
+      blueprint = this.workspace.blueprintDetail(root)
+    } catch {
+      // 损坏的蓝图不阻塞生成；下方回退到项目级世界基线。
+    }
+    const entities = this.workspace.entities(root)
+    const rules = entities
+      .filter((entity) => entity.kind === '设定规则' && entity.summary.trim())
+      .map((entity) => ({ title: entity.name, detail: entity.summary }))
+    for (const rule of blueprint?.worldRules ?? []) {
+      if (
+        rule.title.trim() &&
+        rule.detail.trim() &&
+        !rules.some((item) => item.title === rule.title)
+      ) {
+        rules.push({ title: rule.title, detail: rule.detail })
+      }
+    }
+    rules.splice(20)
+    if (rules.length === 0) {
+      rules.push({
+        title: '世界观基线',
+        detail: blueprint?.logline?.trim() || `${project.title} 的世界硬规则`,
+      })
+    }
+    const locations = entities
+      .filter((entity) => entity.kind === '地点')
+      .map((entity) => ({ name: entity.name, detail: entity.summary }))
+      .slice(0, 20)
+    const plan = {
+      schema: 'inkcube/world-plan@1',
+      chapter: chapterNo,
+      generatedAt: new Date().toISOString(),
+      rules,
+      locations,
+      constraints: blueprint?.themes ?? [],
+      forbidden: [],
+    }
+    this.workspace.saveWorldPlan(root, chapterNo, plan)
+    return this.workspace.readWorldPlan(root, chapterNo)
   }
 
   /**
@@ -607,7 +747,9 @@ export class NightChapterPipeline {
         kind: 'prev_summary',
         priority: 5,
         source: `summary/ch${String(chapterNo - 1).padStart(3, '0')}.card.yaml`,
-        content: jsonBlock('prev_summary', 'prev_summary', summary.summary),
+        // 摘要卡必须以裸 JSON 交给装配器：超预算时要按字段裁剪，
+        // 包在 ```json 代码围栏里会让 JSON.parse 失败，裁剪永远不生效。
+        content: JSON.stringify(summary.summary, null, 2),
       })
       blocks.push({
         id: 'prev_handoff',

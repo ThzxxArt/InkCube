@@ -8,7 +8,7 @@ test('命令面板搜索并跳转到章节', async ({ page }) => {
   await page.keyboard.type('码头')
   await page.waitForSelector('.command-result')
   await expect(page.locator('.command-result').first()).toContainText('第4章')
-  await page.locator('.command-result').first().click()
+  await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/manuscript\/4/)
   await expect(page.locator('.page-header h1')).toContainText('雾里的第七码头')
 })

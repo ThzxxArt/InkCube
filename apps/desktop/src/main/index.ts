@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { join, dirname, relative, resolve, sep } from 'node:path'
+import { join, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   appendFileSync,
   cpSync,
@@ -656,7 +656,12 @@ async function extractPluginArchive(archive: string, destination: string): Promi
   for (const [name, entry] of Object.entries(zip.files)) {
     const normalized = name.replaceAll('\\', '/')
     if (entry.dir) continue
-    if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
+    if (
+      isAbsolute(normalized) ||
+      /^[a-z]:\//iu.test(normalized) ||
+      normalized.startsWith('/') ||
+      normalized.split('/').includes('..')
+    ) {
       throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件包路径越界：${name}`)
     }
     const target = join(destination, normalized)
@@ -1125,7 +1130,16 @@ function createNightModel(
     async complete(prompt) {
       const model = prompt.modelRole === 'reviewer' ? reviewer : drafter
       const limit = limitForModel(model, prompt.modelRole)
-      const maxTokens = Math.min(prompt.maxTokens, limit.maxOutput)
+      const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
+      const builtinAgent = workspace.agentProfile(agentId)
+      const pluginAgent = pluginKernel?.registry.getAgent(agentId)
+      const maxTokens = Math.min(
+        prompt.maxTokens,
+        limit.maxOutput,
+        pluginAgent?.maxOutputTokens ?? builtinAgent?.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+      )
+      const temperature =
+        pluginAgent?.temperature ?? builtinAgent?.temperature ?? prompt.temperature
       if (trace?.budget) {
         const price = prices.get(model) ?? FALLBACK_PRICE
         const projected = estimateTokens(prompt.system) + estimateTokens(prompt.prompt) + maxTokens
@@ -1154,7 +1168,6 @@ function createNightModel(
           )
         }
       }
-      const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
       const stage = trace?.stage ?? stageForPurpose(prompt.purpose)
       const chapterNo = trace?.chapterNo ?? prompt.chapterNo
       const run = trace
@@ -1186,7 +1199,7 @@ function createNightModel(
         workspace.traceRequest(trace!.projectId, run.id, {
           messages,
           model,
-          temperature: prompt.temperature,
+          temperature,
           maxOutputTokens: maxTokens,
           context_meta: contextMeta,
           stream: settings.stream,
@@ -1197,7 +1210,7 @@ function createNightModel(
         const response = await provider.complete({
           model,
           messages,
-          temperature: prompt.temperature,
+          temperature,
           maxTokens,
           stream: settings.stream,
           thinking: settings.thinking,

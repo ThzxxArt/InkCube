@@ -156,10 +156,12 @@ describe('night chapter pipeline', () => {
       expect(outcome.score).toBeGreaterThanOrEqual(120)
       expect(outcome.rejected).toBe(0)
       expect(outcome.costCents).toBe(28)
-      expect(progress).toHaveLength(5)
+      expect(progress).toHaveLength(6)
       expect(service.readChapter(root, 1).status).toBe('done')
       expect(service.readReview(root, 1)).not.toBeNull()
       expect(service.quality(root)[0]?.score).toBe(outcome.score)
+      expect(existsSync(join(root, 'plans/ch001.world.yaml'))).toBe(true)
+      expect(service.readWorldPlan(root, 1)?.rules).toHaveLength(1)
     } finally {
       service.closeAll()
     }
@@ -230,6 +232,134 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('语义 / 账本 / 摘要解析器边界全部拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const base = {
+        project,
+        chapterNo: 1,
+        attempt: 1,
+        semanticCheck: true,
+        syncLedger: true,
+      }
+      const semanticCases = [
+        { semantic: 'not-array' },
+        { semantic: Array.from({ length: 5 }, () => ({})) },
+        {
+          semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-04'].map((id) => ({
+            id,
+            pass: true,
+          })),
+        },
+      ]
+      for (const semantic of semanticCases) {
+        await expect(
+          pipeline.run(
+            root,
+            { ...base, model: fakeModel({ semantic }) },
+            service.projectSettings(root),
+          ),
+        ).rejects.toThrow(InkError)
+      }
+      const ledgerCases = [{ delta: 'not-array' }, { delta: [{}] }]
+      for (const ledger of ledgerCases) {
+        await expect(
+          pipeline.run(
+            root,
+            { ...base, model: fakeModel({ ledger }) },
+            service.projectSettings(root),
+          ),
+        ).rejects.toThrow(InkError)
+      }
+      const summaryCases = [{ summary: {}, handoff: {} }, { summary: summary.summary }]
+      for (const summary of summaryCases) {
+        await expect(
+          pipeline.run(
+            root,
+            { ...base, model: fakeModel({ summary }) },
+            service.projectSettings(root),
+          ),
+        ).rejects.toThrow(InkError)
+      }
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P1 世界切片优先复用蓝图与账本，损坏蓝图回退到项目基线', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveBlueprintDocument(root, {
+        logline: '巡夜人的账本',
+        themes: ['身份'],
+        worldRules: [{ title: '雾港潮汐', detail: '雾中视觉半径不超过五米' }],
+        factions: [],
+        characters: [{ name: '沈砚', role: '主角', motivation: '查案' }],
+        volumes: [{ title: '第一卷', chapters: 3, arc: '起' }],
+        foreshadows: [],
+      })
+      service.saveEntity(root, {
+        kind: '设定规则',
+        name: '账本规则',
+        aliases: [],
+        summary: '名字写入后不可擦除',
+      })
+      service.saveEntity(root, {
+        kind: '地点',
+        name: '第七码头',
+        aliases: [],
+        summary: '常年浓雾',
+      })
+      const pipeline = new NightChapterPipeline(service)
+      const outcome = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      const world = service.readWorldPlan(root, 1) as {
+        rules: Array<{ title: string }>
+        locations: Array<{ name: string }>
+      }
+      expect(world.rules.some((rule) => rule.title === '账本规则')).toBe(true)
+      expect(world.locations.some((location) => location.name === '第七码头')).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).toBe('done')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P6 语义失败时停在 P6 并保留门控报告', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const outcome = await pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            semantic: {
+              semantic: semantic.semantic.map((item, index) =>
+                index === 0 ? { ...item, pass: false, note: '人物状态冲突' } : item,
+              ),
+            },
+          }),
+          semanticCheck: true,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(false)
+      expect(outcome.gatePass).toBe(false)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P6')
+      expect(service.issues(root, 1).some((issue) => issue.code === 'SEM-01')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('已有章卡时跳过 P2 模型调用', async () => {
     const { service, root, project } = setup()
     try {
@@ -283,7 +413,10 @@ describe('night chapter pipeline', () => {
       expect(outcome.gatePass).toBe(false)
       expect(outcome.archived).toBe(false)
       expect(outcome.rejected).toBeGreaterThan(0)
-      expect(service.readChapter(root, 1).status).toBe('P3')
+      // 评审已执行且证据不成立：阶段停在 P4，等待 P5 定向修订，
+      // 不能把已经产生的评审结论伪装成“从未评审”的 P3。
+      expect(service.readChapter(root, 1).status).toBe('P4')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
     } finally {
       service.closeAll()
     }

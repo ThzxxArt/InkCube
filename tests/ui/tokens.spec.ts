@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { darkTokens, lightTokens, motion, naiveThemeTokens, radius, spacing } from '@inkcube/ui'
+import {
+  createInkThemeOverrides,
+  darkTokens,
+  lightTokens,
+  motion,
+  naiveThemeTokens,
+  naiveThemeTokensFor,
+  radius,
+  spacing,
+} from '@inkcube/ui'
 
 function luminance(hex: string): number {
   const value = hex.replace('#', '')
@@ -34,5 +43,21 @@ describe('design tokens', () => {
     expect(radius.card).toBe(10)
     expect(motion.hover).toContain('120ms')
     expect(naiveThemeTokens.common.primaryColor).toBe(darkTokens.accent)
+    const light = naiveThemeTokensFor(false)
+    expect(light.common.primaryColor).toBe(lightTokens.accent)
+    expect(light.common.bodyColor).toBe(lightTokens.bg0)
+    expect(light.common.cardColor).toBe(lightTokens.bg1)
+    expect(light.common.textColor1).toBe(lightTokens.text1)
+    expect(light.common.modalColor).toBe(lightTokens.bg1)
+  })
+
+  it('渲染层主题函数按亮/暗与字号重建 Naive 覆盖', () => {
+    const light = createInkThemeOverrides(false, 140)
+    expect(light.common?.bodyColor).toBe(lightTokens.bg0)
+    expect(light.common?.cardColor).toBe(lightTokens.bg1)
+    expect(light.common?.fontSize).toBe('20px')
+    const dark = createInkThemeOverrides(true, 90)
+    expect(dark.common?.bodyColor).toBe(darkTokens.bg0)
+    expect(dark.common?.fontSize).toBe('13px')
   })
 })

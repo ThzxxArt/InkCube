@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import JSZip from 'jszip'
 import { InkError } from '@inkcube/contract'
 import type { ProjectSummary } from '@inkcube/contract'
@@ -209,7 +209,12 @@ function walk(root: string): string[] {
 
 function normalizeEntry(name: string): string {
   const normalized = name.replaceAll('\\', '/')
-  if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
+  if (
+    isAbsolute(normalized) ||
+    /^[a-z]:\//iu.test(normalized) ||
+    normalized.startsWith('/') ||
+    normalized.split('/').includes('..')
+  ) {
     throw new InkError('INK_PATH_OUT_OF_SCOPE', `包内路径非法：${name}`)
   }
   return normalized

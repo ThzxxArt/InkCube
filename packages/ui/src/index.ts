@@ -58,22 +58,61 @@ export const fontWeight = { regular: 400, medium: 500, semibold: 600 } as const
 /**
  * Naive UI themeOverrides 的结构化镜像。
  * 具体接入见 apps/desktop/src/renderer/src/theme.ts。
+ *
+ * 亮色与暗色共用同一组语义令牌，避免切换主题后 Naive UI 组件仍使用暗色
+ * 背景/文字（CSS 变量已切换、组件主题未切换）的割裂状态。
  */
-export const naiveThemeTokens = {
-  common: {
-    primaryColor: darkTokens.accent,
-    primaryColorHover: '#D4B06E',
-    primaryColorPressed: '#B68F4A',
-    infoColor: darkTokens.accent2,
-    successColor: darkTokens.ok,
-    warningColor: darkTokens.warn,
-    errorColor: darkTokens.danger,
-    bodyColor: darkTokens.bg0,
-    cardColor: darkTokens.bg1,
-    borderColor: darkTokens.line,
-    textColorBase: darkTokens.text1,
-    textColor1: darkTokens.text1,
-    textColor2: darkTokens.text2,
-    textColor3: darkTokens.text3,
-  },
-} as const
+export function naiveThemeTokensFor(dark: boolean) {
+  const tokens = dark ? darkTokens : lightTokens
+  return {
+    common: {
+      primaryColor: tokens.accent,
+      primaryColorHover: dark ? '#D4B06E' : '#B07C3C',
+      primaryColorPressed: dark ? '#B68F4A' : '#7F5722',
+      primaryColorSuppl: dark ? '#D4B06E' : '#B07C3C',
+      infoColor: tokens.accent2,
+      successColor: tokens.ok,
+      warningColor: tokens.warn,
+      errorColor: tokens.danger,
+      bodyColor: tokens.bg0,
+      cardColor: tokens.bg1,
+      modalColor: tokens.bg1,
+      popoverColor: tokens.bg1,
+      tableColor: tokens.bg1,
+      inputColor: tokens.bg2,
+      actionColor: tokens.bg2,
+      borderColor: tokens.line,
+      dividerColor: tokens.line,
+      textColorBase: tokens.text1,
+      textColor1: tokens.text1,
+      textColor2: tokens.text2,
+      textColor3: tokens.text3,
+      placeholderColor: tokens.text3,
+      placeholderColorDisabled: tokens.text3,
+    },
+  }
+}
+
+export const naiveThemeTokens = naiveThemeTokensFor(true)
+
+export function createInkThemeOverrides(dark: boolean, fontScale = 100) {
+  const scale = Math.min(140, Math.max(90, Math.round(fontScale))) / 100
+  const fontSize = Math.round(14 * scale)
+  return {
+    common: {
+      ...naiveThemeTokensFor(dark).common,
+      borderRadius: '8px',
+      borderRadiusSmall: '6px',
+      fontFamily: "'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif",
+      fontFamilyMono: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+      fontSize: `${fontSize}px`,
+      fontSizeMini: `${Math.max(10, fontSize - 4)}px`,
+      fontSizeSmall: `${Math.max(11, fontSize - 3)}px`,
+      fontSizeMedium: `${fontSize}px`,
+      fontSizeLarge: `${fontSize + 2}px`,
+      fontSizeHuge: `${fontSize + 6}px`,
+    },
+    Card: { borderRadius: '10px' },
+    Button: { borderRadiusMedium: '8px' },
+  }
+}

@@ -92,11 +92,7 @@ export class SandboxRuntime {
       cwd: process.cwd(),
       execArgv: extension === '.ts' ? ['--import', 'tsx'] : [],
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: {
-        ...process.env,
-        INKCUBE_SANDBOX: '1',
-        ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-      },
+      env: sandboxEnvironment(),
     })
 
     const broker = new PermissionBroker({
@@ -306,4 +302,38 @@ export class SandboxRuntime {
     }
     this.pendingInvokes.clear()
   }
+}
+
+/**
+ * 插件沙箱只继承运行必需的环境变量。
+ *
+ * 直接展开 process.env 会把宿主可能存在的 API Key、代理凭据等交给第三方
+ * 插件代码，违反“密钥不出主进程”的边界。权限调用必须走 ctx.net/ctx.secrets。
+ */
+function sandboxEnvironment(): NodeJS.ProcessEnv {
+  const keys = [
+    'PATH',
+    'HOME',
+    'USERPROFILE',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'TMPDIR',
+    'TMP',
+    'TEMP',
+    'SystemRoot',
+    'ComSpec',
+    'PATHEXT',
+    'LANG',
+    'LC_ALL',
+    'SHELL',
+  ]
+  const env: NodeJS.ProcessEnv = { INKCUBE_SANDBOX: '1' }
+  for (const key of keys) {
+    const value = process.env[key]
+    if (value !== undefined) env[key] = value
+  }
+  if (process.versions.electron) env['ELECTRON_RUN_AS_NODE'] = '1'
+  return env
 }

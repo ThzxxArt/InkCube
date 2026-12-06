@@ -93,6 +93,10 @@ export interface DiffOperation {
 export function diffText(before: string, after: string): DiffOperation[] {
   const a = [...before]
   const b = [...after]
+  // 章节可能达到 5 万字；O(n*m) 字符级 LCS 会直接把渲染进程卡死。
+  // 超过预算时退化为段落级 diff：仍然保留“红删绿增”的语义，但计算量只与
+  // 段落数相关，不会随正文长度平方增长。
+  if (a.length * b.length > 1_000_000) return diffTextByParagraph(before, after)
   const table: number[][] = Array.from({ length: a.length + 1 }, () =>
     Array.from({ length: b.length + 1 }, () => 0),
   )
@@ -141,6 +145,26 @@ export function applyDiff(before: string, operations: readonly DiffOperation[]):
     .filter((operation) => operation.type !== 'delete')
     .map((operation) => operation.value)
     .join('')
+}
+
+function diffTextByParagraph(before: string, after: string): DiffOperation[] {
+  const operations: DiffOperation[] = []
+  const push = (type: DiffOperation['type'], value: string): void => {
+    if (!value) return
+    const last = operations.at(-1)
+    if (last && last.type === type) last.value += value
+    else operations.push({ type, value })
+  }
+  for (const [index, hunk] of diffParagraphs(before, after).entries()) {
+    if (index > 0) push('equal', '\n\n')
+    if (!hunk.changed) {
+      push('equal', hunk.after.join('\n\n'))
+      continue
+    }
+    push('delete', hunk.before.join('\n\n'))
+    push('insert', hunk.after.join('\n\n'))
+  }
+  return operations
 }
 
 export interface ParagraphDiffHunk {

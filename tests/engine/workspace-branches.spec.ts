@@ -394,6 +394,14 @@ describe('workspace branch coverage', () => {
         agentId: 'drafter',
         model: 'flash',
       })
+      // 模型回调手上通常只有 projectId，没有项目根目录；服务层必须同时接受两者。
+      expect(service.costSummary(project.id).budgetCents).toBe(3000)
+      const byId = service.traceStart(project.id, {
+        projectId: project.id,
+        agentId: 'drafter',
+        model: 'flash',
+      })
+      expect(service.verifyTrace(project.id, byId.id).trace).toBe(true)
       expect(service.verifyTrace(root, run.id).trace).toBe(true)
       service.traceAppend(root, run.id, 'user', { content: '缺少请求快照' })
       expect(service.verifyTrace(root, run.id).trace).toBe(false)

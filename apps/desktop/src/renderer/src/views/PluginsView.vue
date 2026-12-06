@@ -117,21 +117,31 @@ function installed(id: string): boolean {
 
 async function toggle(plugin: PluginSummary): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
-    await window.ink.plugins.toggle(plugin.id)
-    await load()
-    notifyContributionsChanged()
+    try {
+      await window.ink.plugins.toggle(plugin.id)
+      await load()
+      notifyContributionsChanged()
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } else {
     plugin.enabled = !plugin.enabled
   }
 }
 
+function exampleLocked(plugin: PluginSummary): boolean {
+  return plugin.source === 'example' && runtime.value?.devMode !== true
+}
+
 async function install(): Promise<void> {
   if (!window.ink) return
   try {
+    const before = new Set(plugins.value.map((plugin) => plugin.id))
     plugins.value = await window.ink.plugins.install()
-    message.success('插件已安装')
+    const added = plugins.value.some((plugin) => !before.has(plugin.id))
+    message[added ? 'success' : 'info'](added ? '插件已安装' : '已取消安装')
     await load()
-    notifyContributionsChanged()
+    if (added) notifyContributionsChanged()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -293,7 +303,12 @@ onMounted(() => {
         </div>
         <p class="mono permission-line">{{ permissionsText(plugin) }}</p>
         <div class="plugin-actions">
-          <n-switch :value="plugin.enabled" @update:value="() => void toggle(plugin)" />
+          <n-switch
+            :value="plugin.enabled"
+            :disabled="exampleLocked(plugin)"
+            :title="exampleLocked(plugin) ? '示例插件仅在开发模式装载；可在设置中开启开发模式' : ''"
+            @update:value="() => void toggle(plugin)"
+          />
           <n-button size="tiny" secondary @click="openLogs(plugin)">查看日志</n-button>
           <n-button size="tiny" secondary @click="openDetail(plugin)">权限详情</n-button>
           <n-button

@@ -15,6 +15,13 @@
 - **机检与评分修复**：机检接入章卡、账本与上一章上下文，修复钩子/目标/节拍误报；机检维度 0 分不再被当作未评；PG-15 与跨阶段门控报告去重；评审阅读证明不可定位时用正文原段接地，issue 锚点不可定位时丢弃锚点而不是阻断整章。
 - **连续性与账本修复**：R-C-05 只在精确时间且同章同人异地点时阻断，R-C-06 只比较可解析的数字/ISO 时间；第一人称主导章节不再误判 R-L-11 视角跳变；冲突词表补齐“不能/不敢/禁止”等常见阻力表达；伏笔状态回退按当前状态幂等处理，避免模型增量抽取把 `advanced` 写回 `planted`；世界规则不再把整段 detail 自动写成 `locked`。
 - **模型输出健壮性**：新增 JSON 收尾解析，容忍尾逗号、截断数组/对象与未闭合字符串，避免单次模型输出格式抖动中止整条链路；语义检查失败引文无法定位时保留结论并丢弃不可核验证据，不再直接崩溃。
+- **真实主链 projectId 解析修复**：成本守卫、轨迹写入与账本读取现在同时接受项目根目录和 `projectId`，修复真实模型第一次调用就把 UUID 当成目录并抛 `INK_PROJECT_NOT_FOUND` 的阻断问题；新增 Electron 本地兼容模型 P0–P9 生成归档回归。
+- **阶段与门控快照一致性**：正文保存会清空旧评分/阻断并把阶段退回 P3；整章生成在每个阶段写入 `pipeline_state` 与 `gate_result`；归档事务统一标记 `done`，质量台/稿件台/阶段轨不再各自显示不同状态。
+- **亮色主题与字号修复**：Naive UI 主题令牌跟随亮/暗模式与字号实时重建；正文基准字号接入 `--ink-font-scale`；系统 `prefers-reduced-motion` 始终生效；主题色 meta 同步切换。
+- **导入与上下文修复**：导入稿的「第一章 / 第1章 / 楔子 / 番外」统一规范为机检认可的章节标题；摘要卡超预算裁剪兼容 `jsonBlock` 代码围栏，真实链路不再静默跳过字段裁剪。
+- **长章与账本修复**：长文本 diff 自动退化到段落级，避免 5 万字章节阻塞渲染；八类账本写入 `ledger/*.yaml` 与 `state/ledger.yaml` 镜像；时间线增量按章/时间/摘要幂等，账本条目更新记录实际章节。
+- **页面链路补全**：深链进入项目页前先加载书架并选中项目；命令面板支持方向键/回车；插件安装取消不再误报成功；示例插件在非开发模式明确禁用；生产模型调用会使用内置 Agent YAML 与插件注册同名的温度/输出上限；稿件台切换章节前先落盘上一章，避免 800ms 防抖保存串章。
+- **插件沙箱环境收敛**：子进程只继承运行必需的环境变量，不再把宿主 `process.env` 中的 API Key / 代理凭据整体暴露给第三方插件。
 - **弹框布局修复**：所有 `NModal` 卡片增加统一的上下安全边距与视口内最大高度；超高内容改为卡片内容区内部滚动，修复平台投稿包、蓝图编辑等弹框顶底贴边、内容被裁切的问题；Electron 页面测试新增弹框安全边距断言。
 
 ### Added
@@ -48,7 +55,7 @@
 - **数据安全与设置**：新建项目拒绝非空目录；数据库 `user_version` 高于代码时拒绝打开；目标章数不得低于已有最大章号；新增“校验并压缩数据库”IPC 与 UI；每日首次启动自动 `VACUUM INTO` 备份（按项目 ID 区分、保留 7 份）；全部数据导出包含插件状态/授权/审计。
 - **导入与交互补全**：Markdown `# 第N章` 标题可切分，导入字数改用统一 `countChars`；放弃伏笔强制 ≥10 字理由；开书向导新增 8 个灵感骰子与风格严格模式；书籍导入可选题材/平台/风格包；夜航按目标章数截断并回传异常原因；全局快捷键补齐提交/评审/夜航；轨迹台支持从被裁剪块回源到正文/设定/章卡。
 - **系统测试补全**：新增 9 个 headless CLI 全命令链路测试（version / rules / schema / count / lint / 四种导出 / import 预览与追加落盘 / report / bundle / restore / submission / 失败路径 / 非法用法）；新增 IPC 通道完整性契约检查；新增真实 Electron 端到端测试（开书向导、编辑器自动保存、IPC 工作流、插件启停、备份 / 诊断 / 全量导出、恢复 / 删除、单实例锁）。修复 `.inkproject` 还原沿用旧项目 ID 导致同一书架 ID 冲突、按 ID 操作误命中或误删原项目的问题；还原时同步换发所有表的 `project_id` 并校验外键。
-- **测试基线**：459 个 Vitest / 63 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 3 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.00% / 分支 88.92% / 函数 97.38% / 行 97.01%。
+- **测试基线**：473 个 Vitest / 63 文件；27 个 Chromium E2E（15 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.15% / 分支 89.28% / 函数 97.18% / 行 97.18%。
 - **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。真实 Agnes 网关实测矩阵见 `docs/provider-compatibility.md`。
 - **测试基线（历史）**：基线从 410 个 Vitest / 26 个 Chromium E2E 增长到本轮 422 / 27；历史覆盖率记录见上方最新一条。
 

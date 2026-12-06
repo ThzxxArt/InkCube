@@ -30,7 +30,7 @@ import { useGateStore } from './stores/gates'
 import { usePluginStore } from './stores/plugins'
 import { useSettingsStore } from './stores/settings'
 import { useUiStore } from './stores/ui'
-import { themeOverrides } from './theme'
+import { createThemeOverrides } from './theme'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -109,6 +109,7 @@ const drawerTabs = computed(() => pluginStore.forSlot('drawer.tabs'))
 const stageViews = computed(() => pluginStore.forSlot('stage.views'))
 const sidebarSections = computed(() => pluginStore.forSlot('sidebar.sections'))
 const isEnglish = computed(() => ui.language === 'en-US')
+const themeOverrides = computed(() => createThemeOverrides(ui.isDark, ui.fontScale))
 const contributionData = computed(
   () => Object.entries(ui.pluginContribution?.data ?? {}) as Array<[string, unknown]>,
 )

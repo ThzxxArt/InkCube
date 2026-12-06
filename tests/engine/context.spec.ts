@@ -138,6 +138,39 @@ describe('context assembler', () => {
     expect(assembly.prompt).toContain('not-json')
   })
 
+  it('truncates fenced summary blocks produced by jsonBlock', () => {
+    const summary = jsonBlock('prev_summary', 'prev_summary', {
+      主线推进: '拿到账本',
+      场景: '第七码头',
+      cast: ['沈砚'],
+      道具变动: '账本转手',
+      时间跨度: '一夜',
+      伏笔动作: 'FS-004 advance',
+      钩子: '名字',
+      下章接口: '离开码头',
+      情绪曲线: '紧张'.repeat(80),
+      风险: '追兵'.repeat(80),
+    })
+    const assembly = assembleContext(
+      [
+        {
+          id: 'prev_summary',
+          kind: 'prev_summary',
+          priority: 1,
+          content: summary,
+          source: 'summary/ch001.card.yaml',
+        },
+      ],
+      { totalTokens: 1000, reservedOut: 900 },
+    )
+    expect(assembly.meta.truncated[0]).toMatchObject({
+      block: 'prev_summary',
+      fieldsDropped: expect.arrayContaining(['情绪曲线', '风险']),
+    })
+    expect(assembly.prompt).toContain('拿到账本')
+    expect(assembly.prompt).not.toContain('追兵')
+  })
+
   it('returns empty string for null JSON blocks', () => {
     expect(jsonBlock('x', 'extra', null)).toBe('')
     expect(jsonBlock('x', 'extra', undefined)).toBe('')

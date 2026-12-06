@@ -52,6 +52,47 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('沙箱子进程不继承宿主敏感环境变量', async () => {
+    const root = tempProject()
+    const entry = join(root, 'env.ts')
+    process.env['INKCUBE_TEST_SECRET'] = 'must-not-leak'
+    writeFileSync(
+      entry,
+      `export default {
+        apply(ctx) {
+          ctx.registerTool({
+            name: 'sandbox.env',
+            title: 'Env',
+            description: 'env probe',
+            scopes: [],
+            async handler() {
+              return { ok: true, value: {
+                secret: process.env.INKCUBE_TEST_SECRET ?? null,
+                home: typeof process.env.HOME === 'string',
+              } }
+            },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    try {
+      const info = await loader.installSandboxed(manifest('ink-plugin-sandbox-env'), entry)
+      expect(info.status).toBe('active')
+      const result = await loader
+        .getRegistry()
+        .getTool('sandbox.env')
+        ?.handler({}, { projectId: 'p1', traceId: 't1' })
+      expect(result?.ok).toBe(true)
+      expect(result?.value).toMatchObject({ secret: null })
+    } finally {
+      delete process.env['INKCUBE_TEST_SECRET']
+      await loader.unload('ink-plugin-sandbox-env')
+      loader.assertNoResidue()
+    }
+  })
+
   it('宿主注册冲突时清理沙箱并标记 failed', async () => {
     const root = tempProject()
     const entry = join(root, 'duplicate.ts')

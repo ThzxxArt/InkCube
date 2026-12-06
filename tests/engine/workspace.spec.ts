@@ -28,6 +28,28 @@ const input = (root: string) => ({
 })
 
 describe('workspace service', () => {
+  it('内置 Agent YAML 可被真实读取，缺失/损坏时安全回退', () => {
+    const { service } = workspace()
+    const base = tempProject()
+    const resources = join(base, 'resources')
+    mkdirSync(join(resources, 'agents'), { recursive: true })
+    writeFileSync(join(resources, 'agents/broken.yaml'), 'temperature: [', 'utf8')
+    const broken = new WorkspaceService(join(base, 'shelf.json'), { resourcesDir: resources })
+    try {
+      expect(service.agentProfile('drafter')).toMatchObject({
+        id: 'drafter',
+        temperature: 1.4,
+        maxOutputTokens: 16000,
+      })
+      expect(service.agentProfile('continuity')?.temperature).toBe(0.2)
+      expect(service.agentProfile('missing-agent')).toBeNull()
+      expect(broken.agentProfile('broken')).toBeNull()
+    } finally {
+      service.closeAll()
+      broken.closeAll()
+    }
+  })
+
   it('创建、书架列表、打开与关闭', () => {
     const { service, root } = workspace()
     try {
@@ -511,6 +533,64 @@ describe('workspace service', () => {
       expect(service.transitionStage(root, 3, 'P3', '重开').stage).toBe('P3')
       expect(() => service.transitionStage(root, 3, 'idle')).toThrow(InkError)
       expect(service.transitionStage(root, 3, 'idle', '放弃').stage).toBe('idle')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文保存后旧阶段与旧评分必须失效并回到 P3', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n初稿。')
+      service.transitionStage(root, 1, 'P4')
+      service.markStage(root, 1, 'P6')
+      service.saveDraft(root, 1, '# 第1章 雾\n\n改过的正文。')
+      expect(service.pipelineStatus(root, 1)).toMatchObject({
+        stage: 'P3',
+        score: null,
+        blockingCount: 0,
+      })
+      expect(service.readChapter(root, 1).status).toBe('P3')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('后台门控快照写入 gate_result 并更新阻断计数', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n初稿。')
+      service.markStage(root, 1, 'P4')
+      service.recordGateReport(
+        root,
+        1,
+        'P4',
+        {
+          pass: false,
+          blocking: [
+            {
+              gate: 'PG-07',
+              code: 'INK_SCORE_BELOW_THRESHOLD',
+              severity: 'blocking',
+              message: '总分不足',
+            },
+          ],
+          advisory: [],
+          evaluatedAt: '2026-12-06T00:00:00.000Z',
+          rulepackVersion: '1.0.0',
+        },
+        { score: 108 },
+      )
+      expect(service.pipelineStatus(root, 1)).toMatchObject({
+        stage: 'P4',
+        score: 108,
+        blockingCount: 1,
+      })
+      expect(
+        service.issues(root, 1).some((issue) => issue.code === 'INK_SCORE_BELOW_THRESHOLD'),
+      ).toBe(true)
     } finally {
       service.closeAll()
     }

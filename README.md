@@ -5,8 +5,8 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-459%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.00%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Tests](https://img.shields.io/badge/tests-473%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.15%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
 [![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
@@ -296,7 +296,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（459 个 / 63 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（473 个 / 63 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（27 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -315,9 +315,9 @@ pnpm cli lint chapters/chapter-001.md
 pnpm cli count chapters/chapter-001.md
 pnpm cli export ./my-book -o book.epub
 pnpm cli report ./my-book -o report.md
-pnpm cli bundle ./my-book
-pnpm cli restore book.inkproject
-pnpm cli submission ./my-book -o submission.zip --tags 悬疑,群像,民俗
+pnpm cli bundle ./my-book -o book.inkproject
+pnpm cli restore book.inkproject -o ./restored-book
+pnpm cli submission ./my-book -o submission.zip --synopsis synopsis.txt --tags 悬疑,群像,民俗
 ```
 
 ---
@@ -359,10 +359,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **459 个测试 / 63 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.00%** / 分支 **88.92%** / 函数 **97.38%** / 行 **97.01%** |
+| Vitest | **473 个测试 / 63 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.15%** / 分支 **89.28%** / 函数 **97.18%** / 行 **97.18%** |
 | Chromium E2E | **27 个**（15 交互 + 12 视觉基线） |
-| Electron | **3 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 |
+| Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **14 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟 |

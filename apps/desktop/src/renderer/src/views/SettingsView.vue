@@ -338,6 +338,9 @@ async function testLlm(): Promise<void> {
       ? `连接成功 · ${result.models.length} 个模型 · 非流式/流式可用 · ${result.latencyMs ?? 0}ms`
       : `连接失败 · ${result.error ?? '未知错误'}`
     message[result.ok ? 'success' : 'error'](llmTestMessage.value)
+  } catch (error) {
+    llmTestMessage.value = `连接失败 · ${error instanceof Error ? error.message : String(error)}`
+    message.error(llmTestMessage.value)
   } finally {
     llmTesting.value = false
   }

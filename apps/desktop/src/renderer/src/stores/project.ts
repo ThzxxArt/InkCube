@@ -17,27 +17,34 @@ export const useProjectStore = defineStore('project', () => {
     () => projects.value.find((item) => item.id === activeId.value) ?? projects.value[0] ?? null,
   )
 
+  let inflightLoad: Promise<void> | null = null
+
   async function load(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      if (typeof window !== 'undefined' && window.ink) {
-        projects.value = await window.ink.project.list()
-      } else {
+    if (inflightLoad) return inflightLoad
+    inflightLoad = (async () => {
+      loading.value = true
+      error.value = null
+      try {
+        if (typeof window !== 'undefined' && window.ink) {
+          projects.value = await window.ink.project.list()
+        } else {
+          projects.value = fallbackProjects
+        }
+        const remembered =
+          typeof localStorage !== 'undefined' ? localStorage.getItem(ACTIVE_KEY) : null
+        activeId.value =
+          projects.value.find((item) => item.id === remembered)?.id ?? projects.value[0]?.id ?? null
+        await loadDetail()
+      } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : String(cause)
         projects.value = fallbackProjects
+        activeId.value = fallbackProjects[0]?.id ?? null
+      } finally {
+        loading.value = false
+        inflightLoad = null
       }
-      const remembered =
-        typeof localStorage !== 'undefined' ? localStorage.getItem(ACTIVE_KEY) : null
-      activeId.value =
-        projects.value.find((item) => item.id === remembered)?.id ?? projects.value[0]?.id ?? null
-      await loadDetail()
-    } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause)
-      projects.value = fallbackProjects
-      activeId.value = fallbackProjects[0]?.id ?? null
-    } finally {
-      loading.value = false
-    }
+    })()
+    return inflightLoad
   }
 
   async function loadDetail(): Promise<void> {

@@ -41,7 +41,9 @@ const baseCommands = computed<PaletteCommand[]>(() => {
       key: 'manuscript',
       title: '打开稿件台',
       subtitle: '正文编辑与批注',
-      to: id ? `/p/${id}/manuscript/1` : '/',
+      to: id
+        ? `/p/${id}/manuscript/${Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1)}`
+        : '/',
     },
     {
       key: 'outline',
@@ -170,6 +172,37 @@ function close(): void {
   ui.commandOpen = false
 }
 
+function onPaletteKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+    return
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return
+  const results = [
+    ...document.querySelectorAll<HTMLButtonElement>('.command-panel .command-result'),
+  ]
+  if (results.length === 0) return
+  const active = document.activeElement
+  const index = results.findIndex((button) => button === active)
+  if (event.key === 'Enter') {
+    if (index >= 0) return
+    event.preventDefault()
+    results[0]?.click()
+    return
+  }
+  event.preventDefault()
+  const next =
+    event.key === 'ArrowDown'
+      ? index < 0
+        ? 0
+        : Math.min(results.length - 1, index + 1)
+      : index < 0
+        ? results.length - 1
+        : Math.max(0, index - 1)
+  results[next]?.focus()
+}
+
 function open(hit: SearchHit): void {
   if (!projectId.value) return
   const chapter = /chapter-(\d+)\.md$/u.exec(hit.path)
@@ -179,8 +212,20 @@ function open(hit: SearchHit): void {
     void router.push(`/p/${projectId.value}/outline`)
   } else if (hit.source === 'ledger' || hit.source === 'state') {
     void router.push(`/p/${projectId.value}/world`)
-  } else if (hit.source === 'reviews' || hit.source === 'summary') {
-    void router.push(`/p/${projectId.value}/quality`)
+  } else if (
+    hit.source === 'reviews' ||
+    hit.source === 'summary' ||
+    hit.source === 'checks' ||
+    hit.source === 'handoff'
+  ) {
+    const chapterNo = /ch(\d{3,})\./u.exec(hit.path)?.[1]
+    void router.push(
+      chapterNo
+        ? `/p/${projectId.value}/manuscript/${Number(chapterNo)}`
+        : `/p/${projectId.value}/quality`,
+    )
+  } else {
+    void router.push(`/p/${projectId.value}/command`)
   }
   close()
 }
@@ -205,7 +250,7 @@ function openEntity(): void {
 
 <template>
   <div v-if="ui.commandOpen" class="command-overlay" @click.self="close">
-    <div class="command-panel">
+    <div class="command-panel" @keydown="onPaletteKeydown">
       <div class="command-input">
         <n-input
           ref="inputRef"

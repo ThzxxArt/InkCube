@@ -99,6 +99,7 @@ async function start(): Promise<void> {
       : report.value.paused
         ? '预算或质量触发挂起，保留断点'
         : '夜航完成'
+    await projectStore.load()
   } catch (error) {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||

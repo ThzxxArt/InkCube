@@ -125,6 +125,29 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     await page.waitForSelector('.ink-editor-content')
     await expect(page.locator('.ink-editor-content')).toContainText('系统测试：雾从码头尽头漫上来')
 
+    // 跨章切换：上一章尚未到 800ms 防抖窗口的输入必须写回上一章，不能写进新章。
+    const crossChapter = '跨章保存：这句话属于第一章。'
+    await page.locator('.ink-editor-content').click()
+    await page.keyboard.insertText(crossChapter)
+    await page.evaluate(
+      ({ id }) => {
+        location.hash = `#/p/${id}/manuscript/2`
+      },
+      { id: projectId },
+    )
+    await page.waitForFunction(() => location.hash.includes('/manuscript/2'))
+    await page.waitForTimeout(400)
+    const crossSaved = await page.evaluate(async (id) => {
+      const ink = (globalThis as unknown as { ink: InkBridge }).ink
+      return (await ink.chapter.read(id, 1)).text
+    }, projectId)
+    expect(crossSaved).toContain(crossChapter)
+    const chapterTwo = await page.evaluate(async (id) => {
+      const ink = (globalThis as unknown as { ink: InkBridge }).ink
+      return (await ink.chapter.read(id, 2)).text
+    }, projectId)
+    expect(chapterTwo).not.toContain(crossChapter)
+
     const chain = await page.evaluate(
       async ({ projectId: id, projectRoot: bookRoot, uniqueText }) => {
         const ink = (globalThis as unknown as { ink: InkBridge }).ink

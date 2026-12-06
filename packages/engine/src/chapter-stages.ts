@@ -118,6 +118,14 @@ export class ChapterStageService {
     }
     const review = this.workspace.readReview(root, chapterNo)
     if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
+    if (
+      typeof review.subjectHash === 'string' &&
+      review.subjectHash &&
+      chapter.contentHash &&
+      review.subjectHash !== chapter.contentHash
+    ) {
+      throw new InkError('INK_PROOF_QUOTE_NOT_FOUND', '评审快照与当前正文不一致，请先重新评审')
+    }
     const issues = Array.isArray(review.issues) ? review.issues : []
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const response = await model.complete({
@@ -387,6 +395,16 @@ ${chapter.text}`,
     const stage = this.workspace.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P7' && stage !== 'P8') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P8 定稿前必须先完成 P7 账本同步')
+    }
+    const rawReview = this.workspace.readReview(root, chapterNo)
+    if (
+      rawReview &&
+      typeof rawReview.subjectHash === 'string' &&
+      rawReview.subjectHash &&
+      chapter.contentHash &&
+      rawReview.subjectHash !== chapter.contentHash
+    ) {
+      throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '评审对象与当前正文不一致，请重新评审')
     }
     const review = this.workspace.reviewDetail(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
