@@ -26,6 +26,42 @@ export function parseModelJson(text: string, label = '模型输出'): unknown {
 }
 
 /**
+ * 归一化摘要卡结构。
+ *
+ * 真实模型偶尔会把 `handoff` 嵌进 `summary`，导致归档阶段明明生成了完整内容却
+ * 因顶层缺 `handoff` 被拒绝。这里只在结构可安全还原时把嵌套 `handoff` 提升到
+ * 顶层，不补造任何字段；其余缺失仍由调用方拒绝。
+ */
+export function normalizeSummaryPayload(raw: unknown): {
+  summary: Record<string, unknown>
+  handoff: Record<string, unknown>
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡必须是对象')
+  }
+  const root = raw as Record<string, unknown>
+  const summaryValue = root.summary
+  if (!summaryValue || typeof summaryValue !== 'object' || Array.isArray(summaryValue)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 summary')
+  }
+  const summary = summaryValue as Record<string, unknown>
+  let handoffValue = root.handoff
+  if (
+    (!handoffValue || typeof handoffValue !== 'object' || Array.isArray(handoffValue)) &&
+    summary.handoff &&
+    typeof summary.handoff === 'object' &&
+    !Array.isArray(summary.handoff)
+  ) {
+    handoffValue = summary.handoff
+    delete summary.handoff
+  }
+  if (!handoffValue || typeof handoffValue !== 'object' || Array.isArray(handoffValue)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 handoff')
+  }
+  return { summary, handoff: handoffValue as Record<string, unknown> }
+}
+
+/**
  * 仅做结构收尾：删除闭括号前的尾逗号，并补齐未闭合的 `]` / `}`。
  * 不补全缺失的键值，避免把截断内容伪装成完整数据。
  */

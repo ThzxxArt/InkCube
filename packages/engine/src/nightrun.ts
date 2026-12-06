@@ -75,6 +75,7 @@ export class NightRunService {
       } catch (error) {
         if (error instanceof InkError) {
           report.paused = true
+          report.error = error.message
           break
         }
         throw error
@@ -98,6 +99,7 @@ export class NightRunService {
         const passed = result.gatePass !== false && result.score >= options.minScore
         if (!passed) {
           if (options.onError === 'pause') {
+            report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分，阻断 ${result.rejected} 项`
             report.records.push({
               chapterNo,
               score: result.score,

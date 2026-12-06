@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { parseModelJson, repairJson } from '@inkcube/engine'
+import { normalizeSummaryPayload, parseModelJson, repairJson } from '@inkcube/engine'
 
 describe('模型 JSON 收尾解析', () => {
   it('原样解析正常 JSON', () => {
@@ -24,5 +24,26 @@ describe('模型 JSON 收尾解析', () => {
 
   it('没有 JSON 对象时抛可重试错误', () => {
     expect(() => parseModelJson('没有 JSON')).toThrow(InkError)
+  })
+})
+
+describe('摘要卡结构归一化', () => {
+  const summary = { 主线推进: '推进', cast: ['程砚'] }
+  const handoff = { nextChapter: 2, openThreads: ['铃声'], notes: '继续' }
+
+  it('顶层 handoff 原样通过', () => {
+    expect(normalizeSummaryPayload({ summary, handoff })).toEqual({ summary, handoff })
+  })
+
+  it('把 summary 内嵌套的 handoff 提升到顶层', () => {
+    const nested = { ...summary, handoff }
+    expect(normalizeSummaryPayload({ summary: nested })).toEqual({ summary, handoff })
+    expect(nested).not.toHaveProperty('handoff')
+  })
+
+  it('缺 summary 或 handoff 无法还原时拒绝', () => {
+    expect(() => normalizeSummaryPayload({ handoff })).toThrow(InkError)
+    expect(() => normalizeSummaryPayload({ summary, handoff: 'bad' })).toThrow(InkError)
+    expect(() => normalizeSummaryPayload(null)).toThrow(InkError)
   })
 })

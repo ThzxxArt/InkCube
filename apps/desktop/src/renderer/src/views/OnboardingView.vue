@@ -225,6 +225,7 @@ function goImport(): void {
 onMounted(() => {
   unsubscribeActivity =
     window.ink?.model?.onActivity((activity) => {
+      if (!activity) return
       if (activity.scope !== 'blueprint') return
       modelActivity.value = activity
     }) ?? null

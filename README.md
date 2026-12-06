@@ -5,8 +5,8 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-497%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.13%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Tests](https://img.shields.io/badge/tests-503%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.16%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
 [![Version](https://img.shields.io/badge/version-0.1.0-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **工程预览 · v0.1.0**：核心链路已经可运行，真实 DeepSeek 项目完成 3 章 P0–P9 归档与全模块系统测试，桌面安装包与多平台 CI 已通过。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.0**：真实 DeepSeek `deepseek-flash` 完成 6 章 P0–P9 全流程回归与 30 章旧项目兼容验收，三平台安装包由 CI 原生构建。它不是“一键出书机”，而是一个把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -310,7 +310,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（497 个 / 65 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（503 个 / 65 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（36 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -374,24 +374,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **497 个测试 / 65 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.13%** / 分支 **89.32%** / 函数 **97.07%** / 行 **97.13%** |
+| Vitest | **503 个测试 / 65 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.16%** / 分支 **89.37%** / 函数 **97.08%** / 行 **97.18%** |
 | Chromium E2E | **36 个**（24 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
-| CI | **14 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟 |
+| CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**真实 DeepSeek 全模块系统测试（2026-12-06）：**
+**v0.1.0 真实 DeepSeek 发行回归（2026-12-07）：**
 
-- 模型配置：`deepseek-v4-pro`，**1,048,576** 上下文 / **393,216** 最大输出，`stream=true`、`thinking=on`、`reasoning_effort=max`。
-- 全新项目《潮汐公证人》完成：蓝图、6 张章卡、3 章归档（第 1 章自动 P0–P9、第 2 章夜航、第 3 章人工 P5–P8，含 P6 语义修复回路）。
-- 全模块覆盖：8 类账本、6 种导出、导入、bundle 恢复、回滚/重新归档、插件安装/切换/卸载、轨迹回放、10 个 UI 页面与命令面板。
-- 系统测试覆盖 **163 项断言**：初始化/蓝图 **39**、单章生成 **25**、夜航 **8**、人工阶段 **35**、导出/恢复 **19**、插件/轨迹 **22**、UI **15**。首轮 8 项失败定位为 3 个根因；修复后第 1 章夜航归档、第 2 章自动修订归档、第 3 章语义修复归档，最终 3 章均为 `done`、阻断 0、控制台错误 0。
-- 每条真实模型 run 的 `stream` / `thinking` / `reasoning_effort` 与最终 `max_tokens` 均从轨迹逐条核对；`INV-TRACE` / `INV-SEQ` / `INV-TX` 全部通过。
-- 全项目 **44 次真实模型调用**、**118,454** 输入 + **409,071** 输出 tokens、成本 **201 分（¥2.01）**、**0 失败 run**；3 章分数 **118.5 / 115.5 / 116**，字数 **2,401 / 2,604 / 3,196**。这也说明 384K 是单次能力上限，不是每次请求应申请的目标值——44 次调用合计输出才 409K。
-- 自动修订与夜航均最多 3 轮；第 2 章在自动修订中修复“铜章戴上又摘下”的事实矛盾后归档，第 3 章通过 P6 语义修复回路归档。
-- 动态输出预算按阶段与产物规模计算：正文 2,940 + 推理 32,000，蓝图 4,300 + 32,000，50 章章卡最高 47,000 + 32,000；Agent YAML 只保留硬上限，成本守卫改为“实际花超才阻断”。
+- 模型配置：`deepseek-flash`，**1,048,576** 上下文 / **393,216** 最大输出，`stream=true`、`thinking=on`、`reasoning_effort=max`；真实 `/models` 探测、非流式补全与流式补全全部通过。
+- 全新项目《回声档案》完成 6 章 P0–P9 归档：**21,244 字**、均分 **118.33**、最低 **115.5**、阻断 **0**；第 1 章 3,010 字 / 116 分，第 2–6 章 3,366 / 3,470 / 4,522 / 3,796 / 3,080 字。
+- 第 1 章走 UI 实况生成：活动面板计时、思考字数、正文流式预览、呼吸灯与 P0–P9 灯带均有截图证据；第 2–4 章走单章全自动（含自动修订与人工定向修复）；第 5–6 章走夜航，夜航期间全局状态条显示“第 6 章 · 写操作锁定”，写 IPC 返回 `INK_PIPE_ALREADY_RUNNING`。
+- 全模块验收 **79/79 项断言**：6 章完整性、199 个 run 的 `INV-TRACE` / `INV-SEQ` / `INV-TX`、轨迹回放与报告、6 种导出、导入、bundle 恢复、项目复制、插件安装/切换/卸载、全文检索、事件流、检查点、备份、数据库维护、全量导出、诊断包、10 个 UI 页面、质量趋势图与命令面板。
+- 全项目 **199 次真实模型调用**、**256,681** 输入 + **738,884** 输出 tokens、缓存命中 0、成本 **678 分（¥6.78）**、**0 失败 run**、渲染器控制台错误 **0**。
+- 30 章旧项目《零号档案室》兼容验收：30 章 / **118,146 字** / 均分 **116.88**，导出、bundle 恢复、导入、插件与轨迹全部通过；历史评审阻断已按“有问题修内容”逐章回滚修复。
+- 动态输出预算按阶段与产物规模计算：正文按目标字数、章卡按章数、评审/语义/摘要按正文长度、账本按实体数；推理地板 max=48K、xhigh=20K、high/default=12K、low=6K、minimal=4K；总预算受 393,216 与 Agent 硬上限双重约束。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 

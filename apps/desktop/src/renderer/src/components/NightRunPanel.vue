@@ -143,6 +143,7 @@ function statusType(status: 'done' | 'skipped' | 'paused'): 'success' | 'warning
 onMounted(() => {
   unsubscribeActivity =
     window.ink?.model?.onActivity((event) => {
+      if (!event) return
       if (event.scope !== 'nightrun') return
       if (props.projectId && event.projectId !== props.projectId) return
       activity.value = event

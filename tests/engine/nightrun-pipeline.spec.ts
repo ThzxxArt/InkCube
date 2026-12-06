@@ -568,6 +568,20 @@ describe('night chapter pipeline', () => {
         ],
         verdict: 'fail',
       })
+      service.recordGateReport(root, 1, 'P5', {
+        pass: false,
+        blocking: [
+          {
+            gate: 'PG-03',
+            code: 'R-W-14',
+            severity: 'blocking',
+            message: '场景数不足 2',
+          },
+        ],
+        advisory: [],
+        evaluatedAt: new Date().toISOString(),
+        rulepackVersion: '1.0.0',
+      })
       let draftPrompt = ''
       const base = fakeModel()
       const capturing: NightModel = {
@@ -584,6 +598,7 @@ describe('night chapter pipeline', () => {
       expect(outcome.gatePass).toBe(true)
       expect(draftPrompt).toContain('SEM-05')
       expect(draftPrompt).toContain('存单位置前后矛盾')
+      expect(draftPrompt).toContain('场景数不足 2')
     } finally {
       service.closeAll()
     }

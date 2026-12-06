@@ -50,6 +50,7 @@ describe('night run', () => {
         costCents: 1,
       }))
       expect(paused.paused).toBe(true)
+      expect(paused.error).toContain('第 1 章未通过质量/门控')
       expect(paused.records.at(-1)?.status).toBe('paused')
 
       const attempts: number[] = []
@@ -122,6 +123,7 @@ describe('night run', () => {
         return { score: 130, words: 100, rejected: 0, costCents: 10 }
       })
       expect(report.paused).toBe(true)
+      expect(report.error).toContain('预算不足')
       expect(calls).toBe(1)
     } finally {
       close()

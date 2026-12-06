@@ -327,6 +327,56 @@ describe('workspace real project chain', () => {
     }
   })
 
+  it('INV-TX 不把后续章节更新的账本聚合文件误判为篡改', async () => {
+    const { root, service } = setup()
+    try {
+      const project = service.create(createInput(root))
+      service.saveDraft(root, 1, text())
+      await service.archive(root, 1, '雾', text(), 120)
+      const run = service.runs(root).find((item) => item.stage === 'P9')
+      expect(run).toBeTruthy()
+      writeFileSync(join(root, 'ledger/entities.yaml'), 'entities: []\n', 'utf8')
+      expect(service.verifyTrace(root, run!.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
+      expect(project.id).toBeTruthy()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('INV-TX 对重新归档前的旧事务只校验 journal 状态', async () => {
+    const { root, service } = setup()
+    try {
+      const project = service.create(createInput(root))
+      service.saveDraft(root, 1, text())
+      await service.archive(root, 1, '雾', text(), 120)
+      const firstRun = service.runs(root).find((item) => item.stage === 'P9')
+      expect(firstRun).toBeTruthy()
+      const revised = `${text()}\n\n他在雾里又走了一步。`
+      service.transitionStage(root, 1, 'P3', '重新归档测试')
+      service.saveDraft(root, 1, revised)
+      await service.archive(root, 1, '雾', revised, 121)
+      expect(service.verifyTrace(root, firstRun!.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
+      const latestRun = service.runs(root).find((item) => item.stage === 'P9')
+      expect(latestRun).toBeTruthy()
+      expect(service.verifyTrace(root, latestRun!.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
+      expect(project.id).toBeTruthy()
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('崩溃恢复状态可读、可确认，recoverAll 不残留锁定', () => {
     const { root, service } = setup()
     try {

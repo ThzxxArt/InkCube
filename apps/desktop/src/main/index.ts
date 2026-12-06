@@ -2549,12 +2549,13 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
       minScore: request.minScore,
       budgetCents: projectSettings.budgetCents,
     }
-    const estimate = Math.max(1, Math.ceil(nightBudget / chaptersToRun))
     const cost = workspace.costService(
       root,
       {
         projectCents: remaining,
-        chapterCents: estimate,
+        // 夜航的 CostService 跨章复用；若把单章预占当硬上限，第 2 章会被
+        // 第 1 章已花成本挤爆。这里用整夜预算做上限，单次调用仍受模型预算约束。
+        chapterCents: nightBudget,
         dayCents: nightBudget,
         nightCents: nightBudget,
       },

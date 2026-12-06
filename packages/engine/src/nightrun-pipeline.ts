@@ -12,7 +12,7 @@ import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
 import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
-import { parseModelJson } from './model-json.js'
+import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
 import type { ModelBudgetHint } from './model-budget.js'
@@ -146,6 +146,12 @@ export class NightChapterPipeline {
   ): Promise<NightChapterOutcome> {
     const { project, chapterNo, model } = input
     let spentCents = 0
+    // 修订前先抓取上一轮门控阻断；P0/P1/P2 会写新的 gate_result，
+    // 如果等到 draftContext 再读，最新记录已被这些通过阶段覆盖。
+    const priorGateIssues =
+      input.attempt > 1
+        ? this.workspace.issues(root, chapterNo).filter((issue) => issue.severity === 'blocking')
+        : []
     const progress = input.onProgress ?? (() => undefined)
     const stageEvent = input.onStage ?? (() => undefined)
     const mark = (
@@ -249,6 +255,7 @@ export class NightChapterPipeline {
       previousReview,
       input.contextTokens,
       input.maxOutputTokens,
+      priorGateIssues,
     )
     const draftResponse = await model.complete({
       purpose: 'draft',
@@ -755,6 +762,7 @@ export class NightChapterPipeline {
     previousReview: Record<string, unknown> | null,
     contextTokens?: number,
     maxOutputTokens?: number,
+    priorGateIssues: Array<{ code: string; message: string; gate?: string }> = [],
   ): ReturnType<typeof assembleContext> {
     const blocks: ContextBlock[] = []
     const summary = chapterNo > 1 ? this.workspace.readSummary(root, chapterNo - 1) : null
@@ -792,6 +800,7 @@ export class NightChapterPipeline {
         `- 硬性字数区间：${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）；建议写到 ${suggestedMin}–${suggestedMax} 字；不足 ${settings.wordsMin} 字必须补写场景，不得提前收束；达到 ${settings.wordsMax} 字必须立即收束到 hook，不得继续扩写`,
         '- 12–40 个自然段；单段 60–220 字；段间只空一行',
         '- 至少 2 个场景，用单独一行 *** 分隔',
+        '- 场景分隔符必须单独成行（*** / --- / ___ 均可），前后各空一行；修订时不得删除已有分隔符',
         '- 开头直接入戏；章末落实 hook',
         `- 章末最后一段必须原样包含章卡钩子：${plan.hook}`,
         `- 正文必须出现本章目标的前 6 个字：${plan.goal.slice(0, 6)}`,
@@ -887,6 +896,21 @@ export class NightChapterPipeline {
           2,
         )}`,
       })
+    }
+    if (attempt > 1) {
+      if (priorGateIssues.length > 0) {
+        blocks.push({
+          id: 'gate_issues',
+          kind: 'issues',
+          priority: 12,
+          required: true,
+          content: `上一轮确定性门控阻断（必须逐条修复，不能只改文风）：\n${priorGateIssues
+            .map(
+              (issue) => `- ${issue.code}${issue.gate ? ` / ${issue.gate}` : ''}: ${issue.message}`,
+            )
+            .join('\n')}`,
+        })
+      }
     }
     if (attempt > 1) {
       const previousCheck = this.workspace.readCheck(root, chapterNo)
@@ -991,7 +1015,8 @@ function summaryPrompt(project: ProjectSummary, chapterNo: number, draft: string
   return `为《${project.title}》第 ${chapterNo} 章生成归档摘要卡与交接。
 输出 JSON：
 {"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":${chapterNo + 1},"openThreads":[],"notes":""}}
-十个字段都必须非空。正文：
+十个字段都必须非空。handoff 必须与 summary 同级，不能放进 summary 内部。
+正文：
 ${draft}`
 }
 
@@ -1183,19 +1208,7 @@ function parseLedgerDelta(text: string): LedgerDeltaOperation[] {
 }
 
 function parseSummary(text: string): SummaryPayload {
-  const raw = extractJson(text) as { summary?: unknown; handoff?: unknown }
-  if (
-    !raw.summary ||
-    typeof raw.summary !== 'object' ||
-    !raw.handoff ||
-    typeof raw.handoff !== 'object'
-  ) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 summary/handoff')
-  }
-  return {
-    summary: raw.summary as Record<string, unknown>,
-    handoff: raw.handoff as Record<string, unknown>,
-  }
+  return normalizeSummaryPayload(extractJson(text))
 }
 
 function extractJson(text: string): unknown {

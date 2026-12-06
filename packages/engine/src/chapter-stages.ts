@@ -11,7 +11,7 @@ import {
   SCORE_DIMENSIONS,
 } from '@inkcube/domain'
 import { groundReview, parseReview, sanitizeGeneratedMarkdown } from './nightrun-pipeline.js'
-import { parseModelJson } from './model-json.js'
+import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import { scoreMachine } from './scoring.js'
 import type {
@@ -478,7 +478,7 @@ ${chapter.text}`,
       prompt: `为《${project.title}》第 ${chapterNo} 章生成 P8 摘要卡与交接。
 只输出 JSON：
 {"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":${chapterNo + 1},"openThreads":[],"notes":""}}
-十个字段都必须非空。正文：
+十个字段都必须非空。handoff 必须与 summary 同级，不能放进 summary 内部。正文：
 ${chapter.text}`,
       maxTokens: 2600,
       temperature: 0.4,
@@ -644,17 +644,9 @@ function parseSummary(text: string): {
   handoff: Record<string, unknown>
 } {
   const raw = extractJsonObject(text, '摘要卡')
-  const summary = (raw as { summary?: unknown }).summary
-  const handoff = (raw as { handoff?: unknown }).handoff
-  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 summary')
-  }
-  if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff)) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 handoff')
-  }
-  const card = summary as Record<string, unknown>
+  const parsed = normalizeSummaryPayload(raw)
   for (const field of SUMMARY_FIELDS) {
-    const value = card[field]
+    const value = parsed.summary[field]
     const valid = Array.isArray(value)
       ? value.length > 0
       : typeof value === 'string' && value.trim().length > 0
@@ -662,7 +654,7 @@ function parseSummary(text: string): {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `摘要卡缺字段：${field}`)
     }
   }
-  return { summary: card, handoff: handoff as Record<string, unknown> }
+  return parsed
 }
 
 function parseDelta(text: string): LedgerDeltaOperation[] {

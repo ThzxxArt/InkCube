@@ -160,9 +160,14 @@ let firstDirtyAt = 0
 
 async function refreshAncillary(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  const busy = sync.isBusy(projectId.value)
   const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRounds, nextOutline] =
     await Promise.all([
-      window.ink.outline.plan(projectId.value, chapterNo.value),
+      // outline.plan 是写通道：夜航/生成期间会被全局写锁拒绝。
+      // 运行中保留当前章卡，等阶段结束后的 dataChanged 再刷新。
+      busy
+        ? Promise.resolve(plan.value)
+        : window.ink.outline.plan(projectId.value, chapterNo.value),
       window.ink.chapter.issues(projectId.value, chapterNo.value),
       window.ink.chapter.compare(projectId.value, chapterNo.value),
       window.ink.worldbook.involved(projectId.value, chapterNo.value),
@@ -667,7 +672,7 @@ watch(runningPipeline, (event) => {
 })
 
 useDataRefresh(['chapter', 'pipeline'], async () => {
-  if (!projectId.value || generating.value || !window.ink) return
+  if (!projectId.value || generating.value || sync.isBusy(projectId.value) || !window.ink) return
   if (sync.last?.channel === 'ink:chapter:save-draft') return
   if (sync.last?.chapterNo !== undefined && sync.last.chapterNo !== chapterNo.value) return
   const previous = chapterStore.current?.text ?? ''
@@ -681,6 +686,7 @@ useDataRefresh(['chapter', 'pipeline'], async () => {
 onMounted(async () => {
   window.addEventListener('keydown', onShortcut)
   unsubscribeActivity = window.ink?.model?.onActivity((activity) => {
+    if (!activity) return
     if (activity.scope !== 'chapter') return
     if (projectId.value && activity.projectId !== projectId.value) return
     if (activity.chapterNo !== undefined && activity.chapterNo !== chapterNo.value) return

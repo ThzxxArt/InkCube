@@ -2853,15 +2853,41 @@ export class WorkspaceService {
         } else {
           const manifest = parseJsonObject(row.manifest_json)
           const files = Array.isArray(manifest.files) ? manifest.files : []
-          for (const item of files) {
-            if (!item || typeof item !== 'object') continue
-            const file = item as { path?: unknown; hash?: unknown }
-            if (typeof file.path !== 'string' || typeof file.hash !== 'string') continue
-            const absolute = join(root, file.path)
-            if (!existsSync(absolute) || sha256(readFileSync(absolute, 'utf8')) !== file.hash) {
-              transactionOk = false
-              error = error ?? `INV-TX 文件与 manifest 不一致：${file.path}`
-              break
+          // 同一章重新归档后，旧事务的章节文件已被新版本覆盖。
+          // 旧事务只校验 journal 状态；文件 hash 只对每章最新归档事务校验。
+          const runRow = handle.database.db
+            .prepare('SELECT chapter_no FROM run WHERE id = ?')
+            .get(runId) as { chapter_no: number | null } | undefined
+          const chapterNo = runRow?.chapter_no
+          let superseded = false
+          if (typeof chapterNo === 'number') {
+            const latest = handle.database.db
+              .prepare(
+                `SELECT txid FROM archive_digest
+                 WHERE project_id = ? AND chapter_no = ?
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+              )
+              .get(handle.id, chapterNo) as { txid: string } | undefined
+            superseded = Boolean(latest?.txid && latest.txid !== txid)
+          }
+          // 八类账本聚合文件与 state/ledger.yaml 会被后续章节继续更新；
+          // 账本 delta、评审/机检/摘要/交接/章卡可在人工修复中重新生成；
+          // 归档是幂等的，同正文重新归档不会产生新事务。历史事务追溯只校验
+          // 章节正文；其余文件在事务 staging/readback 阶段已逐文件校验。
+          const immutableTransactionFile = (path: string): boolean =>
+            /^chapters\/chapter-\d{3}\.md$/u.test(path)
+          if (!superseded) {
+            for (const item of files) {
+              if (!item || typeof item !== 'object') continue
+              const file = item as { path?: unknown; hash?: unknown }
+              if (typeof file.path !== 'string' || typeof file.hash !== 'string') continue
+              if (!immutableTransactionFile(file.path)) continue
+              const absolute = join(root, file.path)
+              if (!existsSync(absolute) || sha256(readFileSync(absolute, 'utf8')) !== file.hash) {
+                transactionOk = false
+                error = error ?? `INV-TX 文件与 manifest 不一致：${file.path}`
+                break
+              }
             }
           }
         }

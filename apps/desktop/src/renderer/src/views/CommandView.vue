@@ -197,6 +197,7 @@ async function saveBlueprint(): Promise<void> {
 onMounted(() => {
   unsubscribeActivity =
     window.ink?.model?.onActivity((activity) => {
+      if (!activity) return
       if (activity.scope !== 'blueprint') return
       if (projectId.value && activity.projectId !== projectId.value) return
       blueprintActivity.value = activity

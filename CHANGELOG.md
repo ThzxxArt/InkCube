@@ -4,9 +4,13 @@
 
 ## [Unreleased]
 
+（暂无）
+
+## [0.1.0] - 2026-12-07
+
 ### Changed
 
-- 版本基线回退至 **0.1.0**；本地与远程 tags、GitHub Releases 已清空。
+- 版本基线保持 **0.1.0**；本版为第一个正式发行版，tag、GitHub Release 与三平台安装包由 CI 统一发布。
 
 ### Fixed
 
@@ -17,6 +21,10 @@
 - **可选无人值守**：新增 `unattendedMode`，开启后自动通过 G-B 蓝图确认与 G-C 归档抽查；默认关闭，闸门失败仍会停止，不会无限重试。
 - **全局写锁**：整章生成、人工阶段、夜航、蓝图运行期间，所有写 IPC 统一锁定并返回 `INK_PIPE_ALREADY_RUNNING`；稿件台正文只读、阶段按钮禁用，标准操作区置灰，只放行中止按钮。人工阶段模型调用接入流式活动事件，不再显示“正文 0 字 / 思考 0 字”。
 - **机检误报修复**：场景分隔同时接受 `***` 与 Markdown `---`；已销毁物品被“没有/不见/已销毁”等否定句提及时不再触发 R-C-07 复活误报。
+- **摘要卡结构容错**：真实模型偶发把 `handoff` 嵌进 `summary`，导致 P8 明明生成了完整摘要却被判“缺 summary/handoff”；解析器现在只在结构可安全还原时把嵌套 `handoff` 提升到顶层，并在摘要提示词中明确 `handoff` 必须与 `summary` 同级，不补造任何缺失字段。
+- **夜航门控修复回路**：PG-03 场景分隔同时接受 `***`、`---`、`___` 与 `* * *`；自动修订上下文现在注入上一轮确定性门控阻断（如“场景数不足 2”），不再只带评审 issue；夜航暂停会写明章号、分数与阻断数，不再显示 `unknown`；夜航跨章预算改为整夜上限，第 2 章不再被第 1 章已花成本挤爆，预占失败也会留下可读原因。
+- **INV-TX 追溯语义**：八类账本聚合文件与 `state/ledger.yaml` 会被后续章节合法更新，归档追溯不再把当前文件 hash 与历史 manifest 直接比较；章节正文、章卡、评审、机检、摘要、交接与账本 delta 等不可变产物仍逐文件校验，事务 staging/readback 阶段保持逐文件校验。
+- **渲染层事件健壮性**：模型活动、数据变更与阶段进度监听增加空值保护；夜航期间稿件台不再调用 `outline.plan` 写通道，避免被全局写锁拒绝后产生空 pageerror。
 - **质量台评分趋势重做**：纵轴改为围绕真实分数动态取值，不再把 110–125 分挤在 0–150 坐标顶部；新增纵轴刻度、章节横轴、实际门槛虚线及标签、图例、图注与数据点悬停提示；趋势面板改为全宽。
 - **协作式中止**：单章生成第一次点中止只登记请求，当前 P 阶段完成并落盘后在阶段边界停止；再次点击才强制中止。全局状态条与稿件台都提供中止入口；P9 归档开始后允许完成，避免半归档。
 - **价格统一人民币**：模型价格、设置页与成本栏统一为人民币元/百万 tokens；DeepSeek 采用官方 2026-12 高峰价（flash 入 2 / 出 8 / 命中 0.04，v4-pro 入 9 / 出 27 / 命中 0.30，闲时减半），Provider 目录美元价按 1 USD = 7.2 CNY 折算；成本计算现在会使用缓存命中 token 与命中价。
@@ -72,7 +80,7 @@
 - **数据安全与设置**：新建项目拒绝非空目录；数据库 `user_version` 高于代码时拒绝打开；目标章数不得低于已有最大章号；新增“校验并压缩数据库”IPC 与 UI；每日首次启动自动 `VACUUM INTO` 备份（按项目 ID 区分、保留 7 份）；全部数据导出包含插件状态/授权/审计。
 - **导入与交互补全**：Markdown `# 第N章` 标题可切分，导入字数改用统一 `countChars`；放弃伏笔强制 ≥10 字理由；开书向导新增 8 个灵感骰子与风格严格模式；书籍导入可选题材/平台/风格包；夜航按目标章数截断并回传异常原因；全局快捷键补齐提交/评审/夜航；轨迹台支持从被裁剪块回源到正文/设定/章卡。
 - **系统测试补全**：新增 9 个 headless CLI 全命令链路测试（version / rules / schema / count / lint / 四种导出 / import 预览与追加落盘 / report / bundle / restore / submission / 失败路径 / 非法用法）；新增 IPC 通道完整性契约检查；新增真实 Electron 端到端测试（开书向导、编辑器自动保存、IPC 工作流、插件启停、备份 / 诊断 / 全量导出、恢复 / 删除、单实例锁）。修复 `.inkproject` 还原沿用旧项目 ID 导致同一书架 ID 冲突、按 ID 操作误命中或误删原项目的问题；还原时同步换发所有表的 `project_id` 并校验外键。
-- **测试基线**：497 个 Vitest / 65 文件；36 个 Chromium E2E（24 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.13% / 分支 89.32% / 函数 97.07% / 行 97.13%。
+- **测试基线**：503 个 Vitest / 65 文件；36 个 Chromium E2E（24 交互 + 12 视觉）；真实 Electron 4 个测试（20 张 1280×900 页面基线 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 3 种宽度 × 10 页布局断言 + 开书/编辑/恢复全流程）；覆盖率语句 96.16% / 分支 89.37% / 函数 97.08% / 行 97.18%。
 - **Provider 接口补齐**：四类 Provider 全部支持 SSE 流式与非流式聚合；DeepSeek Chat/Responses 区分 `thinking.type`、`reasoning_effort`、`reasoning.effort` 与 `max_tokens`/`max_output_tokens`；OpenAI Chat/Responses 分别使用 `reasoning_effort`/`reasoning.effort` 与 `max_completion_tokens`；Anthropic 支持 adaptive / manual budget thinking、`output_config.effort` 与 `thinking_delta`；OpenCode 三种 family 透传对应字段。流式解析覆盖 OpenAI Chat、OpenAI Responses 语义事件、Anthropic Messages SSE 与 `[DONE]`/错误帧/usage 聚合；推理内容写入轨迹 assistant 事件。设置页新增流式开关、思考模式、reasoning effort、Anthropic thinking budget/display；“测试连接”会真实发送最小非流式与流式补全。DeepSeek 默认模型更新为 `deepseek-flash` / `deepseek-v4-pro`。真实 Agnes 网关实测矩阵见 `docs/provider-compatibility.md`。
 - **测试基线（历史）**：基线从 410 个 Vitest / 26 个 Chromium E2E 增长到本轮 422 / 27；历史覆盖率记录见上方最新一条。
 
@@ -157,7 +165,7 @@
 - M3：8 角色 Agent Runtime、子代理、夜航、预算守卫。
 - M4：插件市场、官方插件 10 个、EPUB/DOCX 导出。
 
-## [0.1.0] - 2026-12-03
+## [0.1.0-alpha] - 2026-12-03
 
 ### Added
 
@@ -175,5 +183,7 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/commits/main
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
+[0.1.0-alpha]: https://github.com/ThzxxArt/InkCube/commits/main
 

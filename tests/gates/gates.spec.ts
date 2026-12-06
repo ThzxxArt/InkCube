@@ -572,6 +572,20 @@ describe('15 门控 × 4 夹具', () => {
     }
   })
 
+  it('PG-03 接受 ***、---、___ 与 * * * 场景分隔', () => {
+    for (const separator of ['***', '---', '___', '* * *']) {
+      const context = baseContext()
+      context.text = context.text.replace('\n\n***\n\n', `\n\n${separator}\n\n`)
+      const blocking = evaluateGate('PG-03', context).filter((item) => item.severity === 'blocking')
+      expect(blocking, separator).toHaveLength(0)
+    }
+    const missing = baseContext()
+    missing.text = missing.text.replace('\n\n***\n\n', '\n\n')
+    expect(
+      evaluateGate('PG-03', missing).filter((item) => item.severity === 'blocking'),
+    ).toHaveLength(1)
+  })
+
   it('P1 校验世界规则产物，不要求章卡节拍', () => {
     const context = baseContext('P1')
     context.plan = undefined

@@ -30,12 +30,14 @@ export const useSyncStore = defineStore('sync', () => {
     if (bound || typeof window === 'undefined' || !window.ink) return
     bound = true
     window.ink.sync?.onChanged((event) => {
+      if (!event?.scopes) return
       last.value = event
       for (const scope of event.scopes) {
         if (scope in versions) versions[scope] += 1
       }
     })
     window.ink.pipeline?.onProgress((event) => {
+      if (!event) return
       pipelineByChapter[`${event.projectId}:${event.chapterNo}`] = event
       // 开始阶段只驱动灯带；完成/失败才触发页面失效刷新。
       if (event.status !== 'running') {

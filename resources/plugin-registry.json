@@ -1,6 +1,6 @@
 {
   "schema": "inkcube/registry@1",
-  "generatedAt": "2026-12-03T00:00:00.000Z",
+  "generatedAt": "2026-12-06T00:00:00.000Z",
   "plugins": [
     {
       "id": "ink-plugin-gatepack-webnovel",
