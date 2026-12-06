@@ -4,6 +4,7 @@
   --ink-layout-drawer: 380px;
   --ink-layout-dock: 92px;
   --ink-layout-gap: 12px;
+  --ink-modal-gutter: clamp(16px, 3.5vh, 32px);
 }
 
 *,
@@ -1322,6 +1323,42 @@ kbd {
   font-size: 11px;
 }
 
+.n-modal {
+  max-height: calc(100vh - var(--ink-modal-gutter) * 2);
+  max-height: calc(100dvh - var(--ink-modal-gutter) * 2);
+  margin: var(--ink-modal-gutter) auto !important;
+}
+
+.n-modal.n-card {
+  overflow: hidden;
+}
+
+.n-dialog {
+  max-height: calc(100vh - var(--ink-modal-gutter) * 2);
+  max-height: calc(100dvh - var(--ink-modal-gutter) * 2);
+  overflow-y: auto;
+}
+
+.n-modal > .n-card-header,
+.n-modal > .n-card__footer {
+  flex: 0 0 auto;
+}
+
+.n-modal > .n-card-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.n-modal > .n-card-content > :first-child {
+  margin-top: 0;
+}
+
+.n-modal > .n-card-content > :last-child {
+  margin-bottom: 0;
+}
+
 .entity-modal {
   width: min(720px, calc(100vw - 32px)) !important;
 }
@@ -1888,11 +1925,6 @@ html {
 
 .submission-report .data-table {
   margin: 0;
-}
-
-.submission-modal .n-card__content {
-  max-height: calc(100vh - 120px);
-  overflow: auto;
 }
 
 .gate-pill {

@@ -85,6 +85,28 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       })
     }
 
+    const assertModalFraming = async (selector: string): Promise<void> => {
+      const framing = await page.evaluate((modalSelector) => {
+        const modal = document.querySelector<HTMLElement>(modalSelector)
+        if (!modal) return null
+        const rect = modal.getBoundingClientRect()
+        const content = modal.querySelector<HTMLElement>('.n-card-content')
+        return {
+          top: rect.top,
+          bottom: window.innerHeight - rect.bottom,
+          contentScrollable: content ? content.scrollHeight > content.clientHeight : false,
+          contentOverflowY: content ? getComputedStyle(content).overflowY : '',
+        }
+      }, selector)
+      expect(framing, `${selector} 应存在`).not.toBeNull()
+      if (!framing) return
+      expect(framing.top, `${selector} 顶部安全边距`).toBeGreaterThanOrEqual(16)
+      expect(framing.bottom, `${selector} 底部安全边距`).toBeGreaterThanOrEqual(16)
+      if (framing.contentScrollable) {
+        expect(framing.contentOverflowY, `${selector} 超高内容应内部滚动`).toBe('auto')
+      }
+    }
+
     const assertLayout = async (name: string): Promise<void> => {
       const layout = await page.evaluate(() => {
         const main = document.querySelector<HTMLElement>('.main-stage')
@@ -173,6 +195,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await page.getByRole('button', { name: '查看/编辑蓝图' }).click()
     await expect(page.locator('.blueprint-modal')).toContainText('G-B 蓝图编辑')
     await expect(page.locator('.blueprint-editor')).toContainText('巡夜人')
+    await assertModalFraming('.blueprint-modal')
     await screenshot('17-blueprint-editor')
     await page.locator('.blueprint-modal').getByRole('button', { name: '取消' }).click()
 
@@ -183,6 +206,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('03-manuscript')
     await page.getByRole('button', { name: '查看版本' }).click()
     await page.waitForSelector('.revision-modal')
+    await assertModalFraming('.revision-modal')
     await screenshot('14-manuscript-revision')
     await page.locator('.revision-modal').getByRole('button', { name: '关闭' }).click()
 
@@ -195,11 +219,13 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('05-worldbook')
     await page.getByRole('button', { name: '改状态' }).first().click()
     await expect(page.locator('.entity-modal')).toContainText('伏笔状态机')
+    await assertModalFraming('.entity-modal')
     await screenshot('18-foreshadow-state')
     await page.locator('.entity-modal').getByRole('button', { name: '取消' }).click()
     await page.getByRole('button', { name: '时间线' }).click()
     await page.getByRole('button', { name: '补录当前账本' }).click()
     await expect(page.locator('.entity-modal')).toContainText('账本条目纠正')
+    await assertModalFraming('.entity-modal')
     await screenshot('19-ledger-correction')
     await page.locator('.entity-modal').getByRole('button', { name: '取消' }).click()
     await page.getByRole('button', { name: '扫描冲突' }).click()
@@ -221,9 +247,11 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('06-quality')
     await page.getByRole('button', { name: '生成投稿包' }).first().click()
     await page.waitForSelector('.submission-modal')
+    await assertModalFraming('.submission-modal')
     await screenshot('15-submission-modal')
     await page.locator('.submission-modal').getByRole('button', { name: '生成投稿包' }).click()
     await expect(page.locator('.submit-summary')).toContainText('/19')
+    await assertModalFraming('.submission-modal')
     await page
       .locator('.n-message')
       .first()
@@ -242,6 +270,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('08-plugins')
     await page.getByRole('button', { name: '权限详情' }).first().click()
     await expect(page.locator('.entity-modal')).toContainText('ink-plugin')
+    await assertModalFraming('.entity-modal')
     await screenshot('13-plugin-detail')
     await page.getByRole('button', { name: '关闭' }).click()
 
