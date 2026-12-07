@@ -11,7 +11,12 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { InkError, GENRES, PLATFORMS, STYLE_PACKS } from '@inkcube/contract'
-import type { CreateProjectInput, ProjectSummary } from '@inkcube/contract'
+import type {
+  CreateProjectInput,
+  ProjectMeta,
+  ProjectMetaInput,
+  ProjectSummary,
+} from '@inkcube/contract'
 import { openDatabase, type InkDatabase } from '@inkcube/store'
 
 const ROOT_ENTRIES = [
@@ -92,6 +97,7 @@ export class ProjectService {
   create(input: CreateProjectInput): ProjectHandle {
     validateInput(input)
     const rootPath = resolve(input.rootPath)
+    const meta = normalizeProjectMeta(input.meta)
     if (existsSync(join(rootPath, 'inkcube.db'))) {
       throw new InkError('INK_PROJECT_EXISTS', `项目已存在：${rootPath}`)
     }
@@ -131,8 +137,9 @@ export class ProjectService {
         .prepare(
           `INSERT INTO project
            (id, title, genre, platform, style_pack, quotes, words_min, words_max,
-            total_chapters, min_score, budget_cents, root_path, created_at, schema_version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            total_chapters, min_score, budget_cents, root_path, created_at, schema_version,
+            meta_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -149,6 +156,7 @@ export class ProjectService {
           rootPath,
           new Date().toISOString(),
           1,
+          JSON.stringify(meta),
         )
       return {
         id,
@@ -252,6 +260,73 @@ export class ProjectService {
       database.close()
     }
   }
+}
+
+const META_LIMITS = {
+  author: 80,
+  premise: 2000,
+  sellingPoint: 1000,
+  targetAudience: 100,
+  pov: 100,
+  mainline: 2000,
+  rhythm: 500,
+  updateCadence: 100,
+  notes: 4000,
+} as const
+
+export function emptyProjectMeta(): ProjectMeta {
+  return {
+    author: '',
+    tags: [],
+    premise: '',
+    sellingPoint: '',
+    targetAudience: '',
+    pov: '',
+    mainline: '',
+    rhythm: '',
+    referenceWorks: [],
+    forbidden: [],
+    updateCadence: '',
+    notes: '',
+  }
+}
+
+export function normalizeProjectMeta(input?: ProjectMetaInput | null): ProjectMeta {
+  const raw = input && typeof input === 'object' ? input : {}
+  return {
+    author: text(raw.author, META_LIMITS.author),
+    tags: textList(raw.tags, 12, 32),
+    premise: text(raw.premise, META_LIMITS.premise),
+    sellingPoint: text(raw.sellingPoint, META_LIMITS.sellingPoint),
+    targetAudience: text(raw.targetAudience, META_LIMITS.targetAudience),
+    pov: text(raw.pov, META_LIMITS.pov),
+    mainline: text(raw.mainline, META_LIMITS.mainline),
+    rhythm: text(raw.rhythm, META_LIMITS.rhythm),
+    referenceWorks: textList(raw.referenceWorks, 12, 100),
+    forbidden: textList(raw.forbidden, 20, 120),
+    updateCadence: text(raw.updateCadence, META_LIMITS.updateCadence),
+    notes: text(raw.notes, META_LIMITS.notes),
+  }
+}
+
+export function parseProjectMeta(raw: unknown): ProjectMeta {
+  if (typeof raw === 'string') {
+    try {
+      return normalizeProjectMeta(JSON.parse(raw) as ProjectMetaInput)
+    } catch {
+      return emptyProjectMeta()
+    }
+  }
+  return normalizeProjectMeta(raw as ProjectMetaInput | null)
+}
+
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+
+function textList(value: unknown, maxItems: number, maxLength: number): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.map((item) => text(item, maxLength)).filter(Boolean))].slice(0, maxItems)
 }
 
 function validateInput(input: CreateProjectInput): void {

@@ -35,6 +35,22 @@ describe('store branches', () => {
     }
   })
 
+  it('真实迁移把项目表升级到 v2 并保留旧行默认档案', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'inkcube-migrate-v2-'))
+    const path = join(directory, 'migrate.db')
+    const database = openDatabase({ path })
+    try {
+      const version = database.db.pragma('user_version', { simple: true })
+      expect(version).toBe(2)
+      const columns = database.db.prepare('PRAGMA table_info(project)').all() as Array<{
+        name: string
+      }>
+      expect(columns.map((column) => column.name)).toContain('meta_json')
+    } finally {
+      database.close()
+    }
+  })
+
   it('表 / 索引 / 账本数量不匹配时抛错', () => {
     for (const sql of [syntheticSql(1, 0, 0), syntheticSql(26, 4, 8), syntheticSql(26, 5, 7)]) {
       const database = openDatabase({ migrationsDir: migrationDir(sql) })
@@ -132,7 +148,7 @@ describe('store branches', () => {
     const directory = mkdtempSync(join(tmpdir(), 'inkcube-too-new-'))
     const path = join(directory, 'future.db')
     const database = openDatabase({ path })
-    database.db.pragma('user_version = 2')
+    database.db.pragma('user_version = 3')
     database.close()
     expect(() => openDatabase({ path })).toThrow(InkError)
     try {

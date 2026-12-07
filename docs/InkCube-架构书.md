@@ -595,7 +595,7 @@ loop:
 
 > 为什么不是"纯 YAML"（参考引擎做法）或"纯 DB"：纯 YAML 在 600 章时 `status` 需要扫描 1MB+ 文本（参考引擎自己披露过 p95 1.7s 的问题），纯 DB 则让作者失去可 git、可手改、可迁移的文本资产。**文件为真相 + DB 为索引**是长篇场景的最优折中。
 
-### 9.2 核心表（节选 DDL，完整版见 `migrations/0001_init.sql`）
+### 9.2 核心表（节选 DDL，完整版见 `migrations/0001_init.sql` + `0002_project_meta.sql`）
 
 ```sql
 PRAGMA journal_mode=WAL;
@@ -616,7 +616,8 @@ CREATE TABLE project (
   budget_cents  INTEGER NOT NULL DEFAULT 3000,
   root_path     TEXT NOT NULL UNIQUE,
   created_at    TEXT NOT NULL,
-  schema_version INTEGER NOT NULL DEFAULT 1
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  meta_json     TEXT NOT NULL DEFAULT '{}'  -- v2：作者/标签/故事定位/蓝图偏好
 );
 
 CREATE TABLE chapter (

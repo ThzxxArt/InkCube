@@ -458,6 +458,37 @@ test('模型设置支持本地无认证预设与能力覆盖', async ({ page }) 
   )
 })
 
+test('开书向导铺满主舞台并实时预览创作档案', async ({ page }) => {
+  await page.goto('/#/onboarding')
+  await page.waitForSelector('.wizard-panel')
+  const panel = await page.locator('.wizard-panel').boundingBox()
+  const stage = await page.locator('.main-stage').boundingBox()
+  expect(panel?.width ?? 0).toBeGreaterThan((stage?.width ?? 0) * 0.85)
+  expect(
+    await page
+      .locator('.wizard-layout')
+      .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length),
+  ).toBe(2)
+
+  await page.locator('.field', { hasText: '作者笔名' }).locator('input').fill('夜航员')
+  await page
+    .locator('.field', { hasText: '项目目录' })
+    .getByRole('button', { name: '选择' })
+    .click()
+  await expect(page.locator('.wizard-preview')).toContainText('夜航员')
+  await page.getByRole('button', { name: '下一步' }).click()
+  await page
+    .locator('.field', { hasText: '一句话 premise' })
+    .locator('textarea')
+    .fill('一个巡夜人在账本最后一页看见自己的名字。')
+  await page.locator('.field', { hasText: '主线目标' }).locator('textarea').fill('追查妹妹失踪')
+  await expect(page.locator('.wizard-preview')).toContainText(
+    '一个巡夜人在账本最后一页看见自己的名字。',
+  )
+  await expect(page.locator('.wizard-preview')).toContainText('男频读者')
+  await expect(page.locator('.wizard-preview')).toContainText('日更 4000 字')
+})
+
 test('禁用插件后侧边栏插件视图保持固定，插件页面下线', async ({ page }) => {
   await page.goto('/#/plugins')
   await page.waitForSelector('.plugin-card')

@@ -41,6 +41,14 @@ function createInput(root: string) {
     wordsMax: 2000,
     budgetCents: 3000,
     rootPath: root,
+    meta: {
+      author: '夜航员',
+      tags: ['雾港', '账本'],
+      premise: '巡夜人在账本最后一页看见自己的名字。',
+      targetAudience: '男频悬疑读者',
+      pov: '第三人称限制视角',
+      updateCadence: '日更 4000 字',
+    },
   }
 }
 
@@ -59,6 +67,13 @@ describe('workspace real project chain', () => {
       const detail = service.detail(root)
       expect(detail.health).toBe('green')
       expect(detail.wordsMin).toBe(10)
+      expect(detail.meta).toMatchObject({
+        author: '夜航员',
+        tags: ['雾港', '账本'],
+        targetAudience: '男频悬疑读者',
+        pov: '第三人称限制视角',
+        updateCadence: '日更 4000 字',
+      })
       expect(detail.recovery.needsHumanReview).toBe(false)
       expect(service.confirmStyle(root).stylePack).toBe('cold-suspense')
       expect(readFileSync(join(root, 'state/style-gate.yaml'), 'utf8')).toContain('confirmedAt')
@@ -99,6 +114,10 @@ describe('workspace real project chain', () => {
         rootPath: copyRoot,
       })
       expect(copied.title).toBe('雾港档案·副本')
+      expect(service.detail(copyRoot).meta).toMatchObject({
+        author: '夜航员',
+        tags: ['雾港', '账本'],
+      })
       expect(readFileSync(join(copyRoot, 'outline/blueprint.yaml'), 'utf8')).toContain('雾港')
       expect(service.outline(copyRoot)).toHaveLength(1)
       expect(readFileSync(join(copyRoot, 'plans/ch001.chapter.yaml'), 'utf8')).toContain('找到账本')

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
@@ -25,7 +25,7 @@ export interface OpenDatabaseOptions {
 }
 
 const SOURCE_MIGRATIONS_DIR = fileURLToPath(new URL('../../../migrations', import.meta.url))
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 function defaultMigrationsDir(): string {
   const resourcesPath = (process as unknown as { resourcesPath?: string }).resourcesPath
@@ -75,15 +75,32 @@ export class InkDatabase {
   }
 
   private migrate(migrationsDir: string): void {
-    const file = `${migrationsDir}/0001_init.sql`
-    let sql: string
-    try {
-      sql = readFileSync(file, 'utf8')
-    } catch (error) {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取迁移文件：${file}`, error)
+    const current = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    const files = (() => {
+      try {
+        return readdirSync(migrationsDir)
+          .filter((name) => /^\d{4}_.+\.sql$/u.test(name))
+          .sort()
+      } catch (error) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取迁移目录：${migrationsDir}`, error)
+      }
+    })()
+    if (files.length === 0) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `迁移目录没有 SQL 文件：${migrationsDir}`)
     }
-    this.db.exec(sql)
-    this.db.pragma(`user_version = ${SCHEMA_VERSION}`)
+    for (const name of files) {
+      const version = Number(name.slice(0, 4))
+      if (!Number.isInteger(version) || version <= current || version > SCHEMA_VERSION) continue
+      const file = `${migrationsDir}/${name}`
+      let sql: string
+      try {
+        sql = readFileSync(file, 'utf8')
+      } catch (error) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取迁移文件：${file}`, error)
+      }
+      this.db.exec(sql)
+      this.db.pragma(`user_version = ${version}`)
+    }
   }
 
   private names(type: 'table' | 'index'): string[] {

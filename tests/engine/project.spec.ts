@@ -43,10 +43,50 @@ describe('project service (FR-PRJ-01/02)', () => {
         .get(handle.id) as {
         root_path: string
         schema_version: number
+        meta_json: string
       }
       expect(row.root_path).toBe(root)
       expect(row.schema_version).toBe(1)
+      expect(JSON.parse(row.meta_json)).toMatchObject({ author: '', tags: [] })
       expect(handle.database.stats().tables).toBe(26)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('创作档案落库、去重与长度收敛', () => {
+    const root = join(tempProject(), 'book')
+    const handle = new ProjectService().create({
+      ...input(root),
+      meta: {
+        author: '夜航员',
+        tags: ['港口', '港口', '账本'],
+        premise: '一句话前提',
+        sellingPoint: '卖点',
+        targetAudience: '男频悬疑读者',
+        pov: '第三人称限制视角',
+        mainline: '主线',
+        rhythm: '稳健推进',
+        referenceWorks: ['对标一', '对标二'],
+        forbidden: ['不写系统流'],
+        updateCadence: '日更 4000 字',
+        notes: '所有反转都要有物证',
+      },
+    })
+    try {
+      const row = handle.database.db
+        .prepare('SELECT meta_json FROM project WHERE id = ?')
+        .get(handle.id) as { meta_json: string }
+      expect(JSON.parse(row.meta_json)).toMatchObject({
+        author: '夜航员',
+        tags: ['港口', '账本'],
+        targetAudience: '男频悬疑读者',
+        pov: '第三人称限制视角',
+        referenceWorks: ['对标一', '对标二'],
+        forbidden: ['不写系统流'],
+        updateCadence: '日更 4000 字',
+        notes: '所有反转都要有物证',
+      })
     } finally {
       handle.close()
     }

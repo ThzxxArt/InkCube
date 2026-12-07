@@ -182,6 +182,23 @@ export interface PipelineStatus {
   updatedAt: string
 }
 
+export interface ProjectMeta {
+  author: string
+  tags: string[]
+  premise: string
+  sellingPoint: string
+  targetAudience: string
+  pov: string
+  mainline: string
+  rhythm: string
+  referenceWorks: string[]
+  forbidden: string[]
+  updateCadence: string
+  notes: string
+}
+
+export type ProjectMetaInput = Partial<ProjectMeta>
+
 export interface CreateProjectInput {
   title: string
   genre: Genre
@@ -192,6 +209,8 @@ export interface CreateProjectInput {
   wordsMax: number
   budgetCents: number
   rootPath: string
+  /** 创作档案：作者、标签、故事定位与蓝图偏好；全部可选。 */
+  meta?: ProjectMetaInput
 }
 
 export interface ProjectSummary {
@@ -228,6 +247,8 @@ export interface ProjectDetail extends ProjectSummary {
   scoredChapters: number
   health: ProjectHealth
   recovery: RecoveryStatus
+  /** 创作档案；旧项目缺失时返回空值。 */
+  meta?: ProjectMeta
 }
 
 export interface ProjectSettingsInput {
@@ -761,6 +782,12 @@ export interface BlueprintRequest {
   volumeCount?: number
   mainline?: string
   rhythm?: string
+  targetAudience?: string
+  pov?: string
+  referenceWorks?: string[]
+  forbidden?: string[]
+  notes?: string
+  tags?: string[]
   preserveEdits?: boolean
   drafterModel?: string
 }

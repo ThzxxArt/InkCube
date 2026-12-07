@@ -82,7 +82,12 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     await expect(page.locator('.field', { hasText: '项目目录' }).locator('input')).toHaveValue(
       projectRoot,
     )
+    await page.locator('.field', { hasText: '作者笔名' }).locator('input').fill('夜航员')
     await page.getByRole('button', { name: '下一步' }).click()
+    await page
+      .locator('.field', { hasText: '一句话 premise' })
+      .locator('textarea')
+      .fill('一个巡夜人在账本最后一页看见自己的名字。')
     await page.getByRole('button', { name: '下一步' }).click()
     await page.locator('.switch-row .n-checkbox').click()
     await page.getByRole('button', { name: '下一步' }).click()
@@ -93,6 +98,13 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     })
     const projectId = (page.url().split('#')[1] ?? '').split('/')[2]!
     expect(projectId).toMatch(/^[0-9a-f-]{36}$/u)
+    const projectMeta = await page.evaluate(async (id) => {
+      const ink = (globalThis as unknown as { ink: InkBridge }).ink
+      return (await ink.project.detail(id)).meta
+    }, projectId)
+    expect(projectMeta?.author).toBe('夜航员')
+    expect(projectMeta?.premise).toContain('账本最后一页')
+    expect(projectMeta?.tags).toEqual([])
     await expect(page.locator('.page-header')).toContainText('指挥台')
     expect(existsSync(join(projectRoot, 'inkcube.db'))).toBe(true)
 

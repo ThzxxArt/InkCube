@@ -22,6 +22,21 @@ const genre = z.enum(GENRES)
 const platform = z.enum(PLATFORMS)
 const stylePack = z.enum(STYLE_PACKS)
 
+const projectMeta = z.object({
+  author: z.string().max(80).optional(),
+  tags: z.array(z.string().max(32)).max(12).optional(),
+  premise: z.string().max(2000).optional(),
+  sellingPoint: z.string().max(1000).optional(),
+  targetAudience: z.string().max(100).optional(),
+  pov: z.string().max(100).optional(),
+  mainline: z.string().max(2000).optional(),
+  rhythm: z.string().max(500).optional(),
+  referenceWorks: z.array(z.string().max(100)).max(12).optional(),
+  forbidden: z.array(z.string().max(120)).max(20).optional(),
+  updateCadence: z.string().max(100).optional(),
+  notes: z.string().max(4000).optional(),
+})
+
 const createProject = z.object({
   title: z.string().trim().min(1).max(80),
   genre,
@@ -32,6 +47,7 @@ const createProject = z.object({
   wordsMax: z.number().int().min(2).max(60_000),
   budgetCents: z.number().int().min(1).max(100_000_000),
   rootPath: z.string().trim().min(1).max(4096),
+  meta: projectMeta.optional(),
 })
 
 const projectSettings = z.object({
@@ -517,6 +533,12 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
             volumeCount: z.number().int().min(1).max(20).optional(),
             mainline: z.string().max(20_000).optional(),
             rhythm: z.string().max(2000).optional(),
+            targetAudience: z.string().max(100).optional(),
+            pov: z.string().max(100).optional(),
+            referenceWorks: z.array(z.string().max(100)).max(12).optional(),
+            forbidden: z.array(z.string().max(120)).max(20).optional(),
+            notes: z.string().max(4000).optional(),
+            tags: z.array(z.string().max(32)).max(12).optional(),
             preserveEdits: z.boolean().optional(),
             drafterModel: optionalText,
           }),

@@ -46,6 +46,20 @@ try {
     wordsMax: 3000,
     budgetCents: 3000,
     rootPath: root,
+    meta: {
+      author: '夜航员',
+      tags: ['雾港', '账本', '双时间线'],
+      premise: '一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。',
+      sellingPoint: '连续反转的港口悬疑 + 账本规则。',
+      targetAudience: '男频悬疑读者',
+      pov: '第三人称限制视角',
+      mainline: '沈砚追查妹妹失踪，逐步发现账本与整座港口的交易。',
+      rhythm: '稳健推进，每章至少一次状态变化',
+      referenceWorks: ['雾中列车'],
+      forbidden: ['不写系统流'],
+      updateCadence: '日更 4000 字',
+      notes: '所有反转必须有前文物证。',
+    },
   })
   service.confirmStyle(root)
   service.saveBlueprintDocument(root, {

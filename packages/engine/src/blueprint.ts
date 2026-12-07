@@ -32,6 +32,12 @@ export interface BlueprintGenerateOptions {
   volumeCount?: number
   mainline?: string
   rhythm?: string
+  targetAudience?: string
+  pov?: string
+  referenceWorks?: string[]
+  forbidden?: string[]
+  notes?: string
+  tags?: string[]
   preserveEdits?: boolean
   onProgress?: (message: string) => void
 }
@@ -243,6 +249,14 @@ function blueprintPrompt(
     options.sellingPoint ? `核心卖点：${options.sellingPoint}` : '',
     options.mainline ? `主线要求：${options.mainline}` : '',
     options.rhythm ? `节奏要求：${options.rhythm}` : '',
+    options.targetAudience ? `目标读者：${options.targetAudience}` : '',
+    options.pov ? `默认叙事视角：${options.pov}` : '',
+    options.tags?.length ? `作品标签：${options.tags.join('、')}` : '',
+    options.referenceWorks?.length
+      ? `对标作品：${options.referenceWorks.join('、')}（只参考结构，不复制设定）`
+      : '',
+    options.forbidden?.length ? `创作禁忌：${options.forbidden.join('；')}` : '',
+    options.notes ? `补充说明：${options.notes}` : '',
     options.volumeCount ? `卷数要求：约 ${options.volumeCount} 卷` : '',
   ]
     .filter(Boolean)

@@ -49,7 +49,7 @@ const versionDod = countMatches(
 )
 
 const checks: Check[] = [
-  { name: 'FR', actual: fr.length, expected: 96 },
+  { name: 'FR', actual: fr.length, expected: 97 },
   { name: 'NFR', actual: nfr.length, expected: 41 },
   { name: 'AC', actual: ac.length, expected: 11 },
   { name: 'DR', actual: dr.length, expected: 7 },

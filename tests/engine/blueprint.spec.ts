@@ -98,6 +98,47 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('蓝图提示包含作者、受众、视角、标签与创作禁忌', async () => {
+    const { service, root, project } = setup()
+    try {
+      const prompts: string[] = []
+      const base = fakeModel()
+      const model: BlueprintModel = {
+        async complete(request) {
+          prompts.push(request.prompt)
+          return base.complete(request)
+        },
+      }
+      await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        {
+          chapterCount: 3,
+          premise: '巡夜人看见自己的名字',
+          sellingPoint: '账本规则',
+          mainline: '追查妹妹失踪',
+          rhythm: '稳健推进',
+          targetAudience: '男频悬疑读者',
+          pov: '第三人称限制视角',
+          referenceWorks: ['雾中列车'],
+          forbidden: ['不写系统流'],
+          notes: '反转必须有物证',
+          tags: ['雾港', '账本'],
+        },
+      )
+      expect(prompts[0]).toContain('目标读者：男频悬疑读者')
+      expect(prompts[0]).toContain('默认叙事视角：第三人称限制视角')
+      expect(prompts[0]).toContain('作品标签：雾港、账本')
+      expect(prompts[0]).toContain('对标作品：雾中列车')
+      expect(prompts[0]).toContain('创作禁忌：不写系统流')
+      expect(prompts[0]).toContain('补充说明：反转必须有物证')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('章卡超过 6 张时按批生成，单批坏 JSON 只重试该批', async () => {
     const { service, root, project } = setup()
     try {

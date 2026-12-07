@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-545%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.97%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.11-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-548%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.89%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.12-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.11**：插件页面入口统一——侧边栏只保留固定「插件视图」，不再把每个 `stage.views` 贡献点铺成一级菜单；插件页内保留“已注册视图”导航，所有插件页面从这里进入。旧深链、风格包互斥与插件下线态全部保留。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.12**：开书向导升级为整宽双栏工作台——左侧基础信息 / 故事定位 / 文风层 / 蓝图偏好 / 预算确认，右侧实时项目预览；新增作者、标签、目标读者、更新节奏、叙事视角、对标作品、创作禁忌、补充说明等创作档案，落库并参与蓝图生成。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -263,6 +263,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
 | 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
 | 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
+| 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -312,9 +313,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（545 个 / 69 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（548 个 / 69 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（52 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（53 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -376,13 +377,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **545 个测试 / 69 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.97%** / 分支 **89.10%** / 函数 **97.43%** / 行 **97.03%** |
-| Chromium E2E | **52 个**（40 交互 + 12 视觉基线） |
+| Vitest | **548 个测试 / 69 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.89%** / 分支 **89.09%** / 函数 **97.36%** / 行 **96.96%** |
+| Chromium E2E | **53 个**（41 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.12 开书向导与创作档案（2026-12-07）：**
+
+- **整宽双栏开书面板**：向导不再限制 720px，左侧分区表单 + 右侧实时项目预览，按主舞台自适应铺满并保留页面边距。
+- **新增创作档案字段**：作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明。
+- **真正落库**：`project.meta_json` 单列保存创作档案，旧项目默认空档案；项目详情、设置页“创作档案”可直接回读。
+- **蓝图输入增强**：创作档案作为蓝图提示的目标读者、视角、标签、对标、禁忌与补充说明；从指挥台重生成也会自动复用。
+- **步骤重排**：基础信息 → 故事定位 → 文风层（G-A）→ 蓝图偏好 → 预算与确认；上一步/下一步常驻页头。
+- **数据库迁移**：新增 `0002_project_meta.sql`，schema v2；旧库打开自动迁移，保留旧项目行。
+- **测试**：548 个 Vitest / 69 文件；53 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.89% / 89.09% / 97.36% / 96.96%。
 
 **v0.1.11 插件页面统一入口（2026-12-07）：**
 
@@ -504,7 +515,7 @@ inkcube/
 
 | 文档 | 回答什么问题 |
 | --- | --- |
-| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（96 FR / 41 NFR / 11 AC） |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（97 FR / 41 NFR / 11 AC） |
 | [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / “墨与光”视觉系统） |
 | [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
 | [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码 |
@@ -527,7 +538,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.11** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.12** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

@@ -7,6 +7,7 @@ import type {
   AppSettings,
   DataMaintenanceResult,
   ProjectDetail,
+  ProjectMeta,
   ThemeMode,
 } from '@inkcube/contract'
 import ModelSettingsPanel from '@/components/ModelSettingsPanel.vue'
@@ -28,6 +29,25 @@ const maintenance = ref<DataMaintenanceResult | null>(null)
 const maintaining = ref(false)
 const modelPanel = ref<{ load: () => Promise<void>; save: () => Promise<boolean> } | null>(null)
 const modelSummary = ref({ provider: 'deepseek', drafter: 'deepseek-flash' })
+const projectMeta = ref<ProjectMeta | null>(null)
+const hasProjectMeta = computed(() => {
+  const meta = projectMeta.value
+  if (!meta) return false
+  return Boolean(
+    meta.author ||
+    meta.premise ||
+    meta.sellingPoint ||
+    meta.targetAudience ||
+    meta.pov ||
+    meta.mainline ||
+    meta.rhythm ||
+    meta.updateCadence ||
+    meta.notes ||
+    meta.tags.length ||
+    meta.referenceWorks.length ||
+    meta.forbidden.length,
+  )
+})
 const projectSettings = ref({
   budgetYuan: 30,
   minScore: 120,
@@ -113,6 +133,7 @@ async function loadProject(): Promise<void> {
 }
 
 function applyProjectDetail(detail: ProjectDetail): void {
+  projectMeta.value = detail.meta ?? null
   projectSettings.value.budgetYuan = detail.budgetCents / 100
   projectSettings.value.minScore = detail.minScore
   projectSettings.value.totalChapters = detail.totalChapters
@@ -409,6 +430,40 @@ watch(
                 <n-input-number v-model:value="checkpointEvery" :min="1" :max="100" />
               </label>
               <p class="panel-note">归档后暂停；通过 G-C 后才能继续下一章，夜航同样在此暂停。</p>
+            </section>
+
+            <section v-if="projectMeta && hasProjectMeta" class="panel project-meta-panel">
+              <div class="panel-head">
+                <h2>创作档案</h2>
+                <span class="ink-muted">{{ projectMeta.author || '未填写作者' }}</span>
+              </div>
+              <p v-if="projectMeta.premise" class="project-meta-premise">
+                {{ projectMeta.premise }}
+              </p>
+              <div class="entity-chip-row">
+                <span class="ink-chip">{{ projectMeta.targetAudience || '未定受众' }}</span>
+                <span class="ink-chip">{{ projectMeta.pov || '未定视角' }}</span>
+                <span class="ink-chip">{{ projectMeta.updateCadence || '未定节奏' }}</span>
+                <span v-for="tag in projectMeta.tags" :key="tag" class="ink-chip">{{ tag }}</span>
+              </div>
+              <dl class="project-meta-list">
+                <div v-if="projectMeta.mainline">
+                  <dt>主线</dt>
+                  <dd>{{ projectMeta.mainline }}</dd>
+                </div>
+                <div v-if="projectMeta.referenceWorks.length">
+                  <dt>对标</dt>
+                  <dd>{{ projectMeta.referenceWorks.join('、') }}</dd>
+                </div>
+                <div v-if="projectMeta.forbidden.length">
+                  <dt>禁忌</dt>
+                  <dd>{{ projectMeta.forbidden.join('、') }}</dd>
+                </div>
+                <div v-if="projectMeta.notes">
+                  <dt>补充</dt>
+                  <dd>{{ projectMeta.notes }}</dd>
+                </div>
+              </dl>
             </section>
           </div>
         </section>

@@ -80,7 +80,7 @@ import type { NightRunReport } from './nightrun.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
 import { scoreMachine } from './scoring.js'
 import { searchProject, type SearchHit } from './search.js'
-import { ProjectService, type ProjectHandle } from './project.js'
+import { ProjectService, parseProjectMeta, type ProjectHandle } from './project.js'
 import { TraceService, type TraceEvent, type TraceRun } from './trace.js'
 
 export interface ChapterSnapshot {
@@ -270,6 +270,9 @@ export class WorkspaceService {
           : summary.averageScore >= settings.minScore - 15
             ? 'yellow'
             : 'red'
+    const metaRow = handle.database.db
+      .prepare('SELECT meta_json FROM project WHERE id = ?')
+      .get(handle.id) as { meta_json: string | null } | undefined
     return {
       ...summary,
       ...settings,
@@ -277,6 +280,7 @@ export class WorkspaceService {
       scoredChapters: totals.scored,
       health,
       recovery: this.recoveryStatus(root),
+      meta: parseProjectMeta(metaRow?.meta_json),
     }
   }
 
@@ -394,6 +398,7 @@ export class WorkspaceService {
       wordsMax: settings.wordsMax,
       budgetCents: settings.budgetCents,
       rootPath: input.rootPath,
+      meta: this.detail(sourceRoot).meta,
     })
     this.handles.set(handle.rootPath, handle)
     this.projectRoots.set(handle.id, handle.rootPath)
@@ -445,6 +450,20 @@ export class WorkspaceService {
       wordsMax: 3000,
       budgetCents: 3000,
       rootPath: root,
+      meta: {
+        author: 'ThzxxArt',
+        tags: ['雾港', '账本', '双时间线'],
+        premise: '一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。',
+        sellingPoint: '港口悬疑 + 账本规则 + 连续反转。',
+        targetAudience: '男频悬疑读者',
+        pov: '第三人称限制视角',
+        mainline: '沈砚追查妹妹失踪，逐步发现账本与整座港口的交易。',
+        rhythm: '稳健推进，每章至少一次状态变化',
+        referenceWorks: ['雾中列车', '长夜难明'],
+        forbidden: ['不写系统流', '不使用超自然万能解'],
+        updateCadence: '日更 4000 字',
+        notes: '所有反转必须有前文可回收的物证。',
+      },
     })
     this.handles.set(handle.rootPath, handle)
     this.projectRoots.set(handle.id, handle.rootPath)

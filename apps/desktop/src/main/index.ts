@@ -1839,6 +1839,7 @@ async function runBlueprint(
     }
     const project = requireProject(projectId)
     const settings = workspace.projectSettings(root)
+    const meta = workspace.detail(root).meta
     const costSummary = workspace.costSummary(root)
     const budgetLimit = Math.max(
       1,
@@ -1890,11 +1891,17 @@ async function runBlueprint(
     }
     const report = await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
       chapterCount: request.chapterCount,
-      premise: request.premise,
-      sellingPoint: request.sellingPoint,
+      premise: request.premise ?? meta?.premise,
+      sellingPoint: request.sellingPoint ?? meta?.sellingPoint,
       volumeCount: request.volumeCount,
-      mainline: request.mainline,
-      rhythm: request.rhythm,
+      mainline: request.mainline ?? meta?.mainline,
+      rhythm: request.rhythm ?? meta?.rhythm,
+      targetAudience: request.targetAudience ?? meta?.targetAudience,
+      pov: request.pov ?? meta?.pov,
+      referenceWorks: request.referenceWorks ?? meta?.referenceWorks,
+      forbidden: request.forbidden ?? meta?.forbidden,
+      notes: request.notes ?? meta?.notes,
+      tags: request.tags ?? meta?.tags,
       preserveEdits: request.preserveEdits,
       onProgress: (message) => {
         mainWindow?.webContents.send(IPC_CHANNELS.blueprintProgress, message)
@@ -2926,7 +2933,7 @@ function registerIpc(): void {
     electron: process.versions.electron ?? '',
     node: process.versions.node,
     platform: process.platform,
-    migrationVersion: 1,
+    migrationVersion: 2,
     logLevel: appSettings.logLevel,
   }))
 

@@ -6,6 +6,29 @@
 
 （暂无）
 
+## [0.1.12] - 2026-12-07
+
+### Added
+
+- **开书创作档案**：新增作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；写入 `project.meta_json` 并随项目复制。
+- **项目详情创作档案**：设置页“项目与预算”新增创作档案面板，可回读作者、标签、受众、POV、主线、对标、禁忌、补充说明。
+- **蓝图输入增强**：创作档案参与蓝图提示的目标读者、叙事视角、标签、对标作品、创作禁忌与补充说明；指挥台重生成蓝图自动复用。
+- **数据库迁移 v2**：新增 `0002_project_meta.sql`，`project` 表增加 `meta_json`；旧库自动升级，旧项目行默认空档案。
+
+### Changed
+
+- **开书向导布局**：从 720px 单列限制改为整宽双栏工作台；左侧分区表单，右侧实时项目预览，适配主舞台并保留页面边距。
+- **步骤重排**：基础信息 → 故事定位 → 文风层（G-A）→ 蓝图偏好 → 预算与确认；上一步/下一步移到页头常驻。
+- **字段布局**：书名/作者/题材/平台/受众/节奏双列，标签与目录整行；故事定位与蓝图偏好使用双列网格。
+
+### Tests
+
+- 新增项目创作档案落库、去重、字段收敛、详情回读与复制继承测试。
+- 新增数据库 v2 迁移测试：`user_version=2`、`meta_json` 列存在。
+- 新增蓝图提示测试：目标读者、POV、标签、对标、禁忌、补充说明进入提示。
+- 新增 E2E：开书面板铺满主舞台、双栏布局、作者/前提实时预览。
+- 测试基线：**548 个 Vitest / 69 文件**；**53 个 Chromium E2E**（41 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.89% / 分支 89.09% / 函数 97.36% / 行 96.96%。
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed
@@ -423,7 +446,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.12
 [0.1.11]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.11
 [0.1.10]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.10
 [0.1.9]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.9
