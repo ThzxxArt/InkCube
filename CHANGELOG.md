@@ -6,6 +6,26 @@
 
 （暂无）
 
+## [0.1.2] - 2026-12-07
+
+### Changed
+
+- **设置页布局重做**：从密集的自适应卡片墙改为“左侧分区导航 + 右侧分区内容”。新增模型与密钥、项目与预算、外观与扩展、数据与诊断四个分区；模型面板改为双列字段布局，上下文/输出上限、思考与模型能力表占满整行，设置项不再被挤成高低不一的窄卡片。
+- **平台合规视图升级**：原先只展示插件声明键值的占位页，改为真实逐章仪表盘。展示最近 60 章的 `XG-webnovel-platform` 检查结果、命中章节/条数、R-X-01 平台禁词、章节状态与评分，并提供“打开稿件台”入口；同时说明它与质量台“平台合规”列、投稿包 SC-07 的区别。
+- **菜单命名**：插件贡献的一级视图从“平台合规视图”改为“平台合规”，描述明确为网文平台禁词与 P3/P5 适用范围。
+
+### Fixed
+
+- 修复设置页模型面板在宽屏下只占一列、多个短面板被拉出大量空白的问题。
+- 修复设置页在 1024 / 1440 / 1920 下缺少统一分区导航、长页面难以定位的问题。
+- 修复平台合规页只显示 `gate/appliesTo/severity` 原始键值、无法看到真实章节命中与处理入口的问题。
+
+### Tests
+
+- 新增设置页分区导航 E2E、平台合规视图逐章结果 E2E；Chromium E2E 从 36 增至 38。
+- 重新生成设置页 Chromium 与 Electron 截图基线。
+- 测试基线：505 个 Vitest / 65 文件；38 个 Chromium E2E；真实 Electron 4 个；覆盖率语句 96.10% / 分支 89.27% / 函数 97.09% / 行 97.11%。
+
 ## [0.1.1] - 2026-12-07
 
 ### Changed
@@ -200,7 +220,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.2
 [0.1.1]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.1
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
 [0.1.0-alpha]: https://github.com/ThzxxArt/InkCube/commits/main

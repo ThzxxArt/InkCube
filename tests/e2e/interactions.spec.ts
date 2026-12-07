@@ -353,6 +353,30 @@ test('插件权限详情与生命周期日志', async ({ page }) => {
   await page.getByRole('button', { name: '关闭' }).click()
 })
 
+test('设置页分区导航与模型面板', async ({ page }) => {
+  await page.goto('/#/settings')
+  await page.waitForSelector('.settings-nav')
+  await expect(page.locator('.settings-nav')).toContainText('模型与密钥')
+  await expect(page.locator('.settings-model-panel')).toBeVisible()
+  await page.getByRole('button', { name: /外观与扩展/ }).click()
+  await expect(page.locator('.settings-nav-item.active')).toContainText('外观与扩展')
+  await expect(page.locator('#settings-appearance')).toBeVisible()
+  await expect(page.locator('.settings-nav')).toContainText('数据与诊断')
+})
+
+test('平台合规视图展示逐章命中与处理入口', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-gatepack-webnovel/webnovel-compliance-view')
+  await page.waitForSelector('.compliance-view')
+  await expect(page.locator('.page-header')).toContainText('平台合规')
+  await expect(page.locator('.compliance-explain')).toContainText('P3 初稿与 P5 修订')
+  await expect(page.locator('.compliance-stats')).toContainText('命中章节')
+  await expect(page.locator('.compliance-table')).toContainText('#004')
+  await expect(page.locator('.compliance-table')).toContainText('R-X-01')
+  await expect(page.locator('.compliance-table')).toContainText('平台禁词')
+  await page.getByRole('button', { name: '打开稿件台' }).first().click()
+  await expect(page.locator('.ink-editor-content')).toBeVisible()
+})
+
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.page-header')

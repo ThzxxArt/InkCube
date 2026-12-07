@@ -313,6 +313,13 @@ export const test = base.extend({
               anchor: { paragraph: 0, offsetFrom: 0, offsetTo: 2, quote: '# 第4章' },
               exempt: true,
             },
+            {
+              code: 'R-X-01',
+              severity: 'advisory',
+              message: '网文平台禁词命中：赌博',
+              gate: 'XG-webnovel-platform',
+              exempt: false,
+            },
           ],
           exemptions: async () => [],
           exempt: async (_projectId: string, input: Record<string, unknown>) => ({
@@ -688,6 +695,20 @@ export const test = base.extend({
               slot: 'quality.column',
               id: 'gatepack-quality',
               title: '禁词与平台合规',
+            },
+            {
+              pluginId: 'ink-plugin-gatepack-webnovel',
+              slot: 'stage.views',
+              id: 'webnovel-compliance-view',
+              title: '平台合规',
+              description:
+                '查看网文平台禁词 XG-webnovel-platform 的逐章命中、P3/P5 适用范围与质量台入口。',
+              kind: 'page',
+              data: {
+                gate: 'XG-webnovel-platform',
+                appliesTo: 'P3 / P5',
+                severity: 'advisory',
+              },
             },
           ],
         },

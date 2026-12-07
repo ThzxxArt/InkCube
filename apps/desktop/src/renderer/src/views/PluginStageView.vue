@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton } from 'naive-ui'
+import PlatformComplianceView from '@/components/PlatformComplianceView.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 
@@ -21,6 +22,11 @@ const active = computed(
     null,
 )
 const dataEntries = computed(() => Object.entries(active.value?.data ?? {}))
+const isCompliance = computed(
+  () =>
+    active.value?.data?.gate === 'XG-webnovel-platform' ||
+    active.value?.id === 'webnovel-compliance-view',
+)
 </script>
 
 <template>
@@ -57,7 +63,10 @@ const dataEntries = computed(() => Object.entries(active.value?.data ?? {}))
           <span>{{ entry.pluginId }}</span>
         </button>
       </aside>
-      <section class="panel">
+      <section v-if="isCompliance && active" class="compliance-shell">
+        <PlatformComplianceView :view="active" />
+      </section>
+      <section v-else class="panel">
         <div class="panel-head">
           <h2>{{ active?.title ?? '未选择视图' }}</h2>
           <span class="ink-muted">{{ active?.pluginId }}</span>
