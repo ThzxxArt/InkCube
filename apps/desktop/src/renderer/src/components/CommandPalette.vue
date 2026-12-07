@@ -69,6 +69,12 @@ const baseCommands = computed<PaletteCommand[]>(() => {
       subtitle: 'run 与事件回放',
       to: id ? `/p/${id}/trace` : '/',
     },
+    {
+      key: 'plugin-views',
+      title: '打开插件视图',
+      subtitle: '插件页面与风格视图',
+      to: id ? `/p/${id}/plugin` : '/',
+    },
     { key: 'plugins', title: '打开插件台', subtitle: '安装、权限与运行时', to: '/plugins' },
     { key: 'settings', title: '打开设置', subtitle: '模型、密钥、预算与数据', to: '/settings' },
   ]

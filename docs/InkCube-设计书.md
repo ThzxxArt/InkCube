@@ -133,8 +133,8 @@
 | 区 | 职责 | 可插件化贡献点 |
 | --- | --- | --- |
 | ① 顶栏 | 全局导航、命令面板、模式开关、成本 | `titlebar.actions`、`titlebar.status` |
-| ② 书脊 | 项目/卷/章树、插件页入口 | `sidebar.sections`、`sidebar.footer` |
-| ③ 主舞台 | 当前任务的主界面 | `stage.views`（注册一个新视图即可成为一级页面） |
+| ② 书脊 | 项目/卷/章树、固定「插件视图」入口 | `stage.views` 页内导航、`sidebar.footer` |
+| ③ 主舞台 | 当前任务的主界面 | `stage.views`（在「插件视图」页内切换） |
 | ④ 全景 | 上下文侧栏：随主舞台联动的实体卡 | `drawer.cards`、`drawer.tabs` |
 | ⑤ 底槽 | 下一步、门控灯带、日志、预算 | `dock.panels` |
 

@@ -6,6 +6,25 @@
 
 （暂无）
 
+## [0.1.11] - 2026-12-07
+
+### Changed
+
+- **插件页面统一入口**：侧边栏不再把每个 `stage.views` 贡献点渲染为独立菜单，改为固定「插件视图」入口；插件页内保留“已注册视图”导航，所有插件页面从这里进入。
+- **插件页空态**：当前项目没有可用插件视图时显示专用空态，而不是误报“视图已下线”。
+- **入口高亮**：任意插件页面（含 `/p/:projectId/plugin/:pluginId/:viewId` 旧深链）都会点亮固定「插件视图」菜单。
+- **命令面板**：新增“打开插件视图”，与侧边栏入口一致。
+
+### Removed
+
+- **侧边栏插件菜单**：不再渲染 `stage.views` 动态一级入口，也不再渲染 `sidebar.sections` 插槽。插件页面统一走 `stage.views` + 固定「插件视图」。
+- 插件清单格式与权限模型不变；已有 `stage.views` 插件无需修改。
+
+### Tests
+
+- 更新侧边栏/插件视图测试：固定入口、页内导航切换、插件禁用后的下线态、风格切换后的页内导航同步。
+- 测试基线：**545 个 Vitest / 69 文件**；**52 个 Chromium E2E**（40 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.97% / 分支 89.10% / 函数 97.43% / 行 97.03%。
+
 ## [0.1.10] - 2026-12-07
 
 ### Changed
@@ -404,7 +423,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.11
 [0.1.10]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.10
 [0.1.9]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.9
 [0.1.8]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.8

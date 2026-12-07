@@ -3019,6 +3019,18 @@ html {
   background: var(--ink-bg-2);
 }
 
+.plugin-view-nav-note {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.plugin-view-empty {
+  display: grid;
+  gap: 10px;
+}
+
 .compliance-shell {
   min-width: 0;
 }

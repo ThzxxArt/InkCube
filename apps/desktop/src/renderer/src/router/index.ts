@@ -23,6 +23,11 @@ export const router = createRouter({
     { path: '/p/:projectId/quality', name: 'quality', component: QualityView },
     { path: '/p/:projectId/trace', name: 'trace', component: TraceView },
     {
+      path: '/p/:projectId/plugin',
+      name: 'plugin-views',
+      component: PluginStageView,
+    },
+    {
       path: '/p/:projectId/plugin/:pluginId/:viewId',
       name: 'plugin-view',
       component: PluginStageView,

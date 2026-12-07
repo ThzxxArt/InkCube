@@ -922,9 +922,9 @@ countChars(text):
 | --- | --- | --- | --- |
 | 1 | `titlebar.actions` | ① 顶栏操作区 | 按钮/菜单项 |
 | 2 | `titlebar.status` | ① 顶栏状态区 | 只读状态徽标 |
-| 3 | `sidebar.sections` | ② 书脊分区 | 导航条目 |
+| 3 | `sidebar.sections` | ② 书脊分区 | **保留字段；v0.1.11 起宿主不再渲染**；插件页面统一走固定「插件视图」入口 |
 | 4 | `sidebar.footer` | ② 书脊底部 | 只读信息/入口 |
-| 5 | `stage.views` | ③ 主舞台一级视图 | 完整视图（可成为一级页面） |
+| 5 | `stage.views` | ③ 插件视图页内导航 / 主舞台 | 完整视图；统一从侧边栏固定「插件视图」进入，页内切换 |
 | 6 | `drawer.cards` | ④ 全景抽屉 | 卡片列表 |
 | 7 | `drawer.tabs` | ④ 全景抽屉页签 | 面板 |
 | 8 | `dock.panels` | ⑤ 底槽 | 只读面板/统计 |

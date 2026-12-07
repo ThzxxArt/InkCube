@@ -458,7 +458,7 @@ test('模型设置支持本地无认证预设与能力覆盖', async ({ page }) 
   )
 })
 
-test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => {
+test('禁用插件后侧边栏插件视图保持固定，插件页面下线', async ({ page }) => {
   await page.goto('/#/plugins')
   await page.waitForSelector('.plugin-card')
   const card = page.locator('.plugin-card', { hasText: 'ink-plugin-gatepack-webnovel' }).first()
@@ -469,8 +469,10 @@ test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => 
     window.location.hash = '#/p/demo-wugang/command'
   })
   await page.waitForSelector('.page-header')
-  await expect(page.locator('.plugin-nav-item')).toHaveCount(2)
-  await expect(page.locator('.plugin-nav-item', { hasText: '平台合规' })).toHaveCount(0)
+  await expect(page.locator('.plugin-views-nav')).toHaveCount(1)
+  await expect(page.locator('.plugin-views-nav')).toContainText('插件视图')
+  await expect(page.locator('.plugin-nav-item')).toHaveCount(0)
+  await expect(page.locator('.nav-item', { hasText: '平台合规' })).toHaveCount(0)
 
   await page.evaluate(() => {
     window.location.hash =
@@ -481,16 +483,32 @@ test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => 
   await expect(page.locator('.compliance-view')).toHaveCount(0)
 })
 
-test('8 个风格包插件都存在，侧边栏只显示当前项目风格页', async ({ page }) => {
+test('侧边栏固定插件视图入口，插件页内导航切换页面', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await expect(page.locator('.plugin-views-nav')).toHaveCount(1)
+  await expect(page.locator('.plugin-views-nav')).toContainText('插件视图')
+  await expect(page.locator('.plugin-nav-item')).toHaveCount(0)
+
+  await page.locator('.plugin-views-nav').click()
+  await expect(page).toHaveURL(/\/p\/demo-wugang\/plugin$/)
+  await expect(page.locator('.plugin-view-nav')).toBeVisible()
+  await expect(page.locator('.plugin-view-link')).toHaveCount(3)
+  await expect(page.locator('.plugin-views-nav')).toHaveClass(/active/)
+
+  await page.locator('.plugin-view-link', { hasText: '连续性审计' }).click()
+  await expect(page).toHaveURL(/continuity-audit-view/)
+  await expect(page.locator('.continuity-view')).toBeVisible()
+  await expect(page.locator('.plugin-views-nav')).toHaveClass(/active/)
+})
+
+test('8 个风格包插件都存在，插件视图内只显示当前风格页', async ({ page }) => {
   await page.goto('/#/plugins')
   await page.waitForSelector('.plugin-card')
   await expect(page.locator('.plugin-card', { hasText: 'ink-plugin-style-' })).toHaveCount(8)
-  await page.evaluate(() => {
-    window.location.hash = '#/p/demo-wugang/command'
-  })
-  await page.waitForSelector('.page-header')
-  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
-  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(0)
+  await page.goto('/#/p/demo-wugang/plugin')
+  await page.waitForSelector('.plugin-view-nav')
+  await expect(page.locator('.plugin-view-link', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-view-link', { hasText: '热血玄幻风格' })).toHaveCount(0)
 })
 
 test('平台合规视图展示逐章命中与处理入口', async ({ page }) => {
@@ -545,24 +563,27 @@ test('直达非当前风格页显示明确不匹配而不是视图下线', async
   await expect(page.locator('.plugin-view-offline')).toHaveCount(0)
 })
 
-test('切换项目风格后主题、侧边栏与风格目标同步', async ({ page }) => {
-  await page.goto('/#/p/demo-wugang/command')
-  await page.waitForSelector('.plugin-nav-item')
-  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+test('切换项目风格后主题与插件视图导航同步', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/plugin')
+  await page.waitForSelector('.plugin-view-nav')
+  await expect(page.locator('.plugin-views-nav')).toHaveCount(1)
+  await expect(page.locator('.plugin-view-link', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-view-link', { hasText: '热血玄幻风格' })).toHaveCount(0)
 
   await setProjectStyle(page, 'hot-xuanhuan')
-  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(1)
-  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(0)
+  await expect(page.locator('.plugin-view-link', { hasText: '热血玄幻风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-view-link', { hasText: '冷硬悬疑风格' })).toHaveCount(0)
 
-  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-style-hot-xuanhuan/hot-xuanhuan-style-view')
+  await page.locator('.plugin-view-link', { hasText: '热血玄幻风格' }).click()
+  await expect(page).toHaveURL(/hot-xuanhuan-style-view/)
   await page.waitForSelector('.style-profile-view')
   await expect(page.locator('.style-target-grid')).toContainText('20–30 字')
   await expect(page.locator('.style-target-grid')).toContainText('12%–22%')
   await expect(page.locator('.style-profile-view .ink-danger')).toHaveCount(0)
 
   await setProjectStyle(page, 'cold-suspense')
-  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
-  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(0)
+  await expect(page.locator('.plugin-view-link', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-view-link', { hasText: '热血玄幻风格' })).toHaveCount(0)
 })
 
 test('插件直达旧视图不会串到其它插件页', async ({ page }) => {

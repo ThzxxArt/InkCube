@@ -25,6 +25,7 @@ const routePluginId = computed(() =>
 const routeViewId = computed(() =>
   typeof route.params.viewId === 'string' ? route.params.viewId : '',
 )
+const hasRoute = computed(() => Boolean(routePluginId.value || routeViewId.value))
 // 直达旧链接时必须精确匹配；不能回退到 views[0]，否则插件下线后会串到另一个页面。
 // 风格不匹配的直达链接也要解析出来，让组件展示“当前项目风格不匹配”，
 // 而不是误报成插件已下线。
@@ -36,6 +37,15 @@ const active = computed(() => {
     ) ?? null
   )
 })
+const isEmpty = computed(() => !active.value && !hasRoute.value)
+const pageTitle = computed(() => active.value?.title ?? (isEmpty.value ? '插件视图' : '视图已下线'))
+const pageDescription = computed(
+  () =>
+    active.value?.description ??
+    (isEmpty.value
+      ? '当前项目还没有可用的插件视图。插件通过 stage.views 注册页面后会显示在这里。'
+      : '该页面由插件提供。插件已禁用、卸载、尚未装载，或该视图未注册；入口和内容已下线。'),
+)
 const dataEntries = computed(() => Object.entries(active.value?.data ?? {}))
 const panel = computed(() => String(active.value?.data?.panel ?? ''))
 const isCompliance = computed(
@@ -57,13 +67,8 @@ const isStyle = computed(
     <header class="page-header">
       <div>
         <p class="eyebrow">Plugin View</p>
-        <h1>{{ active?.title ?? '视图已下线' }}</h1>
-        <p class="ink-muted">
-          {{
-            active?.description ||
-            '该页面由插件提供。插件已禁用、卸载、尚未装载，或该视图未注册；入口和内容已下线。'
-          }}
-        </p>
+        <h1>{{ pageTitle }}</h1>
+        <p class="ink-muted">{{ pageDescription }}</p>
       </div>
       <div class="page-actions">
         <n-button secondary @click="router.push(`/p/${projectId}/command`)">返回指挥台</n-button>
@@ -75,8 +80,12 @@ const isStyle = computed(
       class="plugin-view-grid"
       :class="{ 'single-view': !views.length }"
     >
-      <aside v-if="views.length" class="panel">
-        <div class="panel-head"><h2>已注册视图</h2></div>
+      <aside v-if="views.length" class="panel plugin-view-nav" aria-label="插件视图导航">
+        <div class="panel-head">
+          <h2>已注册视图</h2>
+          <span class="ink-muted">{{ views.length }} 个</span>
+        </div>
+        <p class="plugin-view-nav-note">所有插件页面从这里进入。</p>
         <button
           v-for="entry in views"
           :key="`${entry.pluginId}:${entry.id}`"
@@ -130,7 +139,7 @@ const isStyle = computed(
         </div>
         <p class="panel-note">
           请求的插件视图未注册，或提供它的插件已禁用、卸载、尚未装载。
-          侧边栏入口与页面内容都已下线；重新启用插件后会自动恢复。
+          该插件视图已下线；重新启用插件后会自动恢复。
         </p>
         <div class="page-actions wrap">
           <n-button type="primary" @click="router.push(`/p/${projectId}/command`)"
@@ -140,19 +149,33 @@ const isStyle = computed(
         </div>
       </section>
     </div>
-    <div v-else class="panel plugin-view-offline">
+    <div v-else-if="!isEmpty" class="panel plugin-view-offline">
       <div class="panel-head">
         <h2>视图已下线</h2>
       </div>
       <p class="panel-note">
         该页面由插件通过 <code>stage.views</code> 提供。插件已禁用、卸载或尚未装载，
-        因此侧边栏入口和页面内容都已下线。重新启用插件后，入口会自动恢复。
+        因此该插件视图已下线。重新启用插件后会自动恢复。
       </p>
       <div class="page-actions wrap">
         <n-button type="primary" @click="router.push(`/p/${projectId}/command`)"
           >返回指挥台</n-button
         >
         <n-button secondary @click="router.push('/plugins')">打开插件台</n-button>
+      </div>
+    </div>
+    <div v-else class="panel plugin-view-empty">
+      <div class="panel-head">
+        <h2>插件视图</h2>
+        <span class="ink-muted">0 个</span>
+      </div>
+      <p class="panel-note">
+        当前项目还没有可用的插件视图。插件通过 <code>stage.views</code> 注册页面后，
+        会统一出现在这里；侧边栏只保留固定的“插件视图”入口。
+      </p>
+      <div class="page-actions wrap">
+        <n-button type="primary" @click="router.push('/plugins')">打开插件台</n-button>
+        <n-button secondary @click="router.push(`/p/${projectId}/command`)">返回指挥台</n-button>
       </div>
     </div>
   </section>

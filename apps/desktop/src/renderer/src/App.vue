@@ -42,7 +42,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.10')
+const appVersion = ref('0.1.11')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -148,9 +148,15 @@ const navItems = computed(() => [
   { key: 'world', labelKey: 'nav.world', to: projectTo('world') },
   { key: 'quality', labelKey: 'nav.quality', to: projectTo('quality') },
   { key: 'trace', labelKey: 'nav.trace', to: projectTo('trace') },
+  ...(projectId.value
+    ? [{ key: 'plugin-views', labelKey: 'nav.pluginViews', to: projectTo('plugin') }]
+    : []),
   { key: 'plugins', labelKey: 'nav.plugins', to: '/plugins' },
   { key: 'settings', labelKey: 'nav.settings', to: '/settings' },
 ])
+const isPluginViewRoute = computed(
+  () => Boolean(projectId.value) && route.path.startsWith(`/p/${projectId.value}/plugin`),
+)
 const activeForeshadows = computed(() =>
   foreshadows.value
     .filter((item) => item.state === 'planted' || item.state === 'advanced')
@@ -182,16 +188,6 @@ const drawerCards = computed(() =>
 const drawerTabs = computed(() =>
   pluginStore
     .forSlot('drawer.tabs')
-    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
-)
-const stageViews = computed(() =>
-  pluginStore
-    .forSlot('stage.views')
-    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
-)
-const sidebarSections = computed(() =>
-  pluginStore
-    .forSlot('sidebar.sections')
     .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
 )
 const isEnglish = computed(() => ui.language === 'en-US')
@@ -622,23 +618,16 @@ function onKeydown(event: KeyboardEvent): void {
               :key="item.key"
               :to="item.to"
               class="nav-item"
+              :class="{
+                active: item.key === 'plugin-views' && isPluginViewRoute,
+                'plugin-views-nav': item.key === 'plugin-views',
+              }"
               active-class="active"
             >
               <span class="nav-dot" />
               {{ t(item.labelKey) }}
             </router-link>
-            <router-link
-              v-for="view in projectId ? stageViews : []"
-              :key="`${view.pluginId}:${view.id}`"
-              :to="`/p/${projectId}/plugin/${encodeURIComponent(view.pluginId)}/${encodeURIComponent(view.id)}`"
-              class="nav-item plugin-nav-item"
-              active-class="active"
-            >
-              <span class="nav-dot" />
-              {{ view.title }}
-            </router-link>
           </nav>
-          <plugin-slot slot="sidebar.sections" variant="cards" compact />
           <div class="sidebar-caption">项目</div>
           <div class="sidebar-project">
             <strong>{{ projectStore.activeProject?.title ?? '无项目' }}</strong>

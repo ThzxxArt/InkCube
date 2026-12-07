@@ -7,7 +7,7 @@
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-545%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.97%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.10-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.11-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.10**：模型设置重新设计为「连接与认证 / 角色与模型 / 请求与容错 / 模型目录」四区；支持自定义认证头、请求头、无认证本地端点与模型能力覆盖；所有模型请求新增超时、退避重试与 Retry-After 支持，测试连接不再顺手保存全部设置。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.11**：插件页面入口统一——侧边栏只保留固定「插件视图」，不再把每个 `stage.views` 贡献点铺成一级菜单；插件页内保留“已注册视图”导航，所有插件页面从这里进入。旧深链、风格包互斥与插件下线态全部保留。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -262,7 +262,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 示例插件 | **20 个开发示例 + 3 个市场示例**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter；只在仓库测试/演示目录，不随应用打包、不被应用运行时扫描 |
 | 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
 | 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
-| 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见；风格插件按项目风格互斥展示 |
+| 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -314,7 +314,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
 | `pnpm test` | Vitest 单测 / 集成测试（545 个 / 69 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（51 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（52 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -378,11 +378,20 @@ inkcube/
 | --- | --- |
 | Vitest | **545 个测试 / 69 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.97%** / 分支 **89.10%** / 函数 **97.43%** / 行 **97.03%** |
-| Chromium E2E | **51 个**（39 交互 + 12 视觉基线） |
+| Chromium E2E | **52 个**（40 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.11 插件页面统一入口（2026-12-07）：**
+
+- **固定「插件视图」菜单**：侧边栏不再把每个 `stage.views` 贡献点铺成一级菜单，统一为一个项目级「插件视图」入口。
+- **页内导航保留**：插件页面继续显示“已注册视图”导航；所有提供菜单与页面的插件都从这里点击进入对应页面。
+- **不再渲染 `sidebar.sections`**：插件菜单统一走页面入口，侧边栏不再被第三方菜单撑开；已有 `stage.views` 插件无需改清单。
+- **空态与下线态**：当前项目没有插件视图时显示专用空态；插件禁用/卸载/视图写错时保留明确的“视图已下线”。
+- **入口高亮**：处于任意插件页面（含旧深链）时，固定「插件视图」菜单保持 active；命令面板也新增“打开插件视图”。
+- **测试**：545 个 Vitest / 69 文件；52 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.97% / 89.10% / 97.43% / 97.03%。
 
 **v0.1.10 模型配置自由性与调用稳定性（2026-12-07）：**
 
@@ -518,7 +527,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.10** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.11** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 
