@@ -631,6 +631,15 @@ const GATES = [
   gate15,
 ]
 
+export function isUnsafePluginPattern(pattern: string): boolean {
+  if (pattern.length > 500) return true
+  // 拒绝 `(a+)+`、`(a*)*` 这类嵌套量词，以及被 * / + 包裹的交替组；
+  // `{n}` 固定重复不在此列，避免误伤正常规则。
+  if (/\([^()]*[*+][^()]*\)\s*[*+]/u.test(pattern)) return true
+  if (/\([^()]*\|[^()]*\)\s*[*+]/u.test(pattern)) return true
+  return false
+}
+
 export function evaluatePluginGates(context: GateContext): GateFinding[] {
   const gates = [...(context.externalGates ?? [])].sort((left, right) => left.order - right.order)
   const findings: GateFinding[] = []
@@ -648,6 +657,17 @@ export function evaluatePluginGates(context: GateContext): GateFinding[] {
         continue
       }
       if (!rule.pattern) continue
+      if (isUnsafePluginPattern(rule.pattern)) {
+        findings.push(
+          finding(
+            gate.id,
+            'INK_RULEPACK_INVALID',
+            'advisory',
+            `插件门控 ${gate.id} 的正则过长或存在嵌套量词风险，已跳过`,
+          ),
+        )
+        continue
+      }
       let regex: RegExp
       try {
         const flags = [...new Set(`${(rule.flags ?? 'u').replace(/[^gimuys]/gu, '')}g`)].join('')

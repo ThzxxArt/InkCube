@@ -399,6 +399,61 @@ test('平台合规视图展示逐章命中与处理入口', async ({ page }) => 
   await expect(page.locator('.ink-editor-content')).toBeVisible()
 })
 
+test('插件直达旧视图不会串到其它插件页', async ({ page }) => {
+  await page.goto(
+    '/#/p/demo-wugang/plugin/ink-plugin-gatepack-webnovel/webnovel-compliance-view-typo',
+  )
+  await expect(page.locator('.plugin-view-offline')).toBeVisible()
+  await expect(page.locator('.plugin-view-offline')).toContainText('视图已下线')
+  await expect(page.locator('.compliance-view')).toHaveCount(0)
+})
+
+test('插件市场支持搜索、分类与更新提示', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  await page.locator('.plugin-tabs .n-tabs-tab', { hasText: '插件市场' }).click()
+  await expect(page.getByPlaceholder('搜索市场插件、作者或标签')).toBeVisible()
+  const marketCard = page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' })
+  await expect(marketCard).toContainText('更新到 v0.1.1')
+  await marketCard.getByRole('button', { name: '更新到 v0.1.1' }).click()
+  await expect(page.locator('.n-message').last()).toContainText('已更新')
+  await page.getByPlaceholder('搜索市场插件、作者或标签').fill('节奏')
+  await expect(page.locator('.market-card', { hasText: '对话节奏助手' })).toBeVisible()
+  await expect(
+    page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' }),
+  ).toHaveCount(0)
+  await page.getByPlaceholder('搜索市场插件、作者或标签').fill('')
+  await page.getByRole('button', { name: '写作辅助' }).click()
+  await expect(page.locator('.market-card', { hasText: '对话节奏助手' })).toBeVisible()
+  await expect(
+    page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' }),
+  ).toHaveCount(0)
+})
+
+test('插件详情展示权限解释与校验状态', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  const card = page.locator('.plugin-card', { hasText: 'ink-plugin-agent-continuity' }).first()
+  await card.getByRole('button', { name: '权限详情' }).click()
+  const modal = page.locator('.plugin-detail-modal')
+  await expect(modal).toContainText('校验与权限')
+  await expect(modal).toContainText('开发校验')
+  await expect(modal).toContainText('调用模型（每章 ≤ 1 次）')
+  await expect(modal).toContainText('连续性审计')
+})
+
+test('插件重载写入生命周期日志', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  const card = page.locator('.plugin-card', { hasText: 'ink-plugin-agent-continuity' }).first()
+  await card.getByRole('button', { name: '重载' }).click()
+  await expect(page.locator('.n-message').last()).toContainText('已重载')
+  await card.getByRole('button', { name: '查看日志' }).click()
+  const modal = page.locator('.entity-modal')
+  await expect(modal).toContainText('插件生命周期日志')
+  await expect(modal).toContainText('reload')
+})
+
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.page-header')

@@ -12,15 +12,21 @@ const pluginStore = usePluginStore()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const views = computed(() => pluginStore.forSlot('stage.views'))
-const active = computed(
-  () =>
-    views.value.find(
-      (entry) =>
-        entry.pluginId === route.params.pluginId && entry.id === String(route.params.viewId),
-    ) ??
-    views.value[0] ??
-    null,
+const routePluginId = computed(() =>
+  typeof route.params.pluginId === 'string' ? route.params.pluginId : '',
 )
+const routeViewId = computed(() =>
+  typeof route.params.viewId === 'string' ? route.params.viewId : '',
+)
+// 直达旧链接时必须精确匹配；不能回退到 views[0]，否则插件下线后会串到另一个页面。
+const active = computed(() => {
+  if (!routePluginId.value || !routeViewId.value) return views.value[0] ?? null
+  return (
+    views.value.find(
+      (entry) => entry.pluginId === routePluginId.value && entry.id === routeViewId.value,
+    ) ?? null
+  )
+})
 const dataEntries = computed(() => Object.entries(active.value?.data ?? {}))
 const isCompliance = computed(
   () =>
@@ -34,13 +40,11 @@ const isCompliance = computed(
     <header class="page-header">
       <div>
         <p class="eyebrow">Plugin View</p>
-        <h1>{{ active?.title ?? (views.length ? '插件视图' : '视图已下线') }}</h1>
+        <h1>{{ active?.title ?? '视图已下线' }}</h1>
         <p class="ink-muted">
           {{
             active?.description ||
-            (views.length
-              ? '由 stage.views 插槽注册的一级页面；渲染侧只读展示。'
-              : '该页面由插件提供。插件已禁用、卸载或尚未装载，入口和内容已下线。')
+            '该页面由插件提供。插件已禁用、卸载、尚未装载，或该视图未注册；入口和内容已下线。'
           }}
         </p>
       </div>
@@ -71,10 +75,10 @@ const isCompliance = computed(
       <section v-if="isCompliance && active" class="compliance-shell">
         <PlatformComplianceView :view="active" />
       </section>
-      <section v-else class="panel">
+      <section v-else-if="active" class="panel">
         <div class="panel-head">
-          <h2>{{ active?.title ?? '未选择视图' }}</h2>
-          <span class="ink-muted">{{ active?.pluginId }}</span>
+          <h2>{{ active.title }}</h2>
+          <span class="ink-muted">{{ active.pluginId }}</span>
         </div>
         <p class="panel-note">
           该页面由插件通过
@@ -92,6 +96,21 @@ const isCompliance = computed(
         <p v-else class="panel-note">
           该视图没有附加数据；可继续使用指挥台、稿件台与质量台完成本章工作。
         </p>
+      </section>
+      <section v-else class="panel plugin-view-offline">
+        <div class="panel-head">
+          <h2>视图已下线</h2>
+        </div>
+        <p class="panel-note">
+          请求的插件视图未注册，或提供它的插件已禁用、卸载、尚未装载。
+          侧边栏入口与页面内容都已下线；重新启用插件后会自动恢复。
+        </p>
+        <div class="page-actions wrap">
+          <n-button type="primary" @click="router.push(`/p/${projectId}/command`)"
+            >返回指挥台</n-button
+          >
+          <n-button secondary @click="router.push('/plugins')">打开插件台</n-button>
+        </div>
       </section>
     </div>
     <div v-else class="panel plugin-view-offline">

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-505%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.3-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-510%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.14%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.4-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.3**：插件禁用后侧边栏入口与页面立即下线，直达旧链接显示“视图已下线”；设置页分区导航、平台合规逐章仪表盘、正文零 Markdown 与 `……` 转场全部保留。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.4**：插件台升级为可运营的生态工作台——市场搜索/分类/更新、版本校验、权限解释、健康摘要与一键重载；修复插件升级后仍执行旧版本、覆盖者卸载后不回退、旧视图链接串页等核心缺陷。设置页分区导航、平台合规逐章仪表盘、正文零 Markdown 与 `……` 转场全部保留。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -261,6 +261,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 正式内置插件 | **3 个**：连续性审计、网文门控包、冷硬悬疑风格包；随应用打包并默认加载 |
 | 示例插件 | **20 个开发示例 + 3 个市场示例**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter；只在仓库测试/演示目录，不随应用打包、不被应用运行时扫描 |
 | 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
+| 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -310,9 +311,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（505 个 / 65 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（510 个 / 65 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（39 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（43 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -374,13 +375,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **505 个测试 / 65 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.10%** / 分支 **89.27%** / 函数 **97.09%** / 行 **97.11%** |
-| Chromium E2E | **39 个**（27 交互 + 12 视觉基线） |
+| Vitest | **510 个测试 / 65 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.14%** / 分支 **89.21%** / 函数 **97.38%** / 行 **97.18%** |
+| Chromium E2E | **43 个**（31 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.4 插件核心与生态运营（2026-12-07）：**
+
+- 插件台升级：健康摘要、已安装搜索/来源筛选、市场搜索/分类/仅看可安装、更新提示、校验状态、权限中文解释与贡献点清单。
+- 核心修复：升级安装后强制重载新版本；同 id 多版本目录按 semver 选最高版本；安装改为 staging→rename 原子替换并恢复崩溃残留；覆盖同名 agent/stage 的插件卸载后自动回退前一个贡献点。
+- 市场安装修复：SDK 提供纯 JS 运行时入口，解决安装到用户目录后 Node 24 拒绝执行 `node_modules` 下 TypeScript 的问题；真实安装 → 重装 → 卸载回退内置插件 11/11 通过。
+- 生态安全：市场索引 5 秒超时回退内置目录；插件包下载 30 秒超时与 50MB 上限；插件门控拒绝超长/嵌套量词正则，避免 ReDoS 冻结主进程。
+- 插件页签：`viewId` 必须精确匹配，旧链接或拼错视图显示“视图已下线”，不再串到 `views[0]`。
+- 新增 `plugins.reload(id)` IPC 与生命周期审计 `reload` / `load-failed`；失败插件无需重启应用即可重载。
+- 测试基线：**510 个 Vitest / 65 文件**；**43 个 Chromium E2E**（31 交互 + 12 视觉）；真实 Electron 4 个；覆盖率 96.14% / 89.21% / 97.38% / 97.18%。
 
 **v0.1.3 插件下线一致性（2026-12-07）：**
 
@@ -445,7 +456,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.3** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.4** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

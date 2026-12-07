@@ -457,6 +457,7 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         exact(channel, args, [projectId, z.number().int().min(0)])
         return
       case IPC_CHANNELS.pluginsToggle:
+      case IPC_CHANNELS.pluginsReload:
       case IPC_CHANNELS.pluginsInstallMarket:
       case IPC_CHANNELS.pluginsUninstall:
         exact(channel, args, [z.string().min(1).max(200)])

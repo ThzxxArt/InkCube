@@ -1,39 +1,63 @@
 {
   "schema": "inkcube/registry@1",
-  "generatedAt": "2026-12-06T00:00:00.000Z",
+  "generatedAt": "2026-12-07T00:00:00.000Z",
   "plugins": [
     {
       "id": "ink-plugin-gatepack-webnovel",
       "name": "网文门控包",
       "version": "0.1.0",
-      "description": "网文平台门控与规则包，覆盖质量列与禁词检查。",
+      "description": "网文平台门控与规则包，覆盖质量台合规列、禁词提示与逐章合规视图。",
       "author": "ThzxxArt",
       "kinds": ["gate", "rulepack"],
       "permissions": { "fs": { "read": ["$project/outline/**"], "write": [] } },
       "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-gatepack-webnovel"
+      "localPath": "plugins/ink-gatepack-webnovel",
+      "category": "门控与合规",
+      "tags": ["网文", "平台", "禁词"],
+      "homepage": "https://github.com/ThzxxArt/InkCube",
+      "repository": "https://github.com/ThzxxArt/InkCube",
+      "changelog": "0.1.0 · 平台禁词 advisory 门控、质量台合规列与逐章合规视图。",
+      "featured": true,
+      "downloads": 0,
+      "publishedAt": "2026-12-07T00:00:00.000Z"
     },
     {
       "id": "ink-plugin-agent-continuity",
       "name": "连续性审计",
       "version": "0.1.0",
-      "description": "逐章连续性审计 Agent，检查人物、时间线与账本一致性。",
+      "description": "逐章连续性审计 Agent，配合 P6 语义检查核对人物、时间线与账本一致性。",
       "author": "ThzxxArt",
       "kinds": ["agent"],
       "permissions": { "llm": { "budget": { "maxCallsPerChapter": 1 } } },
       "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-agent-continuity"
+      "localPath": "plugins/ink-agent-continuity",
+      "category": "智能体",
+      "tags": ["连续性", "账本", "P6"],
+      "homepage": "https://github.com/ThzxxArt/InkCube",
+      "repository": "https://github.com/ThzxxArt/InkCube",
+      "changelog": "0.1.0 · 连续性审计角色与稿件台审计入口。",
+      "featured": true,
+      "downloads": 0,
+      "publishedAt": "2026-12-07T00:00:00.000Z"
     },
     {
       "id": "ink-plugin-style-cold-suspense",
       "name": "冷硬悬疑风格包",
       "version": "0.1.0",
-      "description": "冷硬悬疑风格规则与主题令牌。",
+      "description": "冷硬悬疑风格规则与“雾灯”主题令牌，用于统一全书的文风基线。",
       "author": "ThzxxArt",
       "kinds": ["rulepack", "theme"],
       "permissions": { "fs": { "read": ["$plugin/**"], "write": [] } },
       "checksum": "sha256:dev-placeholder",
-      "localPath": "plugins/ink-style-cold-suspense"
+      "localPath": "plugins/ink-style-cold-suspense",
+      "category": "风格与主题",
+      "tags": ["悬疑", "风格包", "主题"],
+      "homepage": "https://github.com/ThzxxArt/InkCube",
+      "repository": "https://github.com/ThzxxArt/InkCube",
+      "changelog": "0.1.0 · 冷硬悬疑风格指标与低饱和雾灯主题令牌。",
+      "featured": false,
+      "downloads": 0,
+      "publishedAt": "2026-12-07T00:00:00.000Z"
     }
   ]
 }

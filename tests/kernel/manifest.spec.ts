@@ -24,6 +24,23 @@ describe('plugin manifest', () => {
     expect(parsed.manifest.permissions.net).toEqual(['api.deepseek.com'])
   })
 
+  it('解析生态运营元数据', () => {
+    const parsed = parsePluginManifest({
+      ...manifest('ink-plugin-meta-01'),
+      description: '展示在插件台的说明',
+      category: '写作辅助',
+      tags: ['对话', '节奏'],
+      homepage: 'https://example.test/plugin',
+      repository: 'https://github.com/example/plugin',
+    })
+    expect(parsed.manifest).toMatchObject({
+      description: '展示在插件台的说明',
+      category: '写作辅助',
+      tags: ['对话', '节奏'],
+      homepage: 'https://example.test/plugin',
+    })
+  })
+
   it('拒绝非法 id / 版本 / kind', () => {
     expect(() => parsePluginManifest({ ...manifest(), id: 'bad' })).toThrow(InkError)
     expect(() => parsePluginManifest({ ...manifest(), version: 'not-semver' })).toThrow(InkError)

@@ -3,6 +3,11 @@ id: ink-plugin-gatepack-webnovel
 name: 网文门控包
 version: 0.1.0
 kind: [gate, rulepack]
+description: 网文平台禁词提示、质量台合规列与逐章合规视图。
+category: 门控与合规
+tags: [网文, 平台, 禁词]
+homepage: 'https://github.com/ThzxxArt/InkCube'
+repository: 'https://github.com/ThzxxArt/InkCube'
 author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
 license: MIT
 engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }

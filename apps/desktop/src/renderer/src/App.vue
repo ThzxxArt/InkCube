@@ -42,7 +42,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.3')
+const appVersion = ref('0.1.4')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -285,13 +285,20 @@ const nextStep = computed(() => {
   }
 })
 
+function isSafeTokenValue(value: string): boolean {
+  if (value.length > 200) return false
+  // 主题令牌只能是颜色/字体等值，不能夹带 url()、@import 或 CSS 块边界。
+  return !/url\s*\(|@import|expression\s*\(|[;{}]/iu.test(value)
+}
+
 function applyContributionTokens(list: readonly PluginUiContribution[]): void {
   if (typeof document === 'undefined') return
   const nextKeys = new Set<string>()
   for (const contribution of list) {
     if (contribution.slot !== 'theme.tokens' || !contribution.tokens) continue
     for (const [key, value] of Object.entries(contribution.tokens)) {
-      if (!key.startsWith('--ink-') || typeof value !== 'string') continue
+      if (!key.startsWith('--ink-') || key.length > 64 || typeof value !== 'string') continue
+      if (!isSafeTokenValue(value)) continue
       document.documentElement.style.setProperty(key, value)
       nextKeys.add(key)
     }

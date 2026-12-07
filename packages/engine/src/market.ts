@@ -4,6 +4,24 @@ import { InkError, PLUGIN_KINDS, type MarketPlugin, type PluginKind } from '@ink
 export interface MarketFetchOptions {
   fetchImpl?: typeof fetch
   source?: 'bundled' | 'remote'
+  /** 索引请求超时；默认 5 秒，避免插件台被不可达的远端索引卡住。 */
+  timeoutMs?: number
+}
+
+function optionalString(value: unknown, max = 500): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  return trimmed.slice(0, max)
+}
+
+function optionalTags(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const tags = [...new Set(value.filter((tag): tag is string => typeof tag === 'string'))]
+    .map((tag) => tag.trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 12)
+  return tags.length ? tags : undefined
 }
 
 /** 静态市场索引：支持 `{ schema, plugins: [] }` 或裸数组。 */
@@ -51,6 +69,17 @@ export function parseMarketIndex(
       checksum: typeof entry.checksum === 'string' ? entry.checksum : undefined,
       downloadUrl: typeof entry.downloadUrl === 'string' ? entry.downloadUrl : undefined,
       localPath: typeof entry.localPath === 'string' ? entry.localPath : undefined,
+      category: optionalString(entry.category, 40),
+      tags: optionalTags(entry.tags),
+      homepage: optionalString(entry.homepage),
+      repository: optionalString(entry.repository),
+      changelog: optionalString(entry.changelog, 5000),
+      featured: entry.featured === true ? true : undefined,
+      downloads:
+        typeof entry.downloads === 'number' && Number.isFinite(entry.downloads)
+          ? Math.max(0, Math.floor(entry.downloads))
+          : undefined,
+      publishedAt: optionalString(entry.publishedAt, 40),
     })
   }
   return result
@@ -61,11 +90,24 @@ export async function fetchMarketIndex(
   options: MarketFetchOptions = {},
 ): Promise<MarketPlugin[]> {
   const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 5000
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   let response: Response
   try {
-    response = await fetchImpl(url, { headers: { accept: 'application/json' } })
+    response = await fetchImpl(url, {
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    })
   } catch (error) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场索引不可达：${url}`, error)
+    const timedOut = controller.signal.aborted
+    throw new InkError(
+      'INK_PLUGIN_INCOMPATIBLE',
+      timedOut ? `市场索引请求超时（${timeoutMs}ms）：${url}` : `市场索引不可达：${url}`,
+      error,
+    )
+  } finally {
+    clearTimeout(timer)
   }
   if (!response.ok) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场索引返回 ${response.status}`)

@@ -21,23 +21,29 @@ interface RegistrySlot<T> {
   overrides: string[]
 }
 
-interface SlotOptions {
-  override?: boolean
+interface OverrideEntry<T> {
+  value: T
+  pluginId: string
+}
+
+interface OverrideSlot<T> {
+  entries: OverrideEntry<T>[]
+  history: string[]
 }
 
 /**
  * 贡献点注册表。
  *
  * - tool / gate 必须唯一，避免同名工具或门控产生歧义。
- * - agent / stage 允许后加载插件覆盖同名条目，覆盖关系会保留在 details() 中，
- *   供插件台展示“谁覆盖了谁”（FR-PLG-08 / FR-AGT-03）。
+ * - agent / stage 允许后加载插件覆盖同名条目；覆盖采用栈结构，覆盖者卸载后
+ *   自动回退到前一个仍存活的贡献点，而不是直接删除整个条目。
  * - UI 贡献点按 pluginId + slot + id 唯一，禁用插件时必须精确移除自己的条目。
  */
 export class ContributionRegistry {
   private readonly tools = new Map<string, RegistrySlot<ToolDefinition>>()
-  private readonly agents = new Map<string, RegistrySlot<AgentDefinitionLike>>()
+  private readonly agents = new Map<string, OverrideSlot<AgentDefinitionLike>>()
   private readonly gates = new Map<string, RegistrySlot<GateDefinitionLike>>()
-  private readonly stages = new Map<string, RegistrySlot<StageDefinitionLike>>()
+  private readonly stages = new Map<string, OverrideSlot<StageDefinitionLike>>()
   readonly ui = new Map<string, { slot: UiSlot; contribution: UiContribution; pluginId: string }>()
   private readonly disposers: Array<() => void> = []
 
@@ -46,14 +52,7 @@ export class ContributionRegistry {
   }
 
   registerAgent(agent: AgentDefinitionLike, pluginId = 'unknown'): () => void {
-    return this.registerUnique(
-      this.agents,
-      String(agent.id),
-      agent,
-      pluginId,
-      `agent ${String(agent.id)}`,
-      { override: true },
-    )
+    return this.registerOverride(this.agents, String(agent.id), agent, pluginId)
   }
 
   registerGate(gate: GateDefinitionLike, pluginId = 'unknown'): () => void {
@@ -61,9 +60,7 @@ export class ContributionRegistry {
   }
 
   registerStage(stage: StageDefinitionLike, pluginId = 'unknown'): () => void {
-    return this.registerUnique(this.stages, stage.id, stage, pluginId, `stage ${stage.id}`, {
-      override: true,
-    })
+    return this.registerOverride(this.stages, stage.id, stage, pluginId)
   }
 
   registerUi(slot: UiSlot, contribution: UiContribution, pluginId = 'unknown'): () => void {
@@ -82,7 +79,7 @@ export class ContributionRegistry {
   }
 
   getAgent(id: string): AgentDefinitionLike | undefined {
-    return this.agents.get(id)?.value
+    return this.agents.get(id)?.entries.at(-1)?.value
   }
 
   getGate(id: string): GateDefinitionLike | undefined {
@@ -94,7 +91,7 @@ export class ContributionRegistry {
   }
 
   getStage(id: string): StageDefinitionLike | undefined {
-    return this.stages.get(id)?.value
+    return this.stages.get(id)?.entries.at(-1)?.value
   }
 
   listUi(slot?: UiSlot): UiContribution[] {
@@ -125,11 +122,33 @@ export class ContributionRegistry {
         pluginId: slot.pluginId,
         ...(slot.overrides.length ? { overrides: [...slot.overrides] } : {}),
       }))
+    const overrideEntries = <T>(map: Map<string, OverrideSlot<T>>, title: (value: T) => string) =>
+      [...map.entries()].map(([id, slot]) => {
+        const active = slot.entries.at(-1)
+        const activeIndex = active ? slot.history.indexOf(active.pluginId) : -1
+        // 历史 owner 记录“曾经覆盖过”的关系；entry 栈记录“当前仍在栈里的前一层”。
+        // 两者合并后排除当前活跃 owner，既能在覆盖者卸载后保留历史，也能处理
+        // 同一插件重新注册到另一个覆盖者之上的情况。
+        const layered: string[] = []
+        for (const entry of slot.entries.slice(0, -1)) {
+          if (entry.pluginId !== active?.pluginId) layered.push(entry.pluginId)
+        }
+        const historical = activeIndex > 0 ? slot.history.slice(0, activeIndex) : []
+        const overrides = [...new Set([...layered, ...historical])].filter(
+          (pluginId) => pluginId !== active?.pluginId,
+        )
+        return {
+          id,
+          title: active ? title(active.value) : '',
+          pluginId: active?.pluginId ?? 'unknown',
+          ...(overrides.length ? { overrides } : {}),
+        }
+      })
     return {
       tools: entries(this.tools, (tool) => tool.title),
-      agents: entries(this.agents, (agent) => agent.title),
+      agents: overrideEntries(this.agents, (agent) => agent.title),
       gates: entries(this.gates, (gate) => gate.title),
-      stages: entries(this.stages, (stage) => stage.title),
+      stages: overrideEntries(this.stages, (stage) => stage.title),
     }
   }
 
@@ -166,17 +185,37 @@ export class ContributionRegistry {
     value: T,
     pluginId: string,
     label: string,
-    options: SlotOptions = {},
   ): () => void {
-    const existing = map.get(key)
-    if (existing && !options.override) throw new Error(`贡献点重复：${label}`)
-    const overrides = existing ? [...new Set([...existing.overrides, existing.pluginId])] : []
-    map.set(key, { value, pluginId, overrides })
+    if (map.has(key)) throw new Error(`贡献点重复：${label}`)
+    map.set(key, { value, pluginId, overrides: [] })
     const disposer = (): void => {
       const current = map.get(key)
-      // 被覆盖的旧插件卸载时不得误删新插件的贡献点。
       if (current?.value !== value || current.pluginId !== pluginId) return
       map.delete(key)
+    }
+    this.disposers.push(disposer)
+    return disposer
+  }
+
+  private registerOverride<T>(
+    map: Map<string, OverrideSlot<T>>,
+    key: string,
+    value: T,
+    pluginId: string,
+  ): () => void {
+    const slot = map.get(key) ?? { entries: [], history: [] }
+    slot.entries.push({ value, pluginId })
+    slot.history = [...new Set([...slot.history, pluginId])]
+    map.set(key, slot)
+    const disposer = (): void => {
+      const current = map.get(key)
+      if (!current) return
+      const index = current.entries.findIndex(
+        (entry) => entry.value === value && entry.pluginId === pluginId,
+      )
+      if (index < 0) return
+      current.entries.splice(index, 1)
+      if (current.entries.length === 0) map.delete(key)
     }
     this.disposers.push(disposer)
     return disposer

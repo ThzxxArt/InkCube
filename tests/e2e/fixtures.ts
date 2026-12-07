@@ -75,6 +75,13 @@ export const test = base.extend({
           source: 'builtin',
           path: '/app/resources/plugins/ink-plugin-gatepack-webnovel',
           shadowedCopies: 1,
+          description: '网文平台禁词提示、质量台合规列与逐章合规视图。',
+          category: '门控与合规',
+          tags: ['网文', '平台', '禁词'],
+          author: 'ThzxxArt',
+          license: 'MIT',
+          engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' },
+          trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
         },
         {
           id: 'ink-plugin-agent-continuity',
@@ -85,6 +92,12 @@ export const test = base.extend({
           status: 'active',
           permissions: { llm: { budget: { maxCallsPerChapter: 1 } } },
           source: 'builtin',
+          description: '提供连续性审计角色与稿件台审计入口。',
+          category: '智能体',
+          tags: ['连续性', '账本'],
+          author: 'ThzxxArt',
+          license: 'MIT',
+          trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
         },
         {
           id: 'ink-plugin-style-cold-suspense',
@@ -95,6 +108,10 @@ export const test = base.extend({
           status: 'disabled',
           permissions: {},
           source: 'example',
+          description: '冷硬悬疑题材的风格指标与“雾灯”主题令牌。',
+          category: '风格与主题',
+          tags: ['悬疑', '主题'],
+          trust: { status: 'unsigned' },
         },
       ]
       const gatepackEnabled = (): boolean =>
@@ -103,12 +120,16 @@ export const test = base.extend({
         {
           id: 'ink-plugin-gatepack-webnovel',
           name: '网文门控包',
-          version: '0.1.0',
+          version: '0.1.1',
           description: '网文平台门控与规则包，覆盖质量列与禁词检查。',
           author: 'ThzxxArt',
           kinds: ['gate', 'rulepack'],
           permissions: {},
           source: 'bundled',
+          category: '门控与合规',
+          tags: ['网文', '禁词'],
+          featured: true,
+          changelog: '0.1.1 · 增加逐章合规视图与质量列说明。',
         },
         {
           id: 'ink-plugin-market-continuity',
@@ -119,6 +140,22 @@ export const test = base.extend({
           kinds: ['agent'],
           permissions: { net: [] },
           source: 'remote',
+          category: '智能体',
+          tags: ['连续性', '跨章'],
+          downloads: 128,
+        },
+        {
+          id: 'ink-plugin-market-rhythm',
+          name: '对话节奏助手',
+          version: '0.1.0',
+          description: '统计对话占比与节奏曲线，提示过长独白。',
+          author: 'InkCube Labs',
+          kinds: ['tool', 'rulepack'],
+          permissions: { fs: { read: ['$project/**'], write: [] } },
+          source: 'remote',
+          category: '写作辅助',
+          tags: ['对话', '节奏'],
+          downloads: 64,
         },
       ]
       ;(globalThis as unknown as { ink: unknown }).ink = {
@@ -680,9 +717,18 @@ export const test = base.extend({
           market: async () => market,
           installMarket: async () => plugins,
           uninstall: async (id: string) => plugins.filter((plugin) => plugin.id !== id),
+          reload: async (id: string) => {
+            const plugin = plugins.find((entry) => entry.id === id)
+            if (plugin) {
+              plugin.enabled = true
+              plugin.status = 'active'
+            }
+            return plugins
+          },
           audit: async (id: string) => [
             { at: now, action: 'install', pluginId: id, detail: 'v0.1.0' },
             { at: now, action: 'enable', pluginId: id },
+            { at: now, action: 'reload', pluginId: id, detail: '运行时已重新装载' },
           ],
           runtime: async () => ({
             plugins: [
@@ -695,6 +741,24 @@ export const test = base.extend({
               },
             ],
             contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 1 },
+            details: {
+              tools: [],
+              agents: [
+                {
+                  id: 'continuity',
+                  title: '连续性审计',
+                  pluginId: 'ink-plugin-agent-continuity',
+                },
+              ],
+              gates: [
+                {
+                  id: 'XG-webnovel-platform',
+                  title: '网文平台合规附加检查',
+                  pluginId: 'ink-plugin-gatepack-webnovel',
+                },
+              ],
+              stages: [],
+            },
             devMode: false,
           }),
           contributions: async () =>

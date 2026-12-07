@@ -9,6 +9,7 @@ import {
   STAGES,
   STYLE_PACKS,
   UI_SLOTS,
+  compareVersions,
 } from '@inkcube/contract'
 
 describe('契约常量', () => {
@@ -25,5 +26,19 @@ describe('契约常量', () => {
     expect(PLUGIN_KINDS).toHaveLength(10)
     expect(UI_SLOTS).toHaveLength(16)
     expect(AGENT_IDS).toHaveLength(8)
+  })
+
+  it('插件版本比较', () => {
+    expect(compareVersions('0.1.1', '0.1.0')).toBe(1)
+    expect(compareVersions('v0.1.0', '0.1.0')).toBe(0)
+    expect(compareVersions('0.1.0', '0.2.0')).toBe(-1)
+    expect(compareVersions('1.0.0', '1.0.0-beta.1')).toBe(1)
+    expect(compareVersions('1.0.0-beta.1', '1.0.0-beta.2')).toBe(-1)
+    expect(compareVersions('1.0.0-beta.2', '1.0.0-beta.1')).toBe(1)
+    expect(compareVersions('1.0.0-beta', '1.0.0-beta')).toBe(0)
+    expect(compareVersions('1.0', '1.0.0')).toBe(0)
+    expect(compareVersions('x.y.z', '0.0.0')).toBe(0)
+    expect(compareVersions('1.0.0-alpha', '1.0.0')).toBe(-1)
+    expect(compareVersions('1.0.0-alpha', '1.0.0-beta')).toBe(-1)
   })
 })

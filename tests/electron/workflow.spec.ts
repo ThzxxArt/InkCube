@@ -243,6 +243,8 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
         await ink.plugins.toggle(pluginId)
         const pluginsOn = await ink.plugins.runtime()
         const contributions = await ink.plugins.contributions()
+        const pluginsReloaded = await ink.plugins.reload(pluginId)
+        const contributionsReloaded = await ink.plugins.contributions()
         const market = await ink.plugins.market()
         const search = await ink.search.query(id, '沈砚', 10)
         const backup = await ink.data.backup(id)
@@ -304,6 +306,8 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
           contributionsOff,
           pluginsOn,
           contributions,
+          pluginsReloaded,
+          contributionsReloaded,
           audit,
           market,
           search,
@@ -365,6 +369,10 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     expect(chain.audit.length).toBeGreaterThan(0)
     expect(chain.contributions.some((entry) => entry.slot === 'quality.column')).toBe(true)
     expect(chain.contributions.some((entry) => entry.slot === 'stage.views')).toBe(true)
+    expect(
+      chain.pluginsReloaded.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.status,
+    ).toBe('active')
+    expect(chain.contributionsReloaded.some((entry) => entry.slot === 'stage.views')).toBe(true)
     expect(chain.contributionsOff.some((entry) => entry.slot === 'quality.column')).toBe(false)
     expect(chain.contributionsOff.some((entry) => entry.slot === 'stage.views')).toBe(false)
     expect(chain.pluginsOn.details?.gates.length).toBeGreaterThan(0)

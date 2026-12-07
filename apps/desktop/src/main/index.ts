@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   watch,
@@ -20,6 +21,7 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
   IPC_CHANNELS,
   InkError,
+  compareVersions,
   type AppInfo,
   type AppSettings,
   type ArchiveReceipt,
@@ -76,8 +78,10 @@ import {
   type PipelineStage,
   type PipelineStatus,
   type PluginSummary,
+  type PluginTrustInfo,
   type PluginUiContribution,
   type PluginLifecycleEntry,
+  type PluginManifest,
   type PluginRuntimeInfo,
   type PluginRuntimeSnapshot,
   type ProjectCopyInput,
@@ -158,6 +162,7 @@ const activeOperationControllers = new Map<string, AbortController>()
 /** 协作式中止请求：先登记，等当前阶段落盘后在阶段边界停下。 */
 const cancelRequests = new Set<string>()
 const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
+const MAX_PLUGIN_ARCHIVE_BYTES = 50 * 1024 * 1024
 const automationMode = process.env['INKCUBE_AUTOMATION'] === '1'
 
 /** 整章生成、人工阶段与夜航共用同一章写锁，避免并发写正文/账本。 */
@@ -243,6 +248,7 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.checkpointSaveSettings,
   IPC_CHANNELS.importCommit,
   IPC_CHANNELS.pluginsToggle,
+  IPC_CHANNELS.pluginsReload,
   IPC_CHANNELS.pluginsInstall,
   IPC_CHANNELS.pluginsInstallMarket,
   IPC_CHANNELS.pluginsUninstall,
@@ -468,7 +474,15 @@ function readPluginAudit(pluginId?: string): PluginLifecycleEntry[] {
     return readFileSync(pluginAuditPath(), 'utf8')
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as PluginLifecycleEntry)
+      .map((line) => {
+        try {
+          return JSON.parse(line) as PluginLifecycleEntry
+        } catch {
+          // 单行损坏不丢弃其余审计记录。
+          return null
+        }
+      })
+      .filter((entry): entry is PluginLifecycleEntry => entry !== null)
       .filter((entry) => !pluginId || entry.pluginId === pluginId)
       .slice(-200)
       .reverse()
@@ -485,8 +499,35 @@ function pluginDevModeEnabled(): boolean {
   )
 }
 
+function cleanupPluginInstallStaging(): void {
+  const root = installedPluginsDirectory()
+  rmSync(join(root, '.staging'), { recursive: true, force: true })
+  const backupRoot = join(root, '.backup')
+  if (!existsSync(backupRoot)) return
+  for (const entry of readdirSync(backupRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const backup = join(backupRoot, entry.name)
+    try {
+      const parsed = loadPluginManifest(join(backup, 'plugin.yaml'), {
+        hostVersion: app.getVersion(),
+        nodeVersion: process.versions.node,
+      })
+      const target = join(root, `${parsed.manifest.id}@${parsed.manifest.version}`)
+      if (!existsSync(target)) {
+        // 崩溃发生在旧版本已移入 backup、新版本尚未 rename 的窗口：恢复旧版本。
+        renameSync(backup, target)
+        continue
+      }
+      rmSync(backup, { recursive: true, force: true })
+    } catch {
+      // 无法解析的残留目录保留给人工排查。
+    }
+  }
+}
+
 async function initPluginRuntime(): Promise<void> {
   pluginDevMode = pluginDevModeEnabled()
+  cleanupPluginInstallStaging()
   smokeLog(`plugin roots: ${pluginDirectories().join(' | ')}`)
   pluginKernel = createKernel({
     projectRoot: app.getPath('userData'),
@@ -521,7 +562,7 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
     const info = await pluginKernel.loader.installSandboxed(parsed.manifest, parsed.entryPath)
     pluginRuntimeInfo.set(plugin.id, info)
     if (info.status === 'failed') {
-      appendPluginAudit('disable', plugin.id, info.error ?? '运行时装载失败')
+      appendPluginAudit('load-failed', plugin.id, info.error ?? '运行时装载失败')
     }
   } catch (error) {
     const info: PluginRuntimeInfo = {
@@ -533,7 +574,7 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
     }
     pluginRuntimeInfo.set(plugin.id, info)
     smokeLog(`plugin runtime failed: ${plugin.id}: ${info.error ?? ''}`)
-    appendPluginAudit('disable', plugin.id, info.error ?? '运行时装载失败')
+    appendPluginAudit('load-failed', plugin.id, info.error ?? '运行时装载失败')
   }
 }
 
@@ -551,7 +592,18 @@ async function syncPluginRuntime(): Promise<void> {
     }
   }
   for (const plugin of desired) {
-    if (!pluginKernel.loader.get(plugin.id)) await loadRuntimePlugin(plugin)
+    const loaded = pluginKernel.loader.get(plugin.id)
+    if (!loaded) {
+      await loadRuntimePlugin(plugin)
+      continue
+    }
+    // 升级安装后同 id 的运行时仍是旧版本；必须卸载重载，否则插件台显示新版本、
+    // 实际执行的还是旧代码，直到用户重启应用。
+    if (loaded.version !== plugin.version) {
+      await pluginKernel.loader.unload(plugin.id)
+      pluginRuntimeInfo.delete(plugin.id)
+      await loadRuntimePlugin(plugin)
+    }
   }
 }
 
@@ -563,6 +615,7 @@ async function reloadRuntimePlugin(id: string): Promise<void> {
   if (!plugin) return
   await loadRuntimePlugin(plugin)
   if (pluginRuntimeInfo.get(id)?.status === 'failed') {
+    appendPluginAudit('load-failed', id, pluginRuntimeInfo.get(id)?.error ?? '热重载失败')
     const failures = (pluginReloadFailures.get(id) ?? 0) + 1
     pluginReloadFailures.set(id, failures)
     if (failures >= 3) {
@@ -582,6 +635,22 @@ async function reloadAllRuntimePlugins(): Promise<void> {
   for (const id of [...pluginRuntimeInfo.keys()]) {
     await reloadRuntimePlugin(id)
   }
+}
+
+async function manualReloadPlugin(id: string): Promise<PluginSummary[]> {
+  const plugin = listPlugins().find((entry) => entry.id === id)
+  if (!plugin) throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件不存在：${id}`)
+  if (!plugin.enabled) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件已禁用：${id}；请先启用再重载`)
+  }
+  await reloadRuntimePlugin(id)
+  const status = pluginRuntimeInfo.get(id)?.status ?? 'failed'
+  appendPluginAudit(
+    'reload',
+    id,
+    status === 'active' ? '运行时已重新装载' : (pluginRuntimeInfo.get(id)?.error ?? '重载失败'),
+  )
+  return listPlugins()
 }
 
 function startPluginWatcher(): void {
@@ -804,12 +873,28 @@ function pluginDirectories(): string[] {
   ]
 }
 
+function pluginTrustInfo(manifest: PluginManifest, entryPath: string): PluginTrustInfo {
+  const checksum = manifest.trust?.checksum
+  const signature = manifest.trust?.signature
+  const base = {
+    ...(signature ? { signature } : {}),
+    ...(checksum ? { checksum } : {}),
+  }
+  if (!checksum) return { ...base, status: 'unsigned' }
+  if (checksum === 'sha256:dev-placeholder') return { ...base, status: 'placeholder' }
+  try {
+    return { ...base, status: verifyEntryChecksum(manifest, entryPath) ? 'verified' : 'invalid' }
+  } catch {
+    return { ...base, status: 'invalid' }
+  }
+}
+
 function listPlugins(): PluginSummary[] {
   const groups = new Map<string, { summary: PluginSummary; paths: string[] }>()
   const installedRoot = installedPluginsDirectory()
   for (const root of pluginDirectories()) {
     for (const dir of readdirSync(root, { withFileTypes: true })) {
-      if (!dir.isDirectory() || dir.name === 'shared') continue
+      if (!dir.isDirectory() || dir.name === 'shared' || dir.name.startsWith('.')) continue
       const pluginPath = join(root, dir.name)
       try {
         const parsed = loadPluginManifest(join(pluginPath, 'plugin.yaml'), {
@@ -819,39 +904,14 @@ function listPlugins(): PluginSummary[] {
         const existing = groups.get(parsed.manifest.id)
         if (existing) {
           existing.paths.push(pluginPath)
+          // 同一 id 多个版本目录时选最高版本，避免按目录名排序把升级误选成旧版。
+          if (compareVersions(parsed.manifest.version, existing.summary.version) > 0) {
+            existing.summary = buildPluginSummary(parsed.manifest, pluginPath, root, installedRoot)
+          }
           continue
         }
-        const resolved = resolve(root)
-        const source: PluginSummary['source'] =
-          resolved === resolve(installedRoot)
-            ? 'installed'
-            : resolved.includes(`${sep}examples${sep}`)
-              ? 'example'
-              : 'builtin'
-        // 示例插件在非开发模式下只作为“可安装/可参考”清单展示，不应伪装成 active。
-        const enabled =
-          !disabledPlugins.has(parsed.manifest.id) && (source !== 'example' || pluginDevMode)
-        const runtime = pluginRuntimeInfo.get(parsed.manifest.id)
-        const status = !enabled
-          ? 'disabled'
-          : runtime?.status === 'failed'
-            ? 'failed'
-            : runtime?.status === 'disabled'
-              ? 'disabled'
-              : 'active'
         groups.set(parsed.manifest.id, {
-          summary: {
-            id: parsed.manifest.id,
-            name: parsed.manifest.name,
-            version: parsed.manifest.version,
-            kinds: parsed.manifest.kind,
-            enabled,
-            status,
-            permissions: parsed.manifest.permissions as Record<string, unknown>,
-            ...(runtime?.error ? { lastError: runtime.error } : {}),
-            source,
-            path: pluginPath,
-          },
+          summary: buildPluginSummary(parsed.manifest, pluginPath, root, installedRoot),
           paths: [pluginPath],
         })
       } catch (error) {
@@ -866,6 +926,55 @@ function listPlugins(): PluginSummary[] {
     ...summary,
     shadowedCopies: Math.max(0, paths.length - 1),
   }))
+}
+
+function buildPluginSummary(
+  manifest: PluginManifest,
+  pluginPath: string,
+  root: string,
+  installedRoot: string,
+): PluginSummary {
+  const resolved = resolve(root)
+  const source: PluginSummary['source'] =
+    resolved === resolve(installedRoot)
+      ? 'installed'
+      : resolved.includes(`${sep}examples${sep}`)
+        ? 'example'
+        : 'builtin'
+  // 示例插件在非开发模式下只作为“可安装/可参考”清单展示，不应伪装成 active。
+  const enabled = !disabledPlugins.has(manifest.id) && (source !== 'example' || pluginDevMode)
+  const runtime = pluginRuntimeInfo.get(manifest.id)
+  const status = !enabled
+    ? 'disabled'
+    : runtime?.status === 'failed'
+      ? 'failed'
+      : runtime?.status === 'disabled'
+        ? 'disabled'
+        : 'active'
+  return {
+    id: manifest.id,
+    name: manifest.name,
+    version: manifest.version,
+    kinds: manifest.kind,
+    enabled,
+    status,
+    permissions: manifest.permissions as Record<string, unknown>,
+    ...(runtime?.error ? { lastError: runtime.error } : {}),
+    source,
+    path: pluginPath,
+    ...(manifest.description ? { description: manifest.description } : {}),
+    ...(manifest.category ? { category: manifest.category } : {}),
+    ...(manifest.tags?.length ? { tags: manifest.tags } : {}),
+    ...(manifest.author?.name ? { author: manifest.author.name } : {}),
+    ...(manifest.license ? { license: manifest.license } : {}),
+    ...(manifest.homepage ? { homepage: manifest.homepage } : {}),
+    ...(manifest.repository ? { repository: manifest.repository } : {}),
+    engines: manifest.engines,
+    trust: pluginTrustInfo(
+      manifest,
+      isAbsolute(manifest.entry.host) ? manifest.entry.host : join(pluginPath, manifest.entry.host),
+    ),
+  }
 }
 
 async function installPlugin(): Promise<PluginSummary[]> {
@@ -959,16 +1068,47 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
     parsed.manifest.name,
     (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
   )
-  const target = join(
-    installedPluginsDirectory(),
-    `${parsed.manifest.id}@${parsed.manifest.version}`,
-  )
-  rmSync(target, { recursive: true, force: true })
+  const targetName = `${parsed.manifest.id}@${parsed.manifest.version}`
+  const target = join(installedPluginsDirectory(), targetName)
+  const stagingRoot = join(installedPluginsDirectory(), '.staging')
+  const staging = join(stagingRoot, randomUUID())
+  const backup = join(installedPluginsDirectory(), '.backup', randomUUID())
   mkdirSync(installedPluginsDirectory(), { recursive: true })
-  cpSync(source, target, { recursive: true })
-  ensurePluginSdk(target)
+  mkdirSync(stagingRoot, { recursive: true })
+  let backupCreated = false
+  try {
+    // 先复制到 staging 并再次校验，避免复制到一半失败时把已安装版本删掉。
+    cpSync(source, staging, { recursive: true })
+    ensurePluginSdk(staging)
+    const stagedEntry = join(staging, relativeEntry)
+    if (!existsSync(stagedEntry) || !verifyEntryChecksum(parsed.manifest, stagedEntry)) {
+      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件复制后入口 checksum 校验失败')
+    }
+    if (existsSync(target)) {
+      mkdirSync(dirname(backup), { recursive: true })
+      renameSync(target, backup)
+      backupCreated = true
+    }
+    renameSync(staging, target)
+    if (backupCreated) rmSync(backup, { recursive: true, force: true })
+  } catch (error) {
+    if (backupCreated && !existsSync(target) && existsSync(backup)) {
+      renameSync(backup, target)
+    }
+    rmSync(staging, { recursive: true, force: true })
+    throw error
+  }
+  // 只保留刚安装的版本，避免 id@旧版本 目录残留导致下次启动选错版本。
+  for (const entry of readdirSync(installedPluginsDirectory(), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    if (!entry.name.startsWith(`${parsed.manifest.id}@`) || entry.name === targetName) continue
+    rmSync(join(installedPluginsDirectory(), entry.name), { recursive: true, force: true })
+  }
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
+  // 同版本重装也必须重新装载；syncPluginRuntime 只在版本变化时自动重载。
+  await pluginKernel?.loader.unload(parsed.manifest.id)
+  pluginRuntimeInfo.delete(parsed.manifest.id)
   appendPluginAudit('install', parsed.manifest.id, `v${parsed.manifest.version} → ${target}`)
   await syncPluginRuntime()
   return listPlugins()
@@ -981,6 +1121,9 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', '内置 / 示例插件不可卸载')
   }
   const root = resolve(installedPluginsDirectory())
+  if (!existsSync(root)) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `未找到已安装目录：${pluginId}`)
+  }
   const directories = readdirSync(root).filter((name) => name.startsWith(`${pluginId}@`))
   if (directories.length === 0) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `未找到已安装目录：${pluginId}`)
@@ -1021,7 +1164,7 @@ async function marketEntries(): Promise<MarketPlugin[]> {
     appSettings?.pluginRegistryUrl ??
     'https://plugins.inkcube.app/index/v1.json'
   try {
-    return await fetchMarketIndex(url)
+    return await fetchMarketIndex(url, { timeoutMs: 5000 })
   } catch {
     const candidates = [
       join(process.cwd(), 'resources/plugin-registry.json'),
@@ -1063,11 +1206,31 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   if (!entry.downloadUrl) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 缺少下载地址`)
   }
-  const response = await fetch(entry.downloadUrl)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30_000)
+  let response: Response
+  try {
+    response = await fetch(entry.downloadUrl, { signal: controller.signal })
+  } catch (error) {
+    throw new InkError(
+      'INK_PLUGIN_INCOMPATIBLE',
+      controller.signal.aborted ? `插件下载超时：${id}` : `插件下载失败：${id}`,
+      error,
+    )
+  } finally {
+    clearTimeout(timer)
+  }
   if (!response.ok) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${response.status}`)
   }
+  const declared = Number(response.headers.get('content-length') ?? 0)
+  if (declared > MAX_PLUGIN_ARCHIVE_BYTES) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
+  }
   const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.byteLength > MAX_PLUGIN_ARCHIVE_BYTES) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
+  }
   if (!verifyMarketArtifact(buffer, entry.checksum)) {
     throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件包 checksum 校验失败')
   }
@@ -3064,6 +3227,7 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
   handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
   handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))
+  handle(IPC_CHANNELS.pluginsReload, (_event, id: string) => manualReloadPlugin(id))
   handle(IPC_CHANNELS.pluginsRuntime, (): PluginRuntimeSnapshot => ({
     plugins: [...pluginRuntimeInfo.values()],
     contributions: pluginKernel?.registry.snapshot() ?? {

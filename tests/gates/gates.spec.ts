@@ -434,6 +434,33 @@ describe('15 门控 × 4 夹具', () => {
     expect(report.advisory.some((finding) => finding.code === 'INK_RULEPACK_INVALID')).toBe(true)
   })
 
+  it('插件门控拒绝嵌套量词与超长正则', () => {
+    const context = baseContext()
+    context.externalGates = [
+      {
+        id: 'XG-test-redos',
+        title: '测试 ReDoS',
+        severity: 'advisory',
+        order: 10,
+        appliesTo: ['P3'],
+        rules: [{ code: 'R-X-01', pattern: '(雾+)+', message: '嵌套量词' }],
+      },
+      {
+        id: 'XG-test-long',
+        title: '测试超长正则',
+        severity: 'advisory',
+        order: 11,
+        appliesTo: ['P3'],
+        rules: [{ code: 'R-X-01', pattern: '雾'.repeat(501), message: '超长' }],
+      },
+    ]
+    const report = evaluateGates(context)
+    expect(report.pass).toBe(true)
+    expect(
+      report.advisory.filter((finding) => finding.code === 'INK_RULEPACK_INVALID'),
+    ).toHaveLength(2)
+  })
+
   it('门控边界分支', () => {
     const cases: Array<[string, (context: GateContext) => void, boolean]> = [
       [

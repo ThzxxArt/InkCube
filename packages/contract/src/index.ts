@@ -822,6 +822,15 @@ export interface MarketPlugin {
   checksum?: string
   downloadUrl?: string
   localPath?: string
+  /** 生态运营元数据；旧索引没有这些字段时保持 undefined。 */
+  category?: string
+  tags?: string[]
+  homepage?: string
+  repository?: string
+  changelog?: string
+  featured?: boolean
+  downloads?: number
+  publishedAt?: string
 }
 
 export type RunEventKind =
@@ -1056,6 +1065,11 @@ export interface PluginManifest {
   name: string
   version: string
   kind: PluginKind[]
+  description?: string
+  category?: string
+  tags?: string[]
+  homepage?: string
+  repository?: string
   engines: {
     inkcube: string
     node: string
@@ -1114,11 +1128,60 @@ export interface PluginSummary {
   lastError?: string
   path?: string
   shadowedCopies?: number
+  description?: string
+  category?: string
+  tags?: string[]
+  author?: string
+  license?: string
+  homepage?: string
+  repository?: string
+  engines?: {
+    inkcube: string
+    node: string
+  }
+  trust?: PluginTrustInfo
+}
+
+export interface PluginTrustInfo {
+  signature?: string
+  checksum?: string
+  /** placeholder 表示本地开发占位校验，未做真实签名验证。 */
+  status: 'verified' | 'placeholder' | 'unsigned' | 'invalid'
+}
+
+/**
+ * 轻量 semver 比较，供主进程与渲染侧共同判断插件是否有更新。
+ * 只处理插件版本常见的 `MAJOR.MINOR.PATCH[-prerelease]`，不引入额外运行时依赖。
+ */
+export function compareVersions(left: string, right: string): number {
+  const parse = (value: string): { parts: number[]; prerelease: string } => {
+    const normalized = value.trim().replace(/^v/u, '')
+    const dash = normalized.indexOf('-')
+    const core = dash >= 0 ? normalized.slice(0, dash) : normalized
+    const prerelease = dash >= 0 ? normalized.slice(dash + 1) : ''
+    const parts = core.split('.').map((part) => {
+      const parsed = Number.parseInt(part, 10)
+      return Number.isFinite(parsed) ? parsed : 0
+    })
+    while (parts.length < 3) parts.push(0)
+    return { parts: parts.slice(0, 3), prerelease }
+  }
+  const a = parse(left)
+  const b = parse(right)
+  for (let index = 0; index < 3; index += 1) {
+    const diff = (a.parts[index] ?? 0) - (b.parts[index] ?? 0)
+    if (diff !== 0) return diff > 0 ? 1 : -1
+  }
+  if (a.prerelease === b.prerelease) return 0
+  if (!a.prerelease) return 1
+  if (!b.prerelease) return -1
+  return a.prerelease.localeCompare(b.prerelease, 'en')
 }
 
 export interface PluginLifecycleEntry {
   at: string
-  action: 'install' | 'enable' | 'disable' | 'uninstall' | 'permission-denied'
+  action:
+    'install' | 'enable' | 'disable' | 'reload' | 'load-failed' | 'uninstall' | 'permission-denied'
   pluginId: string
   detail?: string
 }
@@ -1405,6 +1468,7 @@ export const IPC_CHANNELS = {
   pluginsAudit: 'ink:plugins:audit',
   pluginsRuntime: 'ink:plugins:runtime',
   pluginsContributions: 'ink:plugins:contributions',
+  pluginsReload: 'ink:plugins:reload',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
@@ -1629,6 +1693,7 @@ export interface InkBridge {
     audit(id?: string): Promise<PluginLifecycleEntry[]>
     runtime(): Promise<PluginRuntimeSnapshot>
     contributions(): Promise<PluginUiContribution[]>
+    reload(id: string): Promise<PluginSummary[]>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>

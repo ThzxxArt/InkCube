@@ -3,6 +3,11 @@ id: ink-plugin-agent-continuity
 name: 连续性审计
 version: 0.1.0
 kind: [agent]
+description: 提供连续性审计角色与稿件台审计入口，配合 P6 语义检查。
+category: 智能体
+tags: [连续性, 账本, P6]
+homepage: 'https://github.com/ThzxxArt/InkCube'
+repository: 'https://github.com/ThzxxArt/InkCube'
 author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
 license: MIT
 engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }

@@ -6,6 +6,36 @@
 
 （暂无）
 
+## [0.1.4] - 2026-12-07
+
+### Changed
+
+- **插件台升级为生态工作台**：新增健康摘要（运行中 / 装载失败 / 已禁用 / 同名副本 / 市场更新）、已安装搜索与来源筛选、市场搜索与分类筛选、“仅看可安装 / 可更新”、刷新市场、更新按钮与校验状态。
+- **权限与贡献点可读化**：插件详情从原始 JSON 升级为作者 / 许可证 / 分类 / 宿主版本 / 校验状态 / 权限中文解释 / 贡献点清单；原始 JSON 保留在折叠区。
+- **插件市场元数据**：市场索引支持 `category`、`tags`、`homepage`、`repository`、`changelog`、`featured`、`downloads`、`publishedAt`；内置目录补齐三类插件说明。
+- **插件清单元数据**：`plugin.yaml` 新增可选 `description` / `category` / `tags` / `homepage` / `repository`，用于插件台展示；不改变既有必填字段与权限模型。
+- **版本**：`0.1.4` 补丁版本，聚焦插件核心与生态运营；数据 schema、规则包版本与项目格式未变化。
+
+### Fixed
+
+- **升级后仍执行旧版本**：同一 id 的插件升级安装后，运行时现在会检测版本变化并卸载重载；同版本重装也会强制重载，不再需要重启应用。
+- **同名覆盖不回退**：agent / stage 贡献点改为覆盖栈；覆盖者被禁用或卸载后，自动回退到前一个仍存活的贡献点，而不是直接删除整个条目。
+- **多版本目录选错**：同一插件存在多个 `id@version` 目录时，插件台与运行时按 semver 选最高版本；安装成功后清理旧版本目录，避免降级误选。
+- **安装非原子**：安装改为先复制到 `.staging` 并再次校验 checksum，再原子 rename 到目标目录；同版本覆盖时旧目录先备份，失败自动恢复；启动时清理 staging 并恢复中断安装的备份。
+- **市场安装后 SDK 无法执行**：安装到用户目录的插件会把 TypeScript 版 SDK 复制进 `node_modules`，Node 24 类型剥离拒绝执行；SDK 现在提供纯 JS 运行时入口，`exports` 对运行时指向 JS、对类型检查指向 TS，真实市场安装后插件可 `active` 装载。
+- **市场索引卡死**：市场索引请求增加 5 秒超时，超时后回退内置官方目录；插件包下载增加 30 秒超时与 50MB 上限。
+- **插件门控 ReDoS**：插件声明式门控拒绝超过 500 字符或包含嵌套量词 / 交替组量词的正则，发现时以 `INK_RULEPACK_INVALID` advisory 跳过，避免第三方规则冻结主进程。
+- **旧视图链接串页**：插件页 `viewId` 必须精确匹配；插件被禁用、视图未注册或链接拼错时显示“视图已下线”，不再回退到第一个 `stage.views` 页面。
+- **生命周期审计语义**：运行时装载失败记录为 `load-failed`，新增 `reload` 动作；插件台可对失败插件直接重载，无需重启应用。
+
+### Tests
+
+- 新增 Chromium E2E：插件市场搜索/分类/更新、插件详情权限解释、插件重载日志、旧视图链接下线态。
+- Electron 工作流新增 `plugins.reload` 断言：重载后插件仍 `active`，`stage.views` 贡献点恢复。
+- 新增单测：版本比较、覆盖栈回退、市场元数据与超时、清单元数据、插件门控 ReDoS 防护、`plugins.reload` IPC 校验。
+- 重新生成 Chromium 与 Electron 截图基线，覆盖插件台、插件详情与侧栏版本号变化。
+- 测试基线：**510 个 Vitest / 65 文件**；**43 个 Chromium E2E**（31 交互 + 12 视觉）；真实 Electron 4 个；覆盖率语句 96.14% / 分支 89.21% / 函数 97.38% / 行 97.18%。
+
 ## [0.1.3] - 2026-12-07
 
 ### Fixed
@@ -234,7 +264,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.4
 [0.1.3]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.3
 [0.1.2]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.2
 [0.1.1]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.1

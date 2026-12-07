@@ -45,6 +45,10 @@ describe('contribution registry', () => {
     expect(registry.listUiDetailed('drawer.cards')[0]?.pluginId).toBe('unknown')
     expect(registry.listUiDetailed('quality.column')).toHaveLength(0)
     expect(registry.snapshot()).toEqual({ tools: 1, agents: 1, gates: 1, stages: 1, ui: 1 })
+    const details = registry.details()
+    expect(details.tools[0]?.title).toBe('Demo')
+    expect(details.gates[0]?.title).toBe('Demo')
+    expect(details.stages[0]?.title).toBe('Demo')
     registry.disposeAll()
     registry.assertEmpty()
   })
@@ -93,6 +97,31 @@ describe('contribution registry', () => {
       pluginId: 'ink-plugin-new',
       overrides: ['ink-plugin-old'],
     })
+    registry.disposeAll()
+    registry.assertEmpty()
+  })
+
+  it('覆盖者卸载后回退到仍存活的前一个贡献点', () => {
+    const registry = new ContributionRegistry()
+    const agent = (title: string) => ({
+      id: 'continuity',
+      title,
+      modelRole: 'continuity',
+      allowedTools: [],
+      temperature: 0.2,
+      maxOutputTokens: 100,
+      budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 100 },
+    })
+    registry.registerAgent(agent('旧审计'), 'ink-plugin-old')
+    const second = registry.registerAgent(agent('新审计'), 'ink-plugin-new')
+    expect(registry.getAgent('continuity')?.title).toBe('新审计')
+    second()
+    expect(registry.getAgent('continuity')?.title).toBe('旧审计')
+    expect(registry.details().agents[0]).toMatchObject({
+      id: 'continuity',
+      pluginId: 'ink-plugin-old',
+    })
+    expect(registry.details().agents[0]?.overrides).toBeUndefined()
     registry.disposeAll()
     registry.assertEmpty()
   })

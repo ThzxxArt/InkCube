@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { NButton, NModal, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
-import type {
-  MarketPlugin,
-  PluginLifecycleEntry,
-  PluginRegistryEntry,
-  PluginRuntimeSnapshot,
-  PluginSummary,
-  PluginUiContribution,
+import { computed, onMounted, ref } from 'vue'
+import {
+  NButton,
+  NInput,
+  NModal,
+  NSpin,
+  NSwitch,
+  NTabPane,
+  NTabs,
+  NTag,
+  useMessage,
+} from 'naive-ui'
+import {
+  compareVersions,
+  type MarketPlugin,
+  type PluginLifecycleEntry,
+  type PluginRegistryEntry,
+  type PluginRuntimeSnapshot,
+  type PluginSummary,
+  type PluginUiContribution,
 } from '@inkcube/contract'
 import { usePluginStore } from '@/stores/plugins'
 
@@ -23,6 +34,9 @@ const fallback: PluginSummary[] = [
     enabled: true,
     status: 'active',
     permissions: { fs: { read: [], write: [] }, net: [] },
+    description: '网文平台禁词提示、质量台合规列与逐章合规视图。',
+    source: 'builtin',
+    trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
   },
   {
     id: 'ink-plugin-agent-continuity',
@@ -32,6 +46,9 @@ const fallback: PluginSummary[] = [
     enabled: true,
     status: 'active',
     permissions: { llm: { budget: { maxCallsPerChapter: 1 } } },
+    description: 'P6 连续性审计角色与稿件台审计入口。',
+    source: 'builtin',
+    trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
   },
   {
     id: 'ink-plugin-style-cold-suspense',
@@ -41,14 +58,19 @@ const fallback: PluginSummary[] = [
     enabled: true,
     status: 'active',
     permissions: {},
+    description: '冷硬悬疑题材的风格指标与“雾灯”主题令牌。',
+    source: 'builtin',
+    trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
   },
 ]
 
 const plugins = ref<PluginSummary[]>([])
 const market = ref<MarketPlugin[]>([])
 const marketLoading = ref(false)
+const marketLoaded = ref(false)
 const installing = ref<string | null>(null)
 const uninstalling = ref<string | null>(null)
+const reloading = ref<string | null>(null)
 const detailPlugin = ref<PluginSummary | null>(null)
 const showDetail = ref(false)
 const showLogs = ref(false)
@@ -57,6 +79,63 @@ const logs = ref<PluginLifecycleEntry[]>([])
 const logsLoading = ref(false)
 const runtime = ref<PluginRuntimeSnapshot | null>(null)
 const contributions = ref<PluginUiContribution[]>([])
+const activeTab = ref<'installed' | 'market'>('installed')
+const search = ref('')
+const marketSearch = ref('')
+const sourceFilter = ref<'all' | 'builtin' | 'installed' | 'example'>('all')
+const marketCategory = ref('全部')
+const marketOnlyAvailable = ref(false)
+
+const sourceFilters = [
+  { value: 'all', label: '全部' },
+  { value: 'installed', label: '已安装' },
+  { value: 'builtin', label: '内置' },
+  { value: 'example', label: '示例' },
+] as const
+
+const activeCount = computed(
+  () => plugins.value.filter((plugin) => plugin.status === 'active').length,
+)
+const failedCount = computed(
+  () => plugins.value.filter((plugin) => plugin.status === 'failed').length,
+)
+const disabledCount = computed(
+  () => plugins.value.filter((plugin) => plugin.status === 'disabled').length,
+)
+const shadowCount = computed(() =>
+  plugins.value.reduce((sum, plugin) => sum + (plugin.shadowedCopies ?? 0), 0),
+)
+const updateCount = computed(() => market.value.filter((entry) => updateAvailable(entry)).length)
+const installedPlugins = computed(() =>
+  plugins.value.filter((plugin) => {
+    if (sourceFilter.value !== 'all' && plugin.source !== sourceFilter.value) return false
+    const query = search.value.trim().toLowerCase()
+    if (!query) return true
+    return [plugin.name, plugin.id, plugin.description ?? '', ...(plugin.tags ?? [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(query)
+  }),
+)
+const marketCategories = computed(() => {
+  const categories = new Set<string>()
+  for (const entry of market.value) {
+    if (entry.category) categories.add(entry.category)
+  }
+  return ['全部', ...categories]
+})
+const filteredMarket = computed(() =>
+  market.value.filter((entry) => {
+    if (marketCategory.value !== '全部' && entry.category !== marketCategory.value) return false
+    if (marketOnlyAvailable.value && !updateAvailable(entry) && installed(entry.id)) return false
+    const query = marketSearch.value.trim().toLowerCase()
+    if (!query) return true
+    return [entry.name, entry.id, entry.description, entry.author ?? '', ...(entry.tags ?? [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(query)
+  }),
+)
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
@@ -85,7 +164,10 @@ function registryRows(): Array<{ label: string; rows: PluginRegistryEntry[] }> {
 }
 
 async function loadMarket(): Promise<void> {
-  if (!window.ink) return
+  if (!window.ink) {
+    marketLoaded.value = true
+    return
+  }
   marketLoading.value = true
   try {
     market.value = await window.ink.plugins.market()
@@ -93,15 +175,17 @@ async function loadMarket(): Promise<void> {
     market.value = []
   } finally {
     marketLoading.value = false
+    marketLoaded.value = true
   }
 }
 
 async function installMarket(entry: MarketPlugin): Promise<void> {
   if (!window.ink) return
+  const updating = installed(entry.id) && updateAvailable(entry)
   installing.value = entry.id
   try {
     plugins.value = await window.ink.plugins.installMarket(entry.id)
-    message.success(`已安装 ${entry.name}`)
+    message.success(updating ? `已更新 ${entry.name}` : `已安装 ${entry.name}`)
     await load()
     notifyContributionsChanged()
   } catch (error) {
@@ -111,8 +195,37 @@ async function installMarket(entry: MarketPlugin): Promise<void> {
   }
 }
 
+function installedVersion(id: string): string | undefined {
+  return plugins.value.find((plugin) => plugin.id === id)?.version
+}
+
 function installed(id: string): boolean {
-  return plugins.value.some((plugin) => plugin.id === id)
+  return installedVersion(id) !== undefined
+}
+
+function updateAvailable(entry: MarketPlugin): boolean {
+  const current = installedVersion(entry.id)
+  if (!current) return false
+  try {
+    return compareVersions(entry.version, current) > 0
+  } catch {
+    return false
+  }
+}
+
+function pluginHasUpdate(plugin: PluginSummary): boolean {
+  const entry = market.value.find((item) => item.id === plugin.id)
+  return entry ? updateAvailable(entry) : false
+}
+
+function marketActionLabel(entry: MarketPlugin): string {
+  if (!installed(entry.id)) return '安装'
+  if (updateAvailable(entry)) return `更新到 v${entry.version}`
+  return '已安装'
+}
+
+function marketActionDisabled(entry: MarketPlugin): boolean {
+  return installed(entry.id) && !updateAvailable(entry)
 }
 
 async function toggle(plugin: PluginSummary): Promise<void> {
@@ -126,6 +239,21 @@ async function toggle(plugin: PluginSummary): Promise<void> {
     }
   } else {
     plugin.enabled = !plugin.enabled
+  }
+}
+
+async function reload(plugin: PluginSummary): Promise<void> {
+  if (!window.ink || reloading.value) return
+  reloading.value = plugin.id
+  try {
+    plugins.value = await window.ink.plugins.reload(plugin.id)
+    message.success(`已重载 ${plugin.name}`)
+    await load()
+    notifyContributionsChanged()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    reloading.value = null
   }
 }
 
@@ -150,6 +278,108 @@ async function install(): Promise<void> {
 function permissionsText(plugin: PluginSummary): string {
   const text = JSON.stringify(plugin.permissions)
   return text === '{}' ? '无额外权限' : text
+}
+
+function sourceLabel(source?: PluginSummary['source']): string {
+  if (source === 'installed') return '用户安装'
+  if (source === 'example') return '开发示例'
+  return '随包内置'
+}
+
+function statusLabel(status: PluginSummary['status']): string {
+  if (status === 'active') return '运行中'
+  if (status === 'failed') return '装载失败'
+  return '已禁用'
+}
+
+function statusType(status: PluginSummary['status']): 'success' | 'error' | 'default' {
+  if (status === 'active') return 'success'
+  if (status === 'failed') return 'error'
+  return 'default'
+}
+
+function trustLabel(plugin: PluginSummary): string {
+  const status = plugin.trust?.status
+  if (status === 'verified') return '校验通过'
+  if (status === 'placeholder') return '开发校验'
+  if (status === 'invalid') return '校验失败'
+  return '未校验'
+}
+
+function trustType(plugin: PluginSummary): 'success' | 'warning' | 'error' | 'default' {
+  const status = plugin.trust?.status
+  if (status === 'verified') return 'success'
+  if (status === 'placeholder') return 'warning'
+  if (status === 'invalid') return 'error'
+  return 'default'
+}
+
+interface PermissionRow {
+  key: string
+  label: string
+  risk: '读取' | '写入' | '网络' | '模型' | '界面' | '密钥'
+}
+
+function permissionRows(plugin: PluginSummary): PermissionRow[] {
+  const permissions = plugin.permissions as {
+    fs?: { read?: unknown[]; write?: unknown[] }
+    net?: unknown[]
+    db?: { read?: unknown[]; write?: unknown[] }
+    llm?: { budget?: { maxCallsPerChapter?: number } }
+    ui?: { slots?: unknown[] }
+    secrets?: unknown[]
+  }
+  const rows: PermissionRow[] = []
+  for (const path of permissions.fs?.read ?? []) {
+    rows.push({ key: `fs.read:${String(path)}`, label: `读取 ${String(path)}`, risk: '读取' })
+  }
+  for (const path of permissions.fs?.write ?? []) {
+    rows.push({ key: `fs.write:${String(path)}`, label: `写入 ${String(path)}`, risk: '写入' })
+  }
+  for (const host of permissions.net ?? []) {
+    rows.push({ key: `net:${String(host)}`, label: `访问 ${String(host)}`, risk: '网络' })
+  }
+  for (const table of permissions.db?.read ?? []) {
+    rows.push({ key: `db.read:${String(table)}`, label: `读取表 ${String(table)}`, risk: '读取' })
+  }
+  for (const table of permissions.db?.write ?? []) {
+    rows.push({ key: `db.write:${String(table)}`, label: `写入表 ${String(table)}`, risk: '写入' })
+  }
+  if (permissions.llm) {
+    const budget = permissions.llm.budget?.maxCallsPerChapter
+    rows.push({
+      key: 'llm',
+      label: budget ? `调用模型（每章 ≤ ${budget} 次）` : '调用模型',
+      risk: '模型',
+    })
+  }
+  for (const slot of permissions.ui?.slots ?? []) {
+    rows.push({ key: `ui:${String(slot)}`, label: `界面插槽 ${String(slot)}`, risk: '界面' })
+  }
+  for (const ref of permissions.secrets ?? []) {
+    rows.push({ key: `secrets:${String(ref)}`, label: `密钥 ${String(ref)}`, risk: '密钥' })
+  }
+  return rows
+}
+
+function pluginContributions(plugin: PluginSummary): string[] {
+  const details = runtime.value?.details
+  const rows: string[] = []
+  const groups: Array<[string, PluginRegistryEntry[]]> = [
+    ['tool', details?.tools ?? []],
+    ['agent', details?.agents ?? []],
+    ['gate', details?.gates ?? []],
+    ['stage', details?.stages ?? []],
+  ]
+  for (const [kind, entries] of groups) {
+    for (const entry of entries) {
+      if (entry.pluginId === plugin.id) rows.push(`${kind} · ${entry.id}`)
+    }
+  }
+  for (const entry of contributions.value) {
+    if (entry.pluginId === plugin.id) rows.push(`ui · ${entry.slot} · ${entry.id}`)
+  }
+  return rows
 }
 
 function openDetail(plugin: PluginSummary): void {
@@ -198,16 +428,46 @@ onMounted(() => {
       <div>
         <p class="eyebrow">Plugins</p>
         <h1>插件台</h1>
-        <p class="ink-muted">8 类贡献点 / 10 个 kind；禁用即移除 UI 贡献点，不刷新整页。</p>
+        <p class="ink-muted">
+          8 类贡献点 / 10 个 kind；禁用即移除 UI 贡献点。升级、重载与权限变更都在这里完成。
+        </p>
       </div>
       <div class="page-actions"><n-button type="primary" @click="install">安装插件</n-button></div>
     </header>
+
+    <section class="plugin-summary" aria-label="插件健康摘要">
+      <article class="plugin-summary-item">
+        <span>运行中</span>
+        <strong>{{ activeCount }}</strong>
+        <em>共 {{ plugins.length }} 个</em>
+      </article>
+      <article class="plugin-summary-item" :class="{ warn: failedCount > 0 }">
+        <span>装载失败</span>
+        <strong>{{ failedCount }}</strong>
+        <em>{{ failedCount ? '可在卡片中重载' : '无异常' }}</em>
+      </article>
+      <article class="plugin-summary-item">
+        <span>已禁用</span>
+        <strong>{{ disabledCount }}</strong>
+        <em>入口与贡献点下线</em>
+      </article>
+      <article class="plugin-summary-item" :class="{ warn: shadowCount > 0 }">
+        <span>同名副本</span>
+        <strong>{{ shadowCount }}</strong>
+        <em>{{ shadowCount ? '同名覆盖或旧版本残留' : '无阴影副本' }}</em>
+      </article>
+      <article class="plugin-summary-item">
+        <span>市场更新</span>
+        <strong>{{ updateCount }}</strong>
+        <em>{{ updateCount ? '有可用更新' : '已是最新' }}</em>
+      </article>
+    </section>
 
     <section v-if="runtime" class="panel plugin-runtime">
       <div class="panel-head">
         <div>
           <h2>插件运行时</h2>
-          <span class="ink-muted">沙箱装载 · 贡献点注册表</span>
+          <span class="ink-muted">沙箱装载 · 贡献点注册表 · 覆盖回退</span>
         </div>
         <n-tag size="small" :bordered="false" :type="runtime.devMode ? 'warning' : 'info'">
           {{ runtime.devMode ? '开发模式 · 热重载' : '生产模式' }}
@@ -266,123 +526,269 @@ onMounted(() => {
             "
             >{{ info.status }}</n-tag
           >
-          <span class="ink-muted">{{ info.error ?? '' }}</span>
+          <span class="ink-muted">{{ info.version }} · {{ info.error ?? '运行正常' }}</span>
         </div>
       </div>
       <p v-else class="panel-note">没有已装载的插件运行时；启用插件后会自动装载。</p>
     </section>
 
-    <div class="plugin-grid">
-      <article v-for="plugin in plugins" :key="plugin.id" class="panel plugin-card">
-        <div class="panel-head">
-          <div>
-            <h2>{{ plugin.name }}</h2>
-            <p class="mono ink-muted">{{ plugin.id }} · v{{ plugin.version }}</p>
-          </div>
-          <n-tag
+    <n-tabs v-model:value="activeTab" type="line" animated class="plugin-tabs">
+      <n-tab-pane name="installed" tab="已安装">
+        <div class="plugin-toolbar">
+          <n-input
+            v-model:value="search"
             size="small"
-            :bordered="false"
-            :type="
-              plugin.status === 'active'
-                ? 'success'
-                : plugin.status === 'failed'
-                  ? 'error'
-                  : 'default'
-            "
-          >
-            {{ plugin.status }}
-          </n-tag>
-        </div>
-        <div class="entity-chip-row">
-          <span v-for="kind in plugin.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
-          <span v-if="plugin.source" class="ink-chip">{{ plugin.source }}</span>
-          <span v-if="plugin.shadowedCopies" class="ink-chip danger"
-            >覆盖 {{ plugin.shadowedCopies }} 个同名副本</span
-          >
-          <span v-if="plugin.lastError" class="ink-chip danger">{{ plugin.lastError }}</span>
-        </div>
-        <p class="mono permission-line">{{ permissionsText(plugin) }}</p>
-        <div class="plugin-actions">
-          <n-switch
-            :value="plugin.enabled"
-            :disabled="exampleLocked(plugin)"
-            :title="exampleLocked(plugin) ? '示例插件仅在开发模式装载；可在设置中开启开发模式' : ''"
-            @update:value="() => void toggle(plugin)"
+            clearable
+            placeholder="搜索名称、id、标签或说明"
+            class="plugin-search"
           />
-          <n-button size="tiny" secondary @click="openLogs(plugin)">查看日志</n-button>
-          <n-button size="tiny" secondary @click="openDetail(plugin)">权限详情</n-button>
-          <n-button
-            v-if="plugin.source === 'installed'"
-            size="tiny"
-            type="error"
-            secondary
-            :loading="uninstalling === plugin.id"
-            @click="uninstall(plugin)"
-            >卸载</n-button
+          <div class="plugin-filter-row">
+            <button
+              v-for="item in sourceFilters"
+              :key="item.value"
+              type="button"
+              class="plugin-filter-chip"
+              :class="{ active: sourceFilter === item.value }"
+              @click="sourceFilter = item.value"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <span class="ink-muted">{{ installedPlugins.length }} / {{ plugins.length }}</span>
+        </div>
+
+        <div v-if="installedPlugins.length" class="plugin-grid">
+          <article
+            v-for="plugin in installedPlugins"
+            :key="plugin.id"
+            class="panel plugin-card"
+            :class="{ failed: plugin.status === 'failed' }"
+          >
+            <div class="panel-head">
+              <div>
+                <h2>{{ plugin.name }}</h2>
+                <p class="mono ink-muted">{{ plugin.id }} · v{{ plugin.version }}</p>
+              </div>
+              <n-tag size="small" :bordered="false" :type="statusType(plugin.status)">
+                {{ statusLabel(plugin.status) }}
+              </n-tag>
+            </div>
+            <p v-if="plugin.description" class="plugin-description">{{ plugin.description }}</p>
+            <div class="entity-chip-row">
+              <span v-for="kind in plugin.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
+              <span class="ink-chip">{{ sourceLabel(plugin.source) }}</span>
+              <span v-if="plugin.category" class="ink-chip">{{ plugin.category }}</span>
+              <span v-if="plugin.shadowedCopies" class="ink-chip danger"
+                >覆盖 {{ plugin.shadowedCopies }} 个同名副本</span
+              >
+              <span v-if="pluginHasUpdate(plugin)" class="ink-chip warn">市场有更新</span>
+            </div>
+            <div class="plugin-trust-row">
+              <n-tag size="tiny" :bordered="false" :type="trustType(plugin)">
+                {{ trustLabel(plugin) }}
+              </n-tag>
+              <span v-if="plugin.author" class="ink-muted">{{ plugin.author }}</span>
+              <span v-if="plugin.lastError" class="ink-danger">{{ plugin.lastError }}</span>
+            </div>
+            <p class="mono permission-line">{{ permissionsText(plugin) }}</p>
+            <div class="plugin-actions">
+              <n-switch
+                :value="plugin.enabled"
+                :disabled="exampleLocked(plugin)"
+                :title="
+                  exampleLocked(plugin) ? '示例插件仅在开发模式装载；可在设置中开启开发模式' : ''
+                "
+                @update:value="() => void toggle(plugin)"
+              />
+              <n-button
+                size="tiny"
+                secondary
+                :loading="reloading === plugin.id"
+                :disabled="!plugin.enabled"
+                @click="reload(plugin)"
+                >重载</n-button
+              >
+              <n-button size="tiny" secondary @click="openLogs(plugin)">查看日志</n-button>
+              <n-button size="tiny" secondary @click="openDetail(plugin)">权限详情</n-button>
+              <n-button
+                v-if="plugin.source === 'installed'"
+                size="tiny"
+                type="error"
+                secondary
+                :loading="uninstalling === plugin.id"
+                @click="uninstall(plugin)"
+                >卸载</n-button
+              >
+            </div>
+          </article>
+        </div>
+        <p v-else class="panel-note">没有匹配的插件；清空搜索或切换来源筛选。</p>
+      </n-tab-pane>
+
+      <n-tab-pane name="market" tab="插件市场">
+        <div class="plugin-toolbar">
+          <n-input
+            v-model:value="marketSearch"
+            size="small"
+            clearable
+            placeholder="搜索市场插件、作者或标签"
+            class="plugin-search"
+          />
+          <div class="plugin-filter-row">
+            <button
+              v-for="category in marketCategories"
+              :key="category"
+              type="button"
+              class="plugin-filter-chip"
+              :class="{ active: marketCategory === category }"
+              @click="marketCategory = category"
+            >
+              {{ category }}
+            </button>
+          </div>
+          <label class="plugin-toggle-label">
+            <n-switch v-model:value="marketOnlyAvailable" size="small" />
+            仅看可安装 / 可更新
+          </label>
+          <n-button size="tiny" secondary :loading="marketLoading" @click="loadMarket"
+            >刷新市场</n-button
           >
         </div>
-      </article>
-    </div>
 
-    <section class="panel plugin-market">
-      <div class="panel-head">
-        <h2>插件市场</h2>
-        <span class="ink-muted">远端索引不可达时回退到内置官方目录</span>
-      </div>
-      <div v-if="marketLoading" class="command-empty"><n-spin size="small" /> 加载市场…</div>
-      <div v-else-if="market.length === 0" class="panel-note">
-        市场索引暂不可用；可使用“安装插件”导入本地目录或 .inkpkg。
-      </div>
-      <div v-else class="plugin-grid">
-        <article v-for="entry in market" :key="entry.id" class="plugin-card market-card">
-          <div class="panel-head">
-            <div>
-              <h2>{{ entry.name }}</h2>
-              <p class="mono ink-muted">{{ entry.id }} · v{{ entry.version }}</p>
+        <div v-if="marketLoading && !marketLoaded" class="command-empty">
+          <n-spin size="small" /> 加载市场…
+        </div>
+        <div v-else-if="filteredMarket.length === 0" class="panel-note">
+          没有匹配的市场条目；可清空搜索，或使用“安装插件”导入本地目录 / .inkpkg。
+        </div>
+        <div v-else class="plugin-grid">
+          <article
+            v-for="entry in filteredMarket"
+            :key="entry.id"
+            class="plugin-card market-card"
+            :class="{ featured: entry.featured }"
+          >
+            <div class="panel-head">
+              <div>
+                <h2>
+                  {{ entry.name }}
+                  <span v-if="entry.featured" class="featured-mark">精选</span>
+                </h2>
+                <p class="mono ink-muted">{{ entry.id }} · v{{ entry.version }}</p>
+              </div>
+              <n-tag
+                size="small"
+                :bordered="false"
+                :type="entry.source === 'remote' ? 'info' : 'default'"
+              >
+                {{ entry.source === 'remote' ? '远端' : '内置目录' }}
+              </n-tag>
             </div>
-            <n-tag size="small" :bordered="false" type="info">{{ entry.source }}</n-tag>
-          </div>
-          <p class="ink-muted market-desc">{{ entry.description }}</p>
-          <div class="entity-chip-row">
-            <span v-for="kind in entry.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
-            <span v-if="entry.author" class="ink-chip">{{ entry.author }}</span>
-          </div>
-          <div class="plugin-actions">
-            <n-button
-              size="tiny"
-              type="primary"
-              :disabled="installed(entry.id)"
-              :loading="installing === entry.id"
-              @click="installMarket(entry)"
-            >
-              {{ installed(entry.id) ? '已安装' : '安装' }}
-            </n-button>
-          </div>
-        </article>
-      </div>
-    </section>
+            <p class="ink-muted market-desc">{{ entry.description }}</p>
+            <div class="entity-chip-row">
+              <span v-for="kind in entry.kinds" :key="kind" class="ink-chip">{{ kind }}</span>
+              <span v-if="entry.category" class="ink-chip">{{ entry.category }}</span>
+              <span v-for="tag in entry.tags ?? []" :key="tag" class="ink-chip">{{ tag }}</span>
+              <span v-if="entry.author" class="ink-chip">{{ entry.author }}</span>
+              <span v-if="entry.downloads !== undefined" class="ink-chip"
+                >{{ entry.downloads }} 次安装</span
+              >
+            </div>
+            <p v-if="entry.changelog" class="plugin-changelog">{{ entry.changelog }}</p>
+            <div class="plugin-actions">
+              <n-button
+                size="tiny"
+                :type="updateAvailable(entry) ? 'warning' : 'primary'"
+                :secondary="marketActionDisabled(entry)"
+                :disabled="marketActionDisabled(entry)"
+                :loading="installing === entry.id"
+                @click="installMarket(entry)"
+              >
+                {{ marketActionLabel(entry) }}
+              </n-button>
+              <span v-if="updateAvailable(entry)" class="ink-muted"
+                >当前 v{{ installedVersion(entry.id) }}</span
+              >
+            </div>
+          </article>
+        </div>
+      </n-tab-pane>
+    </n-tabs>
 
     <n-modal
       v-model:show="showDetail"
       preset="card"
       title="插件详情"
-      class="entity-modal"
+      class="entity-modal plugin-detail-modal"
       :bordered="false"
     >
       <template v-if="detailPlugin">
-        <p class="ink-muted">
-          {{ detailPlugin.id }} · v{{ detailPlugin.version }} ·
-          {{ detailPlugin.source ?? 'unknown' }}
+        <div class="plugin-detail-head">
+          <div>
+            <h2>{{ detailPlugin.name }}</h2>
+            <p class="mono ink-muted">
+              {{ detailPlugin.id }} · v{{ detailPlugin.version }} ·
+              {{ sourceLabel(detailPlugin.source) }}
+            </p>
+          </div>
+          <n-tag size="small" :bordered="false" :type="statusType(detailPlugin.status)">
+            {{ statusLabel(detailPlugin.status) }}
+          </n-tag>
+        </div>
+        <p v-if="detailPlugin.description" class="plugin-description">
+          {{ detailPlugin.description }}
         </p>
         <p class="ink-muted">
           状态 {{ detailPlugin.status }} · {{ detailPlugin.enabled ? '启用' : '禁用' }} · 同名覆盖
           {{ detailPlugin.shadowedCopies ?? 0 }} 个
         </p>
-        <p v-if="detailPlugin.lastError" class="panel-note" style="color: var(--ink-danger)">
-          最近错误：{{ detailPlugin.lastError }}
-        </p>
-        <p class="mono ink-muted">{{ detailPlugin.path }}</p>
-        <pre class="permission-json">{{ JSON.stringify(detailPlugin.permissions, null, 2) }}</pre>
+        <div class="plugin-meta-grid">
+          <span>作者</span><strong>{{ detailPlugin.author ?? '未声明' }}</strong> <span>许可证</span
+          ><strong>{{ detailPlugin.license ?? '未声明' }}</strong> <span>分类</span
+          ><strong>{{ detailPlugin.category ?? '未分类' }}</strong> <span>宿主版本</span
+          ><strong class="mono"
+            >inkcube {{ detailPlugin.engines?.inkcube ?? '—' }} · node
+            {{ detailPlugin.engines?.node ?? '—' }}</strong
+          >
+        </div>
+        <div class="plugin-detail-section">
+          <div class="plugin-detail-title">
+            <h3>校验与权限</h3>
+            <n-tag size="small" :bordered="false" :type="trustType(detailPlugin)">
+              {{ trustLabel(detailPlugin) }}
+            </n-tag>
+          </div>
+          <p v-if="detailPlugin.trust?.checksum" class="mono ink-muted">
+            {{ detailPlugin.trust.checksum }}
+          </p>
+          <p v-if="detailPlugin.trust?.signature" class="mono ink-muted">
+            {{ detailPlugin.trust.signature }}
+          </p>
+          <div v-if="permissionRows(detailPlugin).length" class="permission-list">
+            <div v-for="row in permissionRows(detailPlugin)" :key="row.key" class="permission-row">
+              <span class="permission-risk">{{ row.risk }}</span>
+              <span class="mono">{{ row.label }}</span>
+            </div>
+          </div>
+          <p v-else class="panel-note">无额外权限；只通过宿主提供的声明式接口工作。</p>
+        </div>
+        <div class="plugin-detail-section">
+          <h3>贡献点</h3>
+          <div v-if="pluginContributions(detailPlugin).length" class="entity-chip-row">
+            <span
+              v-for="entry in pluginContributions(detailPlugin)"
+              :key="entry"
+              class="ink-chip"
+              >{{ entry }}</span
+            >
+          </div>
+          <p v-else class="panel-note">当前没有已注册的贡献点；可能未装载或只提供资源。</p>
+        </div>
+        <p class="mono ink-muted plugin-path">{{ detailPlugin.path }}</p>
+        <details class="plugin-raw-permissions">
+          <summary>原始权限 JSON</summary>
+          <pre class="permission-json">{{ JSON.stringify(detailPlugin.permissions, null, 2) }}</pre>
+        </details>
       </template>
       <div class="page-actions wrap">
         <n-button @click="showDetail = false">关闭</n-button>

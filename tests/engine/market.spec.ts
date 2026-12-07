@@ -40,6 +40,27 @@ describe('plugin market registry', () => {
     )
     expect(parsed).toHaveLength(1)
     expect(parsed[0]).toMatchObject({ source: 'bundled', localPath: 'plugins/demo' })
+    const curated = parseMarketIndex({
+      plugins: [
+        {
+          ...entry,
+          id: 'ink-plugin-market-curated',
+          category: '写作辅助',
+          tags: ['对话', '节奏'],
+          homepage: 'https://example.test/plugin',
+          changelog: '0.2.0 · 新增节奏提示',
+          featured: true,
+          downloads: 128,
+          publishedAt: '2026-12-07T00:00:00.000Z',
+        },
+      ],
+    })[0]
+    expect(curated).toMatchObject({
+      category: '写作辅助',
+      tags: ['对话', '节奏'],
+      featured: true,
+      downloads: 128,
+    })
     const minimal = parseMarketIndex({
       plugins: [
         {
@@ -91,6 +112,19 @@ describe('plugin market registry', () => {
         fetchImpl: fetchWith({}),
       }),
     ).rejects.toThrow(InkError)
+  })
+
+  it('索引请求超时返回可行动错误', async () => {
+    const hanging = (async (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })) as unknown as typeof fetch
+    await expect(
+      fetchMarketIndex('https://registry.test/slow.json', {
+        fetchImpl: hanging,
+        timeoutMs: 10,
+      }),
+    ).rejects.toThrow('超时')
   })
 
   it('checksum 校验支持 sha256 / placeholder / 非法算法', () => {

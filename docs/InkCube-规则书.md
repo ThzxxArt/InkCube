@@ -885,6 +885,8 @@ countChars(text):
 | `config.schema` | path | JSON Schema；缺省表示无配置 |
 | `trust.signature` / `trust.checksum` | string | 市场安装必须；本地开发可缺（`--unsafe-dev`） |
 
+**可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段只用于插件台展示与市场运营，不参与权限编译、门控判定或运行时装载；缺失时保持插件可安装、可启用。
+
 ### 12.2 权限枚举（最小权限，逐项授权）
 
 | 权限 | 形态 | 说明 |
