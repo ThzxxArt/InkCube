@@ -187,6 +187,9 @@ function assertChapterOperationFree(): void {
   if (nightRunActive) {
     throw new InkError('INK_PIPE_ALREADY_RUNNING', '夜航正在运行；请等待完成或先中止夜航')
   }
+  if (blueprintActive) {
+    throw new InkError('INK_PIPE_ALREADY_RUNNING', '蓝图生成正在运行；请等待完成后再操作')
+  }
 }
 
 /** 自动化系统测试用：原生确认框无人可点，统一走可注入的确认函数。 */
@@ -1751,7 +1754,7 @@ async function runBlueprint(
 ): Promise<BlueprintReport> {
   const apiKey = getApiKey()
   if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
-  if (blueprintActive) throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有蓝图任务在运行')
+  assertChapterOperationFree()
   blueprintActive = true
   const operationKey = `blueprint:${projectId}`
   const operation = new AbortController()
@@ -2827,9 +2830,14 @@ function registerIpc(): void {
       validateIpcArgs(channel, args)
       const busy =
         chapterGenerationActive || chapterStageActive || nightRunActive || blueprintActive
-      // 阶段操作开始前允许先把未保存正文落盘；整章生成/夜航期间连保存也锁住。
+      // 只有“当前没有任何写流程”时才允许保存草稿；阶段运行期间继续保存会与
+      // 评审/修订/归档使用的正文快照竞态，导致旧稿件被自动保存覆盖。
       const allowDraftSave =
-        channel === IPC_CHANNELS.chapterSaveDraft && !chapterGenerationActive && !nightRunActive
+        channel === IPC_CHANNELS.chapterSaveDraft &&
+        !chapterGenerationActive &&
+        !chapterStageActive &&
+        !nightRunActive &&
+        !blueprintActive
       if (busy && MUTATING_CHANNELS.has(channel) && !allowDraftSave) {
         throw new InkError(
           'INK_PIPE_ALREADY_RUNNING',

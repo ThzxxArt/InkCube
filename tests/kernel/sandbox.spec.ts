@@ -176,6 +176,94 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('沙箱运行中崩溃会移除贡献点并拒绝未完成调用', async () => {
+    const root = tempProject()
+    const entry = join(root, 'late-crash.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) {
+        ctx.registerTool({ name: 'sandbox.late', title: 'Late', description: 'late', scopes: [], async handler() { return { ok: true } } })
+        setTimeout(() => process.exit(1), 80)
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-late-crash'), entry)
+    const tool = loader.getRegistry().getTool('sandbox.late')
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<
+          string,
+          {
+            runtime?: {
+              registerContributions(contributions: unknown, options: unknown): void
+            }
+          }
+        >
+      }
+    ).plugins.get('ink-plugin-sandbox-late-crash')?.runtime
+    expect(tool).toBeDefined()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(loader.get('ink-plugin-sandbox-late-crash')?.status).toBe('failed')
+    expect(loader.getRegistry().getTool('sandbox.late')).toBeUndefined()
+    expect(() =>
+      runtime?.registerContributions({ tools: [], agents: [], gates: [], stages: [], ui: [] }, {}),
+    ).toThrow('已退出')
+    await expect(tool?.handler({}, { projectId: 'p', traceId: 't' })).rejects.toThrow('插件不可用')
+    await loader.unload('ink-plugin-sandbox-late-crash')
+    loader.assertNoResidue()
+  })
+
+  it('未授权 UI 插槽在宿主注册阶段被拒绝，stderr 不阻塞启动', async () => {
+    const root = tempProject()
+    const entry = join(root, 'unauthorized-ui.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) {
+        console.error('sandbox-stderr-probe')
+        ctx.registerTool({ name: 'sandbox.ui.tool', title: 'UI', description: 'ui', scopes: [], async handler() { return { ok: true } } })
+        ctx.registerUi('drawer.cards', { id: 'unauthorized', title: 'Unauthorized' })
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-ui-denied', {}, ['tool', 'ui']),
+      entry,
+    )
+    expect(info.status).toBe('failed')
+    expect(info.error).toContain('未获授权')
+    expect(loader.getRegistry().getTool('sandbox.ui.tool')).toBeUndefined()
+    await loader.unload('ink-plugin-sandbox-ui-denied')
+    loader.assertNoResidue()
+  })
+
+  it('fatal 消息会拒绝待处理调用并移除贡献点', async () => {
+    const root = tempProject()
+    const entry = join(root, 'fatal.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) { ctx.registerTool({ name: 'sandbox.fatal', title: 'Fatal', description: 'fatal', scopes: [], async handler() { return new Promise(() => {}) } }) } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-fatal'), entry, undefined, {
+      invokeTimeoutMs: 5000,
+    })
+    const tool = loader.getRegistry().getTool('sandbox.fatal')
+    const pending = tool?.handler({}, { projectId: 'p', traceId: 't' })
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<string, { runtime?: { handleMessage(message: unknown): void } }>
+      }
+    ).plugins.get('ink-plugin-sandbox-fatal')?.runtime
+    runtime?.handleMessage({ type: 'fatal', message: 'boom' })
+    await expect(pending).rejects.toThrow('插件已失败')
+    expect(loader.getRegistry().getTool('sandbox.fatal')).toBeUndefined()
+    await loader.unload('ink-plugin-sandbox-fatal')
+    loader.assertNoResidue()
+  })
+
   it('权限拒绝与启动超时都标记 failed', async () => {
     const root = tempProject()
     const denied = join(root, 'denied.ts')

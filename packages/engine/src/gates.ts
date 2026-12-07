@@ -646,48 +646,72 @@ export function evaluatePluginGates(context: GateContext): GateFinding[] {
   const gates = [...(context.externalGates ?? [])].sort((left, right) => left.order - right.order)
   const findings: GateFinding[] = []
   for (const gate of gates) {
-    if (!gate.appliesTo.includes(context.stage)) continue
+    if (!gate || typeof gate !== 'object') continue
+    const gateId = typeof gate.id === 'string' && gate.id ? gate.id : 'XG-invalid'
+    const appliesTo = Array.isArray(gate.appliesTo) ? gate.appliesTo : []
+    if (!appliesTo.includes(context.stage)) continue
+    const gateSeverity = gate.severity === 'blocking' ? 'blocking' : 'advisory'
+    if (gate.rules !== undefined && !Array.isArray(gate.rules)) {
+      findings.push(
+        finding(
+          gateId,
+          'INK_RULEPACK_INVALID',
+          'advisory',
+          `插件门控 ${gateId} 的 rules 不是数组，已跳过`,
+        ),
+      )
+      continue
+    }
     for (const rule of gate.rules ?? []) {
+      if (!rule || typeof rule !== 'object' || typeof rule.code !== 'string' || !rule.code) {
+        findings.push(
+          finding(
+            gateId,
+            'INK_RULEPACK_INVALID',
+            'advisory',
+            `插件门控 ${gateId} 存在无效规则，已跳过`,
+          ),
+        )
+        continue
+      }
       if (
-        rule.platforms?.length &&
+        Array.isArray(rule.platforms) &&
+        rule.platforms.length > 0 &&
         (!context.project?.platform || !rule.platforms.includes(context.project.platform))
       ) {
         continue
       }
-      const severity = rule.severity ?? gate.severity
+      const severity =
+        rule.severity === 'blocking' || rule.severity === 'advisory' ? rule.severity : gateSeverity
       if (rule.kind === 'pov-absent') {
         const pov = context.plan?.pov?.trim()
         if (pov && !context.text.includes(pov)) {
           findings.push(
-            finding(gate.id, rule.code, severity, rule.message || `视角人物缺席：${pov}`),
+            finding(gateId, rule.code, severity, rule.message || `视角人物缺席：${pov}`),
           )
         }
         continue
       }
-      if (!rule.pattern) continue
+      if (typeof rule.pattern !== 'string' || !rule.pattern) continue
       if (isUnsafePluginPattern(rule.pattern)) {
         findings.push(
           finding(
-            gate.id,
+            gateId,
             'INK_RULEPACK_INVALID',
             'advisory',
-            `插件门控 ${gate.id} 的正则过长或存在嵌套量词风险，已跳过`,
+            `插件门控 ${gateId} 的正则过长或存在嵌套量词风险，已跳过`,
           ),
         )
         continue
       }
       let regex: RegExp
       try {
-        const flags = [...new Set(`${(rule.flags ?? 'u').replace(/[^gimuys]/gu, '')}g`)].join('')
+        const rawFlags = typeof rule.flags === 'string' ? rule.flags : 'u'
+        const flags = [...new Set(`${rawFlags.replace(/[^gimuys]/gu, '')}g`)].join('')
         regex = new RegExp(rule.pattern, flags)
       } catch {
         findings.push(
-          finding(
-            gate.id,
-            'INK_RULEPACK_INVALID',
-            'advisory',
-            `插件门控 ${gate.id} 的正则无法编译`,
-          ),
+          finding(gateId, 'INK_RULEPACK_INVALID', 'advisory', `插件门控 ${gateId} 的正则无法编译`),
         )
         continue
       }
@@ -696,7 +720,7 @@ export function evaluatePluginGates(context: GateContext): GateFinding[] {
       if (matches >= minimum) {
         findings.push(
           finding(
-            gate.id,
+            gateId,
             rule.code,
             severity,
             `${rule.message}（命中 ${matches} 处）`,

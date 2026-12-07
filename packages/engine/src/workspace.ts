@@ -624,10 +624,24 @@ export class WorkspaceService {
         }
         results.push(this.recoveryStatus(root))
       } catch (error) {
+        const note = error instanceof Error ? error.message : String(error)
+        // 恢复失败必须落盘，否则 UI 只能看到启动日志，无法在书架/指挥台提示人工复核。
+        if (existsSync(root)) {
+          try {
+            this.writeYaml(root, 'state', 'recovery.json', {
+              schema: 'inkcube/recovery@1',
+              partial: [root],
+              at: new Date().toISOString(),
+              note: `恢复失败，请人工复核：${note}`,
+            })
+          } catch {
+            // 项目目录不可写时保留内存结果；启动日志仍会记录原始错误。
+          }
+        }
         results.push({
           needsHumanReview: true,
           partial: [root],
-          note: error instanceof Error ? error.message : String(error),
+          note,
         })
       } finally {
         if (!wasOpen) this.close(root)
@@ -680,7 +694,14 @@ export class WorkspaceService {
     }
     const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, text, 'utf8')
+    // 自动保存可能每 800ms 触发一次；先写临时文件再 rename，避免崩溃时留下半章。
+    const temporary = `${path}.${randomUUID()}.tmp`
+    try {
+      writeFileSync(temporary, text, 'utf8')
+      renameSync(temporary, path)
+    } finally {
+      if (existsSync(temporary)) rmSync(temporary, { force: true })
+    }
     const hash = sha256(text)
     const title = extractChapterTitle(text, `第${chapterNo}章`)
     handle.database.transaction(() => {
@@ -2717,6 +2738,13 @@ export class WorkspaceService {
     if (!chapter.text.trim()) {
       throw new InkError('INK_GATE_BLOCKED', '空章节不得归档')
     }
+    const contentHash = sha256(chapter.text)
+    if (chapter.contentHash && chapter.contentHash !== contentHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        '正文文件在磁盘上被修改，索引仍是旧 hash；请先保存正文并重新评审',
+      )
+    }
     const stage = this.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P8' && stage !== 'P9') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P9 归档前必须先完成 P8 定稿')
@@ -2726,8 +2754,7 @@ export class WorkspaceService {
       rawReview &&
       typeof rawReview.subjectHash === 'string' &&
       rawReview.subjectHash &&
-      chapter.contentHash &&
-      rawReview.subjectHash !== chapter.contentHash
+      rawReview.subjectHash !== contentHash
     ) {
       throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '评审对象与当前正文不一致，请重新评审')
     }

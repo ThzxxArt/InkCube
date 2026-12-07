@@ -489,6 +489,33 @@ describe('15 门控 × 4 夹具', () => {
     ).toHaveLength(2)
   })
 
+  it('插件门控数据形状损坏时只产生 advisory，不阻断主流程', () => {
+    const context = baseContext()
+    context.externalGates = [
+      {
+        id: 'XG-malformed',
+        title: '坏形状',
+        severity: 'advisory',
+        order: 10,
+        appliesTo: ['P3'],
+        rules: 'not-an-array',
+      },
+      {
+        id: 'XG-malformed-rule',
+        title: '坏规则',
+        severity: 'advisory',
+        order: 11,
+        appliesTo: ['P3'],
+        rules: [null, { code: 'R-X-01', pattern: '雾', flags: 42 }],
+      },
+    ] as unknown as GateContext['externalGates']
+    const report = evaluateGates(context)
+    expect(report.pass).toBe(true)
+    expect(
+      report.advisory.filter((finding) => finding.code === 'INK_RULEPACK_INVALID'),
+    ).toHaveLength(2)
+  })
+
   it('门控边界分支', () => {
     const cases: Array<[string, (context: GateContext) => void, boolean]> = [
       [

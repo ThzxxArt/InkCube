@@ -59,15 +59,27 @@ export class SandboxRuntime {
       loadedAt: new Date().toISOString(),
     }
     this.child.on('message', (raw: unknown) => this.handleMessage(raw))
-    this.child.on('exit', (code) => {
-      if (!this.disposed) {
-        this.info.status = 'failed'
-        this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
-      }
-    })
+    this.child.on('exit', (code) => this.handleExit(code))
   }
 
   private readonly logger: Logger
+
+  private handleExit(code: number | null): void {
+    if (this.disposed) return
+    this.info.status = 'failed'
+    this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
+    this.cleanupContributions()
+    for (const pending of this.pendingInvokes.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已崩溃：${this.info.id}`))
+    }
+    this.pendingInvokes.clear()
+  }
+
+  private cleanupContributions(): void {
+    for (const disposer of [...this.disposers].reverse()) disposer()
+    this.disposers.length = 0
+  }
 
   static async load(
     manifest: PluginManifest,
@@ -137,21 +149,25 @@ export class SandboxRuntime {
         if (message.type === 'ready') {
           clearTimeout(timer)
           this.child.off('message', onMessage)
+          this.child.off('exit', onExit)
           resolve(message.contributions)
         } else if (message.type === 'fatal') {
           clearTimeout(timer)
           this.child.off('message', onMessage)
+          this.child.off('exit', onExit)
           reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱失败：${message.message}`))
+        }
+      }
+      const onExit = (code: number | null): void => {
+        if (!this.disposed && code !== 0) {
+          clearTimeout(timer)
+          this.child.off('message', onMessage)
+          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱退出：${code}`))
         }
       }
 
       this.child.on('message', onMessage)
-      this.child.on('exit', (code) => {
-        if (!this.disposed && code !== 0) {
-          clearTimeout(timer)
-          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱退出：${code}`))
-        }
-      })
+      this.child.on('exit', onExit)
       this.send({
         type: 'init',
         manifest: this.manifest,
@@ -166,13 +182,24 @@ export class SandboxRuntime {
   private config: unknown
 
   private send(message: SandboxToChild): void {
-    this.child.send(message)
+    if (!this.child.connected) return
+    try {
+      this.child.send(message)
+    } catch (error) {
+      this.logger.warn(
+        { plugin: this.info.id, error: error instanceof Error ? error.message : String(error) },
+        '沙箱消息发送失败',
+      )
+    }
   }
 
   private registerContributions(
     contributions: SandboxContributions,
     options: SandboxRuntimeOptions,
   ): void {
+    if (this.info.status !== 'active' || !this.child.connected) {
+      throw new InkError('INK_PLUGIN_CRASHED', `插件沙箱在注册贡献点前已退出：${this.info.id}`)
+    }
     for (const tool of contributions.tools) {
       const disposer = options.registry.registerTool(
         {
@@ -243,6 +270,12 @@ export class SandboxRuntime {
       case 'fatal':
         this.info.status = 'failed'
         this.info.error = message.message
+        this.cleanupContributions()
+        for (const pending of this.pendingInvokes.values()) {
+          clearTimeout(pending.timer)
+          pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已失败：${this.info.id}`))
+        }
+        this.pendingInvokes.clear()
         break
     }
   }
@@ -269,6 +302,9 @@ export class SandboxRuntime {
   }
 
   invoke(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+    if (this.info.status !== 'active' || !this.child.connected) {
+      return Promise.reject(new InkError('INK_PLUGIN_CRASHED', `插件不可用：${this.info.id}`))
+    }
     const id = String(++this.invokeSeq)
     return new Promise<ToolResult>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -283,19 +319,28 @@ export class SandboxRuntime {
   async dispose(timeoutMs = 5000): Promise<void> {
     if (this.disposed) return
     this.disposed = true
-    this.send({ type: 'dispose' })
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        this.child.kill()
-        resolve()
-      }, timeoutMs)
-      this.child.once('exit', () => {
-        clearTimeout(timer)
-        resolve()
+    if (this.child.connected) {
+      try {
+        this.send({ type: 'dispose' })
+      } catch {
+        // 子进程已经断开；直接清理贡献点与待处理调用。
+      }
+    }
+    if (this.child.exitCode === null && this.child.connected) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          this.child.kill()
+          resolve()
+        }, timeoutMs)
+        this.child.once('exit', () => {
+          clearTimeout(timer)
+          resolve()
+        })
       })
-    })
-    for (const disposer of [...this.disposers].reverse()) disposer()
-    this.disposers.length = 0
+    } else {
+      this.child.kill()
+    }
+    this.cleanupContributions()
     for (const pending of this.pendingInvokes.values()) {
       clearTimeout(pending.timer)
       pending.reject(new InkError('INK_PLUGIN_CRASHED', '插件已卸载'))

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-514%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.14%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.5-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-518%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.05%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.6-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.5**：三个内置插件从“注册声明”升级为真实工作台——网文门控包支持平台作用域与 R-X 全码视图，连续性审计新增 R-C/SEM/锁定设定仪表盘，冷硬悬疑风格包新增 R-S 目标区间与逐章偏差页；同时修复插件清单默认配置未传入沙箱、权限声明冗余、内置插件源码未纳入类型检查等缺陷。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.6**：聚焦流程核心与插件核心稳定性——插件沙箱崩溃后立即移除贡献点并拒绝挂起调用，阶段运行期间禁止自动保存与阶段快照竞态，归档前校验磁盘正文 hash，恢复失败会落盘供人工复核；插件门控面对损坏数据不再拖垮主链。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -312,7 +312,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（514 个 / 66 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（518 个 / 66 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（45 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -376,13 +376,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **514 个测试 / 66 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.14%** / 分支 **89.22%** / 函数 **97.38%** / 行 **97.18%** |
+| Vitest | **518 个测试 / 66 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.05%** / 分支 **89.15%** / 函数 **97.47%** / 行 **97.13%** |
 | Chromium E2E | **45 个**（33 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.6 流程与插件稳定性（2026-12-07）：**
+
+- **插件沙箱崩溃清理**：崩溃/退出时立即移除该插件的工具、门控、Agent、阶段与 UI 贡献点，拒绝所有挂起调用；不会留下指向死进程的幽灵工具或让主链等到 5 秒超时。
+- **插件门控抗损坏数据**：`rules` 非数组、规则为空、`platforms` / `flags` 类型错误时只产生 `INK_RULEPACK_INVALID` advisory，不再让整次门控求值抛异常。
+- **阶段写入隔离**：蓝图生成纳入统一“章节操作空闲”检查；阶段运行期间禁止自动保存草稿，避免保存与评审/修订/归档使用的正文快照竞态。
+- **归档完整性**：归档前重新计算磁盘正文 hash，与数据库索引和评审 `subjectHash` 双重比对；外部手改未重新评审时拒绝归档。
+- **草稿原子落盘**：正文自动保存改为临时文件 + rename，崩溃不会留下半章文件。
+- **恢复失败可见**：`recoverAll` 恢复异常会写 `state/recovery.json`，UI 可显示人工复核横幅，不再只留在启动日志。
+- **测试**：518 个 Vitest / 66 文件；45 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 96.05% / 89.15% / 97.47% / 97.13%。
 
 **v0.1.5 内置插件包升级（2026-12-07）：**
 
@@ -466,7 +476,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.5** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.6** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

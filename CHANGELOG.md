@@ -6,6 +6,25 @@
 
 （暂无）
 
+## [0.1.6] - 2026-12-07
+
+### Fixed
+
+- **插件沙箱崩溃残留**：沙箱退出或发送 `fatal` 时，立即移除该插件注册的工具、门控、Agent、阶段与 UI 贡献点，并拒绝所有挂起调用；不再留下指向死进程的幽灵工具，也不用等 5 秒调用超时。
+- **贡献点注册竞态**：沙箱子进程在 `ready` 后、贡献点注册前退出时，宿主拒绝注册并回收运行时，避免注册到已死进程。
+- **插件门控损坏数据**：`externalGates` 的 `rules` 非数组、规则为空、`platforms` / `flags` 类型错误时只产生 `INK_RULEPACK_INVALID` advisory，不再让整次门控求值抛异常，避免第三方插件数据拖垮主链。
+- **阶段写入竞态**：蓝图生成纳入统一“章节操作空闲”检查；章节阶段运行期间禁止自动保存草稿，避免自动保存与评审/修订/归档读取的正文快照互相覆盖。
+- **归档完整性**：归档前重新计算磁盘正文 hash，并与数据库索引、评审 `subjectHash` 双重比对；外部手改正文但未保存/重评时拒绝归档，不再依赖旧索引 hash。
+- **草稿半写**：正文章节保存改为临时文件 + rename；自动保存崩溃不会留下半章文件。
+- **恢复失败不可见**：`recoverAll` 恢复异常会把 `state/recovery.json` 落盘，UI 可展示人工复核横幅，而不是只写启动日志。
+- **沙箱卸载延迟**：子进程已退出或已断开时，`dispose()` 不再空等 5 秒退出事件；崩溃插件重载/禁用更快。
+
+### Tests
+
+- 新增沙箱测试：运行中崩溃后贡献点清零、旧工具调用立即拒绝、注册前退出保护；`fatal` 消息拒绝挂起调用；未授权 UI / stderr 不阻塞启动。
+- 新增插件门控损坏数据形状测试；归档前外部改动正文被拒绝；恢复失败落盘断言。
+- 测试基线：**518 个 Vitest / 66 文件**；**45 个 Chromium E2E**（33 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 96.05% / 分支 89.15% / 函数 97.47% / 行 97.13%。
+
 ## [0.1.5] - 2026-12-07
 
 ### Changed
@@ -290,7 +309,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.6
 [0.1.5]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.5
 [0.1.4]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.4
 [0.1.3]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.3

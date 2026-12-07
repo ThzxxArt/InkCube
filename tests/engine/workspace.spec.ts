@@ -706,6 +706,10 @@ ${[
         'utf8',
       )
       service.markStage(root, 1, 'P8')
+      const chapterPath = join(root, 'chapters/chapter-001.md')
+      writeFileSync(chapterPath, `${text}\n\n外部改动`, 'utf8')
+      await expect(service.archiveChapter(root, 1)).rejects.toThrow('磁盘')
+      writeFileSync(chapterPath, text, 'utf8')
       const receipt = await service.archiveChapter(root, 1)
       expect(receipt.idempotent).toBe(false)
       expect(service.readChapter(root, 1).status).toBe('done')
