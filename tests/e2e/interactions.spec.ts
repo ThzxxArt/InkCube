@@ -364,6 +364,28 @@ test('设置页分区导航与模型面板', async ({ page }) => {
   await expect(page.locator('.settings-nav')).toContainText('数据与诊断')
 })
 
+test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  const card = page.locator('.plugin-card', { hasText: 'ink-plugin-gatepack-webnovel' }).first()
+  await card.getByRole('switch').click()
+  await page.waitForTimeout(600)
+
+  await page.evaluate(() => {
+    window.location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.page-header')
+  await expect(page.locator('.plugin-nav-item')).toHaveCount(0)
+
+  await page.evaluate(() => {
+    window.location.hash =
+      '#/p/demo-wugang/plugin/ink-plugin-gatepack-webnovel/webnovel-compliance-view'
+  })
+  await expect(page.locator('.plugin-view-offline')).toBeVisible()
+  await expect(page.locator('.plugin-view-offline')).toContainText('视图已下线')
+  await expect(page.locator('.compliance-view')).toHaveCount(0)
+})
+
 test('平台合规视图展示逐章命中与处理入口', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/plugin/ink-plugin-gatepack-webnovel/webnovel-compliance-view')
   await page.waitForSelector('.compliance-view')

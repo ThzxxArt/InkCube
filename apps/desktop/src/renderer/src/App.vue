@@ -42,7 +42,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.2')
+const appVersion = ref('0.1.3')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -378,7 +378,7 @@ onMounted(() => {
 })
 
 function onPluginsChanged(): void {
-  void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
+  void pluginStore.refresh(true).then(() => applyContributionTokens(pluginStore.contributions))
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -416,7 +416,8 @@ watch(
 watch(
   () => sync.versions.plugins,
   () => {
-    void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
+    // 插件启停会改变侧边栏一级入口；强制刷新，避免复用启停前的旧请求。
+    void pluginStore.refresh(true).then(() => applyContributionTokens(pluginStore.contributions))
   },
 )
 

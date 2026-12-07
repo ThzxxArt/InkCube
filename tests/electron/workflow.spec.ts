@@ -233,9 +233,12 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
         })
         const info = await ink.app.info()
         const plugins = await ink.plugins.runtime()
-        const pluginId = plugins.plugins[0]!.id
+        const pluginId =
+          plugins.plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.id ??
+          plugins.plugins[0]!.id
         await ink.plugins.toggle(pluginId)
         const pluginsOff = await ink.plugins.list()
+        const contributionsOff = await ink.plugins.contributions()
         const audit = await ink.plugins.audit(pluginId)
         await ink.plugins.toggle(pluginId)
         const pluginsOn = await ink.plugins.runtime()
@@ -298,6 +301,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
           info,
           plugins,
           pluginsOff,
+          contributionsOff,
           pluginsOn,
           contributions,
           audit,
@@ -352,14 +356,17 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     expect(chain.info.logLevel).toBe('debug')
     expect(chain.plugins.plugins.some((plugin) => plugin.status === 'active')).toBe(true)
     expect(
-      chain.pluginsOff.find((plugin) => plugin.id === chain.plugins.plugins[0]!.id)?.status,
+      chain.pluginsOff.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.status,
     ).toBe('disabled')
     expect(
-      chain.pluginsOn.plugins.find((plugin) => plugin.id === chain.plugins.plugins[0]!.id)?.status,
+      chain.pluginsOn.plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')
+        ?.status,
     ).toBe('active')
     expect(chain.audit.length).toBeGreaterThan(0)
     expect(chain.contributions.some((entry) => entry.slot === 'quality.column')).toBe(true)
     expect(chain.contributions.some((entry) => entry.slot === 'stage.views')).toBe(true)
+    expect(chain.contributionsOff.some((entry) => entry.slot === 'quality.column')).toBe(false)
+    expect(chain.contributionsOff.some((entry) => entry.slot === 'stage.views')).toBe(false)
     expect(chain.pluginsOn.details?.gates.length).toBeGreaterThan(0)
     expect(chain.market.length).toBeGreaterThan(0)
     expect(chain.search.length).toBeGreaterThan(0)

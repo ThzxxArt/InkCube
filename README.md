@@ -7,7 +7,7 @@
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-505%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-96.1%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.2-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.3-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.2**：设置页改为分区导航工作台，平台合规视图升级为逐章仪表盘；正文零 Markdown、场景转场统一 `……`。真实项目 UI 回归通过，三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.3**：插件禁用后侧边栏入口与页面立即下线，直达旧链接显示“视图已下线”；设置页分区导航、平台合规逐章仪表盘、正文零 Markdown 与 `……` 转场全部保留。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -312,7 +312,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
 | `pnpm test` | Vitest 单测 / 集成测试（505 个 / 65 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（38 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（39 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 20 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -376,11 +376,18 @@ inkcube/
 | --- | --- |
 | Vitest | **505 个测试 / 65 个文件**，全部通过 |
 | 覆盖率 | 语句 **96.10%** / 分支 **89.27%** / 函数 **97.09%** / 行 **97.11%** |
-| Chromium E2E | **38 个**（26 交互 + 12 视觉基线） |
+| Chromium E2E | **39 个**（27 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 20 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.3 插件下线一致性（2026-12-07）：**
+
+- 插件禁用后，侧边栏的插件一级入口立即移除；直达旧链接显示“视图已下线”，提供返回指挥台 / 打开插件台；重新启用后入口自动恢复。
+- 根因修复：`pluginStore.refresh(true)` 强制排队刷新，避免复用插件启停前的旧贡献点快照。
+- Electron 工作流断言插件禁用时 `quality.column` 与 `stage.views` 贡献点为 0，恢复后重新出现。
+- 真实项目 UI 检查 **7/7 通过**，控制台错误 **0**；Chromium E2E 39 个；Vitest 505 个；覆盖率 96.10% / 89.27% / 97.09% / 97.11%。
 
 **v0.1.2 设置页与平台合规工作台（2026-12-07）：**
 
@@ -438,7 +445,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.2** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.3** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

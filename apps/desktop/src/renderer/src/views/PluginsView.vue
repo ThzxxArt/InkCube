@@ -62,7 +62,7 @@ async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
     plugins.value = await window.ink.plugins.list()
     runtime.value = await window.ink.plugins.runtime()
-    await pluginStore.refresh()
+    await pluginStore.refresh(true)
     contributions.value = pluginStore.contributions
   } else {
     plugins.value = fallback

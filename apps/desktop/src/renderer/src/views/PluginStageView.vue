@@ -34,9 +34,14 @@ const isCompliance = computed(
     <header class="page-header">
       <div>
         <p class="eyebrow">Plugin View</p>
-        <h1>{{ active?.title ?? '插件视图' }}</h1>
+        <h1>{{ active?.title ?? (views.length ? '插件视图' : '视图已下线') }}</h1>
         <p class="ink-muted">
-          {{ active?.description || '由 stage.views 插槽注册的一级页面；渲染侧只读展示。' }}
+          {{
+            active?.description ||
+            (views.length
+              ? '由 stage.views 插槽注册的一级页面；渲染侧只读展示。'
+              : '该页面由插件提供。插件已禁用、卸载或尚未装载，入口和内容已下线。')
+          }}
         </p>
       </div>
       <div class="page-actions">
@@ -89,8 +94,20 @@ const isCompliance = computed(
         </p>
       </section>
     </div>
-    <div v-else class="empty-panel">
-      当前没有插件注册一级视图。开发模式下启用包含 <code>stage.views</code> 权限的插件后出现。
+    <div v-else class="panel plugin-view-offline">
+      <div class="panel-head">
+        <h2>视图已下线</h2>
+      </div>
+      <p class="panel-note">
+        该页面由插件通过 <code>stage.views</code> 提供。插件已禁用、卸载或尚未装载，
+        因此侧边栏入口和页面内容都已下线。重新启用插件后，入口会自动恢复。
+      </p>
+      <div class="page-actions wrap">
+        <n-button type="primary" @click="router.push(`/p/${projectId}/command`)"
+          >返回指挥台</n-button
+        >
+        <n-button secondary @click="router.push('/plugins')">打开插件台</n-button>
+      </div>
     </div>
   </section>
 </template>

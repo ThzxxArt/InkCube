@@ -97,6 +97,8 @@ export const test = base.extend({
           source: 'example',
         },
       ]
+      const gatepackEnabled = (): boolean =>
+        plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.enabled === true
       const market = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -668,7 +670,12 @@ export const test = base.extend({
         },
         plugins: {
           list: async () => plugins,
-          toggle: async () => undefined,
+          toggle: async (id: string) => {
+            const plugin = plugins.find((entry) => entry.id === id)
+            if (!plugin) return
+            plugin.enabled = !plugin.enabled
+            plugin.status = plugin.enabled ? 'active' : 'disabled'
+          },
           install: async () => plugins,
           market: async () => market,
           installMarket: async () => plugins,
@@ -682,35 +689,39 @@ export const test = base.extend({
               {
                 id: 'ink-plugin-gatepack-webnovel',
                 version: '0.1.0',
-                status: 'active',
+                status: plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')
+                  ?.status,
                 kinds: ['gate', 'rulepack'],
               },
             ],
             contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 1 },
             devMode: false,
           }),
-          contributions: async () => [
-            {
-              pluginId: 'ink-plugin-gatepack-webnovel',
-              slot: 'quality.column',
-              id: 'gatepack-quality',
-              title: '禁词与平台合规',
-            },
-            {
-              pluginId: 'ink-plugin-gatepack-webnovel',
-              slot: 'stage.views',
-              id: 'webnovel-compliance-view',
-              title: '平台合规',
-              description:
-                '查看网文平台禁词 XG-webnovel-platform 的逐章命中、P3/P5 适用范围与质量台入口。',
-              kind: 'page',
-              data: {
-                gate: 'XG-webnovel-platform',
-                appliesTo: 'P3 / P5',
-                severity: 'advisory',
-              },
-            },
-          ],
+          contributions: async () =>
+            gatepackEnabled()
+              ? [
+                  {
+                    pluginId: 'ink-plugin-gatepack-webnovel',
+                    slot: 'quality.column',
+                    id: 'gatepack-quality',
+                    title: '禁词与平台合规',
+                  },
+                  {
+                    pluginId: 'ink-plugin-gatepack-webnovel',
+                    slot: 'stage.views',
+                    id: 'webnovel-compliance-view',
+                    title: '平台合规',
+                    description:
+                      '查看网文平台禁词 XG-webnovel-platform 的逐章命中、P3/P5 适用范围与质量台入口。',
+                    kind: 'page',
+                    data: {
+                      gate: 'XG-webnovel-platform',
+                      appliesTo: 'P3 / P5',
+                      severity: 'advisory',
+                    },
+                  },
+                ]
+              : [],
         },
         pipeline: {
           onProgress: (listener: (event: unknown) => void) => {

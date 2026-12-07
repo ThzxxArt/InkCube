@@ -6,6 +6,20 @@
 
 （暂无）
 
+## [0.1.3] - 2026-12-07
+
+### Fixed
+
+- **插件禁用后入口残留**：插件启停事件现在会强制刷新贡献点；如果此时已有旧请求在飞，会等旧请求结束后再拉一次，避免复用“禁用前”的侧边栏快照。
+- **插件页面下线兜底**：插件被禁用、卸载或未装载时，`stage.views` 一级页面显示“视图已下线”，明确说明入口已移除，并提供“返回指挥台 / 打开插件台”；不再渲染半空的插件视图。
+- **渲染侧竞态**：`pluginStore.refresh()` 增加 `force` 与排队刷新，插件台启停、`ink:plugins:*` 数据广播、侧边栏贡献点刷新不再互相吞掉。
+
+### Tests
+
+- 新增 Chromium E2E：禁用插件后侧边栏入口消失、直达旧链接显示“视图已下线”。
+- Electron 工作流新增断言：插件禁用时 `quality.column` 与 `stage.views` 贡献点均为 0，重新启用后恢复。
+- 测试基线：505 个 Vitest / 65 文件；39 个 Chromium E2E（27 交互 + 12 视觉）；真实 Electron 4 个；覆盖率语句 96.10% / 分支 89.27% / 函数 97.09% / 行 97.11%。
+
 ## [0.1.2] - 2026-12-07
 
 ### Changed
@@ -220,7 +234,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.3
 [0.1.2]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.2
 [0.1.1]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.1
 [0.1.0]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.0
