@@ -15,7 +15,7 @@ import type { SubmissionReport } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore } from '@inkcube/domain'
 import ScoreRadar from '@/components/ScoreRadar.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
-import { usePluginStore } from '@/stores/plugins'
+import { usePluginStore, contributionAppliesToStyle } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useQualityStore } from '@/stores/quality'
 
@@ -25,7 +25,11 @@ const projectStore = useProjectStore()
 const qualityStore = useQualityStore()
 const pluginStore = usePluginStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
-const qualityColumns = computed(() => pluginStore.forSlot('quality.column'))
+const qualityColumns = computed(() =>
+  pluginStore
+    .forSlot('quality.column')
+    .filter((entry) => contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack)),
+)
 const rows = computed(() => qualityStore.rows)
 const minScore = computed(() => projectStore.detail?.minScore ?? 120)
 const sortBy = ref<'chapter' | 'score' | 'words' | 'blocking'>('chapter')

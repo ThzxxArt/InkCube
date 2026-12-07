@@ -3,7 +3,14 @@ import type { PluginManifest, UiSlot } from '@inkcube/contract'
 import type { PluginContext, UiContribution } from '@inkcube/sdk'
 import gatepack, { buildWebnovelGate } from '../../plugins/ink-gatepack-webnovel/src/index.js'
 import continuity, { buildContinuityAgent } from '../../plugins/ink-agent-continuity/src/index.js'
-import stylePack from '../../plugins/ink-style-cold-suspense/src/index.js'
+import ancientElegant from '../../plugins/ink-style-ancient-elegant/src/index.js'
+import coldSuspense from '../../plugins/ink-style-cold-suspense/src/index.js'
+import hotXuanhuan from '../../plugins/ink-style-hot-xuanhuan/src/index.js'
+import lightComedy from '../../plugins/ink-style-light-comedy/src/index.js'
+import sciFiHard from '../../plugins/ink-style-sci-fi-hard/src/index.js'
+import sweetRomance from '../../plugins/ink-style-sweet-romance/src/index.js'
+import urbanRealist from '../../plugins/ink-style-urban-realist/src/index.js'
+import wuxiaClassic from '../../plugins/ink-style-wuxia-classic/src/index.js'
 
 interface Captured {
   slot: UiSlot
@@ -98,20 +105,37 @@ describe('内置插件包', () => {
     })
   })
 
-  it('冷硬悬疑风格包注册目标区间、容差与主题', async () => {
-    const capture = captureContext({ tolerance: 2.5 })
-    await stylePack.apply(capture.ctx, { tolerance: 2.5 })
-    const view = capture.ui.find((entry) => entry.contribution.id === 'cold-suspense-style-view')
-    expect(view?.contribution.data).toMatchObject({
-      panel: 'style-profile',
-      stylePack: 'cold-suspense',
-      tolerance: 2.5,
-      sentenceMin: 18,
-      sentenceMax: 26,
-      dialogueMin: 0.18,
-      dialogueMax: 0.28,
-    })
-    expect(capture.ui.some((entry) => entry.slot === 'quality.column')).toBe(true)
-    expect(capture.ui.some((entry) => entry.slot === 'theme.tokens')).toBe(true)
+  it('8 个风格包插件都注册风格列、视图与主题，并按清单容差工作', async () => {
+    const styles = [
+      ['cold-suspense', coldSuspense],
+      ['hot-xuanhuan', hotXuanhuan],
+      ['sweet-romance', sweetRomance],
+      ['ancient-elegant', ancientElegant],
+      ['urban-realist', urbanRealist],
+      ['sci-fi-hard', sciFiHard],
+      ['wuxia-classic', wuxiaClassic],
+      ['light-comedy', lightComedy],
+    ] as const
+    for (const [stylePack, module] of styles) {
+      const capture = captureContext({ tolerance: 2.5 })
+      await module.apply(capture.ctx, { tolerance: 2.5 })
+      const view = capture.ui.find((entry) => entry.contribution.id === `${stylePack}-style-view`)
+      expect(view?.contribution.data, stylePack).toMatchObject({
+        panel: 'style-profile',
+        stylePack,
+        tolerance: 2.5,
+      })
+      const column = capture.ui.find(
+        (entry) =>
+          entry.slot === 'quality.column' && entry.contribution.id === `${stylePack}-style`,
+      )
+      expect(column?.contribution.data, stylePack).toMatchObject({ stylePack, tolerance: 2.5 })
+      const theme = capture.ui.find(
+        (entry) =>
+          entry.slot === 'theme.tokens' && entry.contribution.data?.stylePack === stylePack,
+      )
+      expect(theme, stylePack).toBeDefined()
+      expect(theme?.contribution.tokens?.['--ink-accent'], stylePack).toMatch(/^#/u)
+    }
   })
 })

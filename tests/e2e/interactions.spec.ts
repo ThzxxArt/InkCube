@@ -387,6 +387,18 @@ test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => 
   await expect(page.locator('.compliance-view')).toHaveCount(0)
 })
 
+test('8 个风格包插件都存在，侧边栏只显示当前项目风格页', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await page.waitForSelector('.plugin-card')
+  await expect(page.locator('.plugin-card', { hasText: 'ink-plugin-style-' })).toHaveCount(8)
+  await page.evaluate(() => {
+    window.location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.page-header')
+  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(0)
+})
+
 test('平台合规视图展示逐章命中与处理入口', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/plugin/ink-plugin-gatepack-webnovel/webnovel-compliance-view')
   await page.waitForSelector('.compliance-view')
@@ -505,6 +517,60 @@ test('稿件台生成这一章并更新状态', async ({ page }) => {
   await page.waitForSelector('.ink-editor-content')
   await page.getByRole('button', { name: '生成这一章' }).click()
   await expect(page.locator('.generation-progress')).toContainText('已归档')
+})
+
+test('流程运行中 P3/P5 落盘后稿件台实时显示正文', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      __setChapterText?: (no: number, text: string) => void
+      __emitPipeline?: (event: unknown) => void
+      __emitDataChanged?: (event: unknown) => void
+    }
+    win.__setChapterText?.(4, '# 第4章 实时\n\nP3 落盘正文已到达。')
+    win.__emitPipeline?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P3',
+      status: 'running',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+    win.__emitDataChanged?.({
+      channel: 'ink:pipeline:stage',
+      scopes: ['chapter', 'pipeline'],
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.ink-editor-content')).toContainText('P3 落盘正文已到达')
+
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      __setChapterText?: (no: number, text: string) => void
+      __emitPipeline?: (event: unknown) => void
+      __emitDataChanged?: (event: unknown) => void
+    }
+    win.__setChapterText?.(4, '# 第4章 修订\n\nP5 修订正文已到达。')
+    win.__emitPipeline?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P5',
+      status: 'passed',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+    win.__emitDataChanged?.({
+      channel: 'ink:pipeline:stage',
+      scopes: ['chapter', 'pipeline'],
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.ink-editor-content')).toContainText('P5 修订正文已到达')
 })
 
 test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {

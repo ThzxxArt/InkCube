@@ -361,11 +361,50 @@ importers:
         specifier: workspace:*
         version: link:../../packages/sdk
 
+  plugins/ink-style-ancient-elegant:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
   plugins/ink-style-cold-suspense:
     dependencies:
-      '@inkcube/contract':
+      '@inkcube/sdk':
         specifier: workspace:*
-        version: link:../../packages/contract
+        version: link:../../packages/sdk
+
+  plugins/ink-style-hot-xuanhuan:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  plugins/ink-style-light-comedy:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  plugins/ink-style-sci-fi-hard:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  plugins/ink-style-sweet-romance:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  plugins/ink-style-urban-realist:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  plugins/ink-style-wuxia-classic:
+    dependencies:
       '@inkcube/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

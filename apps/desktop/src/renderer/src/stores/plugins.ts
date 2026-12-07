@@ -2,6 +2,8 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { PluginUiContribution, UiSlot } from '@inkcube/contract'
 
+export { contributionAppliesToStyle } from '@/utils/plugin-visibility'
+
 /**
  * 渲染侧插件贡献点缓存。
  *

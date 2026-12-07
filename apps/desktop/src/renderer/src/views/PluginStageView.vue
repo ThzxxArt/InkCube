@@ -5,7 +5,7 @@ import { NButton } from 'naive-ui'
 import ContinuityAuditView from '@/components/ContinuityAuditView.vue'
 import PlatformComplianceView from '@/components/PlatformComplianceView.vue'
 import StyleProfileView from '@/components/StyleProfileView.vue'
-import { usePluginStore } from '@/stores/plugins'
+import { usePluginStore, contributionAppliesToStyle } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 
 const route = useRoute()
@@ -13,7 +13,11 @@ const router = useRouter()
 const pluginStore = usePluginStore()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
-const views = computed(() => pluginStore.forSlot('stage.views'))
+const views = computed(() =>
+  pluginStore
+    .forSlot('stage.views')
+    .filter((entry) => contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack)),
+)
 const routePluginId = computed(() =>
   typeof route.params.pluginId === 'string' ? route.params.pluginId : '',
 )

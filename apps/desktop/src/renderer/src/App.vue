@@ -27,7 +27,7 @@ import PluginSlot from './components/PluginSlot.vue'
 import StageRail from './components/StageRail.vue'
 import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
-import { usePluginStore } from './stores/plugins'
+import { contributionAppliesToStyle, usePluginStore } from './stores/plugins'
 import { useSettingsStore } from './stores/settings'
 import { useSyncStore } from './stores/sync'
 import { useUiStore } from './stores/ui'
@@ -42,7 +42,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.7')
+const appVersion = ref('0.1.8')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -53,6 +53,7 @@ const acknowledged = ref(false)
 const PIPELINE_STAGES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const
 
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const activeStylePack = computed(() => projectStore.activeProject?.stylePack ?? '')
 const routeProjectId = computed(() =>
   typeof route.params.projectId === 'string' ? route.params.projectId : '',
 )
@@ -171,10 +172,26 @@ const overdueCount = computed(
         item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
     ).length,
 )
-const drawerCards = computed(() => pluginStore.forSlot('drawer.cards'))
-const drawerTabs = computed(() => pluginStore.forSlot('drawer.tabs'))
-const stageViews = computed(() => pluginStore.forSlot('stage.views'))
-const sidebarSections = computed(() => pluginStore.forSlot('sidebar.sections'))
+const drawerCards = computed(() =>
+  pluginStore
+    .forSlot('drawer.cards')
+    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
+)
+const drawerTabs = computed(() =>
+  pluginStore
+    .forSlot('drawer.tabs')
+    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
+)
+const stageViews = computed(() =>
+  pluginStore
+    .forSlot('stage.views')
+    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
+)
+const sidebarSections = computed(() =>
+  pluginStore
+    .forSlot('sidebar.sections')
+    .filter((entry) => contributionAppliesToStyle(entry, activeStylePack.value)),
+)
 const isEnglish = computed(() => ui.language === 'en-US')
 const themeOverrides = computed(() => createThemeOverrides(ui.isDark, ui.fontScale))
 const contributionData = computed(
@@ -296,6 +313,7 @@ function applyContributionTokens(list: readonly PluginUiContribution[]): void {
   const nextKeys = new Set<string>()
   for (const contribution of list) {
     if (contribution.slot !== 'theme.tokens' || !contribution.tokens) continue
+    if (!contributionAppliesToStyle(contribution, activeStylePack.value)) continue
     for (const [key, value] of Object.entries(contribution.tokens)) {
       if (!key.startsWith('--ink-') || key.length > 64 || typeof value !== 'string') continue
       if (!isSafeTokenValue(value)) continue

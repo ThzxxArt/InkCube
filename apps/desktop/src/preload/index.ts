@@ -36,6 +36,9 @@ const api: InkBridge = {
     reconciliation: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectRecovery, id),
     acknowledgeRecovery: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectAcknowledgeRecovery, id),
   },
+  style: {
+    profile: (stylePack) => ipcRenderer.invoke(IPC_CHANNELS.styleProfile, stylePack),
+  },
   chapter: {
     read: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterRead, projectId, chapterNo),

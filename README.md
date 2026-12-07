@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-520%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.06%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.7-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-524%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.04%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.8-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.7**：聚焦内核与流水线优化——堵住插件通过宽泛 `fs.write` 绕过正文/账本写保护的漏洞，`idemKey` 按项目/阶段/章号隔离防止跨项目复用旧回执，自动保存相同正文不再重复追加 revision 或把 P4+ 章节退回 P3；沙箱在 `ready` 前退出也会立即失败而不是空等超时。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.8**：风格包终于成为单一真相源——运行时直接读取 `resources/styles/*.yaml`，8 个风格包各有独立内置插件、主题、质量列与逐章风格页，并按项目风格互斥展示；同时修复流程运行中 P3/P5 正文已落盘但稿件台不实时显示的问题。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -59,7 +59,7 @@
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/plugin.svg" width="34" alt="" /><br />
       <strong>一切皆插件</strong><br />
-      <sub>10 类贡献点、16 个 UI 插槽；应用只内置 3 个正式插件，示例插件留在仓库测试目录。</sub>
+      <sub>10 类贡献点、16 个 UI 插槽；应用内置 10 个正式插件（2 个核心 + 8 个风格包），示例插件留在仓库测试目录。</sub>
     </td>
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/ledger.svg" width="34" alt="" /><br />
@@ -258,11 +258,11 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | --- | --- |
 | 插件类型 | `provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui`、`exporter`、`theme` |
 | UI 插槽 | **16 个**：标题栏、状态栏、侧栏、主舞台、抽屉、底槽、设置、书架角标、稿件右栏、质量列、轨迹详情、编辑器、主题令牌等 |
-| 正式内置插件 | **3 个**：连续性审计、网文门控包、冷硬悬疑风格包；随应用打包并默认加载 |
+| 正式内置插件 | **10 个**：连续性审计、网文门控包、8 个风格包（冷硬悬疑 / 热血玄幻 / 甜宠言情 / 古风雅致 / 都市现实 / 硬科幻 / 武侠古典 / 轻喜日常）；随应用打包并默认加载 |
 | 示例插件 | **20 个开发示例 + 3 个市场示例**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter；只在仓库测试/演示目录，不随应用打包、不被应用运行时扫描 |
 | 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
 | 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
-| 内置插件工作台 | 网文门控、连续性审计、冷硬悬疑风格包各有一级页面；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与目标区间可见 |
+| 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见；风格插件按项目风格互斥展示 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -312,9 +312,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（520 个 / 66 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（524 个 / 68 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（45 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（47 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -358,7 +358,7 @@ inkcube/
 │  ├─ export/                  # MD / TXT / DOCX / EPUB 3
 │  ├─ ui/                      # 设计令牌 / Naive UI 主题
 │  └─ sdk/                     # 插件 SDK
-├─ plugins/                    # 3 个正式内置插件（随应用打包）
+├─ plugins/                    # 10 个正式内置插件（随应用打包）
 ├─ examples/plugins/           # 20 个开发示例（仅测试/契约）
 ├─ examples/market-plugins/    # 3 个市场示例（仅演示）
 ├─ resources/                  # agents / briefs / styles / rulepacks / schemas
@@ -376,13 +376,22 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **520 个测试 / 66 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.06%** / 分支 **89.18%** / 函数 **97.47%** / 行 **97.14%** |
-| Chromium E2E | **45 个**（33 交互 + 12 视觉基线） |
+| Vitest | **524 个测试 / 68 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.04%** / 分支 **89.16%** / 函数 **97.48%** / 行 **97.12%** |
+| Chromium E2E | **47 个**（35 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.8 风格包单一真相源与稿件台实时正文（2026-12-07）：**
+
+- **8 个风格包都有内置插件**：冷硬悬疑、热血玄幻、甜宠言情、古风雅致、都市现实、硬科幻、武侠古典、轻喜日常；每个插件都注册质量列、逐章风格页与独立主题令牌。
+- **单一真相源**：运行时通过 `resources/styles/*.yaml` 读取目标区间，`STYLE_TARGETS` 只保留为无资源场景的回退；新增 `style.profile` IPC，插件页不再复制指标。
+- **按项目风格互斥展示**：侧边栏、质量列、主题令牌只显示与当前项目 `stylePack` 匹配的插件；直接打开其它风格页会提示不匹配。
+- **稿件台实时正文修复**：流程运行中的 P3 落盘、P5 修订会触发当前章正文重新读取；不再等流程结束或阻断后才显示。
+- **P5 数据广播补齐**：主进程阶段完成广播从 P3/P4/P8/P9 扩展到 P3/P4/P5/P8/P9。
+- **测试**：524 个 Vitest / 68 文件；47 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 96.04% / 89.16% / 97.48% / 97.12%。
 
 **v0.1.7 内核与流水线优化（2026-12-07）：**
 
@@ -485,7 +494,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.7** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.8** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

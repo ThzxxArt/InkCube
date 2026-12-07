@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { UiSlot } from '@inkcube/contract'
-import { usePluginStore } from '@/stores/plugins'
+import { contributionAppliesToStyle, usePluginStore } from '@/stores/plugins'
+import { useProjectStore } from '@/stores/project'
 import { useUiStore } from '@/stores/ui'
 
 const props = withDefaults(
@@ -14,9 +15,16 @@ const props = withDefaults(
 )
 
 const pluginStore = usePluginStore()
+const projectStore = useProjectStore()
 const ui = useUiStore()
 const entries = computed(() =>
-  pluginStore.forSlot(props.slot).filter((entry) => entry.slot !== 'theme.tokens'),
+  pluginStore
+    .forSlot(props.slot)
+    .filter(
+      (entry) =>
+        entry.slot !== 'theme.tokens' &&
+        contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack),
+    ),
 )
 </script>
 

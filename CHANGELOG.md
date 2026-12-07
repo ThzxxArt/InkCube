@@ -6,6 +6,31 @@
 
 （暂无）
 
+## [0.1.8] - 2026-12-07
+
+### Changed
+
+- **8 个风格包全部成为内置插件**：新增热血玄幻、甜宠言情、古风雅致、都市现实、硬科幻、武侠古典、轻喜日常 7 个插件；每个插件都注册自己的质量列、逐章风格页与主题令牌，冷硬悬疑插件同步精简为只声明 `stylePack`。
+- **风格包单一真相源**：新增 `WorkspaceService.styleProfile()` / `styleTargets()`，运行时从 `resources/styles/<id>.yaml` 读取目标区间；新增 `style.profile` IPC 与渲染 API；`STYLE_TARGETS` 仅作为无资源场景回退。
+- **风格插件互斥展示**：`contributionAppliesToStyle()` 统一过滤侧边栏、质量列与主题令牌；只有当前项目 `stylePack` 对应的风格插件可见，直接打开其它风格页会提示不匹配。
+- **风格页数据来源**：`StyleProfileView` 从运行时画像读取 6 项目标与容差，不再由插件复制指标。
+- **内置插件目录**：正式内置插件从 3 个增至 10 个（2 个核心 + 8 个风格包），`resources/plugin-registry.json` 同步 10 条。
+
+### Fixed
+
+- **稿件台实时正文回归**：流程运行中 `useDataRefresh` 不再因 `generating` / `sync.isBusy` 直接跳过；P3 初稿、P5 修订落盘后会立即刷新当前章正文，不再等流程结束或阻断。
+- **P5 广播缺失**：主进程阶段完成广播补齐 `P5`，修订文本可实时到达稿件台。
+- **风格目标漂移**：运行时 YAML、核心检测回退、插件 UI 不再各维护一份指标；修改 `resources/styles/*.yaml` 会影响实际 PG-14/R-S 判定。
+- **风格插件主题串色**：8 个风格主题按项目 `stylePack` 只应用一个，不再由最后注册的插件覆盖全局。
+
+### Tests
+
+- 新增 `tests/engine/style-profile.spec.ts`：8 个 YAML 画像加载、R-S 映射、运行时目标覆盖回退值。
+- 新增 `tests/renderer/plugins.spec.ts`：风格包贡献点按项目风格互斥。
+- 新增内置插件测试：8 个风格插件都注册质量列、风格页与主题，容差来自清单。
+- 新增 Chromium E2E：8 个风格插件卡片、当前风格页侧边栏、P3 落盘后稿件台实时正文。
+- 测试基线：**524 个 Vitest / 68 文件**；**47 个 Chromium E2E**（35 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 96.04% / 分支 89.16% / 函数 97.48% / 行 97.12%。
+
 ## [0.1.7] - 2026-12-07
 
 ### Fixed
@@ -326,7 +351,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.8
 [0.1.7]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.7
 [0.1.6]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.6
 [0.1.5]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.5

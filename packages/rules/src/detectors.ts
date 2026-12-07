@@ -43,6 +43,8 @@ export interface DetectionContext {
   quotes?: 'ascii' | 'curly'
   platform?: Platform
   stylePack?: StylePackId
+  /** 运行时从 resources/styles/<id>.yaml 加载；缺失时才回退内置表。 */
+  styleTargets?: Record<string, [number, number]>
   wordsMin?: number
   wordsMax?: number
   paragraphMax?: number
@@ -687,7 +689,7 @@ function detectCompliance(text: string, _context: DetectionContext): DetectionFi
 function detectStyle(text: string, context: DetectionContext): DetectionFinding[] {
   const pack = context.stylePack
   if (!pack || pack === 'none') return []
-  const targets = STYLE_TARGETS[pack]
+  const targets = context.styleTargets ?? STYLE_TARGETS[pack]
   if (!targets) return []
   const out: DetectionFinding[] = []
   const words = sentences(text)

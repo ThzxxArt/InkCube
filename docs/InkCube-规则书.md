@@ -640,6 +640,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60) ∧ (∀i: score_i >
 | `none` | 不指定 | — | — | — | — | — | — | — |
 
 - `none` 时 PG-14 恒通过，`R-S-*` 仅作 `report` 记录。
+- 风格包目标区间以 `resources/styles/<id>.yaml` 为**运行时唯一来源**；`detectStyle` 通过 `styleTargets` 使用该画像。风格包插件只声明 `stylePack`、主题与 UI 贡献，不得再复制一份目标值。
 - 风格包**可以**由插件提供（`kind: [style, rulepack]`），但**必须**满足 schema 且 8 个指标齐全（缺失用 `null` 表示"不约束"）。
 
 ---

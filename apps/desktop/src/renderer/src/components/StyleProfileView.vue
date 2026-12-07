@@ -1,68 +1,87 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NTag } from 'naive-ui'
-import type { ChapterIssue, PluginUiContribution, QualityRow } from '@inkcube/contract'
+import type {
+  ChapterIssue,
+  PluginUiContribution,
+  QualityRow,
+  StylePackId,
+  StyleProfile,
+} from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
 
 const props = defineProps<{ view: PluginUiContribution }>()
 const router = useRouter()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const stylePack = computed(() => String(props.view.data?.stylePack ?? 'cold-suspense'))
+const activeStylePack = computed(() => projectStore.activeProject?.stylePack ?? '')
+const mismatch = computed(
+  () => Boolean(activeStylePack.value) && activeStylePack.value !== stylePack.value,
+)
 const loading = ref(false)
 const error = ref('')
+const profile = ref<StyleProfile | null>(null)
 const rows = ref<Array<QualityRow & { hits: ChapterIssue[] }>>([])
 const totalChapters = ref(0)
 
 const PAGE_SIZE = 30
-const stylePack = computed(() => String(props.view.data?.stylePack ?? 'cold-suspense'))
-const tolerance = computed(() => Number(props.view.data?.tolerance ?? 2.0))
+const tolerance = computed(() => {
+  const fromView = Number(props.view.data?.tolerance)
+  if (Number.isFinite(fromView) && fromView > 0) return fromView
+  return profile.value?.tolerance ?? 2.0
+})
 
-function metric(key: string, fallback: number): number {
-  const value = Number(props.view.data?.[key] ?? fallback)
-  return Number.isFinite(value) ? value : fallback
+const labels: Record<string, string> = {
+  avgSentenceLen: '平均句长',
+  dialogueRatio: '对话占比',
+  idiomPerK: '成语密度',
+  rhetoricPerK: '修辞密度',
+  shortSentenceRun: '短句连用率',
+  paragraphMedian: '段长中位',
 }
 
-const targets = computed(() => [
-  {
-    label: '平均句长',
-    target: `${metric('sentenceMin', 18)}–${metric('sentenceMax', 26)} 字`,
-  },
-  {
-    label: '对话占比',
-    target: `${Math.round(metric('dialogueMin', 0.18) * 100)}%–${Math.round(
-      metric('dialogueMax', 0.28) * 100,
-    )}%`,
-  },
-  {
-    label: '成语密度',
-    target: `${metric('idiomMin', 2)}–${metric('idiomMax', 6)} / 千字`,
-  },
-  {
-    label: '修辞密度',
-    target: `${metric('rhetoricMin', 3)}–${metric('rhetoricMax', 7)} / 千字`,
-  },
-  {
-    label: '短句连用率',
-    target: `${Math.round(metric('shortRunMin', 0.25) * 100)}%–${Math.round(
-      metric('shortRunMax', 0.4) * 100,
-    )}%`,
-  },
-  {
-    label: '段长中位',
-    target: `${metric('paragraphMin', 60)}–${metric('paragraphMax', 110)} 字`,
-  },
-])
+function formatMetric(key: string, min: number, max: number): string {
+  if (key === 'dialogueRatio' || key === 'shortSentenceRun') {
+    return `${Math.round(min * 100)}%–${Math.round(max * 100)}%`
+  }
+  if (key === 'idiomPerK' || key === 'rhetoricPerK') {
+    return `${min}–${max} / 千字`
+  }
+  return `${min}–${max} 字`
+}
+
+const targets = computed(() => {
+  const metrics = profile.value?.metrics ?? {}
+  return Object.entries(metrics)
+    .filter(([key]) => key in labels)
+    .map(([key, range]) => ({
+      label: labels[key] ?? key,
+      target: formatMetric(key, range.min, range.max),
+    }))
+})
 
 const checked = computed(() => rows.value.length)
 const hitRows = computed(() => rows.value.filter((row) => row.hits.length > 0))
 const hitCount = computed(() => rows.value.reduce((sum, row) => sum + row.hits.length, 0))
+
+async function loadProfile(): Promise<void> {
+  if (!window.ink || profile.value) return
+  profile.value = await window.ink.style.profile(stylePack.value as StylePackId)
+}
 
 async function load(): Promise<void> {
   if (!window.ink || !projectId.value || loading.value) return
   loading.value = true
   error.value = ''
   try {
+    await loadProfile()
+    if (mismatch.value) {
+      rows.value = []
+      totalChapters.value = 0
+      return
+    }
     const quality = await window.ink.quality.list(projectId.value)
     totalChapters.value = quality.length
     const recent = quality.slice(-PAGE_SIZE)
@@ -96,6 +115,14 @@ function statusType(status: string): 'success' | 'warning' | 'default' {
 onMounted(() => {
   void load()
 })
+
+watch([stylePack, projectId], () => {
+  profile.value = null
+  rows.value = []
+  totalChapters.value = 0
+  error.value = ''
+  void load()
+})
 </script>
 
 <template>
@@ -121,7 +148,7 @@ onMounted(() => {
       <article class="compliance-stat">
         <span>容差</span>
         <strong class="mono">z ≤ {{ tolerance }}</strong>
-        <em>{{ stylePack }}</em>
+        <em>{{ profile?.name ?? stylePack }}</em>
       </article>
     </div>
 
@@ -134,14 +161,15 @@ onMounted(() => {
         <article>
           <h3>它是什么</h3>
           <p>
-            这是内置插件「冷硬悬疑风格包」通过 <code>stage.views</code>
-            注册的只读视图。它把 R-S-01..08 的逐章偏差与风格包目标区间放在一起， 不替代 PG-14 判定。
+            这是风格包插件通过 <code>stage.views</code> 注册的只读视图。目标区间来自
+            <code>resources/styles/{{ stylePack }}.yaml</code>， 与核心 R-S / PG-14
+            使用同一份画像，不再复制指标。
           </p>
         </article>
         <article>
           <h3>什么时候检查</h3>
           <p>
-            P3 初稿会按风格包计算句长、对话、成语、修辞、短句、段长等指标； R-S 默认
+            P3 初稿会按当前风格包计算句长、对话、成语、修辞、短句、段长等指标； R-S 默认
             advisory，只有项目启用严格模式时才可能升为 blocking。
           </p>
         </article>
@@ -150,7 +178,7 @@ onMounted(() => {
           <p>
             当前风格包 <span class="mono">{{ stylePack }}</span>，容差
             <span class="mono">z ≤ {{ tolerance }}</span
-            >。 目标值来自插件声明，与核心风格包 YAML 保持一致。
+            >。目标值由运行时 YAML 画像驱动。
           </p>
         </article>
         <article>
@@ -163,17 +191,22 @@ onMounted(() => {
       </div>
     </section>
 
+    <p v-if="mismatch" class="panel-note ink-danger">
+      当前项目风格是 {{ activeStylePack }}，本页属于 {{ stylePack }}；请打开与项目匹配的风格页。
+    </p>
+
     <section class="panel">
       <div class="panel-head">
         <h2>风格包目标</h2>
-        <span class="ink-muted">冷硬悬疑 · 8 项指标中的 6 项数值目标</span>
+        <span class="ink-muted">{{ profile?.name ?? stylePack }} · 运行时 YAML 画像</span>
       </div>
-      <div class="style-target-grid">
+      <div v-if="targets.length" class="style-target-grid">
         <article v-for="item in targets" :key="item.label" class="style-target">
           <span>{{ item.label }}</span>
           <strong>{{ item.target }}</strong>
         </article>
       </div>
+      <p v-else class="panel-note">{{ error || '正在加载风格包目标…' }}</p>
     </section>
 
     <section class="panel">
@@ -184,6 +217,7 @@ onMounted(() => {
         </span>
       </div>
       <p v-if="error" class="panel-note ink-danger">{{ error }}</p>
+      <p v-else-if="mismatch" class="panel-note">当前项目未使用该风格包，逐章结果不可用。</p>
       <p v-else-if="loading" class="panel-note">正在读取质量行与章节 issue…</p>
       <p v-else-if="rows.length === 0" class="panel-note">当前项目还没有可检查的章节。</p>
       <div v-else class="compliance-table-wrap">

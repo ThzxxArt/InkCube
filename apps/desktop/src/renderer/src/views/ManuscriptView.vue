@@ -672,7 +672,7 @@ watch(runningPipeline, (event) => {
 })
 
 useDataRefresh(['chapter', 'pipeline'], async () => {
-  if (!projectId.value || generating.value || sync.isBusy(projectId.value) || !window.ink) return
+  if (!projectId.value || !window.ink) return
   if (sync.last?.channel === 'ink:chapter:save-draft') return
   if (sync.last?.chapterNo !== undefined && sync.last.chapterNo !== chapterNo.value) return
   const previous = chapterStore.current?.text ?? ''

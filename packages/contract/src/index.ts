@@ -64,6 +64,19 @@ export const STYLE_PACKS = [
 ] as const
 export type StylePackId = (typeof STYLE_PACKS)[number]
 
+export interface StyleMetricRange {
+  min: number
+  max: number
+}
+
+/** 运行时风格包画像，来自 resources/styles/<id>.yaml。 */
+export interface StyleProfile {
+  id: StylePackId
+  name: string
+  metrics: Record<string, StyleMetricRange>
+  tolerance: number
+}
+
 export const PLUGIN_KINDS = [
   'provider:llm',
   'provider:store',
@@ -1389,6 +1402,7 @@ export const IPC_CHANNELS = {
   projectConfirmStyle: 'ink:project:confirm-style',
   projectRecovery: 'ink:project:recovery',
   projectAcknowledgeRecovery: 'ink:project:acknowledge-recovery',
+  styleProfile: 'ink:style:profile',
   chapterRead: 'ink:chapter:read',
   chapterSaveDraft: 'ink:chapter:save-draft',
   chapterGenerate: 'ink:chapter:generate',
@@ -1519,6 +1533,9 @@ export interface InkBridge {
     ): Promise<{ stylePack: StylePackId; strict: boolean; confirmedAt: string }>
     reconciliation(id: string): Promise<RecoveryStatus>
     acknowledgeRecovery(id: string): Promise<RecoveryStatus>
+  }
+  style: {
+    profile(stylePack: StylePackId): Promise<StyleProfile>
   }
   chapter: {
     read(projectId: string, chapterNo: number): Promise<ChapterSnapshot>

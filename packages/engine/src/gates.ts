@@ -100,6 +100,7 @@ export interface GateContext {
   maxReviseRounds?: number
   stylePack?: StylePackId
   styleStrict?: boolean
+  styleTargets?: Record<string, [number, number]>
   minScore?: number
   rulepackVersion?: string
   /** 由插件运行时注册的 XG-* 门控；按 order 顺序同步求值。 */
@@ -150,6 +151,7 @@ function detectionContext(context: GateContext): DetectionContext {
     quotes: 'ascii',
     platform: context.project?.platform as DetectionContext['platform'],
     stylePack: context.stylePack,
+    styleTargets: context.styleTargets,
     wordsMin: context.project?.wordsMin,
     wordsMax: context.project?.wordsMax,
     plan: context.plan,

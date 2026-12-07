@@ -1,0 +1,21 @@
+apiVersion: inkcube/v1
+id: ink-plugin-style-hot-xuanhuan
+name: 热血玄幻风格包
+version: 0.2.0
+kind: [rulepack, theme]
+description: 热血玄幻风格指标、质量台偏差列、逐章风格视图与“赤霄”主题令牌。
+category: 风格与主题
+tags: [玄幻, 热血, 风格包]
+homepage: 'https://github.com/ThzxxArt/InkCube'
+repository: 'https://github.com/ThzxxArt/InkCube'
+author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry:
+  host: ./src/index.ts
+permissions:
+  ui: { slots: ['quality.column', 'stage.views', 'theme.tokens'] }
+config:
+  defaults: { tolerance: 2.0 }
+trust:
+  checksum: 'sha256:dev-placeholder'

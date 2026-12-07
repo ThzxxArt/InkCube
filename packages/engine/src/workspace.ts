@@ -47,6 +47,8 @@ import type {
   ReviewDetail,
   RunEvent,
   Stage,
+  StylePackId,
+  StyleProfile,
   WorldEntity,
   WorldEntityInput,
   WorldLedgerOverview,
@@ -173,6 +175,7 @@ export class WorkspaceService {
   private readonly projects = new ProjectService()
   private readonly resourcesDir: string
   private readonly agentProfiles = new Map<string, AgentProfile | null>()
+  private readonly styleProfiles = new Map<StylePackId, StyleProfile>()
 
   private readonly pluginGates?: () => PluginGateDefinition[]
 
@@ -558,6 +561,85 @@ export class WorkspaceService {
       confirmedAt,
     })
     return { stylePack: project.stylePack, strict, confirmedAt }
+  }
+
+  /**
+   * 风格包画像唯一运行时来源：resources/styles/<id>.yaml。
+   * 插件只负责声明自己对应的 stylePack 与主题/UI，不再复制指标目标值。
+   */
+  styleProfile(stylePack: StylePackId): StyleProfile {
+    const cached = this.styleProfiles.get(stylePack)
+    if (cached) return cached
+    if (stylePack === 'none') {
+      const profile: StyleProfile = {
+        id: 'none',
+        name: '不指定',
+        metrics: {},
+        tolerance: 0,
+      }
+      this.styleProfiles.set(stylePack, profile)
+      return profile
+    }
+    const path = join(this.resourcesDir, 'styles', `${stylePack}.yaml`)
+    if (!existsSync(path)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `风格包资源缺失：${stylePack}`)
+    }
+    let raw: unknown
+    try {
+      raw = parseYaml(readFileSync(path, 'utf8'))
+    } catch (error) {
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', `风格包 YAML 解析失败：${stylePack}`, error)
+    }
+    const data = (raw && typeof raw === 'object' ? raw : {}) as {
+      name?: unknown
+      metrics?: unknown
+      tolerance?: unknown
+    }
+    const metrics: StyleProfile['metrics'] = {}
+    if (data.metrics && typeof data.metrics === 'object') {
+      for (const [key, value] of Object.entries(data.metrics)) {
+        if (!value || typeof value !== 'object') continue
+        const min = Number((value as { min?: unknown }).min)
+        const max = Number((value as { max?: unknown }).max)
+        if (Number.isFinite(min) && Number.isFinite(max) && min <= max) {
+          metrics[key] = { min, max }
+        }
+      }
+    }
+    if (Object.keys(metrics).length === 0) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `风格包缺少指标目标：${stylePack}`)
+    }
+    const tolerance =
+      typeof data.tolerance === 'number' && Number.isFinite(data.tolerance) && data.tolerance > 0
+        ? data.tolerance
+        : 2.0
+    const profile: StyleProfile = {
+      id: stylePack,
+      name: typeof data.name === 'string' && data.name ? data.name : stylePack,
+      metrics,
+      tolerance,
+    }
+    this.styleProfiles.set(stylePack, profile)
+    return profile
+  }
+
+  /** 把风格包画像映射为 R-S-01..08 的运行时目标区间。 */
+  styleTargets(stylePack: StylePackId): Record<string, [number, number]> {
+    const mapping: Record<string, string> = {
+      avgSentenceLen: 'R-S-01',
+      dialogueRatio: 'R-S-02',
+      idiomPerK: 'R-S-03',
+      rhetoricPerK: 'R-S-04',
+      shortSentenceRun: 'R-S-07',
+      paragraphMedian: 'R-S-08',
+    }
+    const profile = this.styleProfile(stylePack)
+    const targets: Record<string, [number, number]> = {}
+    for (const [metric, code] of Object.entries(mapping)) {
+      const range = profile.metrics[metric]
+      if (range) targets[code] = [range.min, range.max]
+    }
+    return targets
   }
 
   nextChapterNo(rootPathInput: string): number {
@@ -1590,6 +1672,7 @@ export class WorkspaceService {
       maxReviseRounds: 3,
       stylePack: project.stylePack,
       styleStrict: readYamlObject(join(root, 'state', 'style-gate.yaml'))?.strict === true,
+      styleTargets: this.styleTargets(project.stylePack),
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,

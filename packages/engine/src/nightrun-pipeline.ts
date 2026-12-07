@@ -190,6 +190,7 @@ export class NightChapterPipeline {
       ledger: this.workspace.ledgerSnapshot(root),
       artifacts: this.workspace.gateArtifacts(root, chapterNo, emptyHash),
       stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash: emptyHash,
@@ -360,6 +361,7 @@ export class NightChapterPipeline {
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,
@@ -635,6 +637,7 @@ export class NightChapterPipeline {
         rounds: input.attempt - 1,
         maxReviseRounds: 3,
         stylePack: project.stylePack,
+        styleTargets: this.workspace.styleTargets(project.stylePack),
         minScore: settings.minScore,
         rulepackVersion: RULEPACK_VERSION,
         subjectHash,

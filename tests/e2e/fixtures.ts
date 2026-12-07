@@ -23,11 +23,8 @@ export const test = base.extend({
       ) => {
         project.archivedChapters = value
       }
-      const chapter = (no: number) => ({
-        projectId: project.id,
-        chapterNo: no,
-        title: `第${no}章 雾`,
-        text: `# 第${no}章 雾
+      const chapterTexts = new Map<number, string>()
+      const defaultChapterText = (no: number) => `# 第${no}章 雾
 
 雾把码头吃掉了，连灯都只剩一团黄。
 
@@ -37,12 +34,22 @@ export const test = base.extend({
 
 管事老刁拦住了路，阿棠从雾里走出来。
 
-账本最后一页写着他自己的名字。`,
+账本最后一页写着他自己的名字。`
+      const chapter = (no: number) => ({
+        projectId: project.id,
+        chapterNo: no,
+        title: `第${no}章 雾`,
+        text: chapterTexts.get(no) ?? defaultChapterText(no),
         status: no <= 3 ? 'done' : 'P4',
         wordCount: 2680,
         score: 118,
         contentHash: 'sha256-demo',
       })
+      ;(
+        window as unknown as { __setChapterText?: (no: number, text: string) => void }
+      ).__setChapterText = (no: number, text: string) => {
+        chapterTexts.set(no, text)
+      }
       const scores = {
         'R-W-01': 13,
         'R-W-02': 12,
@@ -63,6 +70,35 @@ export const test = base.extend({
       let pipelineStage = 'P4'
       let checkpointPending = true
       let blueprintPending = false
+      const stylePluginDefs = [
+        {
+          id: 'cold-suspense',
+          name: '冷硬悬疑风格包',
+          view: '冷硬悬疑风格',
+          tags: ['悬疑'],
+        },
+        { id: 'hot-xuanhuan', name: '热血玄幻风格包', view: '热血玄幻风格', tags: ['玄幻'] },
+        { id: 'sweet-romance', name: '甜宠言情风格包', view: '甜宠言情风格', tags: ['言情'] },
+        { id: 'ancient-elegant', name: '古风雅致风格包', view: '古风雅致风格', tags: ['古风'] },
+        { id: 'urban-realist', name: '都市现实风格包', view: '都市现实风格', tags: ['都市'] },
+        { id: 'sci-fi-hard', name: '硬科幻风格包', view: '硬科幻风格', tags: ['科幻'] },
+        { id: 'wuxia-classic', name: '武侠古典风格包', view: '武侠古典风格', tags: ['武侠'] },
+        { id: 'light-comedy', name: '轻喜日常风格包', view: '轻喜日常风格', tags: ['轻喜'] },
+      ]
+      const stylePlugins = stylePluginDefs.map((definition) => ({
+        id: `ink-plugin-style-${definition.id}`,
+        name: definition.name,
+        version: '0.2.0',
+        kinds: ['rulepack', 'theme'],
+        enabled: true,
+        status: 'active',
+        permissions: { ui: { slots: ['quality.column', 'stage.views', 'theme.tokens'] } },
+        source: 'builtin',
+        description: `${definition.view}指标、逐章风格视图与主题令牌。`,
+        category: '风格与主题',
+        tags: definition.tags,
+        trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
+      }))
       const plugins = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -102,27 +138,12 @@ export const test = base.extend({
           license: 'MIT',
           trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
         },
-        {
-          id: 'ink-plugin-style-cold-suspense',
-          name: '冷硬悬疑风格包',
-          version: '0.2.0',
-          kinds: ['rulepack', 'theme'],
-          enabled: true,
-          status: 'active',
-          permissions: { ui: { slots: ['quality.column', 'stage.views', 'theme.tokens'] } },
-          source: 'builtin',
-          description: '冷硬悬疑风格指标、逐章风格视图与“雾灯”主题令牌。',
-          category: '风格与主题',
-          tags: ['悬疑', '主题'],
-          trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
-        },
+        ...stylePlugins,
       ]
       const gatepackEnabled = (): boolean =>
         plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.enabled === true
       const continuityEnabled = (): boolean =>
         plugins.find((plugin) => plugin.id === 'ink-plugin-agent-continuity')?.enabled === true
-      const styleEnabled = (): boolean =>
-        plugins.find((plugin) => plugin.id === 'ink-plugin-style-cold-suspense')?.enabled === true
       const market = [
         {
           id: 'ink-plugin-gatepack-webnovel',
@@ -228,6 +249,106 @@ export const test = base.extend({
           confirmStyle: async () => ({ stylePack: project.stylePack, confirmedAt: now }),
           reconciliation: async () => ({ needsHumanReview: false, partial: [] }),
           acknowledgeRecovery: async () => ({ needsHumanReview: false, partial: [] }),
+        },
+        style: {
+          profile: async (id: string) => {
+            const names: Record<string, string> = {
+              'cold-suspense': '冷硬悬疑',
+              'hot-xuanhuan': '热血玄幻',
+              'sweet-romance': '甜宠言情',
+              'ancient-elegant': '古风雅致',
+              'urban-realist': '都市现实',
+              'sci-fi-hard': '硬科幻',
+              'wuxia-classic': '武侠古典',
+              'light-comedy': '轻喜日常',
+              none: '不指定',
+            }
+            const ranges: Record<string, number[][]> = {
+              'cold-suspense': [
+                [18, 26],
+                [0.18, 0.28],
+                [2, 6],
+                [3, 7],
+                [0.25, 0.4],
+                [60, 110],
+              ],
+              'hot-xuanhuan': [
+                [20, 30],
+                [0.12, 0.22],
+                [4, 10],
+                [5, 10],
+                [0.3, 0.45],
+                [50, 90],
+              ],
+              'sweet-romance': [
+                [20, 30],
+                [0.3, 0.45],
+                [2, 6],
+                [4, 9],
+                [0.15, 0.3],
+                [40, 80],
+              ],
+              'ancient-elegant': [
+                [14, 24],
+                [0.2, 0.32],
+                [8, 18],
+                [6, 12],
+                [0.1, 0.25],
+                [50, 100],
+              ],
+              'urban-realist': [
+                [16, 26],
+                [0.25, 0.4],
+                [1, 4],
+                [2, 5],
+                [0.2, 0.35],
+                [50, 100],
+              ],
+              'sci-fi-hard': [
+                [22, 34],
+                [0.1, 0.2],
+                [0, 3],
+                [2, 6],
+                [0.1, 0.25],
+                [80, 140],
+              ],
+              'wuxia-classic': [
+                [16, 28],
+                [0.15, 0.28],
+                [6, 14],
+                [4, 9],
+                [0.2, 0.38],
+                [60, 110],
+              ],
+              'light-comedy': [
+                [18, 28],
+                [0.35, 0.5],
+                [2, 6],
+                [3, 7],
+                [0.15, 0.3],
+                [30, 70],
+              ],
+            }
+            const keys = [
+              'avgSentenceLen',
+              'dialogueRatio',
+              'idiomPerK',
+              'rhetoricPerK',
+              'shortSentenceRun',
+              'paragraphMedian',
+            ]
+            const values = ranges[id] ?? []
+            return {
+              id,
+              name: names[id] ?? id,
+              tolerance: 2,
+              metrics: Object.fromEntries(
+                keys.flatMap((key, index) =>
+                  values[index] ? [[key, { min: values[index]![0], max: values[index]![1] }]] : [],
+                ),
+              ),
+            }
+          },
         },
         chapter: {
           read: async (_projectId: string, no: number) => chapter(no),
@@ -861,56 +982,51 @@ export const test = base.extend({
                   },
                 ]
               : []),
-            ...(styleEnabled()
-              ? [
-                  {
-                    pluginId: 'ink-plugin-style-cold-suspense',
-                    slot: 'quality.column',
-                    id: 'cold-suspense-style',
-                    title: '风格偏差',
-                    description: '冷硬悬疑 8 项风格指标。',
-                    kind: 'badge',
-                    data: { stylePack: 'cold-suspense', tolerance: 2 },
-                  },
-                  {
-                    pluginId: 'ink-plugin-style-cold-suspense',
-                    slot: 'stage.views',
-                    id: 'cold-suspense-style-view',
-                    title: '冷硬悬疑风格',
-                    description: '查看 R-S-01..08 的逐章偏差、风格包目标区间与稿件台入口。',
-                    kind: 'page',
-                    data: {
-                      panel: 'style-profile',
-                      stylePack: 'cold-suspense',
-                      tolerance: 2,
-                      sentenceMin: 18,
-                      sentenceMax: 26,
-                      dialogueMin: 0.18,
-                      dialogueMax: 0.28,
-                      idiomMin: 2,
-                      idiomMax: 6,
-                      rhetoricMin: 3,
-                      rhetoricMax: 7,
-                      shortRunMin: 0.25,
-                      shortRunMax: 0.4,
-                      paragraphMin: 60,
-                      paragraphMax: 110,
-                    },
-                  },
-                  {
-                    pluginId: 'ink-plugin-style-cold-suspense',
-                    slot: 'theme.tokens',
-                    id: 'cold-suspense-theme',
-                    title: '冷硬悬疑 · 雾灯',
-                    description: '低饱和雾灯主题令牌。',
-                    kind: 'theme',
-                    tokens: {
-                      '--ink-accent': '#C8A15A',
-                      '--ink-accent-2': '#6E8FA8',
-                    },
-                  },
-                ]
-              : []),
+            ...stylePluginDefs.flatMap((definition) => [
+              {
+                pluginId: `ink-plugin-style-${definition.id}`,
+                slot: 'quality.column',
+                id: `${definition.id}-style`,
+                title: '风格偏差',
+                description: `${definition.view} 8 项风格指标。`,
+                kind: 'badge',
+                data: { stylePack: definition.id, tolerance: 2 },
+              },
+              {
+                pluginId: `ink-plugin-style-${definition.id}`,
+                slot: 'stage.views',
+                id: `${definition.id}-style-view`,
+                title: definition.view,
+                description: '查看 R-S-01..08 的逐章偏差与运行时风格目标区间。',
+                kind: 'page',
+                data: { panel: 'style-profile', stylePack: definition.id, tolerance: 2 },
+              },
+              {
+                pluginId: `ink-plugin-style-${definition.id}`,
+                slot: 'theme.tokens',
+                id: `${definition.id}-theme`,
+                title: `${definition.view}主题`,
+                description: '风格包主题令牌。',
+                kind: 'theme',
+                data: { stylePack: definition.id },
+                tokens: {
+                  '--ink-accent':
+                    definition.id === 'cold-suspense'
+                      ? '#C8A15A'
+                      : definition.id === 'hot-xuanhuan'
+                        ? '#D97A3A'
+                        : definition.id === 'sweet-romance'
+                          ? '#D98AA6'
+                          : '#B08A4F',
+                  '--ink-accent-2':
+                    definition.id === 'cold-suspense'
+                      ? '#6E8FA8'
+                      : definition.id === 'sci-fi-hard'
+                        ? '#7A8CFF'
+                        : '#7C9A8A',
+                },
+              },
+            ]),
           ],
         },
         pipeline: {

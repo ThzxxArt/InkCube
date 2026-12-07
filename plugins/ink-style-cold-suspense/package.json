@@ -9,7 +9,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@inkcube/contract": "workspace:*",
     "@inkcube/sdk": "workspace:*"
   }
 }

@@ -259,6 +259,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.projectConfirmStyle:
         exact(channel, args, [projectId, z.boolean().optional()])
         return
+      case IPC_CHANNELS.styleProfile:
+        exact(channel, args, [z.enum(STYLE_PACKS)])
+        return
       case IPC_CHANNELS.projectDelete:
         exact(channel, args, [
           z.object({

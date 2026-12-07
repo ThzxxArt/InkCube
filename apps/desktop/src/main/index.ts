@@ -95,6 +95,7 @@ import {
   type RunEvent,
   type SecretStatus,
   type Stage,
+  type StylePackId,
   type WorldEntityInput,
 } from '@inkcube/contract'
 import {
@@ -352,7 +353,7 @@ function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
   }
   mainWindow.webContents.send(IPC_CHANNELS.pipelineProgress, payload)
   // 初稿/评审/摘要/归档会改变字数、评分或章数；其余阶段只走灯带，避免反复拉库。
-  const dataStages: string[] = ['P3', 'P4', 'P8', 'P9']
+  const dataStages: string[] = ['P3', 'P4', 'P5', 'P8', 'P9']
   if (
     event.status === 'failed' ||
     (event.status === 'passed' && dataStages.includes(event.stage))
@@ -2909,6 +2910,9 @@ function registerIpc(): void {
   )
   handle(IPC_CHANNELS.projectConfirmStyle, (_event, id: string, strict?: boolean) =>
     workspace.confirmStyle(rootFor(id), strict === true),
+  )
+  handle(IPC_CHANNELS.styleProfile, (_event, stylePack: StylePackId) =>
+    workspace.styleProfile(stylePack),
   )
   handle(IPC_CHANNELS.projectRecovery, (_event, id: string): RecoveryStatus =>
     workspace.recoveryStatus(rootFor(id)),
