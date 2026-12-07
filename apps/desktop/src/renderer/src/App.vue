@@ -42,7 +42,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.8')
+const appVersion = ref('0.1.9')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -118,19 +118,21 @@ const liveStageLabel = computed(() => {
     event.status === 'failed' ? '失败' : (event.message ?? '运行中')
   }${event.status === 'running' ? ' · 写操作锁定' : ''}`
 })
-const shellStageStatuses = computed<Record<string, 'running' | 'passed' | 'failed'>>(() => {
-  const event = liveProgress.value
-  if (!event) return {}
-  const statuses: Record<string, 'running' | 'passed' | 'failed'> = {}
-  if (event.stage === 'done') {
-    for (const item of PIPELINE_STAGES) statuses[item] = 'passed'
+const shellStageStatuses = computed<Record<string, 'running' | 'passed' | 'failed' | 'cancelled'>>(
+  () => {
+    const event = liveProgress.value
+    if (!event) return {}
+    const statuses: Record<string, 'running' | 'passed' | 'failed' | 'cancelled'> = {}
+    if (event.stage === 'done') {
+      for (const item of PIPELINE_STAGES) statuses[item] = 'passed'
+      return statuses
+    }
+    const index = PIPELINE_STAGES.indexOf(event.stage as (typeof PIPELINE_STAGES)[number])
+    for (let cursor = 0; cursor < index; cursor += 1) statuses[PIPELINE_STAGES[cursor]!] = 'passed'
+    statuses[event.stage] = event.status
     return statuses
-  }
-  const index = PIPELINE_STAGES.indexOf(event.stage as (typeof PIPELINE_STAGES)[number])
-  for (let cursor = 0; cursor < index; cursor += 1) statuses[PIPELINE_STAGES[cursor]!] = 'passed'
-  statuses[event.stage] = event.status
-  return statuses
-})
+  },
+)
 function projectTo(suffix: string): string {
   return projectId.value ? `/p/${projectId.value}/${suffix}` : '/onboarding'
 }
@@ -405,6 +407,9 @@ onMounted(() => {
 function onPluginsChanged(): void {
   void pluginStore.refresh(true).then(() => applyContributionTokens(pluginStore.contributions))
 }
+
+// 项目切换或风格包变化后必须重新应用主题令牌，否则会残留上一个项目的风格色。
+watch(activeStylePack, () => applyContributionTokens(pluginStore.contributions))
 
 let timer: ReturnType<typeof setInterval> | undefined
 let shellRefreshTimer: ReturnType<typeof setTimeout> | undefined

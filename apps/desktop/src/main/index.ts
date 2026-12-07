@@ -164,6 +164,7 @@ const activeOperationControllers = new Map<string, AbortController>()
 const cancelRequests = new Set<string>()
 const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
 const MAX_PLUGIN_ARCHIVE_BYTES = 50 * 1024 * 1024
+const MAX_PLUGIN_EXTRACTED_BYTES = 200 * 1024 * 1024
 const automationMode = process.env['INKCUBE_AUTOMATION'] === '1'
 
 /** 整章生成、人工阶段与夜航共用同一章写锁，避免并发写正文/账本。 */
@@ -278,7 +279,11 @@ function scopesForChannel(channel: string): DataScope[] {
     return ['outline', 'project']
   }
   if (channel.startsWith('ink:worldbook:')) return ['worldbook', 'project']
-  if (channel.startsWith('ink:pipeline:')) return ['pipeline', 'project', 'quality']
+  if (channel.startsWith('ink:pipeline:')) {
+    // 阶段推进可能同时改变正文、章卡、质量、账本、成本与轨迹；
+    // 只失效 pipeline/quality 会让世界书、大纲与稿件台停留在旧快照。
+    return ['pipeline', 'project', 'quality', 'chapter', 'outline', 'worldbook', 'cost', 'trace']
+  }
   if (channel.startsWith('ink:checkpoint:')) return ['checkpoint', 'project']
   if (channel.startsWith('ink:import:')) return ['project', 'outline']
   if (channel.startsWith('ink:plugins:')) return ['plugins']
@@ -352,10 +357,12 @@ function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
     at: new Date().toISOString(),
   }
   mainWindow.webContents.send(IPC_CHANNELS.pipelineProgress, payload)
-  // 初稿/评审/摘要/归档会改变字数、评分或章数；其余阶段只走灯带，避免反复拉库。
-  const dataStages: string[] = ['P3', 'P4', 'P5', 'P8', 'P9']
+  // 初稿/章卡/评审/语义/账本/摘要/归档都会改变页面数据；只走灯带会让
+  // 夜航中的大纲、世界书与质量台一直到整轮结束才刷新。
+  const dataStages: string[] = ['P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']
   if (
     event.status === 'failed' ||
+    event.status === 'cancelled' ||
     (event.status === 'passed' && dataStages.includes(event.stage))
   ) {
     broadcastDataChanged('ink:pipeline:stage', [event.projectId, event.chapterNo], null)
@@ -389,12 +396,13 @@ async function runWithStage<T>(
     return result
   } catch (error) {
     activity.fail(error instanceof Error ? error.message : String(error))
+    const cancelled = controller.signal.aborted
     sendPipelineProgress({
       projectId,
       chapterNo,
       stage,
-      status: 'failed',
-      message: error instanceof Error ? error.message : String(error),
+      status: cancelled ? 'cancelled' : 'failed',
+      message: cancelled ? '已中止' : error instanceof Error ? error.message : String(error),
     })
     throw error
   } finally {
@@ -538,6 +546,11 @@ async function initPluginRuntime(): Promise<void> {
     pluginRoot: installedPluginsDirectory(),
     hostVersion: app.getVersion(),
     logLevel: appSettings?.logLevel ?? 'warn',
+    onPluginStatus: (info) => {
+      pluginRuntimeInfo.set(info.id, info)
+      appendPluginAudit('crash', info.id, info.error ?? '插件运行时退出')
+      broadcastDataChanged('ink:plugins:runtime', [info.id], info)
+    },
   })
   const discovered = listPlugins()
   smokeLog(`plugin discovered: ${discovered.map((plugin) => plugin.id).join(',') || 'none'}`)
@@ -1010,6 +1023,7 @@ async function installPlugin(): Promise<PluginSummary[]> {
 
 async function extractPluginArchive(archive: string, destination: string): Promise<void> {
   const zip = await JSZip.loadAsync(readFileSync(archive))
+  let extractedBytes = 0
   for (const [name, entry] of Object.entries(zip.files)) {
     const normalized = name.replaceAll('\\', '/')
     if (entry.dir) continue
@@ -1023,7 +1037,12 @@ async function extractPluginArchive(archive: string, destination: string): Promi
     }
     const target = join(destination, normalized)
     mkdirSync(join(target, '..'), { recursive: true })
-    writeFileSync(target, await entry.async('nodebuffer'))
+    const buffer = await entry.async('nodebuffer')
+    extractedBytes += buffer.byteLength
+    if (extractedBytes > MAX_PLUGIN_EXTRACTED_BYTES) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包解压后超过 200MB 上限')
+    }
+    writeFileSync(target, buffer)
   }
 }
 
@@ -1201,6 +1220,9 @@ function bundledPluginPath(entry: MarketPlugin): string | undefined {
   ]
   for (const base of bases) {
     const path = resolve(base, entry.localPath)
+    const rel = relative(base, path)
+    // 市场目录可能来自远端；localPath 不能把安装器带到 base 之外的任意目录。
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
     if (existsSync(join(path, 'plugin.yaml'))) return path
   }
   return undefined
@@ -1860,14 +1882,15 @@ async function runBlueprint(
     return report
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const cancelled = operation.signal.aborted
     activity.fail(message)
     sendPipelineProgress({
       operation: 'blueprint',
       projectId,
       chapterNo: 1,
       stage: lastStage,
-      status: 'failed',
-      message,
+      status: cancelled ? 'cancelled' : 'failed',
+      message: cancelled ? '已中止' : message,
     })
     throw error
   } finally {
@@ -2041,15 +2064,16 @@ async function generateChapter(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    const cancelled = error instanceof InkError && error.code === 'INK_RUN_CANCELLED'
-    if (cancelled) activity.end(`已中止：${lastStage} 已完成并落盘`)
+    const cancelled =
+      (error instanceof InkError && error.code === 'INK_RUN_CANCELLED') || operation.signal.aborted
+    if (cancelled) activity.end(`已中止（${lastStage}）`)
     else activity.fail(message)
     sendPipelineProgress({
       projectId,
       chapterNo,
       stage: lastStage,
-      status: cancelled ? 'passed' : 'failed',
-      message,
+      status: cancelled ? 'cancelled' : 'failed',
+      message: cancelled ? '已中止' : message,
       attempt: currentAttempt,
     })
     throw error

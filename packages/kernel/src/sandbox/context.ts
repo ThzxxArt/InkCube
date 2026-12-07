@@ -39,6 +39,7 @@ export class SandboxContext implements PluginContext {
     private readonly scopes: string[],
     private readonly config: unknown,
     private readonly send: (message: SandboxToParent) => void,
+    private readonly requestTimeoutMs = 15_000,
   ) {}
 
   get pluginId(): string {
@@ -169,14 +170,38 @@ export class SandboxContext implements PluginContext {
     for (const disposer of [...this.disposers].reverse()) disposer()
     this.disposers.length = 0
     this.toolHandlers.clear()
+    for (const pending of this.permissionRequests.values()) {
+      pending.reject(new Error('插件已卸载'))
+    }
+    this.permissionRequests.clear()
   }
 
   private async request(method: SandboxPermissionMethod, args: unknown[]): Promise<unknown> {
     const id = String(++this.permissionSeq)
     const promise = new Promise<unknown>((resolve, reject) => {
-      this.permissionRequests.set(id, { resolve, reject })
+      const timer = setTimeout(() => {
+        this.permissionRequests.delete(id)
+        reject(new Error(`权限请求超时：${method}`))
+      }, this.requestTimeoutMs)
+      timer.unref?.()
+      this.permissionRequests.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
     })
-    this.send({ type: 'permission', id, method, args })
+    try {
+      this.send({ type: 'permission', id, method, args })
+    } catch (error) {
+      const pending = this.permissionRequests.get(id)
+      this.permissionRequests.delete(id)
+      pending?.reject(error instanceof Error ? error : new Error(String(error)))
+    }
     return promise
   }
 }

@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import pino from 'pino'
 import type { Logger } from 'pino'
+import type { PluginRuntimeInfo } from '@inkcube/contract'
 import { PluginLoader } from './loader.js'
 import { ContributionRegistry } from './registry.js'
 import type { AuditSink, SecretStore } from './permissions.js'
@@ -27,6 +28,8 @@ export interface InkKernelOptions {
   logLevel?: string
   audit?: AuditSink
   secrets?: SecretStore
+  /** 沙箱运行中崩溃/致命错误时回调；宿主用它实时更新插件台。 */
+  onPluginStatus?: (info: PluginRuntimeInfo) => void
 }
 
 export class InkKernel {
@@ -48,6 +51,7 @@ export class InkKernel {
       audit: options.audit,
       secrets: options.secrets,
       registry: this.registry,
+      onPluginStatus: options.onPluginStatus,
     })
   }
 

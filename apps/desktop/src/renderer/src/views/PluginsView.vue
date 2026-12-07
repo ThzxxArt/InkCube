@@ -20,6 +20,7 @@ import {
   type PluginSummary,
   type PluginUiContribution,
 } from '@inkcube/contract'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { usePluginStore } from '@/stores/plugins'
 
 const message = useMessage()
@@ -420,6 +421,9 @@ onMounted(() => {
   void load()
   void loadMarket()
 })
+
+// 插件崩溃、启停或热重载由主进程广播；插件台不能停留在旧状态。
+useDataRefresh(['plugins'], load, 120)
 </script>
 
 <template>

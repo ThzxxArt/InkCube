@@ -160,6 +160,28 @@ describe('sandbox context', () => {
     ).toThrow('未获授权')
   })
 
+  it('权限 RPC 超时与卸载都会拒绝挂起请求', async () => {
+    const timeoutContext = new SandboxContext(
+      manifest('ink-plugin-timeout-01', { fs: { read: ['$project/**'] } }),
+      ['fs:read:$project/**'],
+      {},
+      () => undefined,
+      25,
+    )
+    await expect(timeoutContext.fs.readFile('$project/a.txt')).rejects.toThrow('权限请求超时')
+
+    const disposeContext = new SandboxContext(
+      manifest('ink-plugin-timeout-02', { fs: { read: ['$project/**'] } }),
+      ['fs:read:$project/**'],
+      {},
+      () => undefined,
+      5000,
+    )
+    const pending = disposeContext.fs.readFile('$project/b.txt')
+    disposeContext.dispose()
+    await expect(pending).rejects.toThrow('插件已卸载')
+  })
+
   it('清单 kind 未声明的贡献点拒绝注册', () => {
     const context = new SandboxContext(manifest('ink-plugin-kind-01'), [], {}, () => undefined)
     expect(() =>

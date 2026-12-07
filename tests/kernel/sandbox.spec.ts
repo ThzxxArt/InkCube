@@ -1,14 +1,19 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { PluginRuntimeInfo } from '@inkcube/contract'
 import { Context, PluginLoader, createLogger } from '@inkcube/kernel'
 import { manifest, tempProject } from './helpers.js'
 
-function sandboxLoader(root: string): PluginLoader {
+function sandboxLoader(
+  root: string,
+  onPluginStatus?: (info: PluginRuntimeInfo) => void,
+): PluginLoader {
   return new PluginLoader({
     cordis: new Context(),
     projectRoot: root,
     logger: createLogger('error'),
+    ...(onPluginStatus ? { onPluginStatus } : {}),
   })
 }
 
@@ -176,7 +181,7 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
-  it('沙箱运行中崩溃会移除贡献点并拒绝未完成调用', async () => {
+  it('沙箱运行中崩溃会移除贡献点、通知宿主并拒绝未完成调用', async () => {
     const root = tempProject()
     const entry = join(root, 'late-crash.ts')
     writeFileSync(
@@ -187,7 +192,8 @@ describe('sandbox plugin host', () => {
       } }`,
       'utf8',
     )
-    const loader = sandboxLoader(root)
+    const statuses: PluginRuntimeInfo[] = []
+    const loader = sandboxLoader(root, (info) => statuses.push(info))
     await loader.installSandboxed(manifest('ink-plugin-sandbox-late-crash'), entry)
     const tool = loader.getRegistry().getTool('sandbox.late')
     const runtime = (
@@ -205,6 +211,8 @@ describe('sandbox plugin host', () => {
     expect(tool).toBeDefined()
     await new Promise((resolve) => setTimeout(resolve, 250))
     expect(loader.get('ink-plugin-sandbox-late-crash')?.status).toBe('failed')
+    expect(statuses.some((info) => info.id === 'ink-plugin-sandbox-late-crash')).toBe(true)
+    expect(statuses.at(-1)?.status).toBe('failed')
     expect(loader.getRegistry().getTool('sandbox.late')).toBeUndefined()
     expect(() =>
       runtime?.registerContributions({ tools: [], agents: [], gates: [], stages: [], ui: [] }, {}),
@@ -231,6 +239,38 @@ describe('sandbox plugin host', () => {
     expect(info.status).toBe('failed')
     expect(Date.now() - started).toBeLessThan(2000)
     await loader.unload('ink-plugin-sandbox-early-exit')
+    loader.assertNoResidue()
+  })
+
+  it('插件持续写 stdout 时沙箱不会因管道背压卡死', async () => {
+    const root = tempProject()
+    const entry = join(root, 'stdout.ts')
+    writeFileSync(
+      entry,
+      `export default { async apply(ctx) {
+        const chunk = 'x'.repeat(64 * 1024)
+        await new Promise((resolve, reject) => {
+          let left = 40
+          const write = () => {
+            if (left-- === 0) return resolve()
+            process.stdout.write(chunk, (error) => error ? reject(error) : write())
+          }
+          write()
+        })
+        ctx.registerTool({ name: 'sandbox.stdout', title: 'Stdout', description: 'stdout', scopes: [], async handler() { return { ok: true } } })
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-stdout'),
+      entry,
+      undefined,
+      { timeoutMs: 6000 },
+    )
+    expect(info.status).toBe('active')
+    expect(loader.getRegistry().getTool('sandbox.stdout')).toBeDefined()
+    await loader.unload('ink-plugin-sandbox-stdout')
     loader.assertNoResidue()
   })
 

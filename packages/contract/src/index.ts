@@ -393,7 +393,7 @@ export interface DataChangedEvent {
   at: string
 }
 
-export type PipelineProgressStatus = 'running' | 'passed' | 'failed'
+export type PipelineProgressStatus = 'running' | 'passed' | 'failed' | 'cancelled'
 
 /** P0–P9 的结构化进度；与字符串 progress 并存，UI 用它驱动阶段灯带。 */
 export interface PipelineProgressEvent {
@@ -1194,7 +1194,14 @@ export function compareVersions(left: string, right: string): number {
 export interface PluginLifecycleEntry {
   at: string
   action:
-    'install' | 'enable' | 'disable' | 'reload' | 'load-failed' | 'uninstall' | 'permission-denied'
+    | 'install'
+    | 'enable'
+    | 'disable'
+    | 'reload'
+    | 'load-failed'
+    | 'uninstall'
+    | 'permission-denied'
+    | 'crash'
   pluginId: string
   detail?: string
 }

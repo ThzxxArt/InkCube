@@ -98,19 +98,21 @@ const remotePipeline = computed(() => {
   if (!event || event.chapterNo === chapterNo.value) return null
   return event
 })
-const activityStages = computed<Record<string, 'running' | 'passed' | 'failed'>>(() => {
-  const progress = currentStageProgress.value
-  if (!progress) return {}
-  const statuses: Record<string, 'running' | 'passed' | 'failed'> = {}
-  if (progress.stage === 'done') {
-    for (const stage of PIPELINE_STAGES) statuses[stage] = 'passed'
+const activityStages = computed<Record<string, 'running' | 'passed' | 'failed' | 'cancelled'>>(
+  () => {
+    const progress = currentStageProgress.value
+    if (!progress) return {}
+    const statuses: Record<string, 'running' | 'passed' | 'failed' | 'cancelled'> = {}
+    if (progress.stage === 'done') {
+      for (const stage of PIPELINE_STAGES) statuses[stage] = 'passed'
+      return statuses
+    }
+    const index = PIPELINE_STAGES.indexOf(progress.stage as (typeof PIPELINE_STAGES)[number])
+    for (let cursor = 0; cursor < index; cursor += 1) statuses[PIPELINE_STAGES[cursor]!] = 'passed'
+    statuses[progress.stage] = progress.status
     return statuses
-  }
-  const index = PIPELINE_STAGES.indexOf(progress.stage as (typeof PIPELINE_STAGES)[number])
-  for (let cursor = 0; cursor < index; cursor += 1) statuses[PIPELINE_STAGES[cursor]!] = 'passed'
-  statuses[progress.stage] = progress.status
-  return statuses
-})
+  },
+)
 const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
 const showSuggestion = ref(false)

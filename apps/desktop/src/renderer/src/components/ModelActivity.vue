@@ -8,7 +8,7 @@ const props = withDefaults(
     title?: string
     fallback?: string
     active?: boolean
-    stages?: Record<string, 'running' | 'passed' | 'failed'>
+    stages?: Record<string, 'running' | 'passed' | 'failed' | 'cancelled'>
   }>(),
   {
     title: 'AI 正在工作',
@@ -237,6 +237,11 @@ const state = computed(() => {
 .model-activity-stage-node.failed {
   border-color: #c25b5b;
   color: #c25b5b;
+}
+
+.model-activity-stage-node.cancelled {
+  border-color: #d9a23b;
+  color: #d9a23b;
 }
 
 .model-activity-meta {

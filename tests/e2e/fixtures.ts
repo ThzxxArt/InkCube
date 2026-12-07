@@ -23,6 +23,11 @@ export const test = base.extend({
       ) => {
         project.archivedChapters = value
       }
+      ;(window as unknown as { __setStyle?: (value: string) => void }).__setStyle = (
+        value: string,
+      ) => {
+        project.stylePack = value
+      }
       const chapterTexts = new Map<number, string>()
       const defaultChapterText = (no: number) => `# 第${no}章 雾
 
@@ -216,7 +221,8 @@ export const test = base.extend({
           list: async () => {
             const state = window as unknown as { __projectListCalls?: number }
             state.__projectListCalls = (state.__projectListCalls ?? 0) + 1
-            return [project]
+            // 每次返回新对象，让 __setStyle 改源对象后刷新能得到新的响应式快照。
+            return [{ ...project }]
           },
           create: async () => ({ id: project.id }),
           open: async () => undefined,

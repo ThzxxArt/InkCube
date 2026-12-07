@@ -1327,10 +1327,14 @@ export class WorkspaceService {
       `checks/ch${padded(chapterNo)}.check.yaml`,
       check?.subjectHash,
     )
-    if (existsSync(join(root, 'ledger', `ch${padded(chapterNo)}.delta.yaml`))) {
+    const ledgerDelta = yamlAt('ledger', `ch${padded(chapterNo)}.delta.yaml`)
+    if (ledgerDelta) {
       artifacts.ledger = {
         schema: 'inkcube/ledger@1',
-        hash: subjectHash,
+        hash:
+          typeof ledgerDelta.subjectHash === 'string' && ledgerDelta.subjectHash
+            ? ledgerDelta.subjectHash
+            : subjectHash,
         path: `ledger/ch${padded(chapterNo)}.delta.yaml`,
       }
     }
@@ -1542,8 +1546,12 @@ export class WorkspaceService {
         )
       }
     }
+    const chapter = this.readChapter(root, chapterNo)
+    const text = textInput ?? chapter.text
+    const subjectHash = sha256(text)
     if (idemKey) {
-      const expectedCaller = `pipeline.submit:${handle.id}:${stage}:${chapterNo}`
+      // 幂等键必须绑定正文快照：同一 key 在正文变化后重放，不能返回旧报告。
+      const expectedCaller = `pipeline.submit:${handle.id}:${stage}:${chapterNo}:${subjectHash}`
       const cached = handle.database.db
         .prepare('SELECT result_json, created_at, caller FROM idem_key WHERE key = ?')
         .get(idemKey) as
@@ -1559,15 +1567,49 @@ export class WorkspaceService {
     }
     const project = this.projects.summary(root)
     const settings = this.projectSettings(root)
-    const chapter = this.readChapter(root, chapterNo)
-    const text = textInput ?? chapter.text
-    const subjectHash = sha256(text)
+
     const reviewRaw = this.readReview(root, chapterNo)
     const plan = this.readChapterPlan(root, chapterNo)
     const worldPlan = this.readWorldPlan(root, chapterNo)
     const summaryCard = readYamlObject(join(root, 'summary', `ch${padded(chapterNo)}.card.yaml`))
     const handoff = readYamlObject(join(root, 'handoff', `ch${padded(chapterNo)}.yaml`))
     const checkRaw = readYamlObject(join(root, 'checks', `ch${padded(chapterNo)}.check.yaml`))
+    // P5 修订会直接改写正文并把阶段推进到 P5。若不在 P6 前校验评审快照，
+    // 旧 P4 结论会带着新正文一路走进 P6/P7，直到 PG-12 才失败；那时
+    // P7 的账本写入已经发生，留下与正文不一致的状态。
+    if (stage === 'P6' || stage === 'P7' || stage === 'P8' || stage === 'P9') {
+      const review = this.reviewDetail(root, chapterNo)
+      if (
+        !review ||
+        !isPassingScore(
+          { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
+          settings.minScore,
+        )
+      ) {
+        throw new InkError(
+          'INK_SCORE_BELOW_THRESHOLD',
+          '进入 P6 及后续阶段前必须先通过 P4 评审门槛',
+        )
+      }
+      const reviewHash = typeof reviewRaw?.subjectHash === 'string' ? reviewRaw.subjectHash : ''
+      if (reviewHash && reviewHash !== subjectHash) {
+        throw new InkError(
+          'INK_SCHEMA_DIGEST_MISMATCH',
+          'P4 评审快照与当前正文不一致；请先重新评审 P4',
+          { stage, reviewHash, subjectHash },
+        )
+      }
+      if (stage !== 'P6') {
+        const checkHash = typeof checkRaw?.subjectHash === 'string' ? checkRaw.subjectHash : ''
+        if (checkHash && checkHash !== subjectHash) {
+          throw new InkError(
+            'INK_SCHEMA_DIGEST_MISMATCH',
+            'P6 检查快照与当前正文不一致；请先重新运行 P6',
+            { stage, checkHash, subjectHash },
+          )
+        }
+      }
+    }
     const semantic = Array.isArray(checkRaw?.semantic)
       ? checkRaw.semantic
           .filter(
@@ -1760,7 +1802,7 @@ export class WorkspaceService {
           )
           .run(
             idemKey,
-            `pipeline.submit:${handle.id}:${stage}:${chapterNo}`,
+            `pipeline.submit:${handle.id}:${stage}:${chapterNo}:${subjectHash}`,
             JSON.stringify(report),
             now,
           )
@@ -3799,6 +3841,7 @@ export class WorkspaceService {
     rootPathInput: string,
     chapterNo: number,
     operations: readonly LedgerDeltaOperation[],
+    subjectHash?: string,
   ): LedgerDeltaResult {
     const { root, handle } = this.handleFor(rootPathInput)
     const result = {
@@ -4193,6 +4236,7 @@ export class WorkspaceService {
     const deltaPath = this.writeYaml(root, 'ledger', `ch${padded(chapterNo)}.delta.yaml`, {
       schema: 'inkcube/ledger-delta@1',
       chapter: chapterNo,
+      ...(subjectHash ? { subjectHash } : {}),
       appliedAt: now,
       delta: operations,
     })

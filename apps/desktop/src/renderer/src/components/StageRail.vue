@@ -4,7 +4,7 @@ import { computed } from 'vue'
 const props = withDefaults(
   defineProps<{
     current?: string
-    statuses?: Record<string, 'running' | 'passed' | 'failed'>
+    statuses?: Record<string, 'running' | 'passed' | 'failed' | 'cancelled'>
   }>(),
   { current: 'P4', statuses: () => ({}) },
 )
@@ -20,6 +20,7 @@ function nodeClass(stage: string, index: number): Record<string, boolean> {
     current: !allDone.value && index === currentIndex.value,
     running: status === 'running',
     failed: status === 'failed',
+    cancelled: status === 'cancelled',
   }
 }
 </script>

@@ -13,10 +13,11 @@ const router = useRouter()
 const pluginStore = usePluginStore()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
+const allViews = computed(() => pluginStore.forSlot('stage.views'))
 const views = computed(() =>
-  pluginStore
-    .forSlot('stage.views')
-    .filter((entry) => contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack)),
+  allViews.value.filter((entry) =>
+    contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack),
+  ),
 )
 const routePluginId = computed(() =>
   typeof route.params.pluginId === 'string' ? route.params.pluginId : '',
@@ -25,10 +26,12 @@ const routeViewId = computed(() =>
   typeof route.params.viewId === 'string' ? route.params.viewId : '',
 )
 // 直达旧链接时必须精确匹配；不能回退到 views[0]，否则插件下线后会串到另一个页面。
+// 风格不匹配的直达链接也要解析出来，让组件展示“当前项目风格不匹配”，
+// 而不是误报成插件已下线。
 const active = computed(() => {
   if (!routePluginId.value || !routeViewId.value) return views.value[0] ?? null
   return (
-    views.value.find(
+    allViews.value.find(
       (entry) => entry.pluginId === routePluginId.value && entry.id === routeViewId.value,
     ) ?? null
   )
@@ -67,8 +70,12 @@ const isStyle = computed(
       </div>
     </header>
 
-    <div v-if="views.length" class="plugin-view-grid">
-      <aside class="panel">
+    <div
+      v-if="views.length || active"
+      class="plugin-view-grid"
+      :class="{ 'single-view': !views.length }"
+    >
+      <aside v-if="views.length" class="panel">
         <div class="panel-head"><h2>已注册视图</h2></div>
         <button
           v-for="entry in views"

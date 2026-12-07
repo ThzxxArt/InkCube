@@ -207,6 +207,10 @@ ${chapter.text}`,
     if (this.workspace.revisionRounds(root, chapterNo) >= 3) {
       throw new InkError('INK_STAGE_REVISE_LIMIT', '本章修订已满 3 轮，请人工接管或回滚')
     }
+    // 逐段接受后正文可能一字未改；这种情况不能消耗一轮修订，也不能
+    // 把阶段从 P3/P4 推到 P5，否则后续评审会误以为发生过修订。
+    const current = this.workspace.readChapter(root, chapterNo)
+    if (current.text === text) return current
     const snapshot = this.workspace.saveDraft(root, chapterNo, text, 'agent:drafter', 'revise')
     this.workspace.incrementRevisionRound(root, chapterNo)
     this.workspace.markStage(root, chapterNo, 'P5')
@@ -416,8 +420,7 @@ ${chapter.text}`,
   }
 
   private assertCanEnterP6(root: string, chapterNo: number): void {
-    const stage = this.workspace.pipelineStatus(root, chapterNo).stage
-    if (stage !== 'P4') return
+    const chapter = this.workspace.readChapter(root, chapterNo)
     const review = this.workspace.reviewDetail(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
     if (
@@ -430,6 +433,17 @@ ${chapter.text}`,
       throw new InkError(
         'INK_SCORE_BELOW_THRESHOLD',
         '进入 P6 前必须先通过 P4 评审门槛；请先运行 P4 评审或定向修订',
+      )
+    }
+    // P5 修订只推进阶段，不会自动重写 review。没有这层校验时，
+    // check/semanticCheck 会拿旧评审结论给新正文放行，直到 P7 才失败。
+    const reviewRaw = this.workspace.readReview(root, chapterNo)
+    const reviewHash = typeof reviewRaw?.subjectHash === 'string' ? reviewRaw.subjectHash : ''
+    if (reviewHash && chapter.contentHash && reviewHash !== chapter.contentHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        '正文在 P4 评审后已变化；请先重新评审 P4，再进入 P6',
+        { reviewHash, subjectHash: chapter.contentHash },
       )
     }
   }
@@ -524,6 +538,7 @@ ${chapter.text}`,
     if (stage !== 'P6' && stage !== 'P7') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
     }
+    this.assertCanEnterP6(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const response = await model.complete({
       purpose: 'ledger',
@@ -549,7 +564,12 @@ ${chapter.text}`,
       budget: { textChars: chapter.text.length, entityCount: (ledger.entities ?? []).length },
     })
     const delta = parseDelta(response.text)
-    const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta)
+    const applied = this.workspace.applyLedgerDelta(
+      root,
+      chapterNo,
+      delta,
+      chapter.contentHash ?? undefined,
+    )
     const report = this.workspace.submitStage(root, chapterNo, 'P7')
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P7')
     return { ...applied, report, costCents: response.costCents }

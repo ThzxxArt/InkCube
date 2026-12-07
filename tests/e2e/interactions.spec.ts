@@ -1,4 +1,36 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
+
+const STYLE_ACCENTS: Record<string, string> = {
+  'cold-suspense': '#C8A15A',
+  'hot-xuanhuan': '#D97A3A',
+  'sweet-romance': '#D98AA6',
+}
+
+async function setProjectStyle(page: Page, style: string): Promise<void> {
+  await page.evaluate((value) => {
+    const win = window as unknown as {
+      __setStyle?: (style: string) => void
+      __emitDataChanged?: (event: unknown) => void
+    }
+    win.__setStyle?.(value)
+    win.__emitDataChanged?.({
+      channel: 'test:style',
+      scopes: ['project'],
+      projectId: 'demo-wugang',
+      at: new Date().toISOString(),
+    })
+  }, style)
+  const accent = STYLE_ACCENTS[style]
+  if (!accent) return
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--ink-accent').trim().toLowerCase(),
+      ),
+    )
+    .toBe(accent.toLowerCase())
+}
 
 test('命令面板搜索并跳转到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
@@ -143,6 +175,28 @@ test('单章流程运行时可从全局状态条中止', async ({ page }) => {
   await expect(cancel).toContainText('中止')
   await cancel.click()
   await expect(cancel).toContainText('请求中')
+})
+
+test('取消中的阶段事件按已中止展示，不再误报已完成', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'cancelled',
+      message: '已中止',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+  })
+  const live = page.locator('.pipeline-live')
+  await expect(live).toHaveClass(/cancelled/)
+  await expect(live).toContainText('已中止')
+  await expect(live).not.toContainText('已完成')
+  await expect(page.locator('.global-live')).toHaveCount(0)
 })
 
 test('流程运行中稿件台阶段按钮禁用，结束后恢复', async ({ page }) => {
@@ -438,6 +492,37 @@ test('冷硬悬疑风格视图展示目标区间与 R-S 偏差', async ({ page }
   await expect(page.locator('.style-target-grid')).toContainText('18%–28%')
   await expect(page.locator('.compliance-table')).toContainText('R-S-02')
   await expect(page.locator('.compliance-table')).toContainText('对话占比 46%')
+})
+
+test('直达非当前风格页显示明确不匹配而不是视图下线', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-style-hot-xuanhuan/hot-xuanhuan-style-view')
+  await page.waitForSelector('.style-profile-view')
+  await expect(page.locator('.page-header')).toContainText('热血玄幻风格')
+  await expect(page.locator('.style-profile-view .ink-danger')).toContainText(
+    '当前项目风格是 cold-suspense',
+  )
+  await expect(page.locator('.style-target-grid')).toContainText('20–30 字')
+  await expect(page.locator('.plugin-view-offline')).toHaveCount(0)
+})
+
+test('切换项目风格后主题、侧边栏与风格目标同步', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.plugin-nav-item')
+  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+
+  await setProjectStyle(page, 'hot-xuanhuan')
+  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(0)
+
+  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-style-hot-xuanhuan/hot-xuanhuan-style-view')
+  await page.waitForSelector('.style-profile-view')
+  await expect(page.locator('.style-target-grid')).toContainText('20–30 字')
+  await expect(page.locator('.style-target-grid')).toContainText('12%–22%')
+  await expect(page.locator('.style-profile-view .ink-danger')).toHaveCount(0)
+
+  await setProjectStyle(page, 'cold-suspense')
+  await expect(page.locator('.plugin-nav-item', { hasText: '冷硬悬疑风格' })).toHaveCount(1)
+  await expect(page.locator('.plugin-nav-item', { hasText: '热血玄幻风格' })).toHaveCount(0)
 })
 
 test('插件直达旧视图不会串到其它插件页', async ({ page }) => {

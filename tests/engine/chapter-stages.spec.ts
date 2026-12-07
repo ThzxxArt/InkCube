@@ -222,6 +222,92 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 接受无改动正文不消耗修订轮次', () => {
+    const { service, root } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const before = service.readChapter(root, 1)
+      const applied = stages.applyRevision(root, 1, before.text)
+      expect(applied.text).toBe(before.text)
+      expect(service.revisionRounds(root, 1)).toBe(0)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P3')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P5 修订后旧 P4 评审不能推进 P6/P7', async () => {
+    const { service, root, project } = setup()
+    try {
+      const original = service.readChapter(root, 1)
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        subjectHash: original.contentHash,
+      })
+      const stages = new ChapterStageService(service)
+      const revised = await stages.revise(
+        root,
+        project,
+        1,
+        fakeModel({ revise: `${DRAFT}\n\n新增的修订段。` }),
+      )
+      expect(revised.text).toContain('新增的修订段')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P5')
+      expect(() => stages.check(root, 1)).toThrow(/重新评审 P4/u)
+      expect(() => service.submitStage(root, 1, 'P6', service.readChapter(root, 1).text)).toThrow(
+        /重新评审 P4/u,
+      )
+
+      service.markStage(root, 1, 'P6')
+      let calls = 0
+      await expect(
+        stages.syncLedger(root, project, service.projectSettings(root), 1, {
+          async complete() {
+            calls += 1
+            return { text: '{"delta":[]}', costCents: 0 }
+          },
+        }),
+      ).rejects.toThrow(/重新评审 P4/u)
+      expect(calls).toBe(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P7 账本 delta 绑定正文 hash，旧 delta 不能通过 P7', () => {
+    const { service, root } = setup()
+    try {
+      const original = service.readChapter(root, 1)
+      service.applyLedgerDelta(root, 1, [], original.contentHash ?? undefined)
+      const next = `${original.text}\n\n新增的一段。`
+      service.saveDraft(root, 1, next)
+      service.markStage(root, 1, 'P6')
+      const report = service.submitStage(root, 1, 'P7', next)
+      expect(report.pass).toBe(false)
+      expect(report.blocking.some((finding) => finding.code === 'INK_SCHEMA_DIGEST_MISMATCH')).toBe(
+        true,
+      )
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('幂等提交绑定正文 hash，正文变化后不复用旧报告', () => {
+    const { service, root } = setup()
+    try {
+      const key = 'idem-subject-hash'
+      const changed = `${DRAFT}\n\n幂等测试新增正文。`
+      const first = service.submitStage(root, 1, 'P3', DRAFT, key)
+      const second = service.submitStage(root, 1, 'P3', changed, key)
+      const third = service.submitStage(root, 1, 'P3', changed, key)
+      expect(first.idempotent).toBe(false)
+      expect(second.idempotent).toBe(false)
+      expect(third.idempotent).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('修订轮次上限、空章修订与空章机检均拒绝', async () => {
     const { service, root, project } = setup()
     try {
@@ -704,6 +790,10 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(service.reconcileLedger(root, 3)).toEqual([])
 
       service.markStage(root, 2, 'P6')
+      service.saveReview(root, 2, {
+        ...reviewPayload,
+        subjectHash: service.readChapter(root, 2).contentHash,
+      })
       const report = new ChapterStageService(service).check(root, 2)
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)

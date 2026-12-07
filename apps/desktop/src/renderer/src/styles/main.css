@@ -506,6 +506,14 @@ kbd {
   color: var(--ink-danger);
 }
 
+.stage-node.cancelled .stage-dot {
+  background: var(--ink-warn);
+}
+
+.stage-node.cancelled {
+  color: var(--ink-warn);
+}
+
 @keyframes stage-pulse {
   0%,
   100% {
@@ -554,6 +562,15 @@ kbd {
 
 .pipeline-live.failed .pipeline-live-dot {
   background: var(--ink-danger);
+}
+
+.pipeline-live.cancelled {
+  border-color: color-mix(in srgb, var(--ink-warn) 45%, var(--ink-line));
+  background: color-mix(in srgb, var(--ink-warn) 8%, transparent);
+}
+
+.pipeline-live.cancelled .pipeline-live-dot {
+  background: var(--ink-warn);
 }
 
 .pipeline-board {
@@ -2729,6 +2746,10 @@ html {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: var(--ink-layout-gutter);
+}
+
+.plugin-view-grid.single-view {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .plugin-view-link {

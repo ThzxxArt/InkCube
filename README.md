@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-524%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-96.04%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.8-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-530%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.94%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.9-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.8**：风格包终于成为单一真相源——运行时直接读取 `resources/styles/*.yaml`，8 个风格包各有独立内置插件、主题、质量列与逐章风格页，并按项目风格互斥展示；同时修复流程运行中 P3/P5 正文已落盘但稿件台不实时显示的问题。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.9**：把内核、流水线、插件三者的链路补齐——P5 修订后旧 P4 评审不能再推进 P6/P7，P7 账本 delta 绑定正文 hash，幂等提交绑定正文快照；取消流程不再误报“已完成”，阶段事件会刷新所有受影响页面；插件崩溃实时上报并清理贡献点，沙箱 stdout 与权限 RPC 不再卡死。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -312,9 +312,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（524 个 / 68 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（530 个 / 68 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（47 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（50 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -376,13 +376,27 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **524 个测试 / 68 个文件**，全部通过 |
-| 覆盖率 | 语句 **96.04%** / 分支 **89.16%** / 函数 **97.48%** / 行 **97.12%** |
-| Chromium E2E | **47 个**（35 交互 + 12 视觉基线） |
+| Vitest | **530 个测试 / 68 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.94%** / 分支 **89.07%** / 函数 **97.41%** / 行 **97.00%** |
+| Chromium E2E | **50 个**（38 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.9 内核、流水线与插件链路加固（2026-12-07）：**
+
+- **P5 修订必须重新评审**：P6/P7/P8/P9 提交前校验 `review.subjectHash` 与当前正文；P5 改稿后旧 P4 评审会直接拒绝，不再带着新正文推进到 P7 才失败。
+- **账本 delta 绑定正文**：`ledger/chNNN.delta.yaml` 写入 `subjectHash`，P7 门控使用 delta 自身 hash；旧正文的账本产物不能再通过 P7。
+- **幂等提交绑定快照**：`submitStage` 的 `idemKey` 现在包含正文 hash；正文变化后重放同一 key 不会返回旧门控回执。
+- **无改动修订不消耗轮次**：逐段接受后正文未变化时，不写 revision、不增加修订轮次、不推进 P5。
+- **取消语义修正**：新增 `cancelled` 阶段状态；协作式中止与强制中止不再误报 `passed/failed`，取消后仍触发页面失效刷新。
+- **阶段事件全量失效**：P2/P6/P7 也触发数据刷新，且 pipeline scope 扩展到正文、大纲、世界书、成本与轨迹；夜航中页面不再等到整轮结束才更新。
+- **插件崩溃实时上报**：沙箱崩溃/致命错误通过 `onPluginStatus` 回传主进程，插件台、侧边栏与审计立即更新；贡献点仍即时清理。
+- **沙箱链路加固**：持续消费子进程 stdout，避免大量日志填满管道导致卡死；权限 RPC 增加 15 秒超时，卸载时拒绝所有挂起请求。
+- **风格页与主题修复**：切换项目风格后重新应用主题令牌；直达非当前风格页显示明确不匹配，而不是误报“视图已下线”。
+- **插件包边界**：市场 `localPath` 限制在允许根目录内；解压后总大小限制 200MB。
+- **测试**：530 个 Vitest / 68 文件；50 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.94% / 89.07% / 97.41% / 97.00%。
 
 **v0.1.8 风格包单一真相源与稿件台实时正文（2026-12-07）：**
 
@@ -494,7 +508,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.8** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.9** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

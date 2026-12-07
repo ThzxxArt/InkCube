@@ -6,6 +6,33 @@
 
 （暂无）
 
+## [0.1.9] - 2026-12-07
+
+### Changed
+
+- **阶段产物绑定正文快照**：P6/P7/P8/P9 提交前校验 `review.subjectHash` 与当前正文；P5 修订后旧 P4 评审不能继续推进，错误直接要求重新评审 P4。
+- **P7 账本 delta 绑定正文**：`ledger/chNNN.delta.yaml` 写入 `subjectHash`，`gateArtifacts` 使用 delta 自身 hash；旧正文的账本产物无法通过 P7。
+- **幂等提交绑定正文 hash**：`submitStage` 的 `idemKey` caller 加入正文 hash；正文变化后重放同一 key 不会返回旧门控回执。
+- **取消状态独立**：新增 `cancelled` 阶段状态，协作式中止与强制中止不再误报 `passed` / `failed`，并继续触发页面失效刷新。
+- **阶段事件全量失效**：P2/P6/P7 也触发数据刷新；pipeline scope 扩展到正文、大纲、世界书、成本与轨迹，夜航中页面实时更新。
+- **插件崩溃实时上报**：`InkKernel` / `PluginLoader` / `SandboxRuntime` 新增 `onPluginStatus`；崩溃或致命错误会更新插件台状态、写入 `crash` 审计并广播刷新。
+- **沙箱权限 RPC 超时**：权限请求 15 秒超时；插件卸载时拒绝所有挂起请求，避免工具调用永久悬挂。
+- **插件包边界**：市场 `localPath` 必须位于允许根目录内；插件包解压后总大小限制 200MB。
+
+### Fixed
+
+- **P5 无改动仍消耗轮次**：逐段接受后正文未变化时，不写 revision、不增加修订轮次、不推进 P5。
+- **沙箱 stdout 背压**：持续消费子进程 stdout，插件大量日志不再填满管道导致沙箱卡死。
+- **风格切换主题残留**：项目风格变化后重新应用主题令牌，不再保留上一个项目的颜色。
+- **风格直达页误报下线**：直达非当前风格页时渲染真实视图并提示“当前项目风格不匹配”，不再显示“视图已下线”。
+
+### Tests
+
+- 新增阶段测试：P5 修订后旧评审拒绝进入 P6/P7、P7 旧 delta 被拒、无改动修订不消耗轮次、幂等提交绑定正文 hash。
+- 新增沙箱测试：stdout 背压不卡死、权限 RPC 超时/卸载拒绝、崩溃状态回调。
+- 新增 Chromium E2E：直达非当前风格页的不匹配提示、切换风格后的主题/侧边栏/目标区间同步、取消事件按“已中止”展示。
+- 测试基线：**530 个 Vitest / 68 文件**；**50 个 Chromium E2E**（38 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.94% / 分支 89.07% / 函数 97.41% / 行 97.00%。
+
 ## [0.1.8] - 2026-12-07
 
 ### Changed
@@ -351,7 +378,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.9
 [0.1.8]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.8
 [0.1.7]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.7
 [0.1.6]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.6

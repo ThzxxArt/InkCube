@@ -16,6 +16,7 @@ export interface PluginLoaderOptions {
   audit?: AuditSink
   secrets?: SecretStore
   registry?: ContributionRegistry
+  onPluginStatus?: (info: PluginRuntimeInfo) => void
 }
 
 interface RuntimeLike {
@@ -117,6 +118,7 @@ export class PluginLoader {
         registry: this.registry,
         timeoutMs: sandboxOptions.timeoutMs,
         invokeTimeoutMs: sandboxOptions.invokeTimeoutMs,
+        onStatusChange: this.options.onPluginStatus,
       })
       this.plugins.set(manifest.id, { manifest, runtime, failures: 0, disabled: false })
       return runtime.info

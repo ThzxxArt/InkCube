@@ -47,7 +47,14 @@ const operationBusy = computed(() => sync.isBusy(props.projectId))
 const liveStatuses = computed(() => expandStageStatuses(liveProgress.value))
 const liveStatusLabel = computed(() => {
   const status = liveProgress.value?.status
-  const label = status === 'running' ? '运行中' : status === 'failed' ? '失败' : '已完成'
+  const label =
+    status === 'running'
+      ? '运行中'
+      : status === 'failed'
+        ? '失败'
+        : status === 'cancelled'
+          ? '已中止'
+          : '已完成'
   const attempt = liveProgress.value?.attempt
   return attempt && attempt > 1 ? `${label} · 第 ${attempt} 次尝试` : label
 })

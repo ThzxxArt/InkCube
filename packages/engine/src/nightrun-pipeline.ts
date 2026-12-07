@@ -502,12 +502,17 @@ export class NightChapterPipeline {
         prompt: ledgerPrompt(project, chapterNo, draft, ledger),
       })
       spentCents += ledgerResponse.costCents
-      this.workspace.applyLedgerDelta(root, chapterNo, parseLedgerDelta(ledgerResponse.text))
+      this.workspace.applyLedgerDelta(
+        root,
+        chapterNo,
+        parseLedgerDelta(ledgerResponse.text),
+        subjectHash,
+      )
     }
     // P7 产物必须真实存在，否则 PG-01 会阻断归档。没有新增状态时也写一张空 delta，
     // 让人工阶段板与轨迹能看到“本章已做过账本同步”。
     if (!existsSync(join(root, 'ledger', `ch${String(chapterNo).padStart(3, '0')}.delta.yaml`))) {
-      this.workspace.applyLedgerDelta(root, chapterNo, [])
+      this.workspace.applyLedgerDelta(root, chapterNo, [], subjectHash)
     }
     const p7Report = evaluateGates({
       ...preflightContext,

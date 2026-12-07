@@ -20,6 +20,8 @@ export interface SandboxRuntimeOptions {
   registry: ContributionRegistry
   timeoutMs?: number
   invokeTimeoutMs?: number
+  /** 运行中崩溃/致命错误时回调；用于宿主实时更新插件状态与界面。 */
+  onStatusChange?: (info: PluginRuntimeInfo) => void
 }
 
 interface PendingInvoke {
@@ -36,6 +38,8 @@ export class SandboxRuntime {
   private readonly broker: PermissionBroker
   private invokeSeq = 0
   private disposed = false
+  private statusNotified = false
+  private activated = false
 
   private constructor(
     private readonly manifest: PluginManifest,
@@ -45,6 +49,7 @@ export class SandboxRuntime {
     child: ChildProcess,
     broker: PermissionBroker,
     logger: Logger,
+    private readonly onStatusChange?: (info: PluginRuntimeInfo) => void,
     private readonly invokeTimeoutMs = 5000,
   ) {
     this.config = config
@@ -66,14 +71,27 @@ export class SandboxRuntime {
 
   private handleExit(code: number | null): void {
     if (this.disposed) return
+    if (this.info.status !== 'failed') {
+      this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
+    }
     this.info.status = 'failed'
-    this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
     this.cleanupContributions()
     for (const pending of this.pendingInvokes.values()) {
       clearTimeout(pending.timer)
       pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已崩溃：${this.info.id}`))
     }
     this.pendingInvokes.clear()
+    this.notifyStatus()
+  }
+
+  private notifyStatus(): void {
+    if (!this.activated || this.statusNotified) return
+    this.statusNotified = true
+    try {
+      this.onStatusChange?.({ ...this.info })
+    } catch {
+      // 状态回调失败不能影响沙箱清理或宿主主流程。
+    }
   }
 
   private cleanupContributions(): void {
@@ -122,11 +140,18 @@ export class SandboxRuntime {
       child,
       broker,
       options.logger,
+      options.onStatusChange,
       options.invokeTimeoutMs ?? 5000,
     )
     child.stderr?.on('data', (chunk: Buffer) => {
       options.logger.error({ plugin: manifest.id }, chunk.toString().trim())
     })
+    // stdout 必须持续消费。只 pipe 不读会在插件大量 console.log 时填满
+    // 管道缓冲区，子进程的 write 回调永远不触发，整个沙箱表现为卡死。
+    child.stdout?.on('data', (chunk: Buffer) => {
+      options.logger.debug({ plugin: manifest.id }, chunk.toString().trim())
+    })
+    child.stdout?.on('error', () => undefined)
     const ready = await runtime.waitForReady(options.timeoutMs ?? 10_000)
     try {
       runtime.registerContributions(ready, options)
@@ -134,6 +159,7 @@ export class SandboxRuntime {
       await runtime.dispose()
       throw error
     }
+    runtime.activated = true
     return runtime
   }
 
@@ -278,6 +304,7 @@ export class SandboxRuntime {
           pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已失败：${this.info.id}`))
         }
         this.pendingInvokes.clear()
+        this.notifyStatus()
         break
     }
   }
