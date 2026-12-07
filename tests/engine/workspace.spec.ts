@@ -845,6 +845,11 @@ ${[
         count: number
       }
       expect(rows.count).toBe(4)
+      const cached = handle?.database.db
+        .prepare('SELECT caller FROM idem_key WHERE key = ?')
+        .get('idem-p4') as { caller: string } | undefined
+      expect(cached?.caller).toContain('pipeline.submit:')
+      expect(cached?.caller).toContain(service.detail(root).id)
     } finally {
       service.closeAll()
     }

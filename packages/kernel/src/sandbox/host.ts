@@ -159,10 +159,12 @@ export class SandboxRuntime {
         }
       }
       const onExit = (code: number | null): void => {
-        if (!this.disposed && code !== 0) {
+        if (!this.disposed) {
           clearTimeout(timer)
           this.child.off('message', onMessage)
-          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱退出：${code}`))
+          reject(
+            new InkError('INK_PLUGIN_CRASHED', `插件沙箱在 ready 前退出：${code ?? 'unknown'}`),
+          )
         }
       }
 

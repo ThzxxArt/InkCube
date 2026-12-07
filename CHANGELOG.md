@@ -6,6 +6,23 @@
 
 （暂无）
 
+## [0.1.7] - 2026-12-07
+
+### Fixed
+
+- **插件写权限绕过**：`fs.write` 不再只检查字符串前缀。`$project/**`、`**/*`、`foo/chapters/**`、`{chapters,ledger}/**` 等能匹配正文/账本目录的 glob 现在都会被拒绝；`$project/outline/**` 等正常范围保持可用。
+- **幂等键串项目**：`submitStage` 的 `idemKey` 缓存现在校验 caller 是否为 `pipeline.submit:<projectId>:<stage>:<chapterNo>`；不同项目、阶段或章号使用同一个键时不会复用旧门控回执。
+- **自动保存重复 revision**：正文内容与磁盘文件完全相同时，`saveDraft` 直接返回，不再重复写文件、追加 `revision`，也不会把已进入 P4+ 的章节无故退回 P3。
+- **沙箱早退等待**：插件在 `ready` 前以退出码 0 结束此前会空等启动超时；现在任何退出码都立即标记 failed。
+- **示例权限**：两个导出器示例从 `$project/**` 写权限收敛为 `$project/exports/**`，与新写保护规则一致。
+
+### Tests
+
+- 新增权限测试：宽泛写 glob、路径段变体、导出目录与插件目录的正反例。
+- 新增流水线测试：相同正文重复保存不追加 revision、不回退阶段；`idemKey` caller 包含项目 ID。
+- 新增沙箱测试：`ready` 前 `process.exit(0)` 在 2 秒内失败。
+- 测试基线：**520 个 Vitest / 66 文件**；**45 个 Chromium E2E**（33 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 96.06% / 分支 89.18% / 函数 97.47% / 行 97.14%。
+
 ## [0.1.6] - 2026-12-07
 
 ### Fixed
@@ -309,7 +326,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.7
 [0.1.6]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.6
 [0.1.5]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.5
 [0.1.4]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.4

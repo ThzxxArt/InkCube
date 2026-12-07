@@ -6,7 +6,7 @@ kind: [exporter]
 engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
 entry: { host: ../shared/entry.ts }
 permissions:
-  fs: { read: ['$project/**'], write: ['$project/**'] }
+  fs: { read: ['$project/**'], write: ['$project/exports/**'] }
 config:
   defaults: {}
 trust: { checksum: 'sha256:dev-placeholder' }

@@ -106,6 +106,23 @@ describe('workspace branch coverage', () => {
     }
   })
 
+  it('重复保存相同正文不追加 revision，也不把阶段退回 P3', () => {
+    const { root, service } = setup()
+    try {
+      service.create(input(root))
+      const body = '# 第1章 重复保存\n\n正文。'
+      service.saveDraft(root, 1, body)
+      service.transitionStage(root, 1, 'P4')
+      const before = service.revisions(root, 1).length
+      service.saveDraft(root, 1, body)
+      expect(service.revisions(root, 1)).toHaveLength(before)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
+      expect(service.readChapter(root, 1).text).toBe(body)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('恢复状态的分支与坏书架恢复', () => {
     const { base, root, service } = setup()
     try {

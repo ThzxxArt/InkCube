@@ -214,6 +214,26 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('ready 前正常退出也会立即标记 failed', async () => {
+    const root = tempProject()
+    const entry = join(root, 'early-exit.ts')
+    writeFileSync(entry, 'export default { apply() { process.exit(0) } }', 'utf8')
+    const loader = sandboxLoader(root)
+    const started = Date.now()
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-early-exit'),
+      entry,
+      undefined,
+      {
+        timeoutMs: 5000,
+      },
+    )
+    expect(info.status).toBe('failed')
+    expect(Date.now() - started).toBeLessThan(2000)
+    await loader.unload('ink-plugin-sandbox-early-exit')
+    loader.assertNoResidue()
+  })
+
   it('未授权 UI 插槽在宿主注册阶段被拒绝，stderr 不阻塞启动', async () => {
     const root = tempProject()
     const entry = join(root, 'unauthorized-ui.ts')

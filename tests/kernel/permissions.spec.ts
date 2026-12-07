@@ -38,6 +38,11 @@ describe('permissions', () => {
 
   it('拒绝危险权限', () => {
     expect(() => permissionSet({ fs: { write: ['$project/chapters/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['**/*'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['foo/chapters/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/outline/**'] } })).not.toThrow()
+    expect(() => permissionSet({ fs: { write: ['$plugin/**'] } })).not.toThrow()
     expect(() => permissionSet({ db: { write: ['chapters'] } })).toThrow(InkError)
     expect(() => permissionSet({ net: ['bad host!'] })).toThrow(InkError)
     expect(() => permissionSet({ fs: { read: ['../escape'] } })).toThrow(InkError)

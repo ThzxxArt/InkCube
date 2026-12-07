@@ -87,9 +87,7 @@ function compileScopes(permissions: PluginPermissions): PermissionScope[] {
   }
   for (const pattern of permissions.fs?.write ?? []) {
     assertSafePattern(pattern, 'fs.write')
-    if (/^(chapters|ledger)/.test(pattern.replace(/^\$project\//, ''))) {
-      throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
-    }
+    assertWritablePath(pattern)
     scopes.add(`fs:write:${pattern}`)
   }
   for (const host of permissions.net ?? []) {
@@ -126,6 +124,28 @@ function compileScopes(permissions: PluginPermissions): PermissionScope[] {
 function assertSafePattern(pattern: string, field: string): void {
   if (pattern.includes('..') || isAbsolute(pattern)) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', `${field} 不得包含 .. 或绝对路径：${pattern}`)
+  }
+}
+
+/**
+ * 插件不能直接写正文与账本，即使写权限声明成 `**`、`./chapters/**`
+ * 或 `foo/../chapters/**` 这类变体。这里同时做路径段检查与 picomatch
+ * 实际匹配检查，避免只按字符串前缀判断被绕过。
+ */
+function assertWritablePath(pattern: string): void {
+  if (pattern.startsWith('$plugin/')) return
+  const normalized = pattern.replace(/^\$project\//u, '').replace(/^\.\//u, '')
+  if (/(^|\/)(chapters|ledger)(\/|$)/iu.test(normalized)) {
+    throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
+  }
+  const matches = picomatch(normalized, { dot: true })
+  if (
+    matches('chapters') ||
+    matches('chapters/chapter-001.md') ||
+    matches('ledger') ||
+    matches('ledger/entities.yaml')
+  ) {
+    throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
   }
 }
 

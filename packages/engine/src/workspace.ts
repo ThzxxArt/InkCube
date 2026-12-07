@@ -687,12 +687,22 @@ export class WorkspaceService {
   ): ChapterSnapshot {
     const { root, handle } = this.handleFor(rootPathInput)
     const existing = handle.database.db
-      .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = ?')
-      .get(handle.id, chapterNo) as { status: string } | undefined
+      .prepare('SELECT status, content_hash FROM chapter WHERE project_id = ? AND no = ?')
+      .get(handle.id, chapterNo) as { status: string; content_hash: string | null } | undefined
     if (existing?.status === 'done') {
       throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开（P3）再保存')
     }
     const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
+    const hash = sha256(text)
+    // 自动保存可能带着未变化的正文反复触发；内容相同就不要重复写文件、
+    // 追加 revision 或把已进入 P4+ 的章节退回 P3。
+    if (
+      existing?.content_hash === hash &&
+      existsSync(path) &&
+      readFileSync(path, 'utf8') === text
+    ) {
+      return this.readChapter(root, chapterNo)
+    }
     mkdirSync(dirname(path), { recursive: true })
     // 自动保存可能每 800ms 触发一次；先写临时文件再 rename，避免崩溃时留下半章。
     const temporary = `${path}.${randomUUID()}.tmp`
@@ -702,7 +712,6 @@ export class WorkspaceService {
     } finally {
       if (existsSync(temporary)) rmSync(temporary, { force: true })
     }
-    const hash = sha256(text)
     const title = extractChapterTitle(text, `第${chapterNo}章`)
     handle.database.transaction(() => {
       handle.database.db
@@ -1452,10 +1461,16 @@ export class WorkspaceService {
       }
     }
     if (idemKey) {
+      const expectedCaller = `pipeline.submit:${handle.id}:${stage}:${chapterNo}`
       const cached = handle.database.db
-        .prepare('SELECT result_json, created_at FROM idem_key WHERE key = ?')
-        .get(idemKey) as { result_json: string | null; created_at: number } | undefined
-      if (cached?.result_json && Date.now() - cached.created_at <= 10 * 60 * 1000) {
+        .prepare('SELECT result_json, created_at, caller FROM idem_key WHERE key = ?')
+        .get(idemKey) as
+        { result_json: string | null; created_at: number; caller: string } | undefined
+      if (
+        cached?.caller === expectedCaller &&
+        cached.result_json &&
+        Date.now() - cached.created_at <= 10 * 60 * 1000
+      ) {
         return { ...(JSON.parse(cached.result_json) as GateReport), idempotent: true }
       }
       if (cached) handle.database.db.prepare('DELETE FROM idem_key WHERE key = ?').run(idemKey)
@@ -1660,7 +1675,12 @@ export class WorkspaceService {
              VALUES (?, ?, ?, ?)
              ON CONFLICT(key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at`,
           )
-          .run(idemKey, `pipeline.submit:${stage}:${chapterNo}`, JSON.stringify(report), now)
+          .run(
+            idemKey,
+            `pipeline.submit:${handle.id}:${stage}:${chapterNo}`,
+            JSON.stringify(report),
+            now,
+          )
       }
     })
     this.traceGate(handle, project.id, chapterNo, stage, report)

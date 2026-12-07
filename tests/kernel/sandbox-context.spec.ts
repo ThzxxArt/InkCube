@@ -9,7 +9,7 @@ function makeContext(): { context: SandboxContext; sent: SandboxToParent[] } {
     manifest(
       'ink-plugin-context-01',
       {
-        fs: { read: ['$project/**'], write: ['$project/**'] },
+        fs: { read: ['$project/**'], write: ['$project/outline/**'] },
         net: ['api.deepseek.com'],
         secrets: ['keychain://demo'],
         ui: { slots: ['drawer.cards'] },
