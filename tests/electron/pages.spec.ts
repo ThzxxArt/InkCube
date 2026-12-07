@@ -287,6 +287,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.page-header')).toContainText('设置')
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()
     await screenshot('09-settings')
+    await page.locator('.model-tabs .n-tabs-tab', { hasText: '模型目录' }).click()
     await page.locator('.model-table-wrap').scrollIntoViewIfNeeded()
     await expect(page.locator('.model-table')).toContainText('deepseek-flash')
     await screenshot('20-settings-models', false)
@@ -531,6 +532,9 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.llmSaved.configured).toBe(true)
     expect(chain.llmSaved.keyTail).toBe('5678')
     expect(chain.llmSaved.maxTokensField).toBe('max_tokens')
+    expect(chain.llmSaved.auth).toMatchObject({ scheme: 'bearer', header: 'authorization' })
+    expect(chain.llmSaved.request).toMatchObject({ maxRetries: 2, retryDelayMs: 800 })
+    expect(chain.llmSaved.modelOverrides).toEqual([])
     expect(chain.llmSaved.limits).toEqual({
       drafter: { context: 500_000, maxOutput: 64_000 },
       reviewer: null,

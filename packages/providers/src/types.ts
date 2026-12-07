@@ -69,6 +69,23 @@ export interface BaseProviderOptions {
   headers?: Record<string, string>
   /** 显式模型目录 URL；留空时按 Base URL 自动推导并回退 */
   modelsUrl?: string
+  /** 认证头覆盖；缺省按 provider 默认（Bearer 或 x-api-key） */
+  auth?: ProviderAuthOptions
+  /** 超时、重试与退避策略；缺省不重试、不超时（由调用方统一配置） */
+  requestPolicy?: ProviderRequestPolicy
+}
+
+export interface ProviderAuthOptions {
+  scheme?: 'bearer' | 'api-key' | 'none'
+  header?: string
+  prefix?: string
+}
+
+export interface ProviderRequestPolicy {
+  timeoutMs?: number
+  catalogTimeoutMs?: number
+  maxRetries?: number
+  retryDelayMs?: number
 }
 
 export interface SseEvent {

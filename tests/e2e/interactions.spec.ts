@@ -412,10 +412,50 @@ test('设置页分区导航与模型面板', async ({ page }) => {
   await page.waitForSelector('.settings-nav')
   await expect(page.locator('.settings-nav')).toContainText('模型与密钥')
   await expect(page.locator('.settings-model-panel')).toBeVisible()
+  await expect(page.locator('.model-preset-grid')).toContainText('DeepSeek 官方')
+  await expect(page.locator('.model-status-chips')).toContainText('Key 已配置')
+
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '角色与模型' }).click()
+  await expect(page.locator('.model-role-grid')).toContainText('执笔 · Drafter')
+  await expect(page.locator('.model-role-grid')).toContainText('评审 · Reviewer')
+
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '请求与容错' }).click()
+  await expect(page.locator('.model-tabs')).toContainText('最大重试次数')
+  await expect(page.locator('.model-tabs')).toContainText('Retry-After')
+
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '模型目录' }).click()
+  await expect(page.locator('.model-table')).toContainText('deepseek-flash')
+  await expect(page.locator('.model-card', { hasText: 'deepseek-flash' })).toContainText('已选')
+
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '连接与认证' }).click()
+  await page.getByRole('button', { name: '测试连接' }).first().click()
+  await expect(page.locator('.llm-test-result')).toContainText('非流式补全')
+  await expect(page.locator('.llm-test-result')).toContainText('流式补全')
+  await expect(page.locator('.llm-test-result')).toContainText('通过')
+
   await page.getByRole('button', { name: /外观与扩展/ }).click()
   await expect(page.locator('.settings-nav-item.active')).toContainText('外观与扩展')
   await expect(page.locator('#settings-appearance')).toBeVisible()
   await expect(page.locator('.settings-nav')).toContainText('数据与诊断')
+})
+
+test('模型设置支持本地无认证预设与能力覆盖', async ({ page }) => {
+  await page.goto('/#/settings')
+  await page.waitForSelector('.settings-model-panel')
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '模型目录' }).click()
+  const card = page.locator('.model-card', { hasText: 'deepseek-flash' })
+  await card.getByRole('button', { name: '覆盖' }).click()
+  const modal = page.locator('.model-override-modal')
+  await expect(modal).toContainText('覆盖模型能力 · deepseek-flash')
+  await expect(modal.locator('input').first()).toHaveValue('deepseek-flash')
+  await modal.getByRole('button', { name: '取消' }).click()
+
+  await page.locator('.model-preset-card', { hasText: '本地 / 自建' }).click()
+  await expect(page.locator('.model-status-chips')).toContainText('无认证')
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '连接与认证' }).click()
+  await expect(page.getByPlaceholder('https://api.example.com/v1')).toHaveValue(
+    'http://127.0.0.1:11434/v1',
+  )
 })
 
 test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => {

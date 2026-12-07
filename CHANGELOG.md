@@ -6,6 +6,32 @@
 
 （暂无）
 
+## [0.1.10] - 2026-12-07
+
+### Changed
+
+- **模型设置四区重构**：连接与认证、角色与模型、请求与容错、模型目录；Provider 预设、认证头、请求策略、角色上限与能力覆盖各自分区。
+- **认证与请求扩展**：`auth` 支持 Bearer / api-key / x-api-key / none / custom；`headers` 支持自定义请求头；本地 Ollama / LM Studio / vLLM 可无 Key 使用；新增 `request` 超时与重试策略。
+- **请求韧性层**：Provider 统一执行连接/响应头超时、指数退避、429 Retry-After 与瞬时错误重试；流式正文不因请求超时被截断。
+- **测试连接不保存**：`llm.test(request?)` / `llm.probe(request?)` 接受当前草稿配置与临时 Key，测试不写设置；返回目录、非流式、流式三段耗时。
+- **模型能力覆盖**：`LlmModelOverride` 可补全任意模型的上下文、输出、思考、工具、JSON、推理强度与价格；优先于实时目录/本地模型表。
+- **无认证端点**：`auth.scheme = none` 时无需 API Key，`llm.status.configured` 为 true；夜航与开书向导使用模型配置状态而不是密钥状态。
+
+### Fixed
+
+- **模型请求永久悬挂**：此前 Provider fetch 没有超时与重试；网络抖动、429、5xx 会直接让生成停住。现在按策略重试并给出明确错误。
+- **测试连接副作用**：旧“测试连接/刷新目录”会先保存全部设置（包括项目预算与外观）；现在只测试当前草稿，不落盘。
+- **网关认证不兼容**：Azure `api-key`、自建 `x-api-key`、无认证本地端点此前无法配置；现在通过认证方式 + 头名/前缀覆盖。
+- **模型能力不可补全**：目录缺少元数据的本地/自定义模型此前只能使用 64K/8K 保守默认；现在可在设置页覆盖。
+- **测试结果不可诊断**：连接失败只显示一条错误；现在区分目录、非流式与流式阶段及耗时。
+
+### Tests
+
+- 新增 Provider 韧性测试：5xx 重试、401 不重试、429 Retry-After、超时、网络错误、外部中止、响应体取消失败、自定义认证与无认证。
+- 新增 LLM 配置测试：认证/请求头/请求策略/模型覆盖 round-trip、非法头与重复覆盖拒绝、模型覆盖合并、无 Key 配置判定。
+- 新增 Chromium E2E：模型设置四区、预设卡片、测试连接三段结果、本地无认证预设、能力覆盖弹窗。
+- 测试基线：**545 个 Vitest / 69 文件**；**51 个 Chromium E2E**（39 交互 + 12 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.97% / 分支 89.10% / 函数 97.43% / 行 97.03%。
+
 ## [0.1.9] - 2026-12-07
 
 ### Changed
@@ -378,7 +404,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.10
 [0.1.9]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.9
 [0.1.8]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.8
 [0.1.7]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.7

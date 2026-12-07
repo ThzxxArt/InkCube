@@ -1,6 +1,7 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
+import { fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -35,33 +36,35 @@ interface AnthropicPayload {
 }
 
 export class AnthropicCompatibleProvider implements ProviderTransport {
-  private readonly apiKey: string
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly apiVersion: string
-  private readonly authScheme: 'x-api-key' | 'bearer'
   private readonly sendSampling: boolean
   private readonly catalogUrls: string[]
   private readonly extraHeaders: Record<string, string>
+  private readonly authHeaders: Record<string, string>
+  private readonly requestPolicy: BaseProviderOptions['requestPolicy']
 
   constructor(options: AnthropicCompatibleOptions) {
-    this.apiKey = options.apiKey
     this.baseUrl = trimBaseUrl(options.baseUrl ?? 'https://api.anthropic.com/v1')
     this.fetchImpl = options.fetchImpl ?? fetch
     this.apiVersion = options.apiVersion ?? '2026-10-21'
-    this.authScheme = options.authScheme ?? 'x-api-key'
     this.sendSampling = options.sendSampling ?? false
     this.catalogUrls = modelCatalogUrls(this.baseUrl, options.modelsUrl)
     this.extraHeaders = options.headers ?? {}
+    this.authHeaders = resolveAuthHeaders(
+      options.auth ?? (options.authScheme === 'bearer' ? { scheme: 'bearer' as const } : undefined),
+      options.apiKey,
+      { scheme: 'api-key', bearerHeader: 'authorization', apiKeyHeader: 'x-api-key' },
+    )
+    this.requestPolicy = options.requestPolicy
   }
 
   private headers(): Record<string, string> {
     return {
       'content-type': 'application/json',
       'anthropic-version': this.apiVersion,
-      ...(this.authScheme === 'bearer'
-        ? { authorization: `Bearer ${this.apiKey}` }
-        : { 'x-api-key': this.apiKey }),
+      ...this.authHeaders,
       ...this.extraHeaders,
     }
   }
@@ -100,9 +103,13 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const candidates = pageUrl ? [pageUrl] : this.catalogUrls
     let lastStatus = 0
     for (const url of candidates) {
-      const response = await this.fetchImpl(url, {
-        headers: this.headers(),
-      })
+      const response = await fetchWithRetry(
+        this.fetchImpl,
+        url,
+        { headers: this.headers() },
+        this.requestPolicy,
+        'catalog',
+      )
       if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
       if (response.ok) return { payload: await response.json(), url }
       lastStatus = response.status
@@ -144,12 +151,18 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const effort = request.includeEffort === false ? undefined : thinkingEffort(request.thinking)
     if (effort) body.output_config = { effort }
 
-    const response = await this.fetchImpl(`${this.baseUrl}/messages`, {
-      method: 'POST',
-      headers: this.headers(),
-      signal: request.signal,
-      body: JSON.stringify(body),
-    })
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      `${this.baseUrl}/messages`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+        signal: request.signal,
+        body: JSON.stringify(body),
+      },
+      this.requestPolicy,
+      'completion',
+    )
     if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型调用失败：${response.status}`)

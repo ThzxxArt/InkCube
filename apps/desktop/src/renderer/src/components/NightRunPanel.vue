@@ -64,9 +64,9 @@ const onErrorOptions = [
 
 async function refreshKey(): Promise<void> {
   if (!window.ink) return
-  const status = await window.ink.secrets.status()
+  const status = await window.ink.llm.status()
   keyConfigured.value = status.configured
-  keyTail.value = status.tail
+  keyTail.value = status.keyTail
 }
 
 async function saveKey(): Promise<void> {

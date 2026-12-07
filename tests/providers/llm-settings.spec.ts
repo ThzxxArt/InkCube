@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   LLM_DEFAULTS,
   applyLlmLimits,
+  applyModelOverrides,
+  llmConfigured,
   loadLlmSettings,
+  providerAuth,
   saveLlmSettings,
 } from '../../apps/desktop/src/main/llm-config.js'
 import type { ModelCapabilitySnapshot } from '@inkcube/contract'
@@ -103,6 +106,142 @@ describe('LLM settings migration', () => {
       'utf8',
     )
     expect(loadLlmSettings(path).thinking).toEqual(LLM_DEFAULTS.openai.thinking)
+  })
+
+  it('round-trips auth / headers / request policy / model overrides', () => {
+    const path = join(tempProject(), 'llm.json')
+    saveLlmSettings(path, {
+      ...LLM_DEFAULTS.openai,
+      auth: { scheme: 'api-key', header: 'api-key', prefix: '' },
+      headers: { 'x-tenant': 'ink', 'x-region': 'cn' },
+      request: {
+        timeoutMs: 120_000,
+        catalogTimeoutMs: 10_000,
+        maxRetries: 3,
+        retryDelayMs: 250,
+      },
+      modelOverrides: [
+        {
+          id: 'local-model',
+          context: 32_000,
+          maxOutput: 4096,
+          supportsTools: false,
+          supportsJson: true,
+          supportsThinking: true,
+          reasoningEfforts: ['low', 'high'],
+          price: { inputPerMTok: 0, outputPerMTok: 0, cacheHitPerMTok: 0 },
+        },
+      ],
+    })
+    expect(loadLlmSettings(path)).toMatchObject({
+      auth: { scheme: 'api-key', header: 'api-key', prefix: '' },
+      headers: { 'x-tenant': 'ink', 'x-region': 'cn' },
+      request: {
+        timeoutMs: 120_000,
+        catalogTimeoutMs: 10_000,
+        maxRetries: 3,
+        retryDelayMs: 250,
+      },
+      modelOverrides: [
+        {
+          id: 'local-model',
+          context: 32_000,
+          maxOutput: 4096,
+          reasoningEfforts: ['low', 'high'],
+        },
+      ],
+    })
+  })
+
+  it('rejects unsafe headers, invalid retry policy and duplicate overrides', () => {
+    const path = join(tempProject(), 'llm.json')
+    expect(() =>
+      saveLlmSettings(path, {
+        ...LLM_DEFAULTS.deepseek,
+        headers: { authorization: 'Bearer nope' },
+      }),
+    ).toThrow(/认证\/传输层/u)
+    expect(() =>
+      saveLlmSettings(path, {
+        ...LLM_DEFAULTS.deepseek,
+        request: {
+          timeoutMs: 1_000,
+          catalogTimeoutMs: 30_000,
+          maxRetries: 2,
+          retryDelayMs: 800,
+        },
+      }),
+    ).toThrow(/请求超时/u)
+    expect(() =>
+      saveLlmSettings(path, {
+        ...LLM_DEFAULTS.deepseek,
+        modelOverrides: [
+          { id: 'same', context: 1000 },
+          { id: 'same', context: 2000 },
+        ],
+      }),
+    ).toThrow(/重复/u)
+    expect(() =>
+      saveLlmSettings(path, {
+        ...LLM_DEFAULTS.deepseek,
+        modelOverrides: [{ id: 'bad', context: 1000, maxOutput: 2000 }],
+      }),
+    ).toThrow(/最大输出/u)
+  })
+
+  it('applies model overrides before per-role limits and supports no-auth endpoints', () => {
+    const snapshot: ModelCapabilitySnapshot = {
+      defaults: {},
+      source: 'config',
+      models: [
+        {
+          id: 'deepseek-flash',
+          context: 1_000_000,
+          maxOutput: 393_216,
+          supportsTools: true,
+          supportsJson: true,
+          supportsThinking: true,
+          reasoningEfforts: ['low', 'high'],
+          price: { inputPerMTok: 1, outputPerMTok: 2, cacheHitPerMTok: 0 },
+        },
+      ],
+    }
+    const applied = applyModelOverrides(snapshot, [
+      { id: 'deepseek-flash', context: 200_000, reasoningEfforts: ['high'] },
+      { id: 'local-model', context: 16_000, supportsThinking: false },
+    ])
+    expect(applied.models.find((model) => model.id === 'deepseek-flash')).toMatchObject({
+      context: 200_000,
+      maxOutput: 200_000,
+      reasoningEfforts: ['high'],
+    })
+    expect(applied.models.find((model) => model.id === 'local-model')).toMatchObject({
+      context: 16_000,
+      maxOutput: 8000,
+      supportsThinking: false,
+    })
+    expect(
+      llmConfigured(
+        {
+          ...LLM_DEFAULTS.openai,
+          auth: { scheme: 'none', header: '', prefix: '' },
+        },
+        undefined,
+      ),
+    ).toBe(true)
+    expect(llmConfigured(LLM_DEFAULTS.openai, undefined)).toBe(false)
+    expect(
+      providerAuth({
+        ...LLM_DEFAULTS.anthropic,
+        auth: { scheme: 'x-api-key', header: 'x-api-key', prefix: '' },
+      }),
+    ).toEqual({ scheme: 'api-key', header: 'x-api-key', prefix: '' })
+    expect(
+      providerAuth({
+        ...LLM_DEFAULTS.openai,
+        auth: { scheme: 'custom', header: 'x-gateway-key', prefix: 'Key ' },
+      }),
+    ).toEqual({ scheme: 'api-key', header: 'x-gateway-key', prefix: 'Key ' })
   })
 
   it('applies per-role context / output overrides to the capability snapshot', () => {

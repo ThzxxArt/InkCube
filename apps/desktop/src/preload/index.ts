@@ -226,9 +226,9 @@ const api: InkBridge = {
   llm: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.llmStatus),
     save: (request) => ipcRenderer.invoke(IPC_CHANNELS.llmSave, request),
-    test: () => ipcRenderer.invoke(IPC_CHANNELS.llmTest),
+    test: (request) => ipcRenderer.invoke(IPC_CHANNELS.llmTest, request),
     capabilities: () => ipcRenderer.invoke(IPC_CHANNELS.llmCapabilities),
-    probe: () => ipcRenderer.invoke(IPC_CHANNELS.llmProbe),
+    probe: (request) => ipcRenderer.invoke(IPC_CHANNELS.llmProbe, request),
   },
   data: {
     backup: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.dataBackup, projectId),

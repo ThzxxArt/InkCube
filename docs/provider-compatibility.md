@@ -192,3 +192,60 @@ DeepSeek 的真实模型对象形如：
 - DeepSeek 官方端点已用真实 Key 实测 Chat / Responses / Anthropic Messages；OpenAI 官方与 Anthropic 官方仍未用真实 Key 实测。
 - 官方端点各自有模型级能力差异，例如部分 GPT-6.1 Sol 不支持 `none/minimal`，部分 Claude 5.5 不接受 `thinking.disabled`。
 - 没有真实 Key 的模型/端点不做“已验证”声明；设置页“测试连接”会对当前配置真实发送一次非流式与一次流式补全。
+
+## 10. v0.1.10 模型配置与韧性
+
+### 认证扩展
+
+设置页“认证方式”支持：
+
+| 方式 | 发送的认证头 |
+| --- | --- |
+| Bearer | `authorization: Bearer <key>`（头名与前缀可覆盖） |
+| API Key 头 | `api-key: <key>`；Anthropic Provider 默认 `x-api-key` |
+| Anthropic x-api-key | `x-api-key: <key>` |
+| 无认证 | 不发送认证头，适用于 Ollama / LM Studio / vLLM / 内网网关 |
+| 自定义认证头 | 任意合法头名 + 可选前缀 |
+
+自定义请求头（`headers`）用于租户、路由、灰度等非认证头；认证头、Host、Content-Length、Connection 等由连接层管理。
+
+### 请求韧性
+
+所有 Provider 共用：
+
+- 连接与响应头超时（默认 15 分钟；目录默认 30 秒）；
+- 网络错误、408 / 409 / 425 / 429 / 5xx 自动重试（默认 2 次，退避 800ms 起）；
+- 429 `Retry-After`（秒或 HTTP 日期，单次上限 15 秒）；
+- 401 / 403 / 400 / 404 不重试；
+- 用户取消立即中止，不进入重试；
+- 流式正文开始后不再受响应头超时截断。
+
+### 测试连接
+
+“测试连接 / 刷新目录”使用当前表单草稿，不保存配置、不写入新 Key。结果拆成：
+
+- 模型目录：是否可读、模型数、耗时；
+- 非流式补全：文本是否可用、耗时；
+- 流式补全：文本是否可用、耗时。
+
+部分本地网关没有 `/models`，目录检查失败但两端补全成功时仍判定连接可用。
+
+### 模型能力覆盖
+
+`modelOverrides` 支持为任意模型补全或收紧：
+
+- `context` / `maxOutput`
+- `supportsThinking` / `reasoningEfforts`
+- `supportsTools` / `supportsJson`
+- `price.inputPerMTok` / `outputPerMTok` / `cacheHitPerMTok`
+
+优先级：用户覆盖 > 实时 `/models` > 本地 `models.yaml` > 保守默认；随后再应用执笔/评审角色的 `limits`。
+
+### 无认证端点
+
+`auth.scheme = "none"` 时：
+
+- 不要求 API Key；
+- `llm.status.configured` 为 true；
+- 单章生成、夜航、开书蓝图均可直接调用本地端点；
+- 旧 Key 保留在钥匙串，切回 Bearer / api-key 时仍可用。

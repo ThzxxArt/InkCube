@@ -1,6 +1,7 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
+import { fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -70,7 +71,6 @@ interface ResponsesPayload {
 }
 
 export class OpenAICompatibleProvider implements ProviderTransport {
-  protected readonly apiKey: string
   protected readonly baseUrl: string
   protected readonly fetchImpl: typeof fetch
   private readonly mode: 'chat' | 'responses'
@@ -78,9 +78,10 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   private readonly maxTokensField: 'max_tokens' | 'max_completion_tokens'
   private readonly catalogUrls: string[]
   private readonly extraHeaders: Record<string, string>
+  private readonly authHeaders: Record<string, string>
+  private readonly requestPolicy: BaseProviderOptions['requestPolicy']
 
   constructor(options: OpenAICompatibleOptions) {
-    this.apiKey = options.apiKey
     this.baseUrl = trimBaseUrl(options.baseUrl ?? 'https://api.openai.com/v1')
     this.fetchImpl = options.fetchImpl ?? fetch
     this.mode = options.mode ?? 'chat'
@@ -89,12 +90,18 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       options.maxTokensField ?? (this.style === 'deepseek' ? 'max_tokens' : 'max_completion_tokens')
     this.catalogUrls = modelCatalogUrls(this.baseUrl, options.modelsUrl)
     this.extraHeaders = options.headers ?? {}
+    this.authHeaders = resolveAuthHeaders(options.auth, options.apiKey, {
+      scheme: 'bearer',
+      bearerHeader: 'authorization',
+      apiKeyHeader: 'api-key',
+    })
+    this.requestPolicy = options.requestPolicy
   }
 
   protected headers(): Record<string, string> {
     return {
       'content-type': 'application/json',
-      authorization: `Bearer ${this.apiKey}`,
+      ...this.authHeaders,
       ...this.extraHeaders,
     }
   }
@@ -110,9 +117,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   protected async fetchModelsPayload(): Promise<unknown> {
     let lastStatus = 0
     for (const url of this.catalogUrls) {
-      const response = await this.fetchImpl(url, {
-        headers: this.headers(),
-      })
+      const response = await fetchWithRetry(
+        this.fetchImpl,
+        url,
+        { headers: this.headers() },
+        this.requestPolicy,
+        'catalog',
+      )
       if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
       if (response.ok) return response.json()
       lastStatus = response.status
@@ -158,12 +169,18 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     }
     if (stream) body.stream_options = { include_usage: true }
 
-    const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: this.headers(),
-      signal: request.signal,
-      body: JSON.stringify(body),
-    })
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      `${this.baseUrl}/chat/completions`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+        signal: request.signal,
+        body: JSON.stringify(body),
+      },
+      this.requestPolicy,
+      'completion',
+    )
     await this.assertOk(response)
     if (stream) return this.readChatStream(response, request)
     const payload = (await response.json()) as ChatPayload
@@ -255,12 +272,18 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       body.reasoning = { effort: 'none' }
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}/responses`, {
-      method: 'POST',
-      headers: this.headers(),
-      signal: request.signal,
-      body: JSON.stringify(body),
-    })
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      `${this.baseUrl}/responses`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+        signal: request.signal,
+        body: JSON.stringify(body),
+      },
+      this.requestPolicy,
+      'completion',
+    )
     await this.assertOk(response)
     if (stream) return this.readResponsesStream(response, request)
     const payload = (await response.json()) as ResponsesPayload

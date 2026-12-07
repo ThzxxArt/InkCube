@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-530%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.94%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.9-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-545%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.97%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.10-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.9**：把内核、流水线、插件三者的链路补齐——P5 修订后旧 P4 评审不能再推进 P6/P7，P7 账本 delta 绑定正文 hash，幂等提交绑定正文快照；取消流程不再误报“已完成”，阶段事件会刷新所有受影响页面；插件崩溃实时上报并清理贡献点，沙箱 stdout 与权限 RPC 不再卡死。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.10**：模型设置重新设计为「连接与认证 / 角色与模型 / 请求与容错 / 模型目录」四区；支持自定义认证头、请求头、无认证本地端点与模型能力覆盖；所有模型请求新增超时、退避重试与 Retry-After 支持，测试连接不再顺手保存全部设置。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
 
 ---
 
@@ -312,9 +312,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（530 个 / 68 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（545 个 / 69 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（50 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（51 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -376,13 +376,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **530 个测试 / 68 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.94%** / 分支 **89.07%** / 函数 **97.41%** / 行 **97.00%** |
-| Chromium E2E | **50 个**（38 交互 + 12 视觉基线） |
+| Vitest | **545 个测试 / 69 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.97%** / 分支 **89.10%** / 函数 **97.43%** / 行 **97.03%** |
+| Chromium E2E | **51 个**（39 交互 + 12 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.10 模型配置自由性与调用稳定性（2026-12-07）：**
+
+- **模型设置四区重构**：连接与认证 / 角色与模型 / 请求与容错 / 模型目录；Provider 预设卡片一键套用官方、OpenCode 与本地端点。
+- **认证扩展**：支持 Bearer、api-key、x-api-key、无认证与自定义认证头；可附加自定义请求头，兼容 Azure、Ollama、LM Studio、vLLM 与自建网关。
+- **请求稳定性**：统一请求超时、指数退避重试与 Retry-After；只重试网络错误、408/409/425/429/5xx，401/403/400/404 立即失败；超时只覆盖连接与响应头。
+- **测试连接不再保存**：使用当前草稿配置测试，返回目录 / 非流式 / 流式三段结果与各自耗时，不写 `llm.json`、不改项目设置。
+- **模型能力覆盖**：可为任意模型补全上下文、最大输出、思考、工具、JSON、推理强度与价格；优先于实时目录与本地模型表。
+- **无认证本地端点**：`auth: none` 时不需要 API Key，`llm.status.configured` 仍为 true；夜航与开书向导不再误判未配置。
+- **测试**：545 个 Vitest / 69 文件；51 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.97% / 89.10% / 97.43% / 97.03%。
 
 **v0.1.9 内核、流水线与插件链路加固（2026-12-07）：**
 
@@ -508,7 +518,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.9** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.10** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

@@ -2,6 +2,7 @@ import { InkError } from '@inkcube/contract'
 import { AnthropicCompatibleProvider } from './anthropic.js'
 import { parseModelCatalogPayload } from './catalog.js'
 import { OpenAICompatibleProvider } from './openai.js'
+import { fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   modelIds,
   trimBaseUrl,
@@ -46,22 +47,30 @@ export class OpenCodeProvider implements ProviderTransport {
   readonly family: OpenCodeFamily
   readonly sessionId: string
   private readonly delegate: ProviderTransport
-  private readonly apiKey: string
   private readonly fetchImpl: typeof fetch
   private readonly modelsUrl: string
   private readonly extraHeaders: Record<string, string>
+  private readonly authHeaders: Record<string, string>
+  private readonly requestPolicy: BaseProviderOptions['requestPolicy']
 
   constructor(options: OpenCodeProviderOptions) {
     this.family = options.family ?? 'openai'
-    this.apiKey = options.apiKey
     this.fetchImpl = options.fetchImpl ?? fetch
     this.sessionId = options.sessionId ?? createSessionId()
+    this.requestPolicy = options.requestPolicy
     this.extraHeaders = {
       ...options.headers,
       'x-opencode-session': this.sessionId,
     }
+    this.authHeaders = resolveAuthHeaders(options.auth, options.apiKey, {
+      scheme: 'bearer',
+      bearerHeader: 'authorization',
+      apiKeyHeader: 'api-key',
+    })
     const baseUrl = trimBaseUrl(options.baseUrl ?? DEFAULT_BASE_URLS[this.family])
     this.modelsUrl = trimBaseUrl(options.modelsUrl ?? deriveModelsUrl(baseUrl))
+    const delegateAuth =
+      options.auth ?? (this.family === 'anthropic' ? { scheme: 'bearer' as const } : undefined)
     this.delegate =
       this.family === 'anthropic'
         ? new AnthropicCompatibleProvider({
@@ -69,16 +78,19 @@ export class OpenCodeProvider implements ProviderTransport {
             baseUrl,
             fetchImpl: options.fetchImpl,
             headers: this.extraHeaders,
+            auth: delegateAuth,
             apiVersion: options.apiVersion,
-            authScheme: 'bearer',
+            requestPolicy: options.requestPolicy,
           })
         : new OpenAICompatibleProvider({
             apiKey: options.apiKey,
             baseUrl,
             fetchImpl: options.fetchImpl,
             headers: this.extraHeaders,
+            auth: delegateAuth,
             mode: this.family === 'openai-responses' ? 'responses' : 'chat',
             maxTokensField: options.maxTokensField ?? 'max_tokens',
+            requestPolicy: options.requestPolicy,
           })
   }
 
@@ -96,12 +108,18 @@ export class OpenCodeProvider implements ProviderTransport {
   }
 
   private async fetchModelsPayload(): Promise<unknown> {
-    const response = await this.fetchImpl(this.modelsUrl, {
-      headers: {
-        authorization: `Bearer ${this.apiKey}`,
-        ...this.extraHeaders,
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      this.modelsUrl,
+      {
+        headers: {
+          ...this.authHeaders,
+          ...this.extraHeaders,
+        },
       },
-    })
+      this.requestPolicy,
+      'catalog',
+    )
     if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
     if (!response.ok) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)

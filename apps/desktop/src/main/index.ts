@@ -137,8 +137,11 @@ import {
   createLlmProvider,
   loadLlmSettings,
   saveLlmSettings,
-  LLM_SECRET_REF,
+  validateLlmSettings,
+  llmConfigured,
   applyLlmLimits,
+  applyModelOverrides,
+  LLM_SECRET_REF,
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
 import { validateIpcArgs } from './ipc-validation'
@@ -1443,29 +1446,64 @@ function limitForModel(modelId: string, role: 'drafter' | 'reviewer'): LlmModelL
 }
 
 function limitForAnyModel(modelId: string): LlmModelLimit {
-  const settings = loadLlmSettings(llmSettingsPath())
+  return limitForAnyModelWithSettings(modelId, loadLlmSettings(llmSettingsPath()))
+}
+
+function limitForAnyModelWithSettings(modelId: string, settings: LlmSettings): LlmModelLimit {
   if (settings.models.drafter === modelId && settings.limits?.drafter) {
     return settings.limits.drafter
   }
   if (settings.models.reviewer === modelId && settings.limits?.reviewer) {
     return settings.limits.reviewer
   }
-  return limitForModel(modelId, 'drafter')
+  const capability = withConfiguredSettings(rawModelCapabilitySnapshot(), settings).models.find(
+    (item) => item.id === modelId,
+  )
+  return capability
+    ? { context: capability.context, maxOutput: capability.maxOutput }
+    : { context: 64_000, maxOutput: 8000 }
 }
 
 /** 设置页覆盖只作用于当前选中的执笔/评审模型，不改写原始探测快照。 */
+function withConfiguredSettings(
+  snapshot: ModelCapabilitySnapshot,
+  settings: LlmSettings,
+): ModelCapabilitySnapshot {
+  return applyLlmLimits(applyModelOverrides(snapshot, settings.modelOverrides), settings)
+}
+
 function withConfiguredLimits(snapshot: ModelCapabilitySnapshot): ModelCapabilitySnapshot {
-  return applyLlmLimits(snapshot, loadLlmSettings(llmSettingsPath()))
+  return withConfiguredSettings(snapshot, loadLlmSettings(llmSettingsPath()))
 }
 
 function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
   return withConfiguredLimits(rawModelCapabilitySnapshot())
 }
 
-async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 API Key')
-  const settings = loadLlmSettings(llmSettingsPath())
+function resolveLlmCredential(settings: LlmSettings, explicit?: string): string {
+  const value = explicit?.trim()
+  if (value) return value
+  const stored = getApiKey()
+  if (stored?.trim()) return stored.trim()
+  if (settings.auth?.scheme === 'none') return ''
+  throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+}
+
+function settingsForRequest(request?: LlmSaveRequest): {
+  settings: LlmSettings
+  apiKey: string
+} {
+  if (!request) {
+    const settings = loadLlmSettings(llmSettingsPath())
+    return { settings, apiKey: resolveLlmCredential(settings) }
+  }
+  const { apiKey, ...rest } = request
+  const settings = validateLlmSettings(rest)
+  return { settings, apiKey: resolveLlmCredential(settings, apiKey) }
+}
+
+async function probeModelCapabilities(request?: LlmSaveRequest): Promise<ModelCapabilitySnapshot> {
+  const { settings, apiKey } = settingsForRequest(request)
   const provider = createLlmProvider(settings, apiKey)
   let catalog = provider.listModelCatalog ? await provider.listModelCatalog() : []
   if (!catalog.length) {
@@ -1496,12 +1534,14 @@ async function probeModelCapabilities(): Promise<ModelCapabilitySnapshot> {
     available: models.map((model) => model.id),
     priceCurrency: 'CNY',
   }
+  // 目录快照按 provider + baseUrl 绑定；草稿探测也会落盘，保存后无需重新探测。
   const path = modelCapabilitiesPath()
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(snapshot, null, 2), 'utf8')
-  return withConfiguredLimits(snapshot)
+  return withConfiguredSettings(snapshot, settings)
 }
 
+/** 只读取环境变量/钥匙串；是否允许空密钥由 settings.auth.scheme 决定。 */
 function getApiKey(): string | undefined {
   const fromEnv =
     process.env['INKCUBE_LLM_API_KEY']?.trim() ?? process.env['DEEPSEEK_API_KEY']?.trim()
@@ -1523,19 +1563,28 @@ function getApiKey(): string | undefined {
   return undefined
 }
 
+function requireLlmApiKey(): string {
+  const settings = loadLlmSettings(llmSettingsPath())
+  return resolveLlmCredential(settings)
+}
+
 function llmStatus(): LlmStatus {
   const settings = loadLlmSettings(llmSettingsPath())
   const key = getApiKey()
   return {
     ...settings,
-    configured: Boolean(key),
+    configured: llmConfigured(settings, key),
     keyTail: key ? key.slice(-4) : null,
   }
 }
 
 function secretStatus(): SecretStatus {
   const key = getApiKey()
-  return { configured: Boolean(key), tail: key ? key.slice(-4) : null }
+  const settings = loadLlmSettings(llmSettingsPath())
+  return {
+    configured: llmConfigured(settings, key),
+    tail: key ? key.slice(-4) : null,
+  }
 }
 
 interface ModelTraceContext {
@@ -1775,8 +1824,7 @@ async function runBlueprint(
   projectId: string,
   request: BlueprintRequest,
 ): Promise<BlueprintReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   blueprintActive = true
   const operationKey = `blueprint:${projectId}`
@@ -1904,8 +1952,7 @@ async function generateChapter(
   chapterNo: number,
   request: ChapterGenerateRequest,
 ): Promise<ChapterGenerateReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterGenerationActive = true
   const operationKey = `chapter:${projectId}:${chapterNo}`
@@ -2149,8 +2196,7 @@ async function replayTraceRun(
   atSeq?: number,
   modelOverride?: string,
 ): Promise<string> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置 API Key，无法回放模型请求')
+  const apiKey = requireLlmApiKey()
   const root = rootFor(projectId)
   const replay = workspace.traceReplayRequest(root, runId, atSeq)
   if (replay.messages.length === 0) {
@@ -2379,8 +2425,7 @@ async function reviseChapter(
   chapterNo: number,
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2415,8 +2460,7 @@ async function suggestChapter(
   chapterNo: number,
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2451,8 +2495,7 @@ async function reviewChapter(
   chapterNo: number,
   request: ChapterReviewRequest,
 ): Promise<ChapterReviewReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2494,8 +2537,7 @@ async function worldPlanChapter(
   chapterNo: number,
   request: ChapterWorldPlanRequest,
 ): Promise<ChapterWorldPlanReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2537,8 +2579,7 @@ async function semanticCheckChapter(
   chapterNo: number,
   request: ChapterSemanticRequest,
 ): Promise<ChapterSemanticReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2609,8 +2650,7 @@ async function syncChapterLedger(
   chapterNo: number,
   request: ChapterLedgerRequest,
 ): Promise<ChapterLedgerReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2652,8 +2692,7 @@ async function finalizeChapter(
   chapterNo: number,
   request: ChapterFinalizeRequest,
 ): Promise<ChapterFinalizeReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   assertChapterOperationFree()
   chapterStageActive = true
   try {
@@ -2701,8 +2740,7 @@ async function finalizeChapter(
 }
 
 async function runNightRun(projectId: string, request: NightRunRequest): Promise<NightRunReport> {
-  const apiKey = getApiKey()
-  if (!apiKey) throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  const apiKey = requireLlmApiKey()
   if (request.chapters < 1) throw new InkError('INK_PROJECT_INVALID_FIELD', '夜航章数必须 ≥ 1')
   if (request.budgetCents <= 0) {
     throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
@@ -3352,69 +3390,125 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.llmStatus, (): LlmStatus => llmStatus())
   handle(IPC_CHANNELS.llmSave, (_event, request: LlmSaveRequest): LlmStatus => {
     const { apiKey, ...settings } = request
-    saveLlmSettings(llmSettingsPath(), settings as LlmSettings)
-    if (apiKey?.trim()) {
-      if (apiKey.trim().length < 8) {
-        throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
-      }
-      secrets.set(LLM_SECRET_REF, apiKey.trim())
+    const key = apiKey?.trim()
+    if (key && key.length < 8) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
     }
+    saveLlmSettings(llmSettingsPath(), settings as LlmSettings)
+    if (key) secrets.set(LLM_SECRET_REF, key)
     return llmStatus()
   })
-  handle(IPC_CHANNELS.llmTest, async (): Promise<LlmTestResult> => {
-    const apiKey = getApiKey()
-    if (!apiKey) return { ok: false, models: [], error: '未配置 API Key' }
-    let models: string[] = []
+  handle(IPC_CHANNELS.llmTest, async (_event, request?: LlmSaveRequest): Promise<LlmTestResult> => {
+    let settings: LlmSettings
+    let apiKey: string
     try {
-      const settings = loadLlmSettings(llmSettingsPath())
-      const provider = createLlmProvider(settings, apiKey)
-      models = await provider.listModels()
-      const model = settings.models.drafter
-      const maxTokens = Math.min(8192, limitForAnyModel(model).maxOutput)
-      const started = Date.now()
-      const base = {
-        model,
-        messages: [
-          {
-            role: 'user' as const,
-            content: '只回复两个字：可用。不要解释。',
-          },
-        ],
-        maxTokens,
-        temperature: 0.2,
-        thinking: settings.thinking,
-        includeEffort: modelSupportsEffort(model),
+      ;({ settings, apiKey } = settingsForRequest(request))
+    } catch (error) {
+      return {
+        ok: false,
+        models: [],
+        error: error instanceof Error ? error.message : String(error),
       }
+    }
+    const started = Date.now()
+    let catalogOk = false
+    let catalogLatencyMs: number | undefined
+    let models: string[] = []
+    let catalogError: string | undefined
+    let completionOk = false
+    let completionLatencyMs: number | undefined
+    let completionText: string | undefined
+    let completionError: string | undefined
+    let streamOk = false
+    let streamLatencyMs: number | undefined
+    let streamError: string | undefined
+    const model = settings.models.drafter
+    const provider = createLlmProvider(settings, apiKey)
+    const capabilitySnapshot = withConfiguredSettings(rawModelCapabilitySnapshot(), settings)
+    const includeEffort = supportsReasoningEffort(capabilitySnapshot.models, model)
+
+    const catalogStarted = Date.now()
+    try {
+      models = await provider.listModels()
+      catalogOk = true
+    } catch (error) {
+      catalogError = error instanceof Error ? error.message : String(error)
+    } finally {
+      catalogLatencyMs = Date.now() - catalogStarted
+    }
+
+    const maxTokens = Math.max(
+      256,
+      Math.min(8192, limitForAnyModelWithSettings(model, settings).maxOutput),
+    )
+    const base = {
+      model,
+      messages: [
+        {
+          role: 'user' as const,
+          content: '只回复两个字：可用。不要解释。',
+        },
+      ],
+      maxTokens,
+      temperature: 0.2,
+      thinking: settings.thinking,
+      includeEffort,
+    }
+    const completionStarted = Date.now()
+    try {
       const nonstream = await provider.complete(base)
+      completionOk = nonstream.text.trim().length > 0
+      completionText = nonstream.text.trim().slice(0, 200)
+      if (!completionOk) completionError = '模型未返回可用文本'
+    } catch (error) {
+      completionError = error instanceof Error ? error.message : String(error)
+    } finally {
+      completionLatencyMs = Date.now() - completionStarted
+    }
+
+    const streamStarted = Date.now()
+    try {
       const stream = await provider.complete({
         ...base,
         stream: true,
         onDelta: () => undefined,
       })
-      const completionOk = nonstream.text.trim().length > 0
-      const streamOk = stream.text.trim().length > 0
-      return {
-        ok: completionOk && streamOk,
-        models: models.slice(0, 200),
-        completionOk,
-        streamOk,
-        latencyMs: Date.now() - started,
-        model,
-        ...(completionOk && streamOk
-          ? {}
-          : { error: '模型未返回可用文本；请检查模型 ID、思考预算或接口族' }),
-      }
+      streamOk = stream.text.trim().length > 0
+      if (!streamOk) streamError = '流式响应未返回可用文本'
     } catch (error) {
-      return {
-        ok: false,
-        models: models.slice(0, 200),
-        error: error instanceof Error ? error.message : String(error),
-      }
+      streamError = error instanceof Error ? error.message : String(error)
+    } finally {
+      streamLatencyMs = Date.now() - streamStarted
+    }
+
+    const ok = completionOk && streamOk
+    const errors = [completionError, streamError].filter((value): value is string => Boolean(value))
+    return {
+      ok,
+      models: models.slice(0, 200),
+      catalogOk,
+      ...(catalogLatencyMs !== undefined ? { catalogLatencyMs } : {}),
+      completionOk,
+      ...(completionLatencyMs !== undefined ? { completionLatencyMs } : {}),
+      ...(completionText ? { completionText } : {}),
+      streamOk,
+      ...(streamLatencyMs !== undefined ? { streamLatencyMs } : {}),
+      latencyMs: Date.now() - started,
+      model,
+      ...(ok
+        ? {}
+        : {
+            error:
+              errors.join('；') ||
+              catalogError ||
+              '模型未返回可用文本；请检查模型 ID、认证头或接口族',
+          }),
+      ...(!ok && catalogError && errors.length === 0 ? { error: catalogError } : {}),
     }
   })
   handle(IPC_CHANNELS.llmCapabilities, (): ModelCapabilitySnapshot => modelCapabilitySnapshot())
-  handle(IPC_CHANNELS.llmProbe, async (): Promise<ModelCapabilitySnapshot> =>
-    probeModelCapabilities(),
+  handle(IPC_CHANNELS.llmProbe, async (_event, request?: LlmSaveRequest) =>
+    probeModelCapabilities(request),
   )
   handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
     workspace.backup(

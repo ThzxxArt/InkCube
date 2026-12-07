@@ -89,6 +89,46 @@ const llmSettings = z.object({
       reviewer: llmLimit.nullable(),
     })
     .optional(),
+  auth: z
+    .object({
+      scheme: z.enum(['bearer', 'api-key', 'x-api-key', 'none', 'custom']),
+      header: z.string().trim().max(80).optional(),
+      prefix: z.string().max(200).optional(),
+    })
+    .optional(),
+  headers: z.record(z.string().max(80), z.string().max(4096)).optional(),
+  request: z
+    .object({
+      timeoutMs: z.number().int().min(5_000).max(3_600_000),
+      catalogTimeoutMs: z.number().int().min(1_000).max(120_000),
+      maxRetries: z.number().int().min(0).max(5),
+      retryDelayMs: z.number().int().min(100).max(10_000),
+    })
+    .optional(),
+  modelOverrides: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(200),
+        context: z.number().int().min(1).max(10_000_000).optional(),
+        maxOutput: z.number().int().min(1).max(10_000_000).optional(),
+        supportsTools: z.boolean().optional(),
+        supportsJson: z.boolean().optional(),
+        supportsThinking: z.boolean().optional(),
+        reasoningEfforts: z
+          .array(z.enum(['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']))
+          .max(8)
+          .optional(),
+        price: z
+          .object({
+            inputPerMTok: z.number().min(0).max(1_000_000),
+            outputPerMTok: z.number().min(0).max(1_000_000),
+            cacheHitPerMTok: z.number().min(0).max(1_000_000),
+          })
+          .optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
   apiKey: z.string().trim().max(4096).optional(),
 })
 
@@ -193,7 +233,6 @@ const noArgs = new Set<string>([
   IPC_CHANNELS.secretsStatus,
   IPC_CHANNELS.llmStatus,
   IPC_CHANNELS.llmCapabilities,
-  IPC_CHANNELS.llmProbe,
   IPC_CHANNELS.dataExportAll,
   IPC_CHANNELS.dataOpenDirectory,
   IPC_CHANNELS.settingsGet,
@@ -518,7 +557,10 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         exact(channel, args, [llmSettings])
         return
       case IPC_CHANNELS.llmTest:
-        exact(channel, args, [])
+        exact(channel, args, [llmSettings.optional()])
+        return
+      case IPC_CHANNELS.llmProbe:
+        exact(channel, args, [llmSettings.optional()])
         return
       case IPC_CHANNELS.diagnosticCreate:
         exact(channel, args, [projectId.optional()])

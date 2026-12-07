@@ -1244,6 +1244,43 @@ export interface LlmThinkingSettings {
   display: 'summarized' | 'omitted'
 }
 
+export type LlmAuthScheme = 'bearer' | 'api-key' | 'x-api-key' | 'none' | 'custom'
+
+/** 认证头可由用户覆盖，兼容 Azure api-key、自定义网关与本地无认证端点。 */
+export interface LlmAuthSettings {
+  scheme: LlmAuthScheme
+  /** 空则使用 provider 默认头名 */
+  header?: string
+  /** 认证值前缀；空字符串表示不加前缀 */
+  prefix?: string
+}
+
+/** 请求稳定性策略；超时只覆盖连接与响应头，流式正文仍由用户中止控制。 */
+export interface LlmRequestPolicy {
+  timeoutMs: number
+  catalogTimeoutMs: number
+  maxRetries: number
+  retryDelayMs: number
+}
+
+export interface LlmModelPrice {
+  inputPerMTok: number
+  outputPerMTok: number
+  cacheHitPerMTok: number
+}
+
+/** 用户对实时目录/本地模型表的覆盖；用于自定义或本地模型补全能力元数据。 */
+export interface LlmModelOverride {
+  id: string
+  context?: number
+  maxOutput?: number
+  supportsTools?: boolean
+  supportsJson?: boolean
+  supportsThinking?: boolean
+  reasoningEfforts?: LlmReasoningEffort[]
+  price?: LlmModelPrice
+}
+
 export interface LlmSettings {
   provider: LlmProviderId
   baseUrl: string
@@ -1259,6 +1296,14 @@ export interface LlmSettings {
   thinking: LlmThinkingSettings
   /** 可选的上下文/输出上限覆盖；null 表示使用目录/本地配置 */
   limits?: LlmLimitOverrides
+  /** 认证头覆盖；缺省按 provider 默认 */
+  auth?: LlmAuthSettings
+  /** 额外请求头；不得包含认证/传输类头，值以明文保存在本地 llm.json */
+  headers?: Record<string, string>
+  /** 超时、重试与退避；缺省使用应用默认 */
+  request?: LlmRequestPolicy
+  /** 模型能力覆盖；优先于实时目录与本地模型表 */
+  modelOverrides?: LlmModelOverride[]
 }
 
 export interface LlmStatus extends LlmSettings {
@@ -1274,8 +1319,13 @@ export interface LlmTestResult {
   ok: boolean
   models: string[]
   error?: string
+  catalogOk?: boolean
+  catalogLatencyMs?: number
   completionOk?: boolean
+  completionLatencyMs?: number
+  completionText?: string
   streamOk?: boolean
+  streamLatencyMs?: number
   latencyMs?: number
   model?: string
 }
@@ -1738,9 +1788,9 @@ export interface InkBridge {
   llm: {
     status(): Promise<LlmStatus>
     save(request: LlmSaveRequest): Promise<LlmStatus>
-    test(): Promise<LlmTestResult>
+    test(request?: LlmSaveRequest): Promise<LlmTestResult>
     capabilities(): Promise<ModelCapabilitySnapshot>
-    probe(): Promise<ModelCapabilitySnapshot>
+    probe(request?: LlmSaveRequest): Promise<ModelCapabilitySnapshot>
   }
   data: {
     backup(projectId: string): Promise<string>

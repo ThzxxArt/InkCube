@@ -2,8 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type {
+  LlmAuthSettings,
+  LlmModelOverride,
   LlmProviderId,
   LlmReasoningEffort,
+  LlmRequestPolicy,
   LlmSettings,
   LlmThinkingMode,
   ModelCapabilitySnapshot,
@@ -13,10 +16,19 @@ import {
   createDeepSeekProvider,
   createOpenAICompatibleProvider,
   createOpenCodeProvider,
+  type ProviderAuthOptions,
+  type ProviderRequestPolicy,
   type ProviderTransport,
 } from '@inkcube/providers'
 
 export const LLM_SECRET_REF = 'keychain://inkcube/llm'
+
+const DEFAULT_REQUEST_POLICY: LlmRequestPolicy = {
+  timeoutMs: 900_000,
+  catalogTimeoutMs: 30_000,
+  maxRetries: 2,
+  retryDelayMs: 800,
+}
 
 export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
   deepseek: {
@@ -39,6 +51,10 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
       drafter: null,
       reviewer: null,
     },
+    auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
+    headers: {},
+    request: { ...DEFAULT_REQUEST_POLICY },
+    modelOverrides: [],
   },
   openai: {
     provider: 'openai',
@@ -60,6 +76,10 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
       drafter: null,
       reviewer: null,
     },
+    auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
+    headers: {},
+    request: { ...DEFAULT_REQUEST_POLICY },
+    modelOverrides: [],
   },
   anthropic: {
     provider: 'anthropic',
@@ -81,6 +101,10 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
       drafter: null,
       reviewer: null,
     },
+    auth: { scheme: 'x-api-key', header: 'x-api-key', prefix: '' },
+    headers: {},
+    request: { ...DEFAULT_REQUEST_POLICY },
+    modelOverrides: [],
   },
   opencode: {
     provider: 'opencode',
@@ -102,15 +126,36 @@ export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {
       drafter: null,
       reviewer: null,
     },
+    auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
+    headers: {},
+    request: { ...DEFAULT_REQUEST_POLICY },
+    modelOverrides: [],
   },
 }
 
+function cloneDefaults(provider: LlmProviderId): LlmSettings {
+  const defaults = LLM_DEFAULTS[provider]
+  return {
+    ...defaults,
+    models: { ...defaults.models },
+    thinking: { ...defaults.thinking },
+    limits: {
+      drafter: defaults.limits?.drafter ? { ...defaults.limits.drafter } : null,
+      reviewer: defaults.limits?.reviewer ? { ...defaults.limits.reviewer } : null,
+    },
+    auth: defaults.auth ? { ...defaults.auth } : undefined,
+    headers: { ...(defaults.headers ?? {}) },
+    request: { ...(defaults.request ?? DEFAULT_REQUEST_POLICY) },
+    modelOverrides: [],
+  }
+}
+
 export function loadLlmSettings(path: string): LlmSettings {
-  if (!existsSync(path)) return { ...LLM_DEFAULTS.deepseek }
+  if (!existsSync(path)) return cloneDefaults('deepseek')
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<LlmSettings>
     const provider = isProvider(raw.provider) ? raw.provider : 'deepseek'
-    const defaults = LLM_DEFAULTS[provider]
+    const defaults = cloneDefaults(provider)
     return {
       provider,
       baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : defaults.baseUrl,
@@ -138,13 +183,17 @@ export function loadLlmSettings(path: string): LlmSettings {
       stream: raw.stream === true,
       thinking: normalizeThinking(raw.thinking, defaults.thinking),
       limits: normalizeLimits(raw.limits, defaults.limits),
+      auth: normalizeAuth(raw.auth, provider, defaults.auth),
+      headers: normalizeHeaders(raw.headers),
+      request: normalizeRequestPolicy(raw.request, defaults.request),
+      modelOverrides: normalizeModelOverrides(raw.modelOverrides, false),
     }
   } catch {
-    return { ...LLM_DEFAULTS.deepseek }
+    return cloneDefaults('deepseek')
   }
 }
 
-export function saveLlmSettings(path: string, settings: LlmSettings): void {
+export function validateLlmSettings(settings: LlmSettings): LlmSettings {
   if (!isProvider(settings.provider)) {
     throw new InkError('INK_PROJECT_INVALID_FIELD', '未知 LLM provider')
   }
@@ -153,6 +202,9 @@ export function saveLlmSettings(path: string, settings: LlmSettings): void {
   }
   if (!settings.thinking || !THINKING_MODES.has(settings.thinking.mode)) {
     throw new InkError('INK_PROJECT_INVALID_FIELD', '思考模式非法')
+  }
+  if (!isHttpUrl(settings.baseUrl.trim())) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', 'Base URL 必须是 http(s) 地址')
   }
   if (settings.modelsUrl?.trim() && !isHttpUrl(settings.modelsUrl.trim())) {
     throw new InkError('INK_PROJECT_INVALID_FIELD', '模型目录 URL 必须是 http(s) 地址')
@@ -173,8 +225,22 @@ export function saveLlmSettings(path: string, settings: LlmSettings): void {
       )
     }
   }
+  return {
+    ...settings,
+    baseUrl: settings.baseUrl.trim(),
+    modelsUrl: settings.modelsUrl?.trim() ?? '',
+    apiVersion: settings.apiVersion.trim() || '2026-10-21',
+    auth: validateAuth(settings.auth, settings.provider),
+    headers: validateHeaders(settings.headers),
+    request: validateRequestPolicy(settings.request),
+    modelOverrides: validateModelOverrides(settings.modelOverrides),
+  }
+}
+
+export function saveLlmSettings(path: string, settings: LlmSettings): void {
+  const normalized = validateLlmSettings(settings)
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(settings, null, 2), 'utf8')
+  writeFileSync(path, JSON.stringify(normalized, null, 2), 'utf8')
 }
 
 export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
@@ -183,21 +249,61 @@ export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
     : 'https://opencode.ai/inference/go/openai/v1'
 }
 
+export function providerAuth(settings: LlmSettings): ProviderAuthOptions | undefined {
+  const auth = settings.auth
+  if (!auth || auth.scheme === 'none') return auth ? { scheme: 'none' } : undefined
+  const header = auth.header?.trim()
+  if (auth.scheme === 'bearer') {
+    return { scheme: 'bearer', header: header || 'authorization', prefix: auth.prefix ?? 'Bearer ' }
+  }
+  if (auth.scheme === 'x-api-key') {
+    return { scheme: 'api-key', header: header || 'x-api-key', prefix: auth.prefix ?? '' }
+  }
+  if (auth.scheme === 'custom') {
+    return { scheme: 'api-key', header: header || 'authorization', prefix: auth.prefix ?? '' }
+  }
+  return {
+    scheme: 'api-key',
+    header: header || (settings.provider === 'anthropic' ? 'x-api-key' : 'api-key'),
+    prefix: auth.prefix ?? '',
+  }
+}
+
+export function providerRequestPolicy(settings: LlmSettings): ProviderRequestPolicy {
+  const request = settings.request ?? DEFAULT_REQUEST_POLICY
+  return {
+    timeoutMs: request.timeoutMs,
+    catalogTimeoutMs: request.catalogTimeoutMs,
+    maxRetries: request.maxRetries,
+    retryDelayMs: request.retryDelayMs,
+  }
+}
+
+export function llmConfigured(settings: LlmSettings, apiKey: string | undefined): boolean {
+  const scheme = settings.auth?.scheme ?? defaultAuthScheme(settings.provider)
+  return scheme === 'none' || Boolean(apiKey?.trim())
+}
+
 export function createLlmProvider(settings: LlmSettings, apiKey: string): ProviderTransport {
   const modelsUrl = settings.modelsUrl?.trim() || undefined
+  const common = {
+    apiKey,
+    modelsUrl,
+    headers: settings.headers,
+    auth: providerAuth(settings),
+    requestPolicy: providerRequestPolicy(settings),
+  }
   switch (settings.provider) {
     case 'deepseek':
       return createDeepSeekProvider({
-        apiKey,
+        ...common,
         baseUrl: settings.baseUrl,
-        modelsUrl,
         mode: settings.openaiMode,
       })
     case 'openai':
       return createOpenAICompatibleProvider({
-        apiKey,
+        ...common,
         baseUrl: settings.baseUrl,
-        modelsUrl,
         mode: settings.openaiMode,
         maxTokensField:
           settings.maxTokensField === 'max_tokens' ||
@@ -207,16 +313,14 @@ export function createLlmProvider(settings: LlmSettings, apiKey: string): Provid
       })
     case 'anthropic':
       return createAnthropicCompatibleProvider({
-        apiKey,
+        ...common,
         baseUrl: settings.baseUrl,
-        modelsUrl,
         apiVersion: settings.apiVersion,
       })
     case 'opencode':
       return createOpenCodeProvider({
-        apiKey,
+        ...common,
         baseUrl: settings.baseUrl || openCodeBaseUrl(settings.opencodeFamily),
-        modelsUrl,
         family: settings.opencodeFamily,
         apiVersion: settings.apiVersion,
       })
@@ -316,5 +420,339 @@ function normalizeThinking(
         ? raw.budgetTokens
         : null,
     display: raw?.display === 'omitted' ? 'omitted' : 'summarized',
+  }
+}
+
+const AUTH_SCHEMES = new Set<LlmAuthSettings['scheme']>([
+  'bearer',
+  'api-key',
+  'x-api-key',
+  'none',
+  'custom',
+])
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u
+const BLOCKED_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+  'api-key',
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'cookie',
+  'set-cookie',
+  'content-type',
+  'anthropic-version',
+  '__proto__',
+  'prototype',
+  'constructor',
+])
+const UNSAFE_AUTH_HEADERS = new Set([
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'cookie',
+  'set-cookie',
+  'content-type',
+  'anthropic-version',
+  '__proto__',
+  'prototype',
+  'constructor',
+])
+
+function defaultAuthScheme(provider: LlmProviderId): LlmAuthSettings['scheme'] {
+  return provider === 'anthropic' ? 'x-api-key' : 'bearer'
+}
+
+function defaultAuthHeader(provider: LlmProviderId, scheme: LlmAuthSettings['scheme']): string {
+  if (scheme === 'none') return ''
+  if (scheme === 'bearer') return 'authorization'
+  if (scheme === 'x-api-key') return 'x-api-key'
+  if (scheme === 'api-key') return provider === 'anthropic' ? 'x-api-key' : 'api-key'
+  return 'authorization'
+}
+
+function defaultAuthPrefix(scheme: LlmAuthSettings['scheme']): string {
+  return scheme === 'bearer' ? 'Bearer ' : ''
+}
+
+function normalizeAuth(
+  raw: Partial<LlmAuthSettings> | undefined,
+  provider: LlmProviderId,
+  fallback?: LlmAuthSettings,
+): LlmAuthSettings {
+  const scheme =
+    raw?.scheme && AUTH_SCHEMES.has(raw.scheme)
+      ? raw.scheme
+      : (fallback?.scheme ?? defaultAuthScheme(provider))
+  const header =
+    typeof raw?.header === 'string' && raw.header.trim()
+      ? raw.header.trim()
+      : (fallback?.header ?? defaultAuthHeader(provider, scheme))
+  const prefix =
+    typeof raw?.prefix === 'string' ? raw.prefix : (fallback?.prefix ?? defaultAuthPrefix(scheme))
+  return scheme === 'none' ? { scheme, header: '', prefix: '' } : { scheme, header, prefix }
+}
+
+function validateAuth(raw: LlmAuthSettings | undefined, provider: LlmProviderId): LlmAuthSettings {
+  const auth = normalizeAuth(raw, provider)
+  if (auth.scheme === 'none') return { scheme: 'none', header: '', prefix: '' }
+  const header = auth.header?.trim() || defaultAuthHeader(provider, auth.scheme)
+  if (!HEADER_NAME.test(header) || UNSAFE_AUTH_HEADERS.has(header.toLowerCase())) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', `认证头非法：${header}`)
+  }
+  const prefix = auth.prefix ?? ''
+  if (prefix.length > 200 || /[\r\n]/u.test(prefix)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '认证前缀不能包含换行或超过 200 字符')
+  }
+  return { scheme: auth.scheme, header, prefix }
+}
+
+function normalizeHeaders(raw: LlmSettings['headers']): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    const key = name.trim()
+    if (
+      !HEADER_NAME.test(key) ||
+      BLOCKED_HEADERS.has(key.toLowerCase()) ||
+      typeof value !== 'string' ||
+      value.length > 4096 ||
+      /[\r\n]/u.test(value)
+    ) {
+      continue
+    }
+    headers[key] = value
+  }
+  return headers
+}
+
+function validateHeaders(raw: LlmSettings['headers']): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const entries = Object.entries(raw)
+  if (entries.length > 50) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '自定义请求头最多 50 个')
+  }
+  const headers: Record<string, string> = {}
+  for (const [name, value] of entries) {
+    const key = name.trim()
+    if (!HEADER_NAME.test(key)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `请求头名称非法：${name}`)
+    }
+    if (BLOCKED_HEADERS.has(key.toLowerCase())) {
+      throw new InkError(
+        'INK_PROJECT_INVALID_FIELD',
+        `请求头 ${key} 由认证/传输层管理，请在认证设置中配置`,
+      )
+    }
+    if (typeof value !== 'string' || value.length > 4096 || /[\r\n]/u.test(value)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `请求头 ${key} 的值非法`)
+    }
+    headers[key] = value
+  }
+  return headers
+}
+
+function normalizeRequestPolicy(
+  raw: Partial<LlmRequestPolicy> | undefined,
+  fallback: LlmRequestPolicy = DEFAULT_REQUEST_POLICY,
+): LlmRequestPolicy {
+  return {
+    timeoutMs: inRange(raw?.timeoutMs, 5_000, 3_600_000) ? raw.timeoutMs : fallback.timeoutMs,
+    catalogTimeoutMs: inRange(raw?.catalogTimeoutMs, 1_000, 120_000)
+      ? raw.catalogTimeoutMs
+      : fallback.catalogTimeoutMs,
+    maxRetries: inRange(raw?.maxRetries, 0, 5) ? raw.maxRetries : fallback.maxRetries,
+    retryDelayMs: inRange(raw?.retryDelayMs, 100, 10_000)
+      ? raw.retryDelayMs
+      : fallback.retryDelayMs,
+  }
+}
+
+function validateRequestPolicy(raw: LlmRequestPolicy | undefined): LlmRequestPolicy {
+  const value = normalizeRequestPolicy(raw)
+  if (!raw) return value
+  if (!inRange(raw.timeoutMs, 5_000, 3_600_000)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '请求超时必须在 5–3600 秒之间')
+  }
+  if (!inRange(raw.catalogTimeoutMs, 1_000, 120_000)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '模型目录超时必须在 1–120 秒之间')
+  }
+  if (!inRange(raw.maxRetries, 0, 5)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '重试次数必须在 0–5 之间')
+  }
+  if (!inRange(raw.retryDelayMs, 100, 10_000)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '重试退避必须在 100–10000 毫秒之间')
+  }
+  return value
+}
+
+function inRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+}
+
+function normalizeModelOverrides(
+  raw: LlmModelOverride[] | undefined,
+  strict: boolean,
+): LlmModelOverride[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) {
+    if (!strict) return []
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '模型覆盖必须是数组')
+  }
+  if (strict) return validateModelOverrides(raw)
+  const overrides: LlmModelOverride[] = []
+  for (const item of raw) {
+    try {
+      overrides.push(...validateModelOverrides([item]))
+    } catch {
+      // 旧配置里损坏的覆盖项直接忽略，不拖垮整个设置页。
+    }
+  }
+  return overrides
+}
+
+function validateModelOverrides(raw: LlmModelOverride[] | undefined): LlmModelOverride[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '模型覆盖必须是数组')
+  }
+  if (raw.length > 200) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '模型覆盖最多 200 条')
+  }
+  const seen = new Set<string>()
+  return raw.map((item) => {
+    if (!item || typeof item !== 'object') {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '模型覆盖项非法')
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!id || id.length > 200) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', '模型覆盖 id 不能为空')
+    }
+    if (seen.has(id)) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `模型覆盖重复：${id}`)
+    }
+    seen.add(id)
+    const context = optionalInt(item.context, 1, 10_000_000, `${id} 的 context`)
+    const maxOutput = optionalInt(item.maxOutput, 1, 10_000_000, `${id} 的 maxOutput`)
+    if (context !== undefined && maxOutput !== undefined && maxOutput > context) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `${id} 的最大输出必须 ≤ 上下文`)
+    }
+    const efforts =
+      item.reasoningEfforts === undefined
+        ? undefined
+        : Array.isArray(item.reasoningEfforts)
+          ? [...new Set(item.reasoningEfforts)].filter((effort): effort is LlmReasoningEffort =>
+              EFFORTS.has(effort),
+            )
+          : (() => {
+              throw new InkError('INK_PROJECT_INVALID_FIELD', `${id} 的 reasoningEfforts 非法`)
+            })()
+    if (item.supportsThinking === false && efforts && efforts.length > 0) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `${id} 不支持思考时不能声明推理强度`)
+    }
+    const price =
+      item.price === undefined
+        ? undefined
+        : {
+            inputPerMTok: finitePrice(item.price?.inputPerMTok, `${id} 的输入价格`),
+            outputPerMTok: finitePrice(item.price?.outputPerMTok, `${id} 的输出价格`),
+            cacheHitPerMTok: finitePrice(item.price?.cacheHitPerMTok, `${id} 的缓存价格`),
+          }
+    return {
+      id,
+      ...(context !== undefined ? { context } : {}),
+      ...(maxOutput !== undefined ? { maxOutput } : {}),
+      ...(typeof item.supportsTools === 'boolean' ? { supportsTools: item.supportsTools } : {}),
+      ...(typeof item.supportsJson === 'boolean' ? { supportsJson: item.supportsJson } : {}),
+      ...(typeof item.supportsThinking === 'boolean'
+        ? { supportsThinking: item.supportsThinking }
+        : {}),
+      ...(efforts !== undefined ? { reasoningEfforts: efforts } : {}),
+      ...(price ? { price } : {}),
+    }
+  })
+}
+
+function optionalInt(value: unknown, min: number, max: number, label: string): number | undefined {
+  if (value === undefined) return undefined
+  if (!inRange(value, min, max)) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', `${label} 必须在 ${min}–${max} 之间`)
+  }
+  return value
+}
+
+function finitePrice(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', `${label} 非法`)
+  }
+  return Math.round(value * 10_000) / 10_000
+}
+
+/** 模型覆盖优先于实时目录与本地模型表；未收录的模型会补充为用户自定义模型。 */
+export function applyModelOverrides(
+  snapshot: ModelCapabilitySnapshot,
+  overrides: LlmModelOverride[] | undefined,
+): ModelCapabilitySnapshot {
+  if (!overrides?.length) return snapshot
+  const byId = new Map(overrides.map((item) => [item.id, item]))
+  const seen = new Set<string>()
+  const models = snapshot.models.map((model) => {
+    const override = byId.get(model.id)
+    if (!override) return model
+    seen.add(model.id)
+    return mergeModelOverride(model, override)
+  })
+  for (const override of overrides) {
+    if (seen.has(override.id)) continue
+    models.push(newModelFromOverride(override))
+  }
+  return { ...snapshot, models, available: models.map((model) => model.id) }
+}
+
+function mergeModelOverride(
+  base: ModelCapabilitySnapshot['models'][number],
+  override: LlmModelOverride,
+): ModelCapabilitySnapshot['models'][number] {
+  const context = override.context ?? base.context
+  const maxOutput = Math.min(override.maxOutput ?? base.maxOutput, context)
+  const supportsThinking =
+    override.supportsThinking ?? (override.reasoningEfforts ? true : base.supportsThinking)
+  return {
+    ...base,
+    context,
+    maxOutput,
+    supportsTools: override.supportsTools ?? base.supportsTools,
+    supportsJson: override.supportsJson ?? base.supportsJson,
+    supportsThinking,
+    ...(override.reasoningEfforts !== undefined
+      ? { reasoningEfforts: supportsThinking ? override.reasoningEfforts : [] }
+      : supportsThinking === false
+        ? { reasoningEfforts: [] }
+        : {}),
+    price: override.price ?? base.price,
+  }
+}
+
+function newModelFromOverride(
+  override: LlmModelOverride,
+): ModelCapabilitySnapshot['models'][number] {
+  const context = override.context ?? 64_000
+  const supportsThinking = override.supportsThinking ?? Boolean(override.reasoningEfforts?.length)
+  return {
+    id: override.id,
+    context,
+    maxOutput: Math.min(override.maxOutput ?? 8_000, context),
+    supportsTools: override.supportsTools ?? false,
+    supportsJson: override.supportsJson ?? false,
+    supportsThinking,
+    ...(override.reasoningEfforts !== undefined
+      ? { reasoningEfforts: supportsThinking ? override.reasoningEfforts : [] }
+      : {}),
+    price: override.price ?? { inputPerMTok: 2, outputPerMTok: 8, cacheHitPerMTok: 0.04 },
   }
 }
