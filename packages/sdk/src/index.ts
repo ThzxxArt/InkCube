@@ -38,7 +38,7 @@ export interface PluginDefinition {
   name: string
   version: string
   kinds: PluginKind[]
-  apply(ctx: PluginContext): void | Promise<void>
+  apply(ctx: PluginContext, config?: unknown): void | Promise<void>
 }
 
 export interface ToolDefinition {
@@ -84,6 +84,8 @@ export interface GateRuleLike {
   minMatches?: number
   /** pov-absent: 章卡 pov 必须出现在正文中；regex: 默认规则 */
   kind?: 'regex' | 'pov-absent'
+  /** 仅在指定平台项目上求值；为空表示所有平台。 */
+  platforms?: string[]
 }
 
 export interface GateDefinitionLike {

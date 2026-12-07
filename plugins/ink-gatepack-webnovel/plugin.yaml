@@ -1,7 +1,7 @@
 apiVersion: inkcube/v1
 id: ink-plugin-gatepack-webnovel
 name: 网文门控包
-version: 0.1.0
+version: 0.2.0
 kind: [gate, rulepack]
 description: 网文平台禁词提示、质量台合规列与逐章合规视图。
 category: 门控与合规
@@ -14,10 +14,10 @@ engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
 entry:
   host: ./src/index.ts
 permissions:
-  fs: { read: ['$project/outline/**'], write: [] }
-  db: { read: ['chapters', 'gate_result'], write: [] }
   ui: { slots: ['quality.column', 'stage.views'] }
 config:
-  defaults: { minScore: 120, stylePack: cold-suspense, strict: false }
+  defaults:
+    platforms: [fanqie, qidian, qimao, jinjiang]
+    extraWords: []
 trust:
   checksum: 'sha256:dev-placeholder'

@@ -361,6 +361,7 @@ digest: 'sha256:...'
 ### 4.3 可扩展门控（`XG-*`）
 
 - 插件**可以**注册 `advisory` 门控（`XG-<slug>`），**必须**声明 `severity`、`appliesTo: Stage[]`、`evaluate(ctx, artifact): GateFinding[]`。
+- 声明式插件门控规则**可以**声明 `platforms: Platform[]`；声明后仅在项目 `platform` 匹配时求值，未声明时保持全平台。平台作用域只影响该条插件规则，不改变 PG-11 / `R-X-*` 的全平台行为。
 - `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。
 - `XG-*` 的失败**必须**独立成组显示，**不得**与 `PG-*` 混排（避免作者误以为核心规范变了）。
 

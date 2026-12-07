@@ -274,6 +274,15 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await screenshot('13-plugin-detail')
     await page.getByRole('button', { name: '关闭' }).click()
 
+    await go(`/p/${meta.projectId}/plugin/ink-plugin-agent-continuity/continuity-audit-view`)
+    await expect(page.locator('.continuity-view')).toContainText('连续性审计')
+    await expect(page.locator('.continuity-view')).toContainText('锁定设定')
+    await screenshot('21-continuity-audit')
+
+    await go(`/p/${meta.projectId}/plugin/ink-plugin-style-cold-suspense/cold-suspense-style-view`)
+    await expect(page.locator('.style-profile-view')).toContainText('18–26 字')
+    await screenshot('22-style-profile')
+
     await go('/settings')
     await expect(page.locator('.page-header')).toContainText('设置')
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()

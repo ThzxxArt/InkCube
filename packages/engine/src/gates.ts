@@ -54,6 +54,8 @@ export interface PluginGateRule {
   severity?: 'blocking' | 'advisory'
   minMatches?: number
   kind?: 'regex' | 'pov-absent'
+  /** 仅在指定平台项目上求值；为空表示所有平台。 */
+  platforms?: string[]
 }
 
 export interface PluginGateDefinition {
@@ -646,6 +648,12 @@ export function evaluatePluginGates(context: GateContext): GateFinding[] {
   for (const gate of gates) {
     if (!gate.appliesTo.includes(context.stage)) continue
     for (const rule of gate.rules ?? []) {
+      if (
+        rule.platforms?.length &&
+        (!context.project?.platform || !rule.platforms.includes(context.project.platform))
+      ) {
+        continue
+      }
       const severity = rule.severity ?? gate.severity
       if (rule.kind === 'pov-absent') {
         const pov = context.plan?.pov?.trim()

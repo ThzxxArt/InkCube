@@ -434,6 +434,34 @@ describe('15 门控 × 4 夹具', () => {
     expect(report.advisory.some((finding) => finding.code === 'INK_RULEPACK_INVALID')).toBe(true)
   })
 
+  it('插件门控支持平台作用域', () => {
+    const context = baseContext()
+    context.externalGates = [
+      {
+        id: 'XG-test-platform',
+        title: '测试平台作用域',
+        severity: 'advisory',
+        order: 10,
+        appliesTo: ['P3'],
+        rules: [
+          {
+            code: 'R-X-01',
+            pattern: '雾',
+            message: '仅起点生效',
+            platforms: ['qidian'],
+          },
+        ],
+      },
+    ]
+    expect(
+      evaluateGates(context).advisory.some((finding) => finding.gate === 'XG-test-platform'),
+    ).toBe(false)
+    context.project!.platform = 'qidian'
+    expect(
+      evaluateGates(context).advisory.some((finding) => finding.gate === 'XG-test-platform'),
+    ).toBe(true)
+  })
+
   it('插件门控拒绝嵌套量词与超长正则', () => {
     const context = baseContext()
     context.externalGates = [

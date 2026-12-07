@@ -19,6 +19,7 @@
   },
   "include": [
     "packages/**/src/**/*.ts",
+    "plugins/**/*.ts",
     "apps/cli/src/**/*.ts",
     "examples/**/*.ts",
     "scripts/**/*.ts",

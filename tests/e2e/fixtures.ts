@@ -67,11 +67,11 @@ export const test = base.extend({
         {
           id: 'ink-plugin-gatepack-webnovel',
           name: '网文门控包',
-          version: '0.1.0',
+          version: '0.2.0',
           kinds: ['gate', 'rulepack'],
           enabled: true,
           status: 'active',
-          permissions: { fs: { read: [], write: [] }, net: [] },
+          permissions: { ui: { slots: ['quality.column', 'stage.views'] } },
           source: 'builtin',
           path: '/app/resources/plugins/ink-plugin-gatepack-webnovel',
           shadowedCopies: 1,
@@ -86,13 +86,16 @@ export const test = base.extend({
         {
           id: 'ink-plugin-agent-continuity',
           name: '连续性审计',
-          version: '0.1.0',
+          version: '0.2.0',
           kinds: ['agent'],
           enabled: true,
           status: 'active',
-          permissions: { llm: { budget: { maxCallsPerChapter: 1 } } },
+          permissions: {
+            llm: { budget: { maxCallsPerChapter: 10 } },
+            ui: { slots: ['manuscript.right.tab', 'stage.views'] },
+          },
           source: 'builtin',
-          description: '提供连续性审计角色与稿件台审计入口。',
+          description: '连续性审计角色、P6 语义与账本风险仪表盘。',
           category: '智能体',
           tags: ['连续性', '账本'],
           author: 'ThzxxArt',
@@ -102,25 +105,29 @@ export const test = base.extend({
         {
           id: 'ink-plugin-style-cold-suspense',
           name: '冷硬悬疑风格包',
-          version: '0.1.0',
+          version: '0.2.0',
           kinds: ['rulepack', 'theme'],
-          enabled: false,
-          status: 'disabled',
-          permissions: {},
-          source: 'example',
-          description: '冷硬悬疑题材的风格指标与“雾灯”主题令牌。',
+          enabled: true,
+          status: 'active',
+          permissions: { ui: { slots: ['quality.column', 'stage.views', 'theme.tokens'] } },
+          source: 'builtin',
+          description: '冷硬悬疑风格指标、逐章风格视图与“雾灯”主题令牌。',
           category: '风格与主题',
           tags: ['悬疑', '主题'],
-          trust: { status: 'unsigned' },
+          trust: { status: 'placeholder', checksum: 'sha256:dev-placeholder' },
         },
       ]
       const gatepackEnabled = (): boolean =>
         plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.enabled === true
+      const continuityEnabled = (): boolean =>
+        plugins.find((plugin) => plugin.id === 'ink-plugin-agent-continuity')?.enabled === true
+      const styleEnabled = (): boolean =>
+        plugins.find((plugin) => plugin.id === 'ink-plugin-style-cold-suspense')?.enabled === true
       const market = [
         {
           id: 'ink-plugin-gatepack-webnovel',
           name: '网文门控包',
-          version: '0.1.1',
+          version: '0.2.1',
           description: '网文平台门控与规则包，覆盖质量列与禁词检查。',
           author: 'ThzxxArt',
           kinds: ['gate', 'rulepack'],
@@ -129,7 +136,7 @@ export const test = base.extend({
           category: '门控与合规',
           tags: ['网文', '禁词'],
           featured: true,
-          changelog: '0.1.1 · 增加逐章合规视图与质量列说明。',
+          changelog: '0.2.1 · 增加平台作用域与 R-X 全码视图。',
         },
         {
           id: 'ink-plugin-market-continuity',
@@ -358,6 +365,28 @@ export const test = base.extend({
               message: '网文平台禁词命中：赌博',
               gate: 'XG-webnovel-platform',
               exempt: false,
+            },
+            {
+              code: 'R-C-03',
+              severity: 'blocking',
+              message: '锁定字段漂移：沈砚 · 左眼有疤',
+              gate: 'PG-06',
+              anchor: { paragraph: 2, offsetFrom: 0, offsetTo: 4, quote: '沈砚' },
+              exempt: false,
+            },
+            {
+              code: 'SEM-03',
+              severity: 'advisory',
+              message: '同一人物在同一时刻出现在两处',
+              gate: 'PG-06',
+              exempt: true,
+            },
+            {
+              code: 'R-S-02',
+              severity: 'advisory',
+              message: '对话占比 46% 偏离 18%–28%',
+              gate: 'PG-14',
+              exempt: true,
             },
           ],
           exemptions: async () => [],
@@ -726,7 +755,7 @@ export const test = base.extend({
             return plugins
           },
           audit: async (id: string) => [
-            { at: now, action: 'install', pluginId: id, detail: 'v0.1.0' },
+            { at: now, action: 'install', pluginId: id, detail: 'v0.2.0' },
             { at: now, action: 'enable', pluginId: id },
             { at: now, action: 'reload', pluginId: id, detail: '运行时已重新装载' },
           ],
@@ -734,13 +763,27 @@ export const test = base.extend({
             plugins: [
               {
                 id: 'ink-plugin-gatepack-webnovel',
-                version: '0.1.0',
+                version: '0.2.0',
                 status: plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')
                   ?.status,
                 kinds: ['gate', 'rulepack'],
               },
+              {
+                id: 'ink-plugin-agent-continuity',
+                version: '0.2.0',
+                status: plugins.find((plugin) => plugin.id === 'ink-plugin-agent-continuity')
+                  ?.status,
+                kinds: ['agent'],
+              },
+              {
+                id: 'ink-plugin-style-cold-suspense',
+                version: '0.2.0',
+                status: plugins.find((plugin) => plugin.id === 'ink-plugin-style-cold-suspense')
+                  ?.status,
+                kinds: ['rulepack', 'theme'],
+              },
             ],
-            contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 1 },
+            contributions: { tools: 0, agents: 1, gates: 1, stages: 0, ui: 7 },
             details: {
               tools: [],
               agents: [
@@ -761,8 +804,8 @@ export const test = base.extend({
             },
             devMode: false,
           }),
-          contributions: async () =>
-            gatepackEnabled()
+          contributions: async () => [
+            ...(gatepackEnabled()
               ? [
                   {
                     pluginId: 'ink-plugin-gatepack-webnovel',
@@ -776,16 +819,99 @@ export const test = base.extend({
                     id: 'webnovel-compliance-view',
                     title: '平台合规',
                     description:
-                      '查看网文平台禁词 XG-webnovel-platform 的逐章命中、P3/P5 适用范围与质量台入口。',
+                      '查看 R-X-01..09 的逐章命中、目标平台范围、P3/P5 适用范围与质量台入口。',
                     kind: 'page',
                     data: {
+                      panel: 'platform-compliance',
                       gate: 'XG-webnovel-platform',
                       appliesTo: 'P3 / P5',
                       severity: 'advisory',
+                      platforms: 'fanqie、qidian、qimao、jinjiang',
+                      extraWords: 0,
+                      configSource: 'manifest',
                     },
                   },
                 ]
-              : [],
+              : []),
+            ...(continuityEnabled()
+              ? [
+                  {
+                    pluginId: 'ink-plugin-agent-continuity',
+                    slot: 'manuscript.right.tab',
+                    id: 'continuity-auditor',
+                    title: '连续性审计',
+                    description: 'P6 语义与账本审计入口。',
+                    kind: 'panel',
+                    data: { panel: 'continuity-audit', agent: 'continuity', stage: 'P6' },
+                  },
+                  {
+                    pluginId: 'ink-plugin-agent-continuity',
+                    slot: 'stage.views',
+                    id: 'continuity-audit-view',
+                    title: '连续性审计',
+                    description: '按章查看 R-C-01..12 与 SEM-01..05 命中、锁定设定和账本风险。',
+                    kind: 'page',
+                    data: {
+                      panel: 'continuity-audit',
+                      agent: 'continuity',
+                      stage: 'P6',
+                      semantic: 'SEM-01..05',
+                      maxCallsPerChapter: 10,
+                    },
+                  },
+                ]
+              : []),
+            ...(styleEnabled()
+              ? [
+                  {
+                    pluginId: 'ink-plugin-style-cold-suspense',
+                    slot: 'quality.column',
+                    id: 'cold-suspense-style',
+                    title: '风格偏差',
+                    description: '冷硬悬疑 8 项风格指标。',
+                    kind: 'badge',
+                    data: { stylePack: 'cold-suspense', tolerance: 2 },
+                  },
+                  {
+                    pluginId: 'ink-plugin-style-cold-suspense',
+                    slot: 'stage.views',
+                    id: 'cold-suspense-style-view',
+                    title: '冷硬悬疑风格',
+                    description: '查看 R-S-01..08 的逐章偏差、风格包目标区间与稿件台入口。',
+                    kind: 'page',
+                    data: {
+                      panel: 'style-profile',
+                      stylePack: 'cold-suspense',
+                      tolerance: 2,
+                      sentenceMin: 18,
+                      sentenceMax: 26,
+                      dialogueMin: 0.18,
+                      dialogueMax: 0.28,
+                      idiomMin: 2,
+                      idiomMax: 6,
+                      rhetoricMin: 3,
+                      rhetoricMax: 7,
+                      shortRunMin: 0.25,
+                      shortRunMax: 0.4,
+                      paragraphMin: 60,
+                      paragraphMax: 110,
+                    },
+                  },
+                  {
+                    pluginId: 'ink-plugin-style-cold-suspense',
+                    slot: 'theme.tokens',
+                    id: 'cold-suspense-theme',
+                    title: '冷硬悬疑 · 雾灯',
+                    description: '低饱和雾灯主题令牌。',
+                    kind: 'theme',
+                    tokens: {
+                      '--ink-accent': '#C8A15A',
+                      '--ink-accent-2': '#6E8FA8',
+                    },
+                  },
+                ]
+              : []),
+          ],
         },
         pipeline: {
           onProgress: (listener: (event: unknown) => void) => {

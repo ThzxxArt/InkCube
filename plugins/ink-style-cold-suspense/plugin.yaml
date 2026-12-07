@@ -1,9 +1,9 @@
 apiVersion: inkcube/v1
 id: ink-plugin-style-cold-suspense
 name: 冷硬悬疑风格包
-version: 0.1.0
+version: 0.2.0
 kind: [rulepack, theme]
-description: 冷硬悬疑题材的风格指标与“雾灯”主题令牌。
+description: 冷硬悬疑风格指标、质量台偏差列、逐章风格视图与“雾灯”主题令牌。
 category: 风格与主题
 tags: [悬疑, 风格包, 主题]
 homepage: 'https://github.com/ThzxxArt/InkCube'
@@ -14,8 +14,7 @@ engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
 entry:
   host: ./src/index.ts
 permissions:
-  fs: { read: ['$plugin/**'], write: [] }
-  ui: { slots: ['theme.tokens'] }
+  ui: { slots: ['quality.column', 'stage.views', 'theme.tokens'] }
 config:
   defaults: { tolerance: 2.0 }
 trust:

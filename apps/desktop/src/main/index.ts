@@ -559,7 +559,11 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
     if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
       throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
     }
-    const info = await pluginKernel.loader.installSandboxed(parsed.manifest, parsed.entryPath)
+    const info = await pluginKernel.loader.installSandboxed(
+      parsed.manifest,
+      parsed.entryPath,
+      parsed.manifest.config?.defaults,
+    )
     pluginRuntimeInfo.set(plugin.id, info)
     if (info.status === 'failed') {
       appendPluginAudit('load-failed', plugin.id, info.error ?? '运行时装载失败')

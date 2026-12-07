@@ -1,6 +1,6 @@
 {
   "name": "inkcube",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "InkCube（墨方）— 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用",
   "private": true,
   "type": "module",

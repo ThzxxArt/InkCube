@@ -56,6 +56,16 @@ for (const dir of pluginDirs) {
   if (typeof manifest.id !== 'string' || !/^ink-plugin-[a-z0-9-]{2,40}$/.test(manifest.id)) {
     errors.push(`${label} id 不合规`)
   }
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'plugins', dir, 'package.json'), 'utf8')) as {
+      version?: unknown
+    }
+    if (pkg.version !== manifest.version) {
+      errors.push(`${label} package.json 版本 ${String(pkg.version)} 与 plugin.yaml 不一致`)
+    }
+  } catch (error) {
+    errors.push(`${label} package.json 无法解析：${String(error)}`)
+  }
   const kinds = manifest.kind
   if (!Array.isArray(kinds)) errors.push(`${label} kind 必须是数组`)
   else {

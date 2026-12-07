@@ -2,7 +2,9 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton } from 'naive-ui'
+import ContinuityAuditView from '@/components/ContinuityAuditView.vue'
 import PlatformComplianceView from '@/components/PlatformComplianceView.vue'
+import StyleProfileView from '@/components/StyleProfileView.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 
@@ -28,10 +30,18 @@ const active = computed(() => {
   )
 })
 const dataEntries = computed(() => Object.entries(active.value?.data ?? {}))
+const panel = computed(() => String(active.value?.data?.panel ?? ''))
 const isCompliance = computed(
   () =>
+    panel.value === 'platform-compliance' ||
     active.value?.data?.gate === 'XG-webnovel-platform' ||
     active.value?.id === 'webnovel-compliance-view',
+)
+const isContinuity = computed(
+  () => panel.value === 'continuity-audit' || active.value?.id === 'continuity-audit-view',
+)
+const isStyle = computed(
+  () => panel.value === 'style-profile' || active.value?.id === 'cold-suspense-style-view',
 )
 </script>
 
@@ -74,6 +84,12 @@ const isCompliance = computed(
       </aside>
       <section v-if="isCompliance && active" class="compliance-shell">
         <PlatformComplianceView :view="active" />
+      </section>
+      <section v-else-if="isContinuity && active" class="compliance-shell">
+        <ContinuityAuditView :view="active" />
+      </section>
+      <section v-else-if="isStyle && active" class="compliance-shell">
+        <StyleProfileView :view="active" />
       </section>
       <section v-else-if="active" class="panel">
         <div class="panel-head">

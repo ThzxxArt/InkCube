@@ -373,8 +373,22 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
       chain.pluginsReloaded.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')?.status,
     ).toBe('active')
     expect(chain.contributionsReloaded.some((entry) => entry.slot === 'stage.views')).toBe(true)
-    expect(chain.contributionsOff.some((entry) => entry.slot === 'quality.column')).toBe(false)
-    expect(chain.contributionsOff.some((entry) => entry.slot === 'stage.views')).toBe(false)
+    expect(
+      chain.contributionsOff.some((entry) => entry.pluginId === 'ink-plugin-gatepack-webnovel'),
+    ).toBe(false)
+    // 禁用网文包不应影响其它内置插件：风格包仍保留质量列与一级视图。
+    expect(
+      chain.contributionsOff.some(
+        (entry) =>
+          entry.pluginId === 'ink-plugin-style-cold-suspense' && entry.slot === 'quality.column',
+      ),
+    ).toBe(true)
+    expect(
+      chain.contributionsOff.some(
+        (entry) =>
+          entry.pluginId === 'ink-plugin-style-cold-suspense' && entry.slot === 'stage.views',
+      ),
+    ).toBe(true)
     expect(chain.pluginsOn.details?.gates.length).toBeGreaterThan(0)
     expect(chain.market.length).toBeGreaterThan(0)
     expect(chain.search.length).toBeGreaterThan(0)

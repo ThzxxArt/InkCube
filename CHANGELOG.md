@@ -6,6 +6,32 @@
 
 （暂无）
 
+## [0.1.5] - 2026-12-07
+
+### Changed
+
+- **网文门控包 0.2.0**：按 `plugin.yaml` 的 `config.defaults.platforms` 生成平台作用域，支持 `extraWords` 安全转义追加；门控规则新增 `platforms` 过滤，非目标平台自动跳过；质量列与一级视图展示平台范围、配置来源与额外词数；平台合规页从只看 R-X-01 扩展为 R-X-01..09，并列出逐码命中数。
+- **连续性审计 0.2.0**：新增 `stage.views` 连续性仪表盘，按章展示 R-C-01..12、SEM-01..05 与 PG-06 命中、锁定设定清单、活跃/逾期伏笔；Agent 预算由插件清单 `maxCallsPerChapter` / `maxTokensPerChapter` / `temperature` 驱动，不再写死。
+- **冷硬悬疑风格包 0.2.0**：新增质量台“风格偏差”列与 `stage.views` 风格仪表盘，展示 R-S-01..08 逐章偏差、6 项目标区间、风格包 ID 与容差；主题令牌保持不变。
+- **内置插件版本**：三个内置插件统一升至 `0.2.0`，`resources/plugin-registry.json` 同步；`package.json` 与 `plugin.yaml` 版本由 `check:contract` 强制一致。
+- **插件清单配置真正生效**：主进程装载沙箱插件时传入 `manifest.config.defaults`；此前内置插件的 `config` 只存在于 YAML，沙箱永远拿到 `undefined`。
+- **权限最小化**：移除网文包未使用的 `fs.read`、连续性审计未使用的 `db.read`、风格包未使用的 `fs.read`；安装时不再触发无意义授权。
+- **类型与契约**：`tsconfig.json` 纳入 `plugins/**/*.ts`，内置插件源码进入类型检查；`check:contract` 增加版本一致性校验。
+
+### Fixed
+
+- **平台门控误作用**：插件声明式门控新增 `platforms` 作用域；未声明时保持全平台，声明后只在匹配项目平台求值。
+- **内置插件“只注册不工作”**：连续性审计与风格包此前只有静态质量列/页签，现在有真实逐章数据页；网文包的平台范围与额外词表也不再是死配置。
+- **插件配置死字段**：移除网文包与连续性审计中与实际逻辑不一致的旧默认值（`minScore/stylePack/strict`、`everyNChapters/strictCross`），改为当前实现真正消费的字段。
+
+### Tests
+
+- 新增 `tests/plugins/builtins.spec.ts`：验证网文包平台作用域/词表转义/配置来源、连续性 Agent 预算、风格包目标区间与容差。
+- 新增插件门控平台作用域单测与 ReDoS 防护回归。
+- 新增 Chromium E2E：连续性审计页、风格页；平台合规页增加平台范围与配置来源断言；插件详情权限收敛为 UI 插槽。
+- Electron 页面基线增至 **22 张**，新增连续性审计页与风格页截图；禁用网文包时断言其它内置插件贡献点仍保留。
+- 测试基线：**514 个 Vitest / 66 文件**；**45 个 Chromium E2E**（33 交互 + 12 视觉）；真实 Electron 4 个；覆盖率语句 96.14% / 分支 89.22% / 函数 97.38% / 行 97.18%。
+
 ## [0.1.4] - 2026-12-07
 
 ### Changed
@@ -264,7 +290,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.5
 [0.1.4]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.4
 [0.1.3]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.3
 [0.1.2]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.2

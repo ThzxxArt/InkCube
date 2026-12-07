@@ -375,7 +375,8 @@ test('禁用插件后侧边栏入口与插件页面下线', async ({ page }) => 
     window.location.hash = '#/p/demo-wugang/command'
   })
   await page.waitForSelector('.page-header')
-  await expect(page.locator('.plugin-nav-item')).toHaveCount(0)
+  await expect(page.locator('.plugin-nav-item')).toHaveCount(2)
+  await expect(page.locator('.plugin-nav-item', { hasText: '平台合规' })).toHaveCount(0)
 
   await page.evaluate(() => {
     window.location.hash =
@@ -392,11 +393,39 @@ test('平台合规视图展示逐章命中与处理入口', async ({ page }) => 
   await expect(page.locator('.page-header')).toContainText('平台合规')
   await expect(page.locator('.compliance-explain')).toContainText('P3 初稿与 P5 修订')
   await expect(page.locator('.compliance-stats')).toContainText('命中章节')
+  await expect(page.locator('.compliance-stats')).toContainText('平台范围')
+  await expect(page.locator('.compliance-stats')).toContainText('fanqie、qidian')
+  await expect(page.locator('.compliance-stats')).toContainText('清单配置')
   await expect(page.locator('.compliance-table')).toContainText('#004')
   await expect(page.locator('.compliance-table')).toContainText('R-X-01')
   await expect(page.locator('.compliance-table')).toContainText('平台禁词')
   await page.getByRole('button', { name: '打开稿件台' }).first().click()
   await expect(page.locator('.ink-editor-content')).toBeVisible()
+})
+
+test('连续性审计视图展示 R-C / SEM 命中与锁定设定', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-agent-continuity/continuity-audit-view')
+  await page.waitForSelector('.continuity-view')
+  await expect(page.locator('.page-header')).toContainText('连续性审计')
+  await expect(page.locator('.compliance-stats')).toContainText('锁定设定')
+  await expect(page.locator('.compliance-explain')).toContainText('SEM-01..05')
+  await expect(page.locator('.compliance-explain')).toContainText('本章最多 10 次调用')
+  await expect(page.locator('.compliance-table')).toContainText('R-C-03')
+  await expect(page.locator('.compliance-table')).toContainText('SEM-03')
+  await expect(page.locator('.continuity-view')).toContainText('左眼有疤')
+  await page.getByRole('button', { name: '打开稿件台' }).first().click()
+  await expect(page.locator('.ink-editor-content')).toBeVisible()
+})
+
+test('冷硬悬疑风格视图展示目标区间与 R-S 偏差', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/plugin/ink-plugin-style-cold-suspense/cold-suspense-style-view')
+  await page.waitForSelector('.style-profile-view')
+  await expect(page.locator('.page-header')).toContainText('冷硬悬疑风格')
+  await expect(page.locator('.compliance-stats')).toContainText('容差')
+  await expect(page.locator('.style-target-grid')).toContainText('18–26 字')
+  await expect(page.locator('.style-target-grid')).toContainText('18%–28%')
+  await expect(page.locator('.compliance-table')).toContainText('R-S-02')
+  await expect(page.locator('.compliance-table')).toContainText('对话占比 46%')
 })
 
 test('插件直达旧视图不会串到其它插件页', async ({ page }) => {
@@ -414,8 +443,8 @@ test('插件市场支持搜索、分类与更新提示', async ({ page }) => {
   await page.locator('.plugin-tabs .n-tabs-tab', { hasText: '插件市场' }).click()
   await expect(page.getByPlaceholder('搜索市场插件、作者或标签')).toBeVisible()
   const marketCard = page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' })
-  await expect(marketCard).toContainText('更新到 v0.1.1')
-  await marketCard.getByRole('button', { name: '更新到 v0.1.1' }).click()
+  await expect(marketCard).toContainText('更新到 v0.2.1')
+  await marketCard.getByRole('button', { name: '更新到 v0.2.1' }).click()
   await expect(page.locator('.n-message').last()).toContainText('已更新')
   await page.getByPlaceholder('搜索市场插件、作者或标签').fill('节奏')
   await expect(page.locator('.market-card', { hasText: '对话节奏助手' })).toBeVisible()
@@ -438,7 +467,7 @@ test('插件详情展示权限解释与校验状态', async ({ page }) => {
   const modal = page.locator('.plugin-detail-modal')
   await expect(modal).toContainText('校验与权限')
   await expect(modal).toContainText('开发校验')
-  await expect(modal).toContainText('调用模型（每章 ≤ 1 次）')
+  await expect(modal).toContainText('调用模型（每章 ≤ 10 次）')
   await expect(modal).toContainText('连续性审计')
 })
 
@@ -551,7 +580,11 @@ test('稿件台历史版本与豁免弹窗可打开', async ({ page }) => {
   await page.waitForSelector('.revision-modal')
   await expect(page.locator('.revision-content')).toContainText('雾把码头吃掉了')
   await page.locator('.revision-modal').getByRole('button', { name: '关闭' }).click()
-  await page.getByRole('button', { name: '申请豁免' }).click()
+  await page
+    .locator('.issue-card', { hasText: 'R-F-06' })
+    .first()
+    .getByRole('button', { name: '申请豁免' })
+    .click()
   await page.waitForSelector('.snapshot-modal')
   await expect(page.locator('.snapshot-modal')).toContainText('R-F-06')
 })

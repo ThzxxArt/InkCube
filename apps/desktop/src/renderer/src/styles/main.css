@@ -2815,6 +2815,36 @@ html {
   background: color-mix(in srgb, var(--ink-warn, #c8a15a) 7%, var(--ink-bg-1));
 }
 
+.compliance-codes {
+  margin: 8px 0;
+}
+
+.style-target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px;
+}
+
+.style-target {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-1);
+}
+
+.style-target span {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.style-target strong {
+  font-family: var(--ink-font-mono, monospace);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .compliance-explain-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));

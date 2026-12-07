@@ -18,10 +18,21 @@ const PAGE_SIZE = 60
 const gateId = computed(() => String(props.view.data?.gate ?? 'XG-webnovel-platform'))
 const appliesTo = computed(() => String(props.view.data?.appliesTo ?? 'P3 / P5'))
 const severity = computed(() => String(props.view.data?.severity ?? 'advisory'))
+const platforms = computed(() =>
+  String(props.view.data?.platforms ?? projectStore.activeProject?.platform ?? '—'),
+)
+const configSource = computed(() => String(props.view.data?.configSource ?? 'builtin'))
 
 const checked = computed(() => rows.value.length)
 const hitRows = computed(() => rows.value.filter((row) => row.hits.length > 0))
 const hitCount = computed(() => rows.value.reduce((sum, row) => sum + row.hits.length, 0))
+const codeCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const row of rows.value) {
+    for (const hit of row.hits) counts.set(hit.code, (counts.get(hit.code) ?? 0) + 1)
+  }
+  return [...counts.entries()].sort(([left], [right]) => left.localeCompare(right))
+})
 
 async function load(): Promise<void> {
   if (!window.ink || !projectId.value || loading.value) return
@@ -38,8 +49,8 @@ async function load(): Promise<void> {
           ...row,
           hits: issues.filter(
             (issue) =>
+              /^R-X-\d{2}$/u.test(issue.code) ||
               issue.gate === gateId.value ||
-              issue.code === 'R-X-01' ||
               issue.message.includes('平台禁词'),
           ),
         }
@@ -86,12 +97,20 @@ onMounted(() => {
       <article class="compliance-stat" :class="{ warn: hitCount > 0 }">
         <span>命中条数</span>
         <strong>{{ hitCount }}</strong>
-        <em>R-X-01 平台禁词</em>
+        <em>R-X-01..09</em>
       </article>
       <article class="compliance-stat">
         <span>门控</span>
         <strong class="mono">{{ gateId }}</strong>
         <em>{{ appliesTo }} · {{ severity }}</em>
+      </article>
+      <article class="compliance-stat">
+        <span>平台范围</span>
+        <strong class="mono">{{ platforms }}</strong>
+        <em
+          >{{ configSource === 'manifest' ? '清单配置' : '内置默认' }} ·
+          {{ codeCounts.length }} 类命中</em
+        >
       </article>
     </div>
 
@@ -115,8 +134,8 @@ onMounted(() => {
           <h3>什么时候检查</h3>
           <p>
             在 P3 初稿与 P5 修订后，插件按
-            <span class="mono">R-X-01</span>
-            检查平台禁词，并以
+            <span class="mono">R-X-01..09</span>
+            检查平台禁词与合规风险，并以
             <strong>{{ severity }}</strong>
             级别写入质量结果；不会单独阻断归档。
           </p>
@@ -143,6 +162,11 @@ onMounted(() => {
         <h2>逐章结果</h2>
         <span class="ink-muted">
           最近 {{ checked }} / {{ totalChapters }} 章 · 命中 {{ hitRows.length }} 章
+        </span>
+      </div>
+      <div v-if="codeCounts.length" class="entity-chip-row compliance-codes">
+        <span v-for="[code, count] in codeCounts" :key="code" class="ink-chip">
+          {{ code }} · {{ count }}
         </span>
       </div>
       <p v-if="error" class="panel-note ink-danger">{{ error }}</p>
