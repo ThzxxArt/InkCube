@@ -5,7 +5,7 @@ modelRole: planner
 brief: briefs/P1.yaml
 allowedTools: [ledger.read, worldbook.read, outline.write]
 temperature: 1.0
-maxOutputTokens: 48000
-budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 96000 }
+maxOutputTokens: 192000
+budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 768000 }
 outputSchema: schemas/agent.json
 onFailure: retry(2, exponential)

@@ -733,7 +733,7 @@ export function buildRoleRequest(
     options.reservedOut ??
     Math.max(4000, Math.min(16_000, Math.round(input.settings.wordsMax * 1.2)))
   const assembly = assembleContext(blocks, {
-    totalTokens: options.contextTokens ?? 64_000,
+    totalTokens: options.contextTokens ?? 256_000,
     reservedOut,
     fixedPrefix: system,
     fixedPrefixId: 'role_rules',

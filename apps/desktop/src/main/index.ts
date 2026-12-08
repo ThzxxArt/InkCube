@@ -113,6 +113,8 @@ import {
   assembleContext,
   fetchMarketIndex,
   parseMarketIndex,
+  isRetryableEmptyOutput,
+  planEmptyOutputRetry,
   readProjectExport,
   restoreProjectBundle,
   splitManuscript,
@@ -1497,10 +1499,11 @@ function modelCapabilitiesPath(): string {
 }
 
 function fallbackCapability(id: string): ModelCapability {
+  // 未探测到能力时按“足够跑完整章”的保守大值兜底；模型真实上限仍由探测/配置覆盖。
   return {
     id,
-    context: 64_000,
-    maxOutput: 8000,
+    context: 1_000_000,
+    maxOutput: 384_000,
     supportsTools: false,
     supportsJson: false,
     supportsThinking: false,
@@ -1566,7 +1569,7 @@ function limitForModel(modelId: string, role: 'drafter' | 'reviewer'): LlmModelL
   const model = rawModelCapabilitySnapshot().models.find((item) => item.id === modelId)
   return model
     ? { context: model.context, maxOutput: model.maxOutput }
-    : { context: 64_000, maxOutput: 8000 }
+    : { context: 1_000_000, maxOutput: 384_000 }
 }
 
 function limitForAnyModel(modelId: string): LlmModelLimit {
@@ -1585,7 +1588,7 @@ function limitForAnyModelWithSettings(modelId: string, settings: LlmSettings): L
   )
   return capability
     ? { context: capability.context, maxOutput: capability.maxOutput }
-    : { context: 64_000, maxOutput: 8000 }
+    : { context: 1_000_000, maxOutput: 384_000 }
 }
 
 /** 设置页覆盖只作用于当前选中的执笔/评审模型，不改写原始探测快照。 */
@@ -1888,17 +1891,78 @@ function createNightModel(
       }
       try {
         hooks?.onCallStart?.(prompt.purpose)
-        const response = await provider.complete({
-          model,
-          messages,
-          temperature,
-          maxTokens,
-          stream: settings.stream,
-          thinking: settings.thinking,
-          includeEffort: modelSupportsEffort(model),
-          signal,
-          ...(hooks?.onDelta ? { onDelta: hooks.onDelta } : {}),
-        })
+        let response: Awaited<ReturnType<typeof provider.complete>> | undefined
+        let attemptMaxTokens = maxTokens
+        let attemptThinking = settings.thinking
+        let attemptStream = settings.stream
+        let lastEmptyError: unknown
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            response = await provider.complete({
+              model,
+              messages,
+              temperature,
+              maxTokens: attemptMaxTokens,
+              stream: attemptStream,
+              thinking: attemptThinking,
+              includeEffort: modelSupportsEffort(model),
+              signal,
+              // 重试改为非流式；不再挂 onDelta，避免把 stream 又强制打开。
+              ...(attempt === 1 && hooks?.onDelta ? { onDelta: hooks.onDelta } : {}),
+            })
+            if (attempt > 1 && run) {
+              workspace.traceAppend(trace!.projectId, run.id, 'inject', {
+                kind: 'empty_output_retry_success',
+                attempt,
+                maxOutputTokens: attemptMaxTokens,
+                thinking: attemptThinking,
+              })
+            }
+            break
+          } catch (error) {
+            lastEmptyError = error
+            if (controller?.signal.aborted === true) throw error
+            const retry = planEmptyOutputRetry({
+              error,
+              attempt,
+              maxTokens: attemptMaxTokens,
+              maxOutputTokens: limit.maxOutput,
+              thinking: attemptThinking,
+            })
+            if (!retry) {
+              if (isRetryableEmptyOutput(error)) {
+                throw new InkError(
+                  'INK_LLM_OUTPUT_TRUNCATED',
+                  '模型连续 3 次未返回正文（思考可能占满输出预算）；已自动提高输出上限重试，仍未恢复，请检查模型输出上限或减少思考长度',
+                  error instanceof InkError ? error.details : undefined,
+                )
+              }
+              throw error
+            }
+            if (run) {
+              workspace.traceAppend(trace!.projectId, run.id, 'error', {
+                message: error instanceof Error ? error.message : String(error),
+                code: error instanceof InkError ? error.code : 'INK_LLM_OUTPUT_TRUNCATED',
+                details: error instanceof InkError ? (error.details ?? null) : null,
+                retry: {
+                  attempt: retry.attempt,
+                  maxOutputTokens: retry.maxTokens,
+                  thinking: retry.thinking,
+                  stream: retry.stream,
+                  reason: retry.reason,
+                },
+              })
+            }
+            attemptMaxTokens = retry.maxTokens
+            attemptThinking = retry.thinking
+            attemptStream = retry.stream
+          }
+        }
+        if (!response) {
+          throw lastEmptyError instanceof Error
+            ? lastEmptyError
+            : new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型未返回正文')
+        }
         const price = prices.get(model) ?? FALLBACK_PRICE
         const input = response.usage?.promptTokens ?? 0
         const output = response.usage?.completionTokens ?? 0

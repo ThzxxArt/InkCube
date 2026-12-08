@@ -516,8 +516,8 @@ buildRoleRequest(role, input, options) => {
   brief: briefs/P3.yaml
   allowedTools: ['ledger.read', 'worldbook.read', 'summary.read', 'chapter.write']
   temperature: 1.4
-  maxOutputTokens: 64000
-  budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 128000 }
+  maxOutputTokens: 256000
+  budget: { maxCallsPerChapter: 2, maxTokensPerChapter: 512000 }
   outputSchema: schemas/draft.json
   onFailure: retry(2, backoff=exponential)
 

@@ -5,7 +5,7 @@ modelRole: reviewer
 brief: briefs/P4.yaml
 allowedTools: [chapter.read, rules.lint, machine.score]
 temperature: 0.2
-maxOutputTokens: 48000
-budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 256000 }
+maxOutputTokens: 256000
+budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 1000000 }
 outputSchema: schemas/agent.json
 onFailure: retry(2, exponential)

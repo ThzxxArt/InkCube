@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-570%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.99%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.17-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-575%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-96.00%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.18-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.17**：角色上下文与规则包重构——67 条机检码全部补齐详细要求，新增 36 条模型叙事规则与消费方矩阵；每个角色按职责拿到前两章正文、近 5 章摘要、handoff、账本与当前正文；稳定规则进 system，章情数据进 user。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.18**：长思考流水线稳定性修复——默认思考预算提升到 128k/192k，未知模型兜底 1M/384k 输出，Agent 输出上限整体放大；空输出时保持用户 thinking 设置不变，自动提高 max_tokens 并以非流式重试，P4 不再因思考吃满预算直接报“模型返回空内容”。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -318,7 +318,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（570 个 / 72 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（575 个 / 73 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -382,13 +382,22 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **570 个测试 / 72 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.99%** / 分支 **89.55%** / 函数 **97.63%** / 行 **97.12%** |
+| Vitest | **575 个测试 / 73 个文件**，全部通过 |
+| 覆盖率 | 语句 **96.00%** / 分支 **89.54%** / 函数 **97.64%** / 行 **97.12%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.18 长思考流水线稳定性修复（2026-12-08）：**
+
+- **默认预算放大**：思考地板 128k（default/high/medium）、xhigh 128k、max 192k；未知模型兜底 1M 上下文 / 384k 输出。
+- **Agent 上限放大**：drafter/reviewer/continuity/outliner 256k，showrunner/worldsmith/planner 192k；单章 token 上限 512k–1.5M。
+- **空输出自动恢复**：保持用户 thinking 设置不变，自动提高 max_tokens（首次至少 64k，之后翻倍到模型上限）并改用非流式重试，最多 3 次。
+- **轨迹记录**：每次重试记录 finishReason、reasoningChars、下一次输出预算与结果；成功/失败都可追溯。
+- **P4 真实回归**：`deepseek-flash`、thinking=auto、stream=true，`maxOutputTokens=133000`，返回 1661 字 JSON，`finishReason=stop`，空输出重试 0 次。
+- **测试**：575 个 Vitest / 73 文件；68 个 Chromium E2E；真实 Electron 4 个；覆盖率 96.00% / 89.54% / 97.64% / 97.12%。
 
 **v0.1.17 角色上下文与规则包重构（2026-12-08）：**
 
@@ -592,7 +601,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.17** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.18** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

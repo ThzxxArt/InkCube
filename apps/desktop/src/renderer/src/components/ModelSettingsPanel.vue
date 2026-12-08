@@ -79,8 +79,8 @@ const overrideModal = ref(false)
 const overrideEditingId = ref<string | null>(null)
 const overrideForm = ref({
   id: '',
-  context: 64000,
-  maxOutput: 8000,
+  context: 1_000_000,
+  maxOutput: 384_000,
   supportsTools: true,
   supportsJson: true,
   supportsThinking: true,
@@ -630,8 +630,8 @@ function openOverride(model?: ModelCapability): void {
   overrideEditingId.value = model?.id ?? null
   overrideForm.value = {
     id: existing?.id ?? model?.id ?? '',
-    context: existing?.context ?? model?.context ?? 64000,
-    maxOutput: existing?.maxOutput ?? model?.maxOutput ?? 8000,
+    context: existing?.context ?? model?.context ?? 1_000_000,
+    maxOutput: existing?.maxOutput ?? model?.maxOutput ?? 384_000,
     supportsTools: existing?.supportsTools ?? model?.supportsTools ?? true,
     supportsJson: existing?.supportsJson ?? model?.supportsJson ?? true,
     supportsThinking: existing?.supportsThinking ?? model?.supportsThinking ?? true,

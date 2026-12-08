@@ -45,7 +45,8 @@ export interface ModelBudget {
   totalTokens: number
 }
 
-const MAX_REASONING_TOKENS = 64_000
+// 思考长度可能达到十几万字；上限必须给足，避免 reasoning 吃满后正文为空。
+const MAX_REASONING_TOKENS = 192_000
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -127,15 +128,15 @@ export function reasoningOutputBudget(input: ModelBudgetInput): number {
   const effort = input.reasoningEffort ?? 'default'
   const floor =
     effort === 'max'
-      ? 48_000
+      ? 192_000
       : effort === 'xhigh'
-        ? 20_000
+        ? 128_000
         : effort === 'high' || effort === 'medium' || effort === 'default'
-          ? 12_000
+          ? 128_000
           : effort === 'low'
-            ? 6_000
+            ? 32_000
             : effort === 'minimal'
-              ? 4_000
+              ? 16_000
               : 0
   if (floor === 0) return 0
   // 大规模产物（如 50 章章卡）允许推理随规模略增，但设硬上限。

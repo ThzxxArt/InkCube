@@ -65,9 +65,9 @@ export interface ContextAssembly {
 }
 
 export interface AssembleContextOptions {
-  /** 模型上下文总预算，默认 64000 token */
+  /** 模型上下文总预算，默认 256000 token */
   totalTokens?: number
-  /** 预留给输出的 token，默认 12000 */
+  /** 预留给输出的 token，默认 128000 */
   reservedOut?: number
   /**
    * 稳定前缀（通常是 system prompt）。它不进入 user prompt，但与 user 块共享
@@ -78,8 +78,8 @@ export interface AssembleContextOptions {
   fixedPrefixSource?: string
 }
 
-const DEFAULT_TOTAL_TOKENS = 64_000
-const DEFAULT_RESERVED_OUT = 12_000
+const DEFAULT_TOTAL_TOKENS = 256_000
+const DEFAULT_RESERVED_OUT = 128_000
 
 /**
  * 保守估算：中文按 1 字 ≈ 1 token，英文按 4 字符 ≈ 1 token。

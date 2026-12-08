@@ -6,6 +6,37 @@
 
 （暂无）
 
+## [0.1.18] - 2026-12-08
+
+### Added
+
+- **空输出自动恢复**：模型只返回 reasoning、content 为空时，主进程保持用户思考设置不变，自动提高 `max_tokens`（首次至少 64k，之后继续翻倍到模型上限）并改用非流式重试，最多 3 次。
+- **重试轨迹**：每次空输出重试在轨迹中记录失败原因、原 finishReason、reasoningChars、下一次输出预算与重试结果；成功后在 run 中保留恢复记录。
+- **P4 稳定性回归**：真实 `deepseek-flash` P4 调用在 thinking=auto、stream=true 下返回 1661 字 JSON，`finishReason=stop`，无空输出、无重试。
+
+### Changed
+
+- **默认输出预算整体放大**：思考地板从 12k 提升到 128k（default/high/medium），xhigh 128k、max 192k；最大思考预算上限从 64k 提升到 192k。
+- **未知模型兜底放大**：未探测/未配置模型从 64k 上下文 / 8k 输出提升到 1M 上下文 / 384k 输出，避免默认能力表先卡死流水线。
+- **Agent 输出上限放大**：drafter 256k / reviewer 256k / continuity 256k / outliner 256k / showrunner 192k / worldsmith 192k / planner 192k / caster 128k；单章 token 上限同步提高到 512k–1.5M。
+- **上下文默认放大**：上下文装配默认总预算 256k、预留输出 128k；角色上下文默认 256k。
+- **模型设置兜底放大**：手动新增模型覆盖时默认 1M 上下文 / 384k 输出。
+- **恢复策略不篡改设置**：不在重试中把 thinking auto/on 改成 off；只增加输出预算，尊重用户配置。
+
+### Fixed
+
+- P4 模型思考十几万字后把 `max_tokens` 占满、`content` 为空，流水线直接报“模型返回空内容”的问题。
+- 未探测模型默认 8k 输出，长思考/长正文必然被截断的问题。
+- Agent YAML 的 40k–64k 输出硬上限过早卡死长思考阶段的问题。
+- 上下文默认 64k/预留 12k 偏小、长前文与详细规则容易被挤掉的问题。
+
+### Tests
+
+- 新增 `output-recovery` 测试：reasoning-only、length、取消、达到上限、模型上限封顶，全部保持 thinking 配置不变。
+- 更新模型预算测试：默认/高强度思考地板、Agent 上限、未知模型兜底。
+- 真实 P4 回归：`maxOutputTokens=133000`，`finishReason=stop`，`reasoningTokens=3939`，无空输出。
+- 测试基线：**575 个 Vitest / 73 文件**；覆盖率语句 96.00% / 分支 89.54% / 函数 97.64% / 行 97.12%；Chromium E2E 68 个；真实 Electron 4 个。
+
 ## [0.1.17] - 2026-12-08
 
 ### Added

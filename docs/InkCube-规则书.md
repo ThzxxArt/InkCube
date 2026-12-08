@@ -116,8 +116,8 @@ done → P3（重开，需 G-D 且原因必填）
 | P1 | 1 | 6,000 | 复用书级世界设定 |
 | P2 | 1 | 4,000 | 失败可再试 1 次 |
 | P3 | 2 | 16,000 | 分段续写时每段计入 |
-| P4 | 1（含 ≤3 子代理） | 8,000 | 子代理共享预算 |
-| P5 | 人工按需 / 自动 0–5 | 12,000 | 人工不设硬上限；每轮一条 patch |
+| P4 | 1（含 ≤3 子代理） | ≥128,000（含思考，按模型上限） | 子代理共享预算 |
+| P5 | 人工按需 / 自动 0–5 | ≥128,000（含思考，按模型上限） | 人工不设硬上限；每轮一条 patch |
 | P6 | 1 | 4,000 | 机检不计 token |
 
 ---
@@ -1036,7 +1036,7 @@ constraints:
 output:
   schema: 'schemas/draft.json'
   format: markdown
-budget: {maxCalls: 2, maxOutputTokens: 64000}
+budget: {maxCalls: 2, maxOutputTokens: 256000}
 digest: 'sha256:...'
 ```
 
@@ -1061,7 +1061,7 @@ digest: 'sha256:...'
 ```yaml
 context_meta:
   version: 2
-  budget: {total: 64000, used: 61320, reserved_out: 34940}
+  budget: {total: 256000, used: 61320, reserved_out: 128000}
   included: [{block: chapter_plan, tokens: 820}, ...]
   dropped:  [{block: timeline_full, reason: 'over_budget', tokens: 4200, where: 'ledger/timeline.yaml'}]
   truncated: [{block: prev_summary, fields_dropped: ['情绪曲线', '风险']}]

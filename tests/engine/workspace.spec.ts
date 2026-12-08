@@ -39,7 +39,7 @@ describe('workspace service', () => {
       expect(service.agentProfile('drafter')).toMatchObject({
         id: 'drafter',
         temperature: 1.4,
-        maxOutputTokens: 64000,
+        maxOutputTokens: 256000,
       })
       expect(service.agentProfile('continuity')?.temperature).toBe(0.2)
       expect(service.agentProfile('missing-agent')).toBeNull()
