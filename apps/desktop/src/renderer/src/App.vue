@@ -193,11 +193,23 @@ const overdueCount = computed(
 )
 const onManuscriptRoute = computed(() => /\/manuscript\//u.test(route.path))
 // 稿件台自带右侧批注/实体栏；进入稿件台时收起全局全景，避免 1440/1280
-// 宽度下抽屉把稿件台挤成单列、把章卡和评分推到首屏之外。
+// 宽度下抽屉把稿件台挤成单列、把章卡和评分推到首屏之外。离开稿件台后
+// 恢复作者原来的全景开关，不把一次页面切换变成永久偏好。
+let drawerBeforeManuscript: boolean | null = null
 watch(
   onManuscriptRoute,
-  (value) => {
-    if (value) ui.drawerOpen = false
+  (value, previous) => {
+    if (value) {
+      if (previous !== true) {
+        drawerBeforeManuscript = ui.drawerOpen
+        ui.drawerOpen = false
+      }
+      return
+    }
+    if (previous === true && drawerBeforeManuscript !== null) {
+      ui.drawerOpen = drawerBeforeManuscript
+      drawerBeforeManuscript = null
+    }
   },
   { immediate: true },
 )

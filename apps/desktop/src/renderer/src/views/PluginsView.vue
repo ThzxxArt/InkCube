@@ -143,7 +143,14 @@ async function load(): Promise<void> {
     plugins.value = await window.ink.plugins.list()
     runtime.value = await window.ink.plugins.runtime()
     await pluginStore.refresh(true)
-    contributions.value = pluginStore.contributions
+    // 插件并发装载时注册顺序可能变化；按 slot/plugin/id 固定排序，
+    // 页面与视觉基线才不会因加载时序抖动。
+    contributions.value = [...pluginStore.contributions].sort(
+      (left, right) =>
+        left.slot.localeCompare(right.slot) ||
+        left.pluginId.localeCompare(right.pluginId) ||
+        left.id.localeCompare(right.id),
+    )
   } else {
     plugins.value = fallback
   }
@@ -156,11 +163,18 @@ function notifyContributionsChanged(): void {
 function registryRows(): Array<{ label: string; rows: PluginRegistryEntry[] }> {
   const details = runtime.value?.details
   if (!details) return []
+  const stable = (rows: PluginRegistryEntry[]): PluginRegistryEntry[] =>
+    [...rows].sort(
+      (left, right) =>
+        left.pluginId.localeCompare(right.pluginId) ||
+        left.id.localeCompare(right.id) ||
+        left.title.localeCompare(right.title),
+    )
   return [
-    { label: 'tools', rows: details.tools },
-    { label: 'agents', rows: details.agents },
-    { label: 'gates', rows: details.gates },
-    { label: 'stages', rows: details.stages },
+    { label: 'tools', rows: stable(details.tools) },
+    { label: 'agents', rows: stable(details.agents) },
+    { label: 'gates', rows: stable(details.gates) },
+    { label: 'stages', rows: stable(details.stages) },
   ].filter((entry) => entry.rows.length > 0)
 }
 
