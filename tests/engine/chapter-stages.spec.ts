@@ -130,6 +130,22 @@ function fakeModel(overrides: Record<string, unknown> = {}): StageModel {
   }
 }
 
+function passP6(service: WorkspaceService, root: string): void {
+  const chapter = service.readChapter(root, 1)
+  service.saveCheck(root, 1, {
+    schema: 'inkcube/check@1',
+    subjectHash: chapter.contentHash ?? '',
+    machine: { total: 0, hits: [] },
+    semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+      id,
+      pass: true,
+    })),
+    verdict: 'pass',
+  })
+  // P8/P9 还会重跑 P7；给测试夹具一个与正文绑定的空 delta。
+  service.applyLedgerDelta(root, 1, [], chapter.contentHash ?? undefined)
+}
+
 function setup() {
   const base = tempProject()
   const root = join(base, 'book')
@@ -309,11 +325,8 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       const next = `${original.text}\n\n新增的一段。`
       service.saveDraft(root, 1, next)
       service.markStage(root, 1, 'P6')
-      const report = service.submitStage(root, 1, 'P7', next)
-      expect(report.pass).toBe(false)
-      expect(report.blocking.some((finding) => finding.code === 'INK_SCHEMA_DIGEST_MISMATCH')).toBe(
-        true,
-      )
+      // 正文变化后旧 P6 check 已失效；P7 必须直接拒绝，而不是带着旧 delta 通过。
+      expect(() => service.submitStage(root, 1, 'P7', next)).toThrow(InkError)
     } finally {
       service.closeAll()
     }
@@ -624,6 +637,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     const { service, root, project } = setup()
     try {
       service.markStage(root, 1, 'P6')
+      passP6(service, root)
       const result = await new ChapterStageService(service).syncLedger(
         root,
         project,
@@ -678,6 +692,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         >),
         wordTarget: { min: 9000, max: 9500 },
       })
+      passP6(service, root)
       service.markStage(root, 1, 'P7')
       await expect(
         new ChapterStageService(service).finalize(
@@ -698,6 +713,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
   it('P8 摘要卡与交接写入并归档', async () => {
     const { service, root, project } = setup()
     try {
+      passP6(service, root)
       service.markStage(root, 1, 'P7')
       const result = await new ChapterStageService(service).finalize(
         root,
@@ -852,11 +868,18 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(service.entities(root).find((item) => item.name === '沈砚')?.summary).toBe('主角更新')
 
       const third = service.applyLedgerDelta(root, 3, [
+        // 空 aliases/summary/status 不能把第二章写入的实体资料清空。
+        { op: 'entity.upsert', kind: '人物', name: '沈砚', aliases: [], summary: '', status: '' },
         { op: 'faction.upsert', a: '阿棠', b: '沈砚', relation: '师徒' },
         { op: 'power.upsert', owner: '阿棠', name: '听雾' },
         { op: 'address.upsert', from: '沈砚', to: '老刁', term: '刁管事' },
       ])
-      expect(third).toMatchObject({ factions: 1, powers: 1, addresses: 1 })
+      expect(third).toMatchObject({ entities: 1, factions: 1, powers: 1, addresses: 1 })
+      expect(service.entities(root).find((item) => item.name === '沈砚')).toMatchObject({
+        aliases: ['阿砚'],
+        summary: '主角更新',
+        status: 'active',
+      })
 
       const fourth = service.applyLedgerDelta(root, 4, [
         { op: 'faction.upsert', a: '沈砚', b: '老刁', relation: '决裂' },
@@ -1211,6 +1234,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     const { service, root, project } = setup()
     try {
       const stages = new ChapterStageService(service)
+      passP6(service, root)
       service.markStage(root, 1, 'P7')
       const result = await stages.finalize(root, project, 1, fakeModel({ summary: summaryPayload }))
       expect(result.receipt.txid).toBeTruthy()

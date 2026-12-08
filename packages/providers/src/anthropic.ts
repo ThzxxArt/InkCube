@@ -171,26 +171,15 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const payload = (await response.json()) as AnthropicPayload
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const text = textFromContent(payload.content)
-    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
-    const input = payload.usage?.input_tokens ?? 0
-    const output = payload.usage?.output_tokens ?? 0
+    const usage = anthropicUsage(payload.usage)
+    if (!text.trim()) {
+      throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', { usage: usage ?? null })
+    }
     return {
       text,
       reasoning: reasoningFromContent(payload.content),
       finishReason: payload.stop_reason ?? null,
-      usage: payload.usage
-        ? {
-            promptTokens: input,
-            completionTokens: output,
-            totalTokens: input + output,
-            ...(payload.usage.cache_read_input_tokens !== undefined
-              ? { cachedTokens: payload.usage.cache_read_input_tokens }
-              : {}),
-            ...(payload.usage.output_tokens_details?.thinking_tokens !== undefined
-              ? { reasoningTokens: payload.usage.output_tokens_details.thinking_tokens }
-              : {}),
-          }
-        : undefined,
+      usage,
     }
   }
 
@@ -220,7 +209,11 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       }
       if (type === 'message_start') {
         const usage = (payload.message as { usage?: AnthropicPayload['usage'] } | undefined)?.usage
-        inputTokens = usage?.input_tokens ?? 0
+        // Anthropic 的 input_tokens 只含未缓存输入；缓存读写必须并回总量。
+        inputTokens =
+          (usage?.input_tokens ?? 0) +
+          (usage?.cache_read_input_tokens ?? 0) +
+          (usage?.cache_creation_input_tokens ?? 0)
         cachedTokens = usage?.cache_read_input_tokens
         return
       }
@@ -250,22 +243,41 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
         }
       }
     })
-    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
-    return {
-      text,
-      reasoning: reasoning || undefined,
-      finishReason,
-      usage:
-        inputTokens || outputTokens
-          ? {
-              promptTokens: inputTokens,
-              completionTokens: outputTokens,
-              totalTokens: inputTokens + outputTokens,
-              ...(cachedTokens !== undefined ? { cachedTokens } : {}),
-              ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-            }
-          : undefined,
+    const usage: CompletionResponse['usage'] =
+      inputTokens || outputTokens
+        ? {
+            promptTokens: inputTokens,
+            completionTokens: outputTokens,
+            totalTokens: inputTokens + outputTokens,
+            ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+            ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+          }
+        : undefined
+    if (!text.trim()) {
+      throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', { usage: usage ?? null })
     }
+    return { text, reasoning: reasoning || undefined, finishReason, usage }
+  }
+}
+
+function anthropicUsage(usage: AnthropicPayload['usage']): CompletionResponse['usage'] {
+  if (!usage) return undefined
+  const input =
+    (usage.input_tokens ?? 0) +
+    (usage.cache_read_input_tokens ?? 0) +
+    (usage.cache_creation_input_tokens ?? 0)
+  const output = usage.output_tokens ?? 0
+  if (!input && !output) return undefined
+  return {
+    promptTokens: input,
+    completionTokens: output,
+    totalTokens: input + output,
+    ...(usage.cache_read_input_tokens !== undefined
+      ? { cachedTokens: usage.cache_read_input_tokens }
+      : {}),
+    ...(usage.output_tokens_details?.thinking_tokens !== undefined
+      ? { reasoningTokens: usage.output_tokens_details.thinking_tokens }
+      : {}),
   }
 }
 

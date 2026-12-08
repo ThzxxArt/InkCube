@@ -1209,6 +1209,10 @@ export interface ModelCapabilitySnapshot {
   /** 探测所属 Provider；避免切换 Provider 后误用旧目录 */
   provider?: LlmProviderId
   baseUrl?: string
+  /** 模型目录地址；目录来源变化后旧价格不能继续用于计费。 */
+  modelsUrl?: string
+  /** provider + 端点 + 目录 + 认证方式的指纹；用于拒绝跨端点复用旧快照。 */
+  authIdentity?: string
   probedAt?: string
   available?: string[]
   /** 价格口径；旧快照没有该字段时视为美元，重新探测后写入 CNY。 */

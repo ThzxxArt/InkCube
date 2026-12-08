@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -164,6 +164,37 @@ describe('project service (FR-PRJ-01/02)', () => {
     writeFileSync(stale, '{bad json', 'utf8')
     const invalid = ProjectLock.acquire(root)
     invalid.release()
+
+    // O_EXCL 创建后、写入 pid 前的空锁窗口不能判成陈旧。
+    writeFileSync(stale, '', 'utf8')
+    expect(() => ProjectLock.acquire(root)).toThrow(InkError)
+    const past = new Date(Date.now() - 10_000)
+    utimesSync(stale, past, past)
+    const recoveredEmpty = ProjectLock.acquire(root)
+    expect(recoveredEmpty.isHeld).toBe(true)
+    recoveredEmpty.release()
+
+    // 锁被接管后，旧持有者 release 不能删除新 token 的锁。
+    const held = ProjectLock.acquire(root)
+    writeFileSync(held.path, JSON.stringify({ pid: process.pid, token: 'other-owner' }), 'utf8')
+    held.release()
+    expect(existsSync(held.path)).toBe(true)
+    unlinkSync(held.path)
+  })
+
+  it('schema 太新导致打开失败时释放锁，重试仍报真实错误', () => {
+    const root = join(tempProject(), 'book')
+    const service = new ProjectService()
+    const handle = service.create(input(root))
+    handle.close()
+    const database = openDatabase({ path: join(root, 'inkcube.db') })
+    database.db.pragma('user_version = 99')
+    database.close()
+    const lockPath = join(root, '.staging', '.project.lock')
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect(() => service.open(root)).toThrow(InkError)
+      expect(existsSync(lockPath)).toBe(false)
+    }
   })
 
   it('打开未登记项目数据库时拒绝并释放锁', () => {

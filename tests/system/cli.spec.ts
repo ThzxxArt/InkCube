@@ -1,5 +1,13 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -168,6 +176,31 @@ describe('headless CLI 全命令真实链路', { timeout: 120_000 }, () => {
     }
     expect(readFileSync(join(tempRoot, 'book.md'), 'utf8')).toContain('雾港档案')
     expect(readFileSync(join(tempRoot, 'book.txt'), 'utf8')).toContain('账本最后一页')
+  })
+
+  it('export 不把书名当路径，恶意标题不能逃出输出目录', () => {
+    const escapeRoot = join(tempRoot, 'escape-book')
+    workspace.create({
+      title: '../escape',
+      genre: '悬疑',
+      platform: 'fanqie',
+      stylePack: 'cold-suspense',
+      totalChapters: 3,
+      wordsMin: 120,
+      wordsMax: 3000,
+      budgetCents: 3000,
+      rootPath: escapeRoot,
+    })
+    workspace.confirmStyle(escapeRoot)
+    workspace.saveDraft(escapeRoot, 1, chapterText(1))
+    const out = join(tempRoot, 'escape-out')
+    mkdirSync(out, { recursive: true })
+    const result = runCli(['export', escapeRoot, '--format', 'md', '--out', out, '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    const payload = JSON.parse(result.stdout) as { output: string }
+    expect(payload.output.startsWith(out)).toBe(true)
+    expect(existsSync(payload.output)).toBe(true)
+    expect(existsSync(join(tempRoot, 'escape.md'))).toBe(false)
   })
 
   it('import 预览后 commit 真实落盘，并追加到既有项目', () => {

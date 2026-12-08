@@ -55,9 +55,13 @@ export function saveAppSettings(path: string, settings: AppSettings): AppSetting
   try {
     // 备份失败不应阻塞本次保存；主文件仍通过原子替换落盘。
     try {
-      if (existsSync(path)) copyFileSync(path, `${path}.bak`)
+      if (existsSync(path)) {
+        // 主文件已损坏时不能把损坏内容覆盖到健康备份上，否则用户永久丢失设置。
+        JSON.parse(readFileSync(path, 'utf8'))
+        copyFileSync(path, `${path}.bak`)
+      }
     } catch {
-      // 忽略备份错误
+      // 旧文件损坏或备份失败时保留上一份健康备份。
     }
     try {
       renameSync(temporary, path)

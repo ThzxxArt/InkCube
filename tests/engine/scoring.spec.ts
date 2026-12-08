@@ -42,6 +42,12 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     }
   })
 
+  it('…… 场景转场与 *** 等价，不再误扣 R-W-14', () => {
+    const result = scoreMachine(text, context)
+    expect(result.dimensions['R-W-14']).toBe(5)
+    expect(result.hits.some((hit) => hit.evidence === '场景 < 2')).toBe(false)
+  })
+
   it('R-W-14 按 ±5% 容差扣 0.5，真正越界才扣 2', () => {
     const short = '字'.repeat(100)
     const tolerance = scoreMachine(short, { wordsMin: 101, wordsMax: 1000 })

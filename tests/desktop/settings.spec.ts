@@ -51,6 +51,25 @@ describe('应用设置持久化', () => {
     expect(loadAppSettings(path).pluginRegistryUrl).toBe(DEFAULT_APP_SETTINGS.pluginRegistryUrl)
   })
 
+  it('主文件损坏后保存不会覆盖健康备份', () => {
+    const path = settingsPath()
+    const first = saveAppSettings(path, {
+      ...DEFAULT_APP_SETTINGS,
+      dayBudgetCents: 1111,
+      logLevel: 'info',
+    })
+    saveAppSettings(path, { ...first, dayBudgetCents: 2222 })
+    writeFileSync(path, '{broken', 'utf8')
+    saveAppSettings(path, { ...first, dayBudgetCents: 3333 })
+    expect(JSON.parse(readFileSync(path, 'utf8')).dayBudgetCents).toBe(3333)
+    expect(JSON.parse(readFileSync(`${path}.bak`, 'utf8')).dayBudgetCents).toBe(1111)
+
+    writeFileSync(path, '{broken again', 'utf8')
+    const loaded = loadAppSettings(path)
+    expect(loaded.dayBudgetCents).toBe(1111)
+    expect(loaded.logLevel).toBe('info')
+  })
+
   it('主文件与备份都损坏时使用默认值', () => {
     const path = settingsPath()
     writeFileSync(path, '{broken', 'utf8')

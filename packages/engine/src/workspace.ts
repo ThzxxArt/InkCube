@@ -691,6 +691,12 @@ export class WorkspaceService {
     return targets
   }
 
+  /** G-A 风格包是否以严格模式确认；自动生成链必须与人工提交使用同一口径。 */
+  styleStrict(rootPathInput: string): boolean {
+    const { root } = this.handleFor(rootPathInput)
+    return readYamlObject(join(root, 'state', 'style-gate.yaml'))?.strict === true
+  }
+
   nextChapterNo(rootPathInput: string): number {
     const { handle } = this.handleFor(rootPathInput)
     const rows = handle.database.db
@@ -782,12 +788,13 @@ export class WorkspaceService {
   }
 
   readChapter(rootPathInput: string, chapterNo: number): ChapterSnapshot {
+    const no = assertChapterNo(chapterNo)
     const { root, handle } = this.handleFor(rootPathInput)
     const row = handle.database.db
       .prepare(
         'SELECT title, status, word_count, score, content_hash FROM chapter WHERE project_id = ? AND no = ?',
       )
-      .get(handle.id, chapterNo) as
+      .get(handle.id, no) as
       | {
           title: string
           status: string
@@ -796,11 +803,11 @@ export class WorkspaceService {
           content_hash: string | null
         }
       | undefined
-    const path = join(root, 'chapters', `chapter-${String(chapterNo).padStart(3, '0')}.md`)
+    const path = join(root, 'chapters', `chapter-${String(no).padStart(3, '0')}.md`)
     return {
       projectId: handle.id,
-      chapterNo,
-      title: row?.title ?? `第${chapterNo}章`,
+      chapterNo: no,
+      title: row?.title ?? `第${no}章`,
       text: existsSync(path) ? readFileSync(path, 'utf8') : '',
       status: row?.status ?? 'idle',
       wordCount: row?.word_count ?? 0,
@@ -834,49 +841,119 @@ export class WorkspaceService {
     ) {
       return this.readChapter(root, chapterNo)
     }
-    mkdirSync(dirname(path), { recursive: true })
-    // 自动保存可能每 800ms 触发一次；先写临时文件再 rename，避免崩溃时留下半章。
+    const title = extractChapterTitle(text, `第${chapterNo}章`)
+    this.writeChapterText(root, chapterNo, text, () => {
+      handle.database.transaction(() => {
+        handle.database.db
+          .prepare(
+            `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+             VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
+             ON CONFLICT(project_id, no) DO UPDATE SET
+               title = excluded.title, status = 'P3', word_count = excluded.word_count,
+               score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
+          )
+          .run(handle.id, chapterNo, title, countChars(text), hash)
+        // 正文一旦变化，旧的 P4/P6/P7/P8 结论全部失效。必须同步把进度投影
+        // 退回 P3，否则 UI 会显示 P8，而评审/检查的 subjectHash 已经对不上。
+        handle.database.db
+          .prepare(
+            `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+             VALUES (?, ?, 'P3', NULL, 0, ?)
+             ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+               stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
+          )
+          .run(handle.id, chapterNo, Date.now())
+        // 正文变了，上一版正文的门控结论就必须失效；否则批注区会继续显示
+        // 旧阻断，质量台也会把已修复的问题算在头上。审计仍保留在 trace。
+        handle.database.db
+          .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+        handle.database.db
+          .prepare(
+            `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+             VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+          )
+          .run(
+            randomUUID(),
+            handle.id,
+            chapterNo,
+            kind,
+            text,
+            hash,
+            new Date().toISOString(),
+            actor,
+          )
+      })
+    })
+    this.invalidateDerivedArtifacts(root, chapterNo)
+    return this.readChapter(root, chapterNo)
+  }
+
+  /** 正文变更后，摘要/交接/final 没有 subjectHash 可校验，必须直接失效。 */
+  private invalidateDerivedArtifacts(root: string, chapterNo: number): void {
+    for (const [directory, filename] of [
+      ['summary', `ch${padded(chapterNo)}.card.yaml`],
+      ['handoff', `ch${padded(chapterNo)}.yaml`],
+      ['reviews', `ch${padded(chapterNo)}.final.yaml`],
+    ] as const) {
+      for (const target of [
+        join(root, directory, filename),
+        join(root, directory, `${filename}.bak`),
+      ]) {
+        try {
+          rmSync(target, { force: true })
+        } catch {
+          // 文件已被清理/Windows 占用时保留；后续 PG-01 仍会按 subjectHash 拦截。
+        }
+      }
+    }
+  }
+
+  /**
+   * 先落正文，再提交 DB 投影；DB 失败时把旧正文写回去。
+   * 进程级崩溃仍由 archive/recover 兜底，但 SQLITE_BUSY/磁盘满不会留下半套状态。
+   */
+  private writeChapterText(
+    root: string,
+    chapterNo: number,
+    text: string,
+    commit: () => void,
+  ): void {
+    const path = join(root, 'chapters', `chapter-${padded(chapterNo)}.md`)
+    const previous = existsSync(path) ? readFileSync(path, 'utf8') : null
     const temporary = `${path}.${randomUUID()}.tmp`
+    mkdirSync(dirname(path), { recursive: true })
     try {
       writeFileSync(temporary, text, 'utf8')
-      renameSync(temporary, path)
+      try {
+        renameSync(temporary, path)
+      } catch {
+        // Windows 上 rename 覆盖可能失败；退化为复制后清理。
+        cpSync(temporary, path)
+        rmSync(temporary, { force: true })
+      }
+      commit()
+    } catch (error) {
+      const restore = `${path}.${randomUUID()}.tmp`
+      try {
+        if (previous !== null) {
+          writeFileSync(restore, previous, 'utf8')
+          try {
+            renameSync(restore, path)
+          } catch {
+            cpSync(restore, path)
+            rmSync(restore, { force: true })
+          }
+        } else {
+          rmSync(path, { force: true })
+        }
+      } finally {
+        if (existsSync(restore)) rmSync(restore, { force: true })
+      }
+      throw error
     } finally {
       if (existsSync(temporary)) rmSync(temporary, { force: true })
     }
-    const title = extractChapterTitle(text, `第${chapterNo}章`)
-    handle.database.transaction(() => {
-      handle.database.db
-        .prepare(
-          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
-           VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
-           ON CONFLICT(project_id, no) DO UPDATE SET
-             title = excluded.title, status = 'P3', word_count = excluded.word_count,
-             score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
-        )
-        .run(handle.id, chapterNo, title, countChars(text), hash)
-      // 正文一旦变化，旧的 P4/P6/P7/P8 结论全部失效。必须同步把进度投影
-      // 退回 P3，否则 UI 会显示 P8，而评审/检查的 subjectHash 已经对不上。
-      handle.database.db
-        .prepare(
-          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
-           VALUES (?, ?, 'P3', NULL, 0, ?)
-           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
-             stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
-        )
-        .run(handle.id, chapterNo, Date.now())
-      // 正文变了，上一版正文的门控结论就必须失效；否则批注区会继续显示
-      // 旧阻断，质量台也会把已修复的问题算在头上。审计仍保留在 trace。
-      handle.database.db
-        .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
-        .run(handle.id, chapterNo)
-      handle.database.db
-        .prepare(
-          `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-        )
-        .run(randomUUID(), handle.id, chapterNo, kind, text, hash, new Date().toISOString(), actor)
-    })
-    return this.readChapter(root, chapterNo)
   }
 
   status(rootPathInput: string, chapterNo: number): ChapterSnapshot {
@@ -955,44 +1032,49 @@ export class WorkspaceService {
       throw new InkError('INK_GATE_BLOCKED', '已归档章需先重开（P3）才能恢复历史版本')
     }
     const detail = this.revisionContent(root, chapterNo, revisionId)
-    const path = join(root, 'chapters', `chapter-${padded(chapterNo)}.md`)
     const hash = sha256(detail.content)
     const title = extractChapterTitle(detail.content, chapter.title)
-    handle.database.transaction(() => {
-      writeFileSync(path, detail.content, 'utf8')
-      handle.database.db
-        .prepare(
-          `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
-           VALUES (?, ?, ?, 'rollback', ?, ?, ?, ?, 'human:restore')`,
-        )
-        .run(
-          randomUUID(),
-          handle.id,
-          chapterNo,
-          detail.content,
-          hash,
-          chapter.contentHash,
-          new Date().toISOString(),
-        )
-      handle.database.db
-        .prepare(
-          `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
-           VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
-           ON CONFLICT(project_id, no) DO UPDATE SET
-             title = excluded.title, status = 'P3', word_count = excluded.word_count,
-             score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
-        )
-        .run(handle.id, chapterNo, title, countChars(detail.content), hash)
-      handle.database.db
-        .prepare(
-          `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
-           VALUES (?, ?, 'P3', NULL, 0, ?)
-           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
-             stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
-        )
-        .run(handle.id, chapterNo, Date.now())
-      this.writeRevisionNote(root, chapterNo, reason || '恢复历史版本', handle.id)
+    this.writeChapterText(root, chapterNo, detail.content, () => {
+      handle.database.transaction(() => {
+        handle.database.db
+          .prepare(
+            `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
+             VALUES (?, ?, ?, 'rollback', ?, ?, ?, ?, 'human:restore')`,
+          )
+          .run(
+            randomUUID(),
+            handle.id,
+            chapterNo,
+            detail.content,
+            hash,
+            chapter.contentHash,
+            new Date().toISOString(),
+          )
+        handle.database.db
+          .prepare(
+            `INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at)
+             VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
+             ON CONFLICT(project_id, no) DO UPDATE SET
+               title = excluded.title, status = 'P3', word_count = excluded.word_count,
+               score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
+          )
+          .run(handle.id, chapterNo, title, countChars(detail.content), hash)
+        handle.database.db
+          .prepare(
+            `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
+             VALUES (?, ?, 'P3', NULL, 0, ?)
+             ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+               stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
+          )
+          .run(handle.id, chapterNo, Date.now())
+        // 与 saveDraft 保持一致：旧正文的 gate_result 不能继续出现在批注区。
+        handle.database.db
+          .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+        this.writeRevisionNote(root, chapterNo, reason || '恢复历史版本', handle.id)
+      })
     })
+    this.invalidateDerivedArtifacts(root, chapterNo)
     this.appendJournalNote(root, handle.id, 'revision.restore', reason || '恢复历史版本', {
       chapterNo,
       revisionId,
@@ -1125,7 +1207,7 @@ export class WorkspaceService {
     const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
     const reviewFresh = !reviewHash || !chapter.contentHash || reviewHash === chapter.contentHash
     if (reviewFresh) {
-      const overrides = reviewOverrideCodes(review)
+      const overrides = reviewOverrideCodes(review, chapter.text)
       const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
       for (const item of reviewIssues) {
         if (
@@ -1472,17 +1554,21 @@ export class WorkspaceService {
       `reviews/ch${padded(chapterNo)}.final.yaml`,
       final?.subjectHash,
     )
+    const summaryCard = yamlAt('summary', `ch${padded(chapterNo)}.card.yaml`)
     add(
       'summary',
       'inkcube/summary@1',
-      yamlAt('summary', `ch${padded(chapterNo)}.card.yaml`),
+      summaryCard,
       `summary/ch${padded(chapterNo)}.card.yaml`,
+      summaryCard?.subjectHash,
     )
+    const handoffCard = yamlAt('handoff', `ch${padded(chapterNo)}.yaml`)
     add(
       'handoff',
       'inkcube/handoff@1',
-      yamlAt('handoff', `ch${padded(chapterNo)}.yaml`),
+      handoffCard,
       `handoff/ch${padded(chapterNo)}.yaml`,
+      handoffCard?.subjectHash,
     )
     return artifacts
   }
@@ -1726,16 +1812,7 @@ export class WorkspaceService {
           { stage, reviewHash, subjectHash },
         )
       }
-      if (stage !== 'P6') {
-        const checkHash = typeof checkRaw?.subjectHash === 'string' ? checkRaw.subjectHash : ''
-        if (checkHash && checkHash !== subjectHash) {
-          throw new InkError(
-            'INK_SCHEMA_DIGEST_MISMATCH',
-            'P6 检查快照与当前正文不一致；请先重新运行 P6',
-            { stage, checkHash, subjectHash },
-          )
-        }
-      }
+      if (stage !== 'P6') this.assertP6Passed(root, chapterNo)
     }
     const semantic = Array.isArray(checkRaw?.semantic)
       ? checkRaw.semantic
@@ -1858,12 +1935,14 @@ export class WorkspaceService {
     // 会把评审里的正常 blocker 误判成“修订后仍有 blocker”。
     const contentStages: PipelineStage[] =
       revisionStats.total > 0 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
+    // P8/P9 必须重新评估 P6/P7，不能只查内容阶段与目标阶段；
+    // 否则手动 transition 到 P6 后可以直接 finalize，绕过失败的一致性校验。
     const gateStages: PipelineStage[] = options.contentOnly
       ? contentStages
       : stage === 'P9'
-        ? [...contentStages, 'P9']
+        ? [...contentStages, 'P6', 'P7', 'P9']
         : stage === 'P8'
-          ? [...contentStages, 'P8']
+          ? [...contentStages, 'P6', 'P7', 'P8']
           : [stage]
     const reports = gateStages.map((gateStage) =>
       evaluateGates({ ...gateContext, stage: gateStage }),
@@ -3718,7 +3797,7 @@ export class WorkspaceService {
       const chapter = this.readChapter(root, row.chapterNo)
       const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
       if (reviewHash && chapter.contentHash && reviewHash !== chapter.contentHash) continue
-      const overrides = reviewOverrideCodes(review)
+      const overrides = reviewOverrideCodes(review, chapter.text)
       const reviewItems = Array.isArray(review?.issues) ? review.issues : []
       for (const item of reviewItems) {
         if (!item || typeof item !== 'object') continue
@@ -3822,10 +3901,26 @@ export class WorkspaceService {
       dir,
       `inkcube-${stamp}${label ? `-${label}` : ''}-${process.hrtime.bigint()}-${randomUUID().slice(0, 8)}.db`,
     )
-    handle.database.db.prepare('VACUUM INTO ?').run(target)
+    const temporary = `${target}.tmp`
+    try {
+      // 先写 .tmp：VACUUM 中断留下半成品时，backupIfDue 不会把它当成当天有效备份。
+      handle.database.db.prepare('VACUUM INTO ?').run(temporary)
+      if (!existsSync(temporary) || statSync(temporary).size === 0) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', '数据库备份为空')
+      }
+      renameSync(temporary, target)
+    } catch (error) {
+      rmSync(temporary, { force: true })
+      throw error
+    }
     if (retain > 0) {
+      const marker = label ? `-${label}-` : undefined
       const backups = readdirSync(dir)
-        .filter((name) => /^inkcube-.*\.db$/u.test(name))
+        // 共享备份目录里必须只轮转当前项目，不能把别的书一起删掉。
+        .filter(
+          (name) =>
+            /^inkcube-.*\.db$/u.test(name) && (marker === undefined || name.includes(marker)),
+        )
         .map((name) => {
           const path = join(dir, name)
           return { name, mtime: statSync(path).mtimeMs }
@@ -3955,6 +4050,51 @@ export class WorkspaceService {
   readCheck(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
     const { root } = this.handleFor(rootPathInput)
     return readYamlObject(join(root, 'checks', `ch${padded(chapterNo)}.check.yaml`))
+  }
+
+  /**
+   * P7+ 的前置不变式：P6 检查必须存在、绑定当前正文、verdict=pass，
+   * 且没有仍未通过的语义项/机检 blocking。缺失 check 不能当成通过。
+   */
+  assertP6Passed(rootPathInput: string, chapterNo: number): void {
+    const { root } = this.handleFor(rootPathInput)
+    const chapter = this.readChapter(root, chapterNo)
+    const check = this.readCheck(root, chapterNo)
+    if (!check) {
+      throw new InkError('INK_PROOF_MISSING', '缺少 P6 检查产物；请先运行 P6 一致性校验')
+    }
+    const checkHash = typeof check.subjectHash === 'string' ? check.subjectHash : ''
+    if (!checkHash || checkHash !== chapter.contentHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        'P6 检查快照与当前正文不一致；请先重新运行 P6',
+        { checkHash, subjectHash: chapter.contentHash },
+      )
+    }
+    if (check.verdict !== 'pass') {
+      throw new InkError('INK_GATE_BLOCKED', 'P6 一致性校验未通过，不能进入 P7 及后续阶段')
+    }
+    const semantic = Array.isArray(check.semantic) ? check.semantic : []
+    if (
+      semantic.some(
+        (item) => item && typeof item === 'object' && (item as { pass?: unknown }).pass === false,
+      )
+    ) {
+      throw new InkError('INK_GATE_BLOCKED', 'P6 语义检查仍有未通过项')
+    }
+    const machine = check.machine
+    const hits =
+      machine && typeof machine === 'object' && Array.isArray((machine as { hits?: unknown }).hits)
+        ? ((machine as { hits: unknown[] }).hits ?? [])
+        : []
+    const hasBlocking = hits.some((hit) => {
+      if (!hit || typeof hit !== 'object') return false
+      const item = hit as { severity?: unknown; count?: unknown }
+      return item.severity === 'blocking' && (typeof item.count !== 'number' || item.count > 0)
+    })
+    if (hasBlocking) {
+      throw new InkError('INK_GATE_BLOCKED', 'P6 机检仍有 blocking 命中，不能进入 P7 及后续阶段')
+    }
   }
 
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {
@@ -4095,10 +4235,19 @@ export class WorkspaceService {
               )
               .get(handle.id, kind, name) as
               { id: string; fields_json: string; status: string | null } | undefined
+            const summary = typeof operation.summary === 'string' ? operation.summary.trim() : ''
             const fields = {
               ...parseJsonObject(existing?.fields_json ?? '{}'),
-              summary: String(operation.summary ?? ''),
+              // 模型经常在后续章节省略 summary；空值不能把已有摘要清空。
+              ...(summary ? { summary } : {}),
             }
+            const aliases = Array.isArray(operation.aliases)
+              ? operation.aliases.map(String).filter(Boolean)
+              : null
+            const status =
+              typeof operation.status === 'string' && operation.status.trim()
+                ? operation.status.trim()
+                : (existing?.status ?? 'active')
             const locked =
               typeof operation.locked === 'string' && operation.locked.trim()
                 ? JSON.stringify(operation.locked.trim())
@@ -4112,11 +4261,10 @@ export class WorkspaceService {
                      fields_json = ?, status = ?, version = version + 1 WHERE id = ?`,
                 )
                 .run(
-                  Array.isArray(operation.aliases)
-                    ? JSON.stringify(operation.aliases.map(String).filter(Boolean))
-                    : null,
+                  // 空 aliases 视为“本次没提别称”，不是“清空已有别称”。
+                  aliases && aliases.length > 0 ? JSON.stringify(aliases) : null,
                   JSON.stringify(fields),
-                  String(operation.status ?? existing.status ?? 'active'),
+                  status,
                   existing.id,
                 )
             } else {
@@ -4131,13 +4279,11 @@ export class WorkspaceService {
                   handle.id,
                   kind,
                   name,
-                  JSON.stringify(
-                    Array.isArray(operation.aliases) ? operation.aliases.map(String) : [],
-                  ),
+                  JSON.stringify(aliases ?? []),
                   JSON.stringify(fields),
                   locked,
                   chapterNo,
-                  String(operation.status ?? 'active'),
+                  status,
                 )
             }
             result.entities += 1
@@ -4484,16 +4630,69 @@ export class WorkspaceService {
     const maxRow = handle.database.db
       .prepare('SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter WHERE project_id = ?')
       .get(handle.id) as { max_no: number }
+    const fingerprint = sha256(
+      JSON.stringify(chapters.map((chapter) => [chapter.title, chapter.content])),
+    )
+    const statePath = join(root, 'state', 'import.json')
+    const previous = (() => {
+      try {
+        return JSON.parse(readFileSync(statePath, 'utf8')) as {
+          status?: string
+          fingerprint?: string
+          startChapter?: number
+        }
+      } catch {
+        return null
+      }
+    })()
+    // 同一份稿件的上次导入未完成时续传，而不是从 max+1 再导一遍造成重复章。
+    const resumable =
+      previous?.status === 'pending' &&
+      previous.fingerprint === fingerprint &&
+      Number.isInteger(previous.startChapter) &&
+      (previous.startChapter ?? 0) > 0
     // 导入到已有项目时追加到最后一章之后，绝不覆盖现有正文。
-    const startChapter = Math.max(1, maxRow.max_no + 1)
-    const snapshots = chapters.map((chapter, index) => {
-      const chapterNo = startChapter + index
+    const startChapter = resumable
+      ? (previous?.startChapter as number)
+      : Math.max(1, maxRow.max_no + 1)
+    const contentFor = (chapter: RawChapter, chapterNo: number): string => {
       const title = importHeading(chapter.title, chapterNo)
       // 导入稿同样遵守“正文零 Markdown 标签”：分割线转 ……，强调/列表/引用/
       // 链接/表格/HTML 降级为纯文本，避免旧稿把 Markdown 带进新项目。
-      const content = sanitizeGeneratedMarkdown(chapter.content)
-      return this.saveDraft(root, chapterNo, `# ${title}\n\n${content}`.trimEnd(), 'human:import')
-    })
+      return `# ${title}\n\n${sanitizeGeneratedMarkdown(chapter.content)}`.trimEnd()
+    }
+    const writeState = (status: 'pending' | 'complete', imported: number): void => {
+      mkdirSync(join(root, 'state'), { recursive: true })
+      writeJsonAtomic(statePath, {
+        schema: 'inkcube/import@1',
+        status,
+        source,
+        fingerprint,
+        startChapter,
+        imported,
+        importedAt: new Date().toISOString(),
+        needsReview: status === 'complete',
+        chapters: [],
+      })
+    }
+    writeState('pending', 0)
+    let startIndex = 0
+    if (resumable) {
+      startIndex = chapters.length
+      for (let index = 0; index < chapters.length; index += 1) {
+        const chapterNo = startChapter + index
+        if (this.readChapter(root, chapterNo).text !== contentFor(chapters[index]!, chapterNo)) {
+          startIndex = index
+          break
+        }
+      }
+    }
+    for (let index = startIndex; index < chapters.length; index += 1) {
+      const chapterNo = startChapter + index
+      this.saveDraft(root, chapterNo, contentFor(chapters[index]!, chapterNo), 'human:import')
+      writeState('pending', index + 1)
+    }
+    const snapshots = chapters.map((_, index) => this.readChapter(root, startChapter + index))
     const maxImported = snapshots.at(-1)?.chapterNo ?? startChapter
     const projectRow = handle.database.db
       .prepare('SELECT total_chapters FROM project WHERE id = ?')
@@ -4503,27 +4702,7 @@ export class WorkspaceService {
         .prepare('UPDATE project SET total_chapters = ? WHERE id = ?')
         .run(maxImported, handle.id)
     }
-    mkdirSync(join(root, 'state'), { recursive: true })
     mkdirSync(join(root, 'ledger'), { recursive: true })
-    writeFileSync(
-      join(root, 'state', 'import.json'),
-      JSON.stringify(
-        {
-          schema: 'inkcube/import@1',
-          source,
-          importedAt: new Date().toISOString(),
-          needsReview: true,
-          chapters: snapshots.map((chapter) => ({
-            no: chapter.chapterNo,
-            title: chapter.title,
-            words: chapter.wordCount,
-          })),
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    )
     writeFileSync(
       join(root, 'ledger', 'import-pending.yaml'),
       stringifyYaml({
@@ -4535,6 +4714,23 @@ export class WorkspaceService {
       'utf8',
     )
     this.syncLedgerMirrors(root)
+    // 只有全部副作用成功后才标记 complete；失败时保留 pending 供下次续传。
+    mkdirSync(join(root, 'state'), { recursive: true })
+    writeJsonAtomic(statePath, {
+      schema: 'inkcube/import@1',
+      status: 'complete',
+      source,
+      fingerprint,
+      startChapter,
+      imported: chapters.length,
+      importedAt: new Date().toISOString(),
+      needsReview: true,
+      chapters: snapshots.map((chapter) => ({
+        no: chapter.chapterNo,
+        title: chapter.title,
+        words: chapter.wordCount,
+      })),
+    })
     return snapshots
   }
 
@@ -4550,9 +4746,18 @@ export class WorkspaceService {
     handoff: Record<string, unknown>,
   ): { summaryPath: string; handoffPath: string } {
     const { root } = this.handleFor(rootPathInput)
+    const subjectHash = this.readChapter(root, chapterNo).contentHash ?? ''
+    const bound = subjectHash ? { subjectHash } : {}
+    // 摘要/交接没有正文时可对比的 hash 字段；写入时绑定，正文改动后 PG-01 能发现陈旧。
     return {
-      summaryPath: this.writeYaml(root, 'summary', `ch${padded(chapterNo)}.card.yaml`, summary),
-      handoffPath: this.writeYaml(root, 'handoff', `ch${padded(chapterNo)}.yaml`, handoff),
+      summaryPath: this.writeYaml(root, 'summary', `ch${padded(chapterNo)}.card.yaml`, {
+        ...summary,
+        ...bound,
+      }),
+      handoffPath: this.writeYaml(root, 'handoff', `ch${padded(chapterNo)}.yaml`, {
+        ...handoff,
+        ...bound,
+      }),
     }
   }
 
@@ -4797,33 +5002,62 @@ export class WorkspaceService {
     const roots = this.shelfRoots()
     if (!roots.some((item) => resolve(item) === resolved)) {
       roots.push(resolved)
-      writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
+      writeJsonAtomic(this.shelfPath, roots)
     }
   }
 
   private removeFromShelf(rootPath: string): void {
     const resolved = resolve(rootPath)
     const roots = this.shelfRoots().filter((item) => resolve(item) !== resolved)
-    writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
+    writeJsonAtomic(this.shelfPath, roots)
   }
 
   private shelfRoots(): string[] {
-    if (!existsSync(this.shelfPath)) return []
-    try {
-      const value = JSON.parse(readFileSync(this.shelfPath, 'utf8')) as unknown
-      if (!Array.isArray(value)) return []
-      const roots = value
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((item) => resolve(item))
-      return [...new Set(roots)]
-    } catch {
-      return []
+    const read = (path: string): unknown => {
+      if (!existsSync(path)) return undefined
+      try {
+        return JSON.parse(readFileSync(path, 'utf8')) as unknown
+      } catch {
+        return undefined
+      }
     }
+    // 主文件损坏时回退上一次成功写入的 .bak，避免书架瞬间变成空白。
+    const value = read(this.shelfPath) ?? read(`${this.shelfPath}.bak`)
+    if (!Array.isArray(value)) return []
+    const roots = value
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((item) => resolve(item))
+    return [...new Set(roots)]
   }
 }
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+/** 书架索引必须原子写：崩溃留下半个 JSON 会让整本书从书架消失。 */
+function writeJsonAtomic(path: string, value: unknown): void {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
+  writeFileSync(temporary, JSON.stringify(value, null, 2), 'utf8')
+  try {
+    if (existsSync(path)) {
+      try {
+        JSON.parse(readFileSync(path, 'utf8'))
+        cpSync(path, `${path}.bak`)
+      } catch {
+        // 旧文件已损坏时保留上一份健康备份。
+      }
+    }
+    try {
+      renameSync(temporary, path)
+    } catch {
+      // Windows 上 rename 覆盖已存在文件可能失败；退化为复制后清理。
+      cpSync(temporary, path)
+      rmSync(temporary, { force: true })
+    }
+  } finally {
+    if (existsSync(temporary)) rmSync(temporary, { force: true })
+  }
 }
 
 function mergeMachineScores(
@@ -5049,8 +5283,15 @@ function sampleLedger(): LedgerDeltaOperation[] {
   ]
 }
 
+function assertChapterNo(chapterNo: number): number {
+  if (!Number.isInteger(chapterNo) || chapterNo < 1 || chapterNo > 100_000) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '章节号必须是 [1,100000] 的整数')
+  }
+  return chapterNo
+}
+
 function padded(chapterNo: number): string {
-  return String(chapterNo).padStart(3, '0')
+  return String(assertChapterNo(chapterNo)).padStart(3, '0')
 }
 
 function importHeading(title: string, chapterNo: number): string {
@@ -5200,24 +5441,46 @@ function finiteInteger(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback
 }
 
-function reviewOverrideCodes(review: Record<string, unknown> | null): Set<string> {
+function reviewOverrideCodes(review: Record<string, unknown> | null, text: string): Set<string> {
   const codes = new Set<string>()
   const overrideable = /^R-(P|L)-\d{2}$/u
   const overrides = Array.isArray(review?.machineOverrides) ? review.machineOverrides : []
   for (const item of overrides) {
     if (!item || typeof item !== 'object') continue
-    const record = item as { code?: unknown; reason?: unknown }
+    const record = item as { code?: unknown; reason?: unknown; quote?: unknown }
     const code = String(record.code ?? '')
-    if (overrideable.test(code) && String(record.reason ?? '').trim().length >= 2) {
+    const quote = typeof record.quote === 'string' ? record.quote.trim() : ''
+    if (
+      overrideable.test(code) &&
+      String(record.reason ?? '').trim().length >= 2 &&
+      quote.length >= 2 &&
+      text.includes(quote)
+    ) {
       codes.add(code)
     }
   }
   const issues = Array.isArray(review?.issues) ? review.issues : []
   for (const item of issues) {
     if (!item || typeof item !== 'object') continue
-    const issue = item as { code?: unknown; message?: unknown }
+    const issue = item as {
+      code?: unknown
+      message?: unknown
+      quote?: unknown
+      anchor?: { quote?: unknown }
+    }
     const code = String(issue.code ?? '')
-    if (overrideable.test(code) && /机检误报|机器误报/u.test(String(issue.message ?? ''))) {
+    const quote =
+      typeof issue.quote === 'string'
+        ? issue.quote.trim()
+        : typeof issue.anchor?.quote === 'string'
+          ? issue.anchor.quote.trim()
+          : ''
+    if (
+      overrideable.test(code) &&
+      /机检误报|机器误报/u.test(String(issue.message ?? '')) &&
+      quote.length >= 2 &&
+      text.includes(quote)
+    ) {
       codes.add(code)
     }
   }

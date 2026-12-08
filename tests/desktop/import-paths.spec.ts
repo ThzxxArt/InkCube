@@ -1,0 +1,36 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
+import { ImportPathAllowlist } from '../../apps/desktop/src/main/import-paths.js'
+import { tempProject } from '../kernel/helpers.js'
+
+describe('import path allowlist', () => {
+  afterEach(() => {
+    delete process.env['INKCUBE_IMPORT_ROOTS']
+  })
+
+  it('只允许文件选择器真正返回过的路径', () => {
+    const root = tempProject()
+    const picked = join(root, 'picked.txt')
+    const other = join(root, 'other.txt')
+    writeFileSync(picked, 'picked', 'utf8')
+    writeFileSync(other, 'other', 'utf8')
+    const allowlist = new ImportPathAllowlist()
+    expect(allowlist.allow(picked)).toBe(picked)
+    expect(allowlist.assertAllowed(picked)).toBe(picked)
+    expect(() => allowlist.assertAllowed(other)).toThrow(InkError)
+  })
+
+  it('测试根目录内的路径允许预览，根外仍然拒绝', () => {
+    const root = tempProject()
+    const inside = join(root, 'inside.txt')
+    const outside = join(tempProject(), 'outside.txt')
+    writeFileSync(inside, 'inside', 'utf8')
+    writeFileSync(outside, 'outside', 'utf8')
+    process.env['INKCUBE_IMPORT_ROOTS'] = root
+    const allowlist = new ImportPathAllowlist()
+    expect(allowlist.assertAllowed(inside)).toBe(inside)
+    expect(() => allowlist.assertAllowed(outside)).toThrow(InkError)
+  })
+})

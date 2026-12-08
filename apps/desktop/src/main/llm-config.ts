@@ -309,6 +309,36 @@ export function providerAuth(settings: LlmSettings): ProviderAuthOptions | undef
   }
 }
 
+/**
+ * 已存密钥只能复用于同一 provider + 端点 + 模型目录 + 认证方式。
+ * 否则设置页的“测试连接/探测”会变成把钥匙串里的 Key 发往任意 baseUrl 的通道。
+ */
+export function llmCredentialIdentity(settings: LlmSettings): string {
+  return JSON.stringify({
+    provider: settings.provider,
+    baseUrl: settings.baseUrl,
+    modelsUrl: settings.modelsUrl?.trim() ?? '',
+    auth: providerAuth(settings) ?? null,
+    opencodeFamily: settings.opencodeFamily,
+  })
+}
+
+export function resolveLlmCredentialValue(
+  settings: LlmSettings,
+  explicit: string | undefined,
+  savedSettings: LlmSettings,
+  storedKey: string | undefined,
+): string {
+  const value = explicit?.trim()
+  if (value) return value
+  if ((settings.auth?.scheme ?? defaultAuthScheme(settings.provider)) === 'none') return ''
+  if (llmCredentialIdentity(settings) !== llmCredentialIdentity(savedSettings)) {
+    throw new InkError('INK_LLM_AUTH_FAILED', '模型端点或认证方式已变更，请重新输入 API Key')
+  }
+  if (storedKey?.trim()) return storedKey.trim()
+  throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+}
+
 export function providerRequestPolicy(settings: LlmSettings): ProviderRequestPolicy {
   const request = settings.request ?? DEFAULT_REQUEST_POLICY
   return {

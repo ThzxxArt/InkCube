@@ -1,8 +1,8 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { STYLE_PACKS, type StylePackId } from '@inkcube/contract'
+import { InkError, STYLE_PACKS, type StylePackId } from '@inkcube/contract'
 import { WorkspaceService } from '@inkcube/engine'
 import { detectAll } from '@inkcube/rules'
 
@@ -37,6 +37,31 @@ describe('style pack runtime profile', () => {
       })
       expect(service.styleTargets('none')).toEqual({})
       expect(() => service.styleProfile('missing-style' as StylePackId)).toThrow()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('风格 YAML 为标量或指标损坏时安全报错/跳过', () => {
+    const root = mkdtempSync(join(tmpdir(), 'inkcube-style-bad-'))
+    const resources = join(root, 'resources')
+    mkdirSync(join(resources, 'styles'), { recursive: true })
+    writeFileSync(join(resources, 'styles/bad.yaml'), 'plain-scalar', 'utf8')
+    writeFileSync(
+      join(resources, 'styles/partial.yaml'),
+      ['name: 局部', 'metrics:', '  bad: 1', '  good: { min: 1, max: 2 }', 'tolerance: 0'].join(
+        '\n',
+      ),
+      'utf8',
+    )
+    const service = new WorkspaceService(join(root, 'shelf.json'), { resourcesDir: resources })
+    try {
+      expect(() => service.styleProfile('bad' as StylePackId)).toThrow(InkError)
+      expect(service.styleProfile('partial' as StylePackId)).toMatchObject({
+        name: '局部',
+        metrics: { good: { min: 1, max: 2 } },
+        tolerance: 2,
+      })
     } finally {
       service.closeAll()
     }

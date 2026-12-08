@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { ProjectSummary } from '@inkcube/contract'
+import { InkError, type ProjectSummary } from '@inkcube/contract'
 import { extractChapterTitle, stripChapterHeading } from '@inkcube/domain'
 import { openDatabase } from '@inkcube/store'
 import { ProjectService } from './project.js'
@@ -41,14 +42,42 @@ export function readProjectExport(rootPathInput: string): ProjectExportData {
       budget_cents: number
     }
     const rows = database.db
-      .prepare('SELECT no, title, score FROM chapter WHERE project_id = ? ORDER BY no')
-      .all(project.id) as Array<{ no: number; title: string; score: number | null }>
+      .prepare(
+        'SELECT no, title, score, content_hash FROM chapter WHERE project_id = ? ORDER BY no',
+      )
+      .all(project.id) as Array<{
+      no: number
+      title: string
+      score: number | null
+      content_hash: string | null
+    }>
     const chapters = rows.map((row) => {
       const path = join(root, 'chapters', `chapter-${String(row.no).padStart(3, '0')}.md`)
+      const exists = existsSync(path)
+      // 已写入过的章节必须有正文文件且 hash 一致；静默导出空串会丢章。
+      if (row.content_hash) {
+        if (!exists) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `第 ${row.no} 章正文文件缺失，无法导出`)
+        }
+        const raw = readFileSync(path, 'utf8')
+        const digest = createHash('sha256').update(raw).digest('hex')
+        if (digest !== row.content_hash) {
+          throw new InkError(
+            'INK_SCHEMA_DIGEST_MISMATCH',
+            `第 ${row.no} 章正文与索引 hash 不一致，请先恢复或重新保存`,
+          )
+        }
+        return {
+          no: row.no,
+          title: extractChapterTitle(`# ${row.title}`, row.title),
+          content: stripChapterHeading(raw),
+          score: row.score,
+        }
+      }
       return {
         no: row.no,
         title: extractChapterTitle(`# ${row.title}`, row.title),
-        content: existsSync(path) ? stripChapterHeading(readFileSync(path, 'utf8')) : '',
+        content: exists ? stripChapterHeading(readFileSync(path, 'utf8')) : '',
         score: row.score,
       }
     })

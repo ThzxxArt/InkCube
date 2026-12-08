@@ -67,12 +67,14 @@ export async function fetchWithRetry(
 
     try {
       const response = await fetchImpl(url, { ...init, signal })
+      if (timer) clearTimeout(timer)
       if (!retryableStatus(response.status) || attempt >= maxRetries) {
-        return response
+        return withBodyIdleTimeout(response, bodyIdleTimeout(timeoutMs))
       }
       await cancelBody(response)
       await sleep(retryDelay(attempt, baseDelay, response), externalSignal)
     } catch (error) {
+      if (timer) clearTimeout(timer)
       lastError = error
       if (externalSignal?.aborted) throw abortError()
       if (attempt >= maxRetries) {
@@ -91,8 +93,6 @@ export async function fetchWithRetry(
         )
       }
       await sleep(retryDelay(attempt, baseDelay), externalSignal)
-    } finally {
-      if (timer) clearTimeout(timer)
     }
   }
   throw lastError instanceof InkError
@@ -113,6 +113,51 @@ function retryDelay(attempt: number, baseDelay: number, response?: Response): nu
     }
   }
   return Math.min(MAX_RETRY_DELAY_MS, baseDelay * 2 ** attempt)
+}
+
+function bodyIdleTimeout(timeoutMs: number): number {
+  // 请求总超时可能很长；正文空闲超过 2 分钟仍未收到数据就视为挂死。
+  return timeoutMs > 0 ? Math.min(timeoutMs, 120_000) : 120_000
+}
+
+/**
+ * 响应头已返回但正文不结束时，`fetchWithRetry` 的 header timeout 已经失效。
+ * 这里用流式空闲计时器包住 body：任意 chunk 都会重置计时，超时则 error。
+ */
+function withBodyIdleTimeout(response: Response, idleMs: number): Response {
+  if (!response.body || idleMs <= 0) return response
+  let timer: NodeJS.Timeout | undefined
+  let streamController: TransformStreamDefaultController<Uint8Array> | undefined
+  const clear = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+  }
+  const reset = (): void => {
+    clear()
+    timer = setTimeout(() => {
+      streamController?.error(
+        new InkError('INK_LLM_UNAVAILABLE', `模型响应体读取超时（${idleMs}ms 无数据）`, { idleMs }),
+      )
+    }, idleMs)
+    timer.unref?.()
+  }
+  const transform = new TransformStream<Uint8Array, Uint8Array>({
+    start(controller) {
+      streamController = controller
+      reset()
+    },
+    transform(chunk, controller) {
+      reset()
+      controller.enqueue(chunk)
+    },
+    flush: clear,
+    cancel: clear,
+  })
+  return new Response(response.body.pipeThrough(transform), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
 }
 
 async function cancelBody(response: Response): Promise<void> {

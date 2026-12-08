@@ -14,7 +14,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { InkError, type ArchiveReceipt } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import type { InkDatabase } from '@inkcube/store'
@@ -84,6 +84,8 @@ export class ArchiveService {
       ...(input.files ?? {}),
     }
     const manifest: ManifestFile[] = []
+    const backupDir = join(this.projectRoot, 'backups', txid)
+    let dbCommitted = false
     try {
       // 1. staging
       for (const [path, content] of Object.entries(files)) {
@@ -103,7 +105,6 @@ export class ArchiveService {
       }
 
       // 3. backup
-      const backupDir = join(this.projectRoot, 'backups', txid)
       mkdirSync(backupDir, { recursive: true })
       for (const dir of backupDirectories(manifest)) {
         const source = join(this.projectRoot, dir)
@@ -198,14 +199,26 @@ export class ArchiveService {
           throw new InkError('INK_TXN_READBACK_MISMATCH', 'DB readback 不一致')
         }
       })
+      dbCommitted = true
+    } catch (error) {
+      // DB 未提交才回滚文件；提交后的 journal/清理失败绝不能把正文恢复成旧稿。
+      if (!dbCommitted) this.rollback(txid)
+      throw error
+    }
 
-      // 7. committed
+    // 7. committed：DB 已是最终状态，以下均为 best-effort。
+    // 文件 journal 丢了 pending 记录也没关系，下次 recover 会按文件 hash 补齐。
+    try {
       this.appendJournal({
         type: 'tx.committed',
         txid,
         at: new Date().toISOString(),
         files: manifest,
       })
+    } catch {
+      // 磁盘满/权限问题时保留 DB 事实，恢复流程会重新对账。
+    }
+    try {
       this.database.appendJournal({
         txid,
         projectId: input.projectId,
@@ -213,13 +226,20 @@ export class ArchiveService {
         state: 'committed',
         manifest: { files: manifest, backupDir },
       })
-      rmSync(stagingDir, { recursive: true, force: true })
-      this.pruneBackups()
-      return { txid, idempotent: false, committedAt: new Date().toISOString() }
-    } catch (error) {
-      this.rollback(txid)
-      throw error
+    } catch {
+      // 审计表写入失败不能否定已经提交的归档。
     }
+    try {
+      rmSync(stagingDir, { recursive: true, force: true })
+    } catch {
+      // staging 残留由 recover 清理。
+    }
+    try {
+      this.pruneBackups()
+    } catch {
+      // 备份留存策略失败不影响本次归档。
+    }
+    return { txid, idempotent: false, committedAt: new Date().toISOString() }
   }
 
   recover(): RecoveryReport {
@@ -244,55 +264,104 @@ export class ArchiveService {
       if (total > 0 && matches === total) {
         report.complete.push(pending.txid)
         this.completeDatabase(pending)
-        this.appendJournal({ ...pending, type: 'tx.committed', at: new Date().toISOString() })
-        this.database.db
-          .prepare("UPDATE journal SET state = 'committed' WHERE txid = ?")
-          .run(pending.txid)
-        rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
+        this.finishRecovered(pending, 'tx.committed', 'committed')
       } else if (matches === 0) {
-        report.untouched.push(pending.txid)
-        this.appendJournal({
-          ...pending,
-          type: 'tx.rolled_back',
-          at: new Date().toISOString(),
-          note: 'untouched',
-        })
-        this.database.db
-          .prepare("UPDATE journal SET state = 'rolled_back', note = 'untouched' WHERE txid = ?")
-          .run(pending.txid)
-        this.resetPipelineState(pending)
-        rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
+        // 目标文件可能已被删除、但备份仍在。此时“0 个匹配”不是未开始，
+        // 而是 rm 后 rename 前崩溃；必须先恢复备份，否则旧稿永久丢失。
+        if (existsSync(backupDir) && !this.backupIntact(backupDir)) {
+          report.partial.push(pending.txid)
+          this.restoreBackup(backupDir, pending.txid)
+          this.finishRecovered(pending, 'tx.rolled_back', 'rolled_back', 'needsHumanReview')
+        } else {
+          report.untouched.push(pending.txid)
+          this.finishRecovered(pending, 'tx.rolled_back', 'rolled_back', 'untouched')
+        }
       } else {
         report.partial.push(pending.txid)
-        if (existsSync(backupDir)) {
-          for (const dir of backupDirsIn(backupDir)) {
-            const backup = join(backupDir, dir)
-            if (!existsSync(backup)) continue
-            rmSync(join(this.projectRoot, dir), { recursive: true, force: true })
-            cpSync(backup, join(this.projectRoot, dir), { recursive: true })
-          }
-        }
-        this.appendJournal({
-          ...pending,
-          type: 'tx.rolled_back',
-          at: new Date().toISOString(),
-          note: 'needsHumanReview',
-        })
-        if (pending.projectId && pending.chapterNo !== undefined) {
-          this.database.db
-            .prepare("UPDATE chapter SET status = 'P3' WHERE project_id = ? AND no = ?")
-            .run(pending.projectId, pending.chapterNo)
-          this.resetPipelineState(pending)
-        }
-        this.database.db
-          .prepare(
-            "UPDATE journal SET state = 'rolled_back', note = 'needsHumanReview' WHERE txid = ?",
-          )
-          .run(pending.txid)
-        rmSync(join(this.projectRoot, '.staging', pending.txid), { recursive: true, force: true })
+        if (existsSync(backupDir)) this.restoreBackup(backupDir, pending.txid)
+        this.finishRecovered(pending, 'tx.rolled_back', 'rolled_back', 'needsHumanReview')
       }
     }
     return report
+  }
+
+  private finishRecovered(
+    record: JournalRecord,
+    journalType: 'tx.committed' | 'tx.rolled_back',
+    state: 'committed' | 'rolled_back',
+    note?: 'untouched' | 'needsHumanReview',
+  ): void {
+    try {
+      this.appendJournal({
+        ...record,
+        type: journalType,
+        at: new Date().toISOString(),
+        ...(note ? { note } : {}),
+      })
+    } catch {
+      // 文件 journal 写不进去时保留 DB 状态；下次 recover 仍会看到 pending 并重试。
+    }
+    if (state === 'committed') {
+      this.database.db
+        .prepare("UPDATE journal SET state = 'committed' WHERE txid = ?")
+        .run(record.txid)
+    } else {
+      if (note === 'needsHumanReview' && record.projectId && record.chapterNo !== undefined) {
+        this.database.db
+          .prepare("UPDATE chapter SET status = 'P3' WHERE project_id = ? AND no = ?")
+          .run(record.projectId, record.chapterNo)
+      }
+      this.resetPipelineState(record)
+      this.database.db
+        .prepare("UPDATE journal SET state = 'rolled_back', note = ? WHERE txid = ?")
+        .run(note ?? null, record.txid)
+    }
+    try {
+      rmSync(join(this.projectRoot, '.staging', record.txid), { recursive: true, force: true })
+    } catch {
+      // Windows 文件句柄释放滞后；残留由下次 recover 清理。
+    }
+  }
+
+  /** 目标目录是否仍与备份逐文件一致；一致才算真正“未动过”。 */
+  private backupIntact(backupDir: string): boolean {
+    for (const dir of backupDirsIn(backupDir)) {
+      const backup = join(backupDir, dir)
+      const target = join(this.projectRoot, dir)
+      if (!existsSync(target)) return false
+      const backupFiles = listFiles(backup)
+      const targetFiles = listFiles(target)
+      if (backupFiles.length !== targetFiles.length) return false
+      for (const file of backupFiles) {
+        const left = join(backup, file)
+        const right = join(target, file)
+        if (!existsSync(right) || !readFileSync(left).equals(readFileSync(right))) return false
+      }
+    }
+    return true
+  }
+
+  /** 先复制到 .staging，再原子替换；失败时把旧目录换回来。 */
+  private restoreBackup(backupDir: string, txid: string): void {
+    for (const dir of backupDirsIn(backupDir)) {
+      const backup = join(backupDir, dir)
+      if (!existsSync(backup)) continue
+      const target = join(this.projectRoot, dir)
+      const temporary = join(this.projectRoot, '.staging', `${txid}-restore-${dir}`)
+      const previous = join(this.projectRoot, '.staging', `${txid}-previous-${dir}`)
+      rmSync(temporary, { recursive: true, force: true })
+      rmSync(previous, { recursive: true, force: true })
+      cpSync(backup, temporary, { recursive: true })
+      try {
+        if (existsSync(target)) renameSync(target, previous)
+        renameSync(temporary, target)
+        rmSync(previous, { recursive: true, force: true })
+      } catch (error) {
+        if (!existsSync(target) && existsSync(previous)) renameSync(previous, target)
+        rmSync(temporary, { recursive: true, force: true })
+        throw error
+      }
+    }
   }
 
   /**
@@ -421,8 +490,14 @@ export class ArchiveService {
 
   private appendJournal(record: JournalRecord): void {
     const fd = openSync(this.journalPath, 'a')
+    const buffer = Buffer.from(`${JSON.stringify(record)}\n`)
     try {
-      writeSync(fd, `${JSON.stringify(record)}\n`)
+      let offset = 0
+      while (offset < buffer.length) {
+        const written = writeSync(fd, buffer, offset)
+        if (written <= 0) throw new Error('journal 写入未完成')
+        offset += written
+      }
       fsyncSync(fd)
     } finally {
       closeSync(fd)
@@ -431,23 +506,34 @@ export class ArchiveService {
 
   private readJournal(): JournalRecord[] {
     if (!existsSync(this.journalPath)) return []
-    return readFileSync(this.journalPath, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as JournalRecord)
+    const records: JournalRecord[] = []
+    for (const line of readFileSync(this.journalPath, 'utf8').split('\n')) {
+      if (!line.trim()) continue
+      try {
+        records.push(JSON.parse(line) as JournalRecord)
+      } catch {
+        // 崩溃可能留下截断的尾行；忽略单行坏数据，继续恢复其他事务。
+      }
+    }
+    return records
   }
 
   private safePath(path: string): string {
-    const target = resolve(this.projectRoot, path)
-    const rel = relative(this.projectRoot, target)
-    if (rel.startsWith(`..${sep}`) || rel === '..' || rel === '') {
+    const normalized = path.replaceAll('\\', '/')
+    if (isAbsolute(normalized) || /^[a-z]:/iu.test(normalized)) {
       throw new InkError('INK_PATH_OUT_OF_SCOPE', `归档路径越界：${path}`)
     }
+    const target = resolve(this.projectRoot, normalized)
+    const rel = relative(this.projectRoot, target)
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new InkError('INK_PATH_OUT_OF_SCOPE', `归档路径越界：${path}`)
+    }
+    const head = rel.split(sep)[0]?.toLowerCase() ?? ''
     if (
-      rel === 'inkcube.db' ||
-      rel.startsWith('backups') ||
-      rel.startsWith('.staging') ||
-      rel === 'journal.jsonl'
+      head === 'backups' ||
+      head === '.staging' ||
+      head === 'journal.jsonl' ||
+      head.startsWith('inkcube.db')
     ) {
       throw new InkError('INK_PATH_OUT_OF_SCOPE', `归档路径受保护：${path}`)
     }
@@ -484,6 +570,19 @@ function backupDirsIn(backupDir: string): string[] {
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .filter((name) => name !== '.staging' && name !== 'backups')
+}
+
+function listFiles(root: string, base = root): string[] {
+  const files: string[] = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const full = join(root, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...listFiles(full, base))
+    } else if (entry.isFile()) {
+      files.push(relative(base, full).split(sep).join('/'))
+    }
+  }
+  return files.sort()
 }
 
 export function sha256(value: string | Buffer): string {

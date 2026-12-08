@@ -916,7 +916,7 @@ describe('night chapter pipeline', () => {
     const { service, root, project } = setup()
     try {
       const pipeline = new NightChapterPipeline(service)
-      const minimalPlan = { title: '雾', beats: plan.beats }
+      const minimalPlan = { title: '雾', hook: '账本最后', beats: plan.beats }
       const outcome = await pipeline.run(
         root,
         {
@@ -965,6 +965,7 @@ describe('night chapter pipeline', () => {
       })
       const sparsePlan = {
         title: '雾',
+        hook: '账本最后',
         beats: plan.beats,
       }
       const outcome = await new NightChapterPipeline(service).run(
@@ -997,13 +998,18 @@ describe('night chapter pipeline', () => {
           model: fakeModel(),
           plan: {
             title: '雾',
+            hook: '账本最后',
             beats: plan.beats,
           } as never,
         },
         service.projectSettings(root),
       )
       expect(outcome.words).toBeGreaterThan(0)
-      expect(service.readChapterPlan(root, 1)).toMatchObject({ pov: '', goal: '', hook: '' })
+      expect(service.readChapterPlan(root, 1)).toMatchObject({
+        pov: '',
+        goal: '',
+        hook: '账本最后',
+      })
     } finally {
       service.closeAll()
     }

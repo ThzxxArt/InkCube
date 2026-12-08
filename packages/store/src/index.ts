@@ -70,7 +70,13 @@ export class InkDatabase {
       )
     }
     if (version < SCHEMA_VERSION) {
-      this.migrate(options.migrationsDir ?? defaultMigrationsDir())
+      try {
+        this.migrate(options.migrationsDir ?? defaultMigrationsDir())
+      } catch (error) {
+        // 迁移失败必须关闭句柄；否则 Windows 上文件仍被占用，用户无法重试/备份。
+        this.db.close()
+        throw error
+      }
     }
   }
 
@@ -98,8 +104,23 @@ export class InkDatabase {
       } catch (error) {
         throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取迁移文件：${file}`, error)
       }
-      this.db.exec(sql)
-      this.db.pragma(`user_version = ${version}`)
+      // PRAGMA（journal_mode/synchronous/foreign_keys）是连接级设置，
+      // SQLite 不允许在事务内修改；构造函数已经设置过，这里先把迁移文件里的
+      // PRAGMA 在事务外执行，再只把 DDL 与 user_version 放进同一事务。
+      const pragmaPattern = /^\s*PRAGMA\s+[^;]+;/gimu
+      const pragmas = sql.match(pragmaPattern) ?? []
+      const ddl = sql.replace(pragmaPattern, '')
+      try {
+        for (const pragma of pragmas) this.db.exec(pragma)
+        // DDL 与 user_version 必须同一事务：否则中途失败会留下半套表，
+        // 下次启动重跑同一迁移时撞“table already exists”，数据库永远打不开。
+        this.transaction(() => {
+          this.db.exec(ddl)
+          this.db.pragma(`user_version = ${version}`)
+        })
+      } catch (error) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', `迁移失败：${name}`, error)
+      }
     }
   }
 

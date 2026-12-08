@@ -641,7 +641,7 @@ describe('Anthropic-compatible provider', () => {
       text: '正文',
       reasoning: '推理',
       finishReason: 'end_turn',
-      usage: { promptTokens: 9, completionTokens: 4, totalTokens: 13, cachedTokens: 2 },
+      usage: { promptTokens: 11, completionTokens: 4, totalTokens: 15, cachedTokens: 2 },
     })
     expect(deltas).toEqual(['reasoning:推理', 'text:正文'])
     const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
@@ -649,6 +649,52 @@ describe('Anthropic-compatible provider', () => {
       stream: true,
       thinking: { type: 'adaptive', display: 'summarized' },
       output_config: { effort: 'high' },
+    })
+  })
+
+  it('缓存读取/创建都并入 prompt token，空正文错误携带 usage', async () => {
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'sk-ant',
+      baseUrl: 'https://api.anthropic.com/v1',
+      fetchImpl: (async () =>
+        json({
+          content: [{ type: 'text', text: '缓存' }],
+          stop_reason: 'end_turn',
+          usage: {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_read_input_tokens: 900,
+            cache_creation_input_tokens: 50,
+          },
+        })) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'claude-opus-5-5',
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    expect(result.usage).toMatchObject({
+      promptTokens: 1050,
+      completionTokens: 10,
+      totalTokens: 1060,
+      cachedTokens: 900,
+    })
+
+    const empty = new AnthropicCompatibleProvider({
+      apiKey: 'sk-ant',
+      baseUrl: 'https://api.anthropic.com/v1',
+      fetchImpl: (async () =>
+        json({
+          content: [{ type: 'text', text: '   ' }],
+          usage: { input_tokens: 12, output_tokens: 0, cache_read_input_tokens: 3 },
+        })) as typeof fetch,
+    })
+    await expect(
+      empty.complete({
+        model: 'claude-opus-5-5',
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    ).rejects.toMatchObject({
+      details: { usage: { promptTokens: 15, completionTokens: 0, cachedTokens: 3 } },
     })
   })
 

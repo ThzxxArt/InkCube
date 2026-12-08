@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-620%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.83%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.22-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-658%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.45%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.23-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -320,7 +320,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（620 个 / 76 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（658 个 / 80 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -386,13 +386,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **620 个测试 / 76 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.83%** / 分支 **89.53%** / 函数 **97.52%** / 行 **97.09%** |
+| Vitest | **658 个测试 / 80 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.45%** / 分支 **89.27%** / 函数 **97.36%** / 行 **96.74%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.23 核心代码审计与缺陷根治（2026-12-09）：**
+
+- **门控完整性**：P7–P9 必须有通过且绑定当前正文的 P6 check；P8/P9 重新评估 P6/P7；无正文引文的 `machineOverrides` 不再放行 R-P/R-L；P2 门控进入夜航链路且不再用空正文判覆盖率。
+- **数据一致性**：归档 DB 提交后 journal/清理失败不再回滚正文；恢复区分“未开始”和“rm 后 rename 前崩溃”，从备份恢复旧稿；journal 短写/坏行容错；bundle 逐章校验 DB 快照与正文 hash，不再携带源项目 journal。
+- **导出/导入**：缺正文或 hash 不一致的章节导出直接失败，不再静默空章；导入按 `state/import.json` 指纹断点续传，失败重试不重复章。
+- **安全边界**：已存 LLM Key 绑定 provider/baseUrl/modelsUrl/auth，切换端点必须重新输入；`import.preview` 只读文件选择器白名单；外链只允许 http(s)/mailto 并拦截顶级导航；Linux `basic_text` 不落盘密钥；`pipeline.submit` 严格校验 payload；CLI 导出文件名 slug 化。
+- **计费与运行时**：失败/截断调用也记成本；Anthropic 缓存读写并入 prompt token；`modelOverrides.price` 真正参与计费；全局 in-flight 预占防多项目突破日预算；SSE 响应体空闲超时；沙箱在 `ready` 与激活之间崩溃也会通知宿主；项目锁原子抢占 + token 释放。
+- **存储**：书架索引/设置原子写 + 健康 `.bak`；SQLite 迁移 DDL 与 `user_version` 同事务，失败关闭连接；共享备份目录按项目 label 轮转。
+- **测试**：658 个 Vitest / 80 文件；68 个 Chromium E2E；真实 Electron 4 个 + 1 个真实模型跳过；覆盖率 95.45% / 89.27% / 97.36% / 96.74%。真实 `deepseek-flash` 回归 109.5 分归档；另一次输出触发 R-C-02 时被 P6/P9 连续性门控正确阻断。
 
 **v0.1.22 第三方插件生态运营（2026-12-08）：**
 
@@ -650,7 +660,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.22** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.23** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

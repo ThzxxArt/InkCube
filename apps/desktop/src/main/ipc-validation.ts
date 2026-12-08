@@ -65,6 +65,12 @@ const chapterGenerate = z.object({
   reviewerModel: optionalText,
 })
 
+const pipelineSubmitPayload = z.object({
+  chapterNo: z.number().int().min(1).max(100_000).optional(),
+  text: z.string().max(20_000_000).optional(),
+  briefDigest: z.string().trim().min(1).max(500).optional(),
+})
+
 const nightRun = z.object({
   chapters: z.number().int().min(1).max(200),
   budgetCents: z.number().int().min(1).max(100_000_000),
@@ -509,7 +515,7 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         exact(channel, args, [projectId, pipelineStage])
         return
       case IPC_CHANNELS.pipelineSubmit:
-        exact(channel, args, [projectId, pipelineStage, z.unknown(), idemKey])
+        exact(channel, args, [projectId, pipelineStage, pipelineSubmitPayload, idemKey])
         return
       case IPC_CHANNELS.pipelineTransition:
         exact(channel, args, [projectId, chapterNo, stage, z.string().max(2000).optional()])

@@ -340,6 +340,8 @@ function gate05(context: GateContext): GateFinding[] {
       findings.push(finding('PG-05', 'R-P-05', 'blocking', `节拍 ${index + 1} 字段缺失`))
     }
   }
+  // P2 还没有正文：覆盖率/钩子落地属于 P5 的检查，不能拿空正文判 P2 失败。
+  if (context.stage === 'P2') return findings
   if (beats.length > 0) {
     const covered = beats.filter(
       (beat) => beat.goal && context.text.includes(beat.goal.slice(0, 4)),
@@ -546,15 +548,8 @@ function gate12(context: GateContext): GateFinding[] {
 function gate13(context: GateContext): GateFinding[] {
   const findings: GateFinding[] = []
   if (context.stage === 'P2') {
-    for (const field of [
-      'title',
-      'pov',
-      'goal',
-      'obstacle',
-      'beats',
-      'hook',
-      'wordTarget',
-    ] as const) {
+    // hook 是连载章卡的结构性字段；pov/goal/obstacle 允许后续补全。
+    for (const field of ['title', 'beats', 'wordTarget', 'hook'] as const) {
       if (!context.plan?.[field])
         findings.push(
           finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', `章卡缺字段：${field}`),
@@ -615,23 +610,30 @@ function gate14(context: GateContext): GateFinding[] {
 /** 只允许评审官复核叙事/语言启发式；格式、连续性、合规与评分规则不可覆盖。 */
 const OVERRIDABLE_MACHINE_CODE = /^R-(P|L)-\d{2}$/u
 
-function machineOverrideCodes(review: GateReview | undefined): Set<string> {
+function machineOverrideCodes(review: GateReview | undefined, text: string): Set<string> {
   const codes = new Set<string>()
   for (const item of review?.machineOverrides ?? []) {
+    const quote = typeof item.quote === 'string' ? item.quote.trim() : ''
     if (
       OVERRIDABLE_MACHINE_CODE.test(item.code) &&
       typeof item.reason === 'string' &&
-      item.reason.trim().length >= 2
+      item.reason.trim().length >= 2 &&
+      // 复核必须有正文证据；没有 quote 或 quote 不在正文里，不能放行 heuristic blocker。
+      quote.length >= 2 &&
+      text.includes(quote)
     ) {
       codes.add(item.code)
     }
   }
   // 兼容旧评审：模型已明确写出“机检误报”的 issue 同样视为复核结论。
   for (const item of review?.issues ?? []) {
+    const quote = item.anchor?.quote?.trim() ?? ''
     if (
       OVERRIDABLE_MACHINE_CODE.test(item.code) &&
       typeof item.message === 'string' &&
-      /机检误报|机器误报/u.test(item.message)
+      /机检误报|机器误报/u.test(item.message) &&
+      quote.length >= 2 &&
+      text.includes(quote)
     ) {
       codes.add(item.code)
     }
@@ -648,7 +650,7 @@ function gate15(context: GateContext): GateFinding[] {
     seen.add(code)
     findings.push(finding('PG-15', code, 'blocking', message))
   }
-  const overrides = machineOverrideCodes(context.review)
+  const overrides = machineOverrideCodes(context.review, context.text)
   const reviewed = new Set<string>()
   const pushOverride = (code: string): void => {
     if (reviewed.has(code)) return

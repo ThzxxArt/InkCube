@@ -616,6 +616,8 @@ export class ChapterStageService {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
     }
     this.assertCanEnterP6(root, chapterNo)
+    // 必须在 applyLedgerDelta 之前校验 P6；否则失败的一致性校验也会污染账本。
+    this.workspace.assertP6Passed(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const request = buildRoleRequest(
       'archivist',

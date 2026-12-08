@@ -6,12 +6,79 @@ import {
   applyLlmLimits,
   applyModelOverrides,
   llmConfigured,
+  llmCredentialIdentity,
   loadLlmSettings,
   providerAuth,
+  resolveLlmCredentialValue,
   saveLlmSettings,
 } from '../../apps/desktop/src/main/llm-config.js'
-import type { ModelCapabilitySnapshot } from '@inkcube/contract'
+import { InkError, type ModelCapabilitySnapshot } from '@inkcube/contract'
 import { tempProject } from '../kernel/helpers.js'
+
+describe('LLM credential binding', () => {
+  const saved = { ...LLM_DEFAULTS.deepseek }
+
+  it('同一端点/目录/认证方式才复用已存密钥', () => {
+    expect(resolveLlmCredentialValue(saved, undefined, saved, 'sk-stored')).toBe('sk-stored')
+    expect(() =>
+      resolveLlmCredentialValue(
+        { ...saved, baseUrl: 'https://attacker.example/v1' },
+        undefined,
+        saved,
+        'sk-stored',
+      ),
+    ).toThrow(InkError)
+    expect(() =>
+      resolveLlmCredentialValue(
+        { ...saved, modelsUrl: 'https://attacker.example/models' },
+        undefined,
+        saved,
+        'sk-stored',
+      ),
+    ).toThrow(InkError)
+    expect(() =>
+      resolveLlmCredentialValue(
+        { ...saved, auth: { scheme: 'bearer', header: 'x-other', prefix: 'Bearer ' } },
+        undefined,
+        saved,
+        'sk-stored',
+      ),
+    ).toThrow(InkError)
+  })
+
+  it('显式密钥可发往新端点；auth none 不需要密钥', () => {
+    expect(
+      resolveLlmCredentialValue(
+        { ...saved, baseUrl: 'https://other.example/v1' },
+        'sk-explicit',
+        saved,
+        'sk-stored',
+      ),
+    ).toBe('sk-explicit')
+    expect(
+      resolveLlmCredentialValue(
+        { ...saved, auth: { scheme: 'none' } },
+        undefined,
+        saved,
+        'sk-stored',
+      ),
+    ).toBe('')
+  })
+
+  it('身份指纹覆盖端点、模型目录与认证头', () => {
+    const base = llmCredentialIdentity(saved)
+    expect(llmCredentialIdentity({ ...saved, baseUrl: 'https://other.example' })).not.toBe(base)
+    expect(llmCredentialIdentity({ ...saved, modelsUrl: 'https://other.example/models' })).not.toBe(
+      base,
+    )
+    expect(
+      llmCredentialIdentity({
+        ...saved,
+        auth: { scheme: 'bearer', header: 'x-other', prefix: 'Bearer ' },
+      }),
+    ).not.toBe(base)
+  })
+})
 
 describe('LLM settings migration', () => {
   it('upgrades legacy llm.json with provider-default thinking fields', () => {
@@ -207,13 +274,19 @@ describe('LLM settings migration', () => {
       ],
     }
     const applied = applyModelOverrides(snapshot, [
-      { id: 'deepseek-flash', context: 200_000, reasoningEfforts: ['high'] },
+      {
+        id: 'deepseek-flash',
+        context: 200_000,
+        reasoningEfforts: ['high'],
+        price: { inputPerMTok: 1, outputPerMTok: 2, cacheHitPerMTok: 0.1 },
+      },
       { id: 'local-model', context: 16_000, supportsThinking: false },
     ])
     expect(applied.models.find((model) => model.id === 'deepseek-flash')).toMatchObject({
       context: 200_000,
       maxOutput: 200_000,
       reasoningEfforts: ['high'],
+      price: { inputPerMTok: 1, outputPerMTok: 2, cacheHitPerMTok: 0.1 },
     })
     expect(applied.models.find((model) => model.id === 'local-model')).toMatchObject({
       context: 16_000,

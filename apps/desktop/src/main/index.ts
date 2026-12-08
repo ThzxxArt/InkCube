@@ -150,11 +150,16 @@ import {
   validateLlmSettings,
   writeJsonAtomic,
   llmConfigured,
+  llmCredentialIdentity,
+  resolveLlmCredentialValue,
   applyLlmLimits,
   applyModelOverrides,
   LLM_SECRET_REF,
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
+import { ImportPathAllowlist } from './import-paths'
+import { isInternalAppUrl, isSafeExternalUrl } from './navigation'
+import { GlobalCostPool, estimateCallCostCents } from './global-cost-pool'
 import {
   formatPermissionList,
   newPluginPermissionKeys,
@@ -199,8 +204,13 @@ function anyOperationBusy(): boolean {
   return nightRunActive || operationLocks.anyBusy()
 }
 
+const globalCostPool = new GlobalCostPool()
+
 function globalDayRemainingCents(): number {
-  return Math.max(0, appSettings.dayBudgetCents - workspace.globalTodayCostCents())
+  return Math.max(
+    0,
+    appSettings.dayBudgetCents - workspace.globalTodayCostCents() - globalCostPool.reservedCents,
+  )
 }
 
 function beginProjectOperation(
@@ -997,13 +1007,22 @@ function createWindow(): void {
     })
   }
 
+  const devServerUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    // 只把 http(s)/mailto 交给系统浏览器；file:/smb:/自定义协议一律丢弃。
+    if (isSafeExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  const blockExternalNavigation = (event: Electron.Event, url: string): void => {
+    if (isInternalAppUrl(url, window.webContents.getURL(), devServerUrl)) return
+    // 不做自动 openExternal：导航可能由恶意页面/拖拽触发，避免无用户手势的外链。
+    event.preventDefault()
+  }
+  window.webContents.on('will-navigate', blockExternalNavigation)
+  window.webContents.on('will-redirect', blockExternalNavigation)
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    void window.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  if (devServerUrl) {
+    void window.loadURL(devServerUrl)
   } else {
     void window.loadFile(join(__dirname, '../renderer/index.html'))
   }
@@ -1514,6 +1533,57 @@ const FALLBACK_PRICE: ModelPrice = {
   cacheHitPerMTok: 0.04,
 }
 
+interface UsageLike {
+  promptTokens?: number
+  completionTokens?: number
+  cachedTokens?: number
+}
+
+function costForUsage(
+  usage: UsageLike | undefined,
+  price: ModelPrice,
+): { tokensIn: number; tokensOut: number; cacheHitTokens: number; costCents: number } {
+  const tokensIn = usage?.promptTokens ?? 0
+  const tokensOut = usage?.completionTokens ?? 0
+  const cacheHitTokens = Math.min(tokensIn, usage?.cachedTokens ?? 0)
+  const uncached = Math.max(0, tokensIn - cacheHitTokens)
+  const costCents = Math.ceil(
+    ((uncached * price.inputPerMTok +
+      cacheHitTokens * price.cacheHitPerMTok +
+      tokensOut * price.outputPerMTok) /
+      1_000_000) *
+      100,
+  )
+  return { tokensIn, tokensOut, cacheHitTokens, costCents }
+}
+
+/** 空正文/截断错误也会带 usage；用于让失败调用进入成本账。 */
+function usageFromError(error: unknown): UsageLike | undefined {
+  if (!(error instanceof InkError)) return undefined
+  const details = error.details
+  if (!details || typeof details !== 'object') return undefined
+  const raw = (details as { usage?: unknown }).usage
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = raw as Record<string, unknown>
+  const num = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+  const cachedDetails = record['prompt_tokens_details'] as { cached_tokens?: unknown } | undefined
+  const promptTokens = num(
+    record['promptTokens'] ?? record['prompt_tokens'] ?? record['input_tokens'],
+  )
+  const completionTokens = num(
+    record['completionTokens'] ?? record['completion_tokens'] ?? record['output_tokens'],
+  )
+  const cachedTokens = num(
+    record['cachedTokens'] ??
+      record['cached_tokens'] ??
+      record['prompt_cache_hit_tokens'] ??
+      cachedDetails?.cached_tokens,
+  )
+  if (!promptTokens && !completionTokens) return undefined
+  return { promptTokens, completionTokens, cachedTokens }
+}
+
 function loadModelConfig(): ModelsConfig | null {
   const candidates = [
     join(app.getPath('userData'), 'config', 'models.yaml'),
@@ -1555,20 +1625,23 @@ function loadModelConfig(): ModelsConfig | null {
 
 function modelPrices(): Map<string, ModelPrice> {
   const prices = new Map<string, ModelPrice>()
-  const config = loadModelConfig()
-  for (const model of config?.models ?? []) {
+  // 必须走应用过 modelOverrides 的快照，否则设置页改价与真实计费不一致。
+  for (const model of modelCapabilitySnapshot().models) {
+    const price = model.price
+    if (
+      !Number.isFinite(price.inputPerMTok) ||
+      !Number.isFinite(price.outputPerMTok) ||
+      !Number.isFinite(price.cacheHitPerMTok) ||
+      price.inputPerMTok < 0 ||
+      price.outputPerMTok < 0 ||
+      price.cacheHitPerMTok < 0
+    ) {
+      continue
+    }
     prices.set(model.id, {
-      inputPerMTok: model.price.inputPerMTok,
-      outputPerMTok: model.price.outputPerMTok,
-      cacheHitPerMTok: model.price.cacheHitPerMTok,
-    })
-  }
-  // 实时探测到的价格优先于本地配置。
-  for (const model of storedCapabilities()?.models ?? []) {
-    prices.set(model.id, {
-      inputPerMTok: model.price.inputPerMTok,
-      outputPerMTok: model.price.outputPerMTok,
-      cacheHitPerMTok: model.price.cacheHitPerMTok,
+      inputPerMTok: price.inputPerMTok,
+      outputPerMTok: price.outputPerMTok,
+      cacheHitPerMTok: price.cacheHitPerMTok,
     })
   }
   return prices
@@ -1616,12 +1689,20 @@ function storedCapabilities(): ModelCapabilitySnapshot | null {
       const settings = loadLlmSettings(llmSettingsPath())
       if (raw.provider !== undefined && raw.provider !== settings.provider) return null
       if (raw.baseUrl !== undefined && raw.baseUrl !== settings.baseUrl) return null
+      if (raw.modelsUrl !== undefined && raw.modelsUrl !== (settings.modelsUrl?.trim() ?? '')) {
+        return null
+      }
+      if (raw.authIdentity !== undefined && raw.authIdentity !== llmCredentialIdentity(settings)) {
+        return null
+      }
       return {
         defaults: raw.defaults ?? {},
         models: raw.models as ModelCapability[],
         source: 'probe',
         provider: raw.provider,
         baseUrl: raw.baseUrl,
+        modelsUrl: raw.modelsUrl,
+        authIdentity: raw.authIdentity,
         probedAt: raw.probedAt,
         available: raw.available,
         priceCurrency: 'CNY',
@@ -1704,12 +1785,12 @@ function modelCapabilitySnapshot(): ModelCapabilitySnapshot {
 }
 
 function resolveLlmCredential(settings: LlmSettings, explicit?: string): string {
-  const value = explicit?.trim()
-  if (value) return value
-  const stored = getApiKey()
-  if (stored?.trim()) return stored.trim()
-  if (settings.auth?.scheme === 'none') return ''
-  throw new InkError('INK_LLM_AUTH_FAILED', '未配置模型 API Key')
+  return resolveLlmCredentialValue(
+    settings,
+    explicit,
+    loadLlmSettings(llmSettingsPath()),
+    getApiKey(),
+  )
 }
 
 function settingsForRequest(request?: LlmSaveRequest): {
@@ -1753,6 +1834,8 @@ async function probeModelCapabilities(request?: LlmSaveRequest): Promise<ModelCa
     source: 'probe',
     provider: settings.provider,
     baseUrl: settings.baseUrl,
+    modelsUrl: settings.modelsUrl?.trim() ?? '',
+    authIdentity: llmCredentialIdentity(settings),
     probedAt: new Date().toISOString(),
     available: models.map((model) => model.id),
     priceCurrency: 'CNY',
@@ -1905,15 +1988,20 @@ function createNightModel(
       const maxTokens = budget.totalTokens
       const temperature =
         pluginAgent?.temperature ?? builtinAgent?.temperature ?? prompt.temperature
-      // 每日预算是应用级上限：多项目并行时，每次调用前都按全部项目当日花费复核。
+      // 每日预算是应用级上限：多项目并行时，每次调用前都按全部项目当日花费
+      // + 尚未结算的 in-flight 预占复核，避免两个项目同时通过检查后一起超额。
       const globalTodayCents = workspace.globalTodayCostCents()
-      if (globalTodayCents >= appSettings.dayBudgetCents) {
+      if (globalTodayCents + globalCostPool.reservedCents >= appSettings.dayBudgetCents) {
         throw new InkError(
           'INK_COST_BUDGET_EXCEEDED',
           `今日预算已被全部项目用尽：¥${(globalTodayCents / 100).toFixed(2)} / ¥${(
             appSettings.dayBudgetCents / 100
           ).toFixed(2)}`,
-          { globalTodayCents, dayBudgetCents: appSettings.dayBudgetCents },
+          {
+            globalTodayCents,
+            reservedCents: globalCostPool.reservedCents,
+            dayBudgetCents: appSettings.dayBudgetCents,
+          },
         )
       }
       if (trace?.budget) {
@@ -1989,8 +2077,14 @@ function createNightModel(
           purpose: prompt.purpose,
         })
       }
+      const failedUsage = { tokensIn: 0, tokensOut: 0, cacheHitTokens: 0, costCents: 0 }
+      const price = prices.get(model) ?? FALLBACK_PRICE
+      let releaseGlobalReservation: (() => void) | undefined
       try {
         hooks?.onCallStart?.(prompt.purpose)
+        releaseGlobalReservation = globalCostPool.reserve(
+          estimateCallCostCents(budget.totalTokens, price),
+        )
         let response: Awaited<ReturnType<typeof provider.complete>> | undefined
         let attemptMaxTokens = maxTokens
         let attemptThinking = settings.thinking
@@ -2021,6 +2115,26 @@ function createNightModel(
             break
           } catch (error) {
             lastEmptyError = error
+            const failed = usageFromError(error)
+            if (failed) {
+              const cost = costForUsage(failed, price)
+              failedUsage.tokensIn += cost.tokensIn
+              failedUsage.tokensOut += cost.tokensOut
+              failedUsage.cacheHitTokens += cost.cacheHitTokens
+              failedUsage.costCents += cost.costCents
+              if (run) {
+                // 失败/截断的调用也真实计费；不落账会让预算与账单长期偏低。
+                workspace.recordCost(trace!.projectId, {
+                  agentId,
+                  model,
+                  tokensIn: cost.tokensIn,
+                  tokensOut: cost.tokensOut,
+                  cacheHitTokens: cost.cacheHitTokens,
+                  costCents: cost.costCents,
+                })
+                broadcastDataChanged('ink:model:cost', [trace!.projectId, chapterNo], null)
+              }
+            }
             if (controller?.signal.aborted === true) throw error
             const retry = planEmptyOutputRetry({
               error,
@@ -2063,18 +2177,12 @@ function createNightModel(
             ? lastEmptyError
             : new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型未返回正文')
         }
-        const price = prices.get(model) ?? FALLBACK_PRICE
-        const input = response.usage?.promptTokens ?? 0
-        const output = response.usage?.completionTokens ?? 0
-        const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
-        const uncached = Math.max(0, input - cached)
-        const costCents = Math.ceil(
-          ((uncached * price.inputPerMTok +
-            cached * price.cacheHitPerMTok +
-            output * price.outputPerMTok) /
-            1_000_000) *
-            100,
-        )
+        const {
+          tokensIn: input,
+          tokensOut: output,
+          cacheHitTokens: cached,
+          costCents,
+        } = costForUsage(response.usage, price)
         if (run) {
           workspace.traceAppend(trace!.projectId, run.id, 'assistant', {
             content: response.text,
@@ -2126,10 +2234,16 @@ function createNightModel(
               ? { code: error.code, details: error.details ?? null }
               : {}),
           })
-          workspace.traceFinish(trace!.projectId, run.id, aborted ? 'aborted' : 'failed')
+          workspace.traceFinish(
+            trace!.projectId,
+            run.id,
+            aborted ? 'aborted' : 'failed',
+            failedUsage.tokensIn || failedUsage.tokensOut ? failedUsage : undefined,
+          )
         }
         throw error
       } finally {
+        releaseGlobalReservation?.()
         if (run) activeAbortControllers.delete(run.id)
       }
     },
@@ -2549,12 +2663,14 @@ async function generateChapter(
   }
 }
 
+const importPathAllowlist = new ImportPathAllowlist()
+
 function previewImport(
   filePath: string,
   chapterRegex?: string,
   includePreamble = true,
 ): ImportPreviewResult {
-  const resolved = resolve(filePath)
+  const resolved = importPathAllowlist.assertAllowed(filePath)
   if (!existsSync(resolved)) {
     throw new InkError('INK_PROJECT_NOT_FOUND', `文件不存在：${resolved}`)
   }
@@ -3882,8 +3998,16 @@ function registerIpc(): void {
     if (key && key.length < 8) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', 'API Key 长度不足')
     }
-    saveLlmSettings(llmSettingsPath(), settings as LlmSettings)
-    if (key) secrets.set(LLM_SECRET_REF, key)
+    const previous = loadLlmSettings(llmSettingsPath())
+    const next = validateLlmSettings(settings as LlmSettings)
+    saveLlmSettings(llmSettingsPath(), next)
+    if (key) {
+      secrets.set(LLM_SECRET_REF, key)
+    } else if (llmCredentialIdentity(previous) !== llmCredentialIdentity(next)) {
+      // 端点/目录/认证方式变了却沿用旧 Key，等于把旧凭据发给新地址。
+      secrets.delete(LLM_SECRET_REF)
+      secrets.delete(LEGACY_SECRET_REF)
+    }
     return llmStatus()
   })
   handle(IPC_CHANNELS.llmTest, async (_event, request?: LlmSaveRequest): Promise<LlmTestResult> => {
@@ -4099,7 +4223,8 @@ function registerIpc(): void {
           { name: '全部文件', extensions: ['*'] },
         ],
       })
-      return result.canceled ? null : (result.filePaths[0] ?? null)
+      const selected = result.canceled ? undefined : result.filePaths[0]
+      return selected ? importPathAllowlist.allow(selected) : null
     },
   )
   handle(IPC_CHANNELS.fsReveal, (_event, path: string) => {

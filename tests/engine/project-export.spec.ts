@@ -1,8 +1,9 @@
-import { rmSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { WorkspaceService, readProjectExport } from '@inkcube/engine'
+import type { InkDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 const input = (root: string) => ({
@@ -37,16 +38,46 @@ describe('project export snapshot', () => {
     }
   })
 
-  it('正文文件缺失时返回空串；项目不存在时报错', () => {
+  it('content_hash 为空时导出已有正文，缺文件章节仍为空', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      const project = service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n正文。')
+      const database = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)?.database
+      database?.db
+        .prepare('UPDATE chapter SET content_hash = NULL WHERE project_id = ? AND no = 1')
+        .run(project.id)
+      expect(readProjectExport(root).chapters[0]?.content).toContain('正文')
+
+      database?.db
+        .prepare(
+          `INSERT INTO chapter
+           (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, 2, '空章', 'idle', 0, NULL, NULL, NULL)`,
+        )
+        .run(project.id)
+      expect(readProjectExport(root).chapters.find((chapter) => chapter.no === 2)?.content).toBe('')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文文件缺失或 hash 不一致时明确失败；项目不存在时报错', () => {
     const base = tempProject()
     const root = join(base, 'book')
     const service = new WorkspaceService(join(base, 'shelf.json'))
     try {
       service.create(input(root))
       service.saveDraft(root, 1, '# 第1章 雾\n\n正文。')
-      rmSync(join(root, 'chapters/chapter-001.md'))
-      const data = readProjectExport(root)
-      expect(data.chapters[0]?.content).toBe('')
+      const chapterPath = join(root, 'chapters/chapter-001.md')
+      writeFileSync(chapterPath, '# 第1章 雾\n\n被篡改。', 'utf8')
+      expect(() => readProjectExport(root)).toThrow(InkError)
+      rmSync(chapterPath)
+      expect(() => readProjectExport(root)).toThrow(InkError)
       expect(() => readProjectExport(join(base, 'missing'))).toThrow(InkError)
     } finally {
       service.closeAll()

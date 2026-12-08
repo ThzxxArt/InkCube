@@ -100,6 +100,151 @@ describe('workspace service', () => {
     }
   })
 
+  it('正文变化后摘要/交接/final 失效；恢复历史版本清理 gate_result', () => {
+    const { service, root } = workspace()
+    try {
+      const project = service.create(input(root))
+      const firstText = '# 第1章 雾\n\n第一版。'
+      service.saveDraft(root, 1, firstText)
+      const first = service.readChapter(root, 1)
+      service.saveSummary(root, 1, { 主线推进: '第一版' }, { nextChapter: 2 })
+      expect(readFileSync(join(root, 'summary/ch001.card.yaml'), 'utf8')).toContain(
+        `subjectHash: ${first.contentHash}`,
+      )
+      expect(readFileSync(join(root, 'handoff/ch001.yaml'), 'utf8')).toContain(
+        `subjectHash: ${first.contentHash}`,
+      )
+
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第二版。')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'handoff/ch001.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(false)
+
+      const target = service
+        .revisions(root, 1)
+        .find((revision) => revision.contentHash === first.contentHash)
+      expect(target).toBeDefined()
+      const database = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)?.database
+      database?.db
+        .prepare(
+          `INSERT INTO gate_result
+           (id, project_id, chapter_no, stage, rulepack_version, pass, blocking_json, advisory_json, evaluated_at)
+           VALUES ('g-restore', ?, 1, 'P6', '1.0.0', 0, '[]', '[]', ?)`,
+        )
+        .run(project.id, new Date().toISOString())
+      service.restoreRevision(root, 1, target!.id, '回滚测试')
+      expect(service.readChapter(root, 1).text).toBe(firstText)
+      expect(
+        (
+          database?.db
+            .prepare(
+              'SELECT count(*) AS count FROM gate_result WHERE project_id = ? AND chapter_no = 1',
+            )
+            .get(project.id) as { count: number }
+        ).count,
+      ).toBe(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('DB 写入失败时恢复旧正文；成功保存会清理摘要主文件与 .bak', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n旧稿。')
+      service.saveSummary(root, 1, { 主线推进: '一' }, { nextChapter: 2 })
+      service.saveSummary(root, 1, { 主线推进: '二' }, { nextChapter: 2 })
+      expect(existsSync(join(root, 'summary/ch001.card.yaml.bak'))).toBe(true)
+
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const database = handle?.database as unknown as {
+        transaction: (work: () => unknown) => unknown
+      }
+      const original = database.transaction.bind(database)
+      database.transaction = () => {
+        throw new Error('db busy')
+      }
+      expect(() => service.saveDraft(root, 1, '# 第1章 雾\n\n新稿。')).toThrow('db busy')
+      database.transaction = original
+      expect(service.readChapter(root, 1).text).toContain('旧稿')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml.bak'))).toBe(true)
+
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第三稿。')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'summary/ch001.card.yaml.bak'))).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('新章节保存失败时不留下半章', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      const database = handle?.database as unknown as {
+        transaction: (work: () => unknown) => unknown
+      }
+      const original = database.transaction.bind(database)
+      database.transaction = () => {
+        throw new Error('db busy')
+      }
+      expect(() => service.saveDraft(root, 2, '# 第2章\n\n新章')).toThrow('db busy')
+      database.transaction = original
+      expect(service.readChapter(root, 2).text).toBe('')
+      expect(existsSync(join(root, 'chapters/chapter-002.md'))).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('非法阶段提交被拒绝', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      expect(() => service.submitStage(root, 1, 'P9')).toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('confirmStyle 严格模式可被自动链读取', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      expect(service.styleStrict(root)).toBe(false)
+      service.confirmStyle(root, true)
+      expect(service.styleStrict(root)).toBe(true)
+      service.confirmStyle(root, false)
+      expect(service.styleStrict(root)).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('书架主文件损坏时回退 .bak，不把项目从书架清空', () => {
+    const { service, root, shelf } = workspace()
+    try {
+      const first = service.create(input(root))
+      const secondRoot = join(dirname(root), 'book-2')
+      service.create({ ...input(secondRoot), title: '第二本' })
+      expect(existsSync(`${shelf}.bak`)).toBe(true)
+      writeFileSync(shelf, '{"broken":', 'utf8')
+      const listed = service.list()
+      expect(listed.some((project) => project.id === first.id)).toBe(true)
+      expect(listed.length).toBeGreaterThanOrEqual(1)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('书架去重，并按全部项目聚合当日成本', () => {
     const base = tempProject()
     const shelf = join(base, 'shelf.json')
@@ -316,6 +461,30 @@ scores:
       } finally {
         backup.close()
       }
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('共享备份目录只按当前项目 label 轮转，不误删其他项目', () => {
+    const base = tempProject()
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    const rootA = join(base, 'book-a')
+    const rootB = join(base, 'book-b')
+    const shared = join(base, 'shared-backups')
+    try {
+      const a = service.create({ ...input(rootA), title: '甲书' })
+      const b = service.create({ ...input(rootB), title: '乙书' })
+      for (let index = 0; index < 3; index += 1) {
+        service.backup(rootA, shared, 2, a.id.slice(0, 8))
+      }
+      for (let index = 0; index < 2; index += 1) {
+        service.backup(rootB, shared, 2, b.id.slice(0, 8))
+      }
+      const files = readdirSync(shared)
+      expect(files.filter((name) => name.includes(`-${a.id.slice(0, 8)}-`))).toHaveLength(2)
+      expect(files.filter((name) => name.includes(`-${b.id.slice(0, 8)}-`))).toHaveLength(2)
+      expect(files.some((name) => name.endsWith('.tmp'))).toBe(false)
     } finally {
       service.closeAll()
     }
@@ -969,6 +1138,18 @@ ${[
         'schema: inkcube/final@1\nchapter: 1\n',
         'utf8',
       )
+      const current = service.readChapter(root, 1)
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        subjectHash: current.contentHash ?? '',
+        machine: { total: 0, hits: [] },
+        semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+          id,
+          pass: true,
+        })),
+        verdict: 'pass',
+      })
+      service.applyLedgerDelta(root, 1, [], current.contentHash ?? undefined)
       service.markStage(root, 1, 'P8')
       const chapterPath = join(root, 'chapters/chapter-001.md')
       writeFileSync(chapterPath, `${text}\n\n外部改动`, 'utf8')
@@ -1096,7 +1277,7 @@ ${[
       expect(service.pipelineStatus(root, 1)).toMatchObject({
         stage: 'P4',
         blockingCount: 0,
-        score: 144,
+        score: 145,
       })
       service.saveDraft(root, 2, text)
       service.submitStage(root, 2, 'P4', text)

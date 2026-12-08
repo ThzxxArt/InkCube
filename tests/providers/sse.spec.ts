@@ -38,6 +38,39 @@ describe('SSE consumer', () => {
     await expect(consumeSse(new Response(null), () => undefined)).rejects.toBeInstanceOf(InkError)
   })
 
+  it('支持裸 CR 分隔的 SSE 帧', async () => {
+    const events: Array<{ event: string | null; data: string }> = []
+    await consumeSse(streamed(['data: first\r\r', 'event: delta\rdata: second\r\r']), (event) =>
+      events.push(event),
+    )
+    expect(events).toEqual([
+      { event: null, data: 'first' },
+      { event: 'delta', data: 'second' },
+    ])
+  })
+
+  it('消费者抛错时取消响应体，避免半开连接', async () => {
+    let cancelled = false
+    const encoder = new TextEncoder()
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: boom\n\n'))
+        },
+        cancel() {
+          cancelled = true
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )
+    await expect(
+      consumeSse(response, () => {
+        throw new Error('consumer failed')
+      }),
+    ).rejects.toThrow('consumer failed')
+    expect(cancelled).toBe(true)
+  })
+
   it('resolves reasoning effort with provider fallback', () => {
     expect(
       applyReasoningEffort(

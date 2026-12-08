@@ -159,6 +159,42 @@ describe('existing manuscript import', () => {
     }
   })
 
+  it('导入中途失败后重试续传，不重复已有章节', () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const service = new WorkspaceService(join(base, 'shelf.json'))
+    try {
+      service.create(input(root))
+      const chapters = [
+        { title: '第一章 雾', content: '第一段。', startLine: 1, chars: 4 },
+        { title: '第二章 灯', content: '第二段。', startLine: 3, chars: 4 },
+      ]
+      const original = service.saveDraft.bind(service)
+      let calls = 0
+      const patch = service as unknown as { saveDraft: typeof service.saveDraft }
+      patch.saveDraft = (...args) => {
+        calls += 1
+        if (calls === 2) throw new Error('模拟磁盘写入失败')
+        return original(...args)
+      }
+      expect(() => service.importChapters(root, chapters)).toThrow('模拟磁盘写入失败')
+      patch.saveDraft = original
+
+      const imported = service.importChapters(root, chapters)
+      expect(imported.map((chapter) => chapter.chapterNo)).toEqual([1, 2])
+      expect(service.readChapter(root, 1).text).toContain('第一段')
+      expect(service.readChapter(root, 2).text).toContain('第二段')
+      expect(service.readChapter(root, 3).text).toBe('')
+      const state = JSON.parse(readFileSync(join(root, 'state/import.json'), 'utf8')) as {
+        status: string
+        imported: number
+      }
+      expect(state).toMatchObject({ status: 'complete', imported: 2 })
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('导入到已有项目时追加在最后一章之后，不覆盖旧稿', () => {
     const base = tempProject()
     const root = join(base, 'book')

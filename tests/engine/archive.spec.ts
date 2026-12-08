@@ -83,15 +83,20 @@ describe('seven-step archive', () => {
           expectedHash: 'bad',
         }),
       ).rejects.toThrow(InkError)
-      await expect(
-        service.archive({
-          projectId,
-          chapterNo: 3,
-          title: '三',
-          content: 'x',
-          files: { 'journal.jsonl': 'bad' },
-        }),
-      ).rejects.toThrow(InkError)
+      const protectedFiles: Array<Record<string, string>> = [
+        { 'journal.jsonl': 'bad' },
+        { 'inkcube.db-wal': 'bad' },
+        { '../escape': 'bad' },
+        { 'Backups/escape': 'bad' },
+        { '/abs.txt': 'bad' },
+        { 'C:/abs.txt': 'bad' },
+        { '': 'bad' },
+      ]
+      for (const files of protectedFiles) {
+        await expect(
+          service.archive({ projectId, chapterNo: 3, title: '三', content: 'x', files }),
+        ).rejects.toThrow(InkError)
+      }
     } finally {
       handle.close()
     }
@@ -166,6 +171,164 @@ describe('seven-step archive', () => {
         .get(projectId) as { stage: string; score: number | null }
       expect(pipeline).toEqual({ stage: 'P3', score: null })
       expect(existsSync(join(root, 'journal.jsonl'))).toBe(true)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('matches=0 但备份仍在时恢复旧稿，不把 rm 后未 rename 当成 untouched', () => {
+    const { root, projectId, handle } = project()
+    try {
+      const txid = 'tx-deleted-target'
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      mkdirSync(join(root, 'backups', txid, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'backups', txid, 'chapters/chapter-013.md'), '旧稿', 'utf8')
+      // 目标文件不存在：模拟 rmSync(target) 后、rename(staged,target) 前崩溃。
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid,
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 13,
+          files: [{ path: 'chapters/chapter-013.md', hash: sha256('新稿'), size: 6 }],
+        })}\n`,
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.partial).toContain(txid)
+      expect(readFileSync(join(root, 'chapters/chapter-013.md'), 'utf8')).toBe('旧稿')
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('备份与目标同名文件内容冲突时用备份覆盖', () => {
+    const { root, handle } = project()
+    try {
+      const txid = 'tx-conflict'
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      mkdirSync(join(root, 'backups', txid, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'backups', txid, 'chapters/chapter-016.md'), '旧稿', 'utf8')
+      writeFileSync(join(root, 'chapters/chapter-016.md'), '冲突稿', 'utf8')
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid,
+          at: new Date().toISOString(),
+          files: [{ path: 'chapters/chapter-016.md', hash: sha256('新稿'), size: 6 }],
+        })}\n`,
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.partial).toContain(txid)
+      expect(readFileSync(join(root, 'chapters/chapter-016.md'), 'utf8')).toBe('旧稿')
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('备份含项目不存在的目录时也能恢复', () => {
+    const { root, handle } = project()
+    try {
+      const txid = 'tx-missing-dir'
+      mkdirSync(join(root, 'backups', txid, 'summary'), { recursive: true })
+      writeFileSync(join(root, 'backups', txid, 'summary/old.yaml'), 'old', 'utf8')
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid,
+          at: new Date().toISOString(),
+          files: [{ path: 'chapters/chapter-017.md', hash: sha256('新稿'), size: 6 }],
+        })}\n`,
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.partial).toContain(txid)
+      expect(readFileSync(join(root, 'summary/old.yaml'), 'utf8')).toBe('old')
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('complete 记录缺 projectId 或章节文件时安全返回', () => {
+    const { root, projectId, handle } = project()
+    try {
+      mkdirSync(join(root, 'state'), { recursive: true })
+      writeFileSync(join(root, 'state/no-project.yaml'), 'x', 'utf8')
+      writeFileSync(join(root, 'state/aux.yaml'), 'aux', 'utf8')
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        [
+          JSON.stringify({
+            type: 'tx.pending',
+            txid: 'tx-no-project',
+            at: new Date().toISOString(),
+            files: [{ path: 'state/no-project.yaml', hash: sha256('x'), size: 1 }],
+          }),
+          JSON.stringify({
+            type: 'tx.pending',
+            txid: 'tx-no-chapter',
+            at: new Date().toISOString(),
+            projectId,
+            chapterNo: 1,
+            files: [{ path: 'state/aux.yaml', hash: sha256('aux'), size: 3 }],
+          }),
+        ].join('\n'),
+        'utf8',
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.complete).toEqual(expect.arrayContaining(['tx-no-project', 'tx-no-chapter']))
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('journal 尾行截断时仍恢复前面有效事务', () => {
+    const { root, projectId, handle } = project()
+    try {
+      const content = '# 第14章 尾行\n\n正文。'
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      writeFileSync(join(root, 'chapters/chapter-014.md'), content, 'utf8')
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid: 'tx-valid-tail',
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 14,
+          files: [{ path: 'chapters/chapter-014.md', hash: sha256(content), size: 1 }],
+        })}\n{"type":"tx.pending","txid":"truncated`,
+        'utf8',
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.complete).toContain('tx-valid-tail')
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('DB 提交后 journal 收尾失败不回滚已归档正文', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      const patched = service as unknown as {
+        appendJournal: (record: { type: string }) => void
+      }
+      const original = patched.appendJournal.bind(service)
+      patched.appendJournal = (record) => {
+        if (record.type === 'tx.committed') throw new Error('journal disk full')
+        original(record)
+      }
+      const content = '# 第1章 提交后\n\n正文。'
+      const receipt = await service.archive({ projectId, chapterNo: 1, title: '提交后', content })
+      expect(receipt.idempotent).toBe(false)
+      expect(readFileSync(join(root, 'chapters/chapter-001.md'), 'utf8')).toBe(content)
+      const chapter = handle.database.db
+        .prepare('SELECT status, content_hash FROM chapter WHERE project_id = ? AND no = 1')
+        .get(projectId) as { status: string; content_hash: string }
+      expect(chapter).toEqual({ status: 'done', content_hash: sha256(content) })
     } finally {
       handle.close()
     }

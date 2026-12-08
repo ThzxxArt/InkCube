@@ -80,10 +80,22 @@ function formatFromPath(path: string): ExportFormat {
   throw new Error(`无法从扩展名判断导出格式：${path}；请显式指定 --format`)
 }
 
-function resolveOutPath(out: string, format: ExportFormat, title: string): string {
-  if (!out) return `${title}.${format}`
+function safeFilename(value: string, fallback: string): string {
+  const cleaned = value
+    // 书名是用户输入，不能直接当路径：去掉分隔符/盘符/控制字符。
+    .replace(/[\\/:*?"<>|]/gu, '_')
+    .replace(/\p{Cc}/gu, '_')
+    .replace(/[. ]+$/u, '')
+    .trim()
+    .slice(0, 120)
+  return !cleaned || cleaned === '.' || cleaned === '..' ? fallback : cleaned
+}
+
+function resolveOutPath(out: string | undefined, format: ExportFormat, title: string): string {
+  const filename = `${safeFilename(title, 'inkcube-export')}.${format}`
+  if (!out) return filename
   try {
-    if (statSync(out).isDirectory()) return join(out, `${title}.${format}`)
+    if (statSync(out).isDirectory()) return join(out, filename)
   } catch {
     // 输出路径尚不存在：按文件处理
   }
@@ -106,11 +118,7 @@ async function exportProject(
   if (!['md', 'txt', 'docx', 'epub'].includes(format)) {
     throw new Error(`未知导出格式：${format}`)
   }
-  const target = resolveOutPath(
-    out ?? `${data.project.title}.${format}`,
-    format,
-    data.project.title,
-  )
+  const target = resolveOutPath(out, format, data.project.title)
   mkdirSync(dirname(target), { recursive: true })
   switch (format) {
     case 'md':

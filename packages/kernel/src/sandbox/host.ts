@@ -160,6 +160,13 @@ export class SandboxRuntime {
       throw error
     }
     runtime.activated = true
+    // 子进程可能在 ready 与 activated 之间退出：此时 handleExit 已经标记 failed，
+    // 但 notifyStatus 因尚未 activated 被跳过。这里补一次清理与通知，避免
+    // 宿主界面永久停留在 active，或注册表残留已退出插件的贡献点。
+    if (runtime.info.status !== 'active') {
+      runtime.cleanupContributions()
+      runtime.notifyStatus()
+    }
     return runtime
   }
 

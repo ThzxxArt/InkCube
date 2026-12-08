@@ -121,6 +121,11 @@ test('真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成', async () =
         stages: result.stages
           .filter((event) => event.status !== 'running')
           .map((event) => `${event.stage}:${event.status}:${event.message ?? ''}`),
+        issues: result.issues.map((issue) => ({
+          code: (issue as { code?: string }).code,
+          severity: (issue as { severity?: string }).severity,
+          message: (issue as { message?: string }).message,
+        })),
       }),
     )
     expect(result.llmTest.ok).toBe(true)

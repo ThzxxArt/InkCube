@@ -7,6 +7,7 @@ import {
   SCORE_DIMENSIONS,
 } from '@inkcube/domain'
 import { detectAll, type DetectionContext, type DetectionFinding } from '@inkcube/rules'
+import { isSceneSeparator } from './markdown.js'
 
 export interface MachineScoringContext extends DetectionContext {
   entityNames?: string[]
@@ -219,7 +220,11 @@ function scoreStructure(
       evidence: `长段落 ${longParagraphs}`,
     })
   }
-  if (text.split(/\n\s*\*\*\*\s*\n/).length < 2) {
+  // 与 PG-03 / sanitizeGeneratedMarkdown 共用同一套转场定义；
+  // 生成链统一写 `……`，只认 `***` 会让所有正常稿件固定少 1 分。
+  const sceneCount =
+    1 + text.split(/\n\s*\n/u).filter((paragraph) => isSceneSeparator(paragraph)).length
+  if (sceneCount < 2) {
     score -= 1
     hits.push({ dimension: 'R-W-14', code: 'R-W-14', deduction: 1, evidence: '场景 < 2' })
   }

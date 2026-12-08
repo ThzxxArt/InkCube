@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -21,7 +22,8 @@ export interface ProjectBundleManifest {
   project: Omit<ProjectSummary, 'rootPath'>
 }
 
-const EXCLUDED = new Set(['backups', '.staging'])
+// journal/backups 属于源项目的恢复状态；带进包后 old projectId 会在恢复项目里触发外键错误。
+const EXCLUDED = new Set(['backups', '.staging', 'journal.jsonl'])
 
 /**
  * 整项目打包：文件 + SQLite 一致性快照 + manifest。
@@ -36,39 +38,79 @@ export async function createProjectBundle(
   const databasePath = join(root, 'inkcube.db')
   const snapshot = join(root, '.staging', `bundle-${randomUUID()}.db`)
   mkdirSync(dirname(snapshot), { recursive: true })
-  const database = openDatabase({ path: databasePath })
   try {
-    await database.db.backup(snapshot)
-  } finally {
-    database.close()
-  }
+    const database = openDatabase({ path: databasePath })
+    try {
+      await database.db.backup(snapshot)
+    } finally {
+      database.close()
+    }
 
-  const zip = new JSZip()
-  const manifest: ProjectBundleManifest = {
-    format: 'inkcube/inkproject@1',
-    createdAt: new Date().toISOString(),
-    project: {
-      id: summary.id,
-      title: summary.title,
-      genre: summary.genre,
-      platform: summary.platform,
-      stylePack: summary.stylePack,
-      archivedChapters: summary.archivedChapters,
-      totalChapters: summary.totalChapters,
-      averageScore: summary.averageScore,
-      updatedAt: summary.updatedAt,
-    },
+    // 快照 DB 与文件必须同一版本：逐章校验 content_hash，并锁定同一次读到的 buffer。
+    const chapterBuffers = new Map<string, Buffer>()
+    const snapshotDb = openDatabase({ path: snapshot })
+    try {
+      const rows = snapshotDb.db
+        .prepare('SELECT no, content_hash FROM chapter WHERE project_id = ?')
+        .all(summary.id) as Array<{ no: number; content_hash: string | null }>
+      for (const row of rows) {
+        if (!row.content_hash) continue
+        const file = `chapters/chapter-${String(row.no).padStart(3, '0')}.md`
+        let buffer: Buffer
+        try {
+          buffer = readFileSync(join(root, file))
+        } catch (error) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文文件缺失：${file}`, error)
+        }
+        if (sha256(buffer) !== row.content_hash) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文与数据库快照不一致：${file}`)
+        }
+        chapterBuffers.set(file, buffer)
+      }
+    } finally {
+      snapshotDb.close()
+    }
+
+    const zip = new JSZip()
+    const manifest: ProjectBundleManifest = {
+      format: 'inkcube/inkproject@1',
+      createdAt: new Date().toISOString(),
+      project: {
+        id: summary.id,
+        title: summary.title,
+        genre: summary.genre,
+        platform: summary.platform,
+        stylePack: summary.stylePack,
+        archivedChapters: summary.archivedChapters,
+        totalChapters: summary.totalChapters,
+        averageScore: summary.averageScore,
+        updatedAt: summary.updatedAt,
+      },
+    }
+    zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
+    zip.file('inkcube.db', readFileSync(snapshot))
+    for (const file of walk(root)) {
+      zip.file(file, chapterBuffers.get(file) ?? readFileSync(join(root, file)))
+    }
+    const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+    const target = resolve(outputPath)
+    mkdirSync(dirname(target), { recursive: true })
+    const temporary = `${target}.${randomUUID()}.tmp`
+    try {
+      writeFileSync(temporary, buffer)
+      try {
+        renameSync(temporary, target)
+      } catch {
+        copyFileSync(temporary, target)
+        rmSync(temporary, { force: true })
+      }
+    } finally {
+      if (existsSync(temporary)) rmSync(temporary, { force: true })
+    }
+    return manifest
+  } finally {
+    rmSync(snapshot, { force: true })
   }
-  zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
-  zip.file('inkcube.db', readFileSync(snapshot))
-  for (const file of walk(root)) {
-    zip.file(file, readFileSync(join(root, file)))
-  }
-  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
-  mkdirSync(dirname(resolve(outputPath)), { recursive: true })
-  writeFileSync(outputPath, buffer)
-  rmSync(snapshot, { force: true })
-  return manifest
 }
 
 /**
@@ -205,6 +247,10 @@ function walk(root: string): string[] {
   }
   visit(root)
   return result
+}
+
+function sha256(value: Buffer): string {
+  return createHash('sha256').update(value).digest('hex')
 }
 
 function normalizeEntry(name: string): string {

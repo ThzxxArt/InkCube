@@ -100,6 +100,14 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.chapterRead, [projectId, 0])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineArchive, [projectId])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P99'])).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pipelineSubmit, [
+        projectId,
+        'P4',
+        { chapterNo: '1/../../../../tmp/x', briefDigest: 'digest' },
+        'idem-1',
+      ]),
+    ).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.styleProfile, ['unknown-style'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.appInfo, ['unexpected'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.runtimeSnapshot, ['unexpected'])).toThrow(InkError)

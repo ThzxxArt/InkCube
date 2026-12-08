@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import {
   accessSync,
+  closeSync,
   constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -40,6 +43,7 @@ export interface ProjectHandle {
 
 export class ProjectLock {
   readonly path: string
+  private readonly token = randomUUID()
   private held = false
 
   constructor(rootPath: string) {
@@ -49,19 +53,40 @@ export class ProjectLock {
   static acquire(rootPath: string): ProjectLock {
     const lock = new ProjectLock(rootPath)
     mkdirSync(join(rootPath, '.staging'), { recursive: true })
-    if (existsSync(lock.path)) {
-      if (!lock.isStale()) {
-        throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
+    // 用 O_EXCL 原子抢占，避免两个进程同时 existsSync=false 后都写入成功。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const fd = openSync(lock.path, 'wx')
+        try {
+          writeFileSync(
+            fd,
+            JSON.stringify({ pid: process.pid, token: lock.token, at: new Date().toISOString() }),
+          )
+        } finally {
+          closeSync(fd)
+        }
+        lock.held = true
+        return lock
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        if (!lock.isStale()) {
+          throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
+        }
+        try {
+          unlinkSync(lock.path)
+        } catch {
+          // 另一个进程已经清理；下一次 O_EXCL 会给出最终结果。
+        }
       }
-      unlinkSync(lock.path)
     }
-    writeFileSync(lock.path, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }))
-    lock.held = true
-    return lock
+    throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
   }
 
   private isStale(): boolean {
     try {
+      const stat = statSync(this.path)
+      // 另一个进程已 O_EXCL 创建但还没写入 pid；5 秒内视为仍持有。
+      if (stat.size === 0) return Date.now() - stat.mtimeMs > 5000
       const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { pid?: unknown; at?: unknown }
       const pid = typeof raw.pid === 'number' ? raw.pid : null
       if (pid !== null) {
@@ -82,9 +107,12 @@ export class ProjectLock {
     if (!this.held) return
     this.held = false
     try {
+      const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { token?: unknown }
+      // 锁可能已被判定陈旧并由另一个进程接管；不能删掉别人的锁。
+      if (raw.token !== this.token) return
       unlinkSync(this.path)
     } catch {
-      // 锁文件已被清理时视为释放成功
+      // 锁文件已被清理/损坏时视为释放成功
     }
   }
 
@@ -182,23 +210,28 @@ export class ProjectService {
       throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${rootPath}`)
     }
     const lock = ProjectLock.acquire(rootPath)
-    const database = openDatabase({ path: databasePath })
-    const row = database.db.prepare('SELECT id FROM project WHERE root_path = ?').get(rootPath) as
-      { id: string } | undefined
-    if (!row) {
-      database.close()
+    let database: InkDatabase | undefined
+    try {
+      const opened = openDatabase({ path: databasePath })
+      database = opened
+      const row = opened.db.prepare('SELECT id FROM project WHERE root_path = ?').get(rootPath) as
+        { id: string } | undefined
+      if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', `项目未登记：${rootPath}`)
+      return {
+        id: row.id,
+        rootPath,
+        database: opened,
+        lock,
+        close: () => {
+          opened.close()
+          lock.release()
+        },
+      }
+    } catch (error) {
+      // schema 太新/迁移失败时 openDatabase 会抛错；不释放锁会让同进程重试永远 INK_LOCK_HELD。
+      database?.close()
       lock.release()
-      throw new InkError('INK_PROJECT_NOT_FOUND', `项目未登记：${rootPath}`)
-    }
-    return {
-      id: row.id,
-      rootPath,
-      database,
-      lock,
-      close: () => {
-        database.close()
-        lock.release()
-      },
+      throw error
     }
   }
 

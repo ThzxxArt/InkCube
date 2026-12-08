@@ -192,7 +192,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         finishReason: choice?.finish_reason ?? null,
         reasoningChars: (choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? '')
           .length,
-        usage: payload.usage ?? null,
+        usage: payload.usage ? mapChatUsage(payload.usage) : null,
       })
     }
     return {
@@ -337,7 +337,11 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     const parsed = final ? parseResponsesPayload(final, false) : undefined
     if (!text.trim() && parsed?.text) text = parsed.text
     if (!reasoning && parsed?.reasoning) reasoning = parsed.reasoning
-    if (!text.trim()) throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
+    if (!text.trim()) {
+      throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', {
+        usage: parsed?.usage ?? null,
+      })
+    }
     return {
       text,
       reasoning: reasoning || undefined,
@@ -430,28 +434,29 @@ function parseResponsesPayload(payload: ResponsesPayload, requireText = true): C
     .map((item) => item.text)
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('')
-  if (requireText && !text.trim()) {
-    throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容')
-  }
   const input = payload.usage?.input_tokens ?? 0
   const output = payload.usage?.output_tokens ?? 0
+  const usage: CompletionResponse['usage'] = payload.usage
+    ? {
+        promptTokens: input,
+        completionTokens: output,
+        totalTokens: payload.usage.total_tokens ?? input + output,
+        ...(payload.usage.input_tokens_details?.cached_tokens !== undefined
+          ? { cachedTokens: payload.usage.input_tokens_details.cached_tokens }
+          : {}),
+        ...(payload.usage.output_tokens_details?.reasoning_tokens !== undefined
+          ? { reasoningTokens: payload.usage.output_tokens_details.reasoning_tokens }
+          : {}),
+      }
+    : undefined
+  if (requireText && !text.trim()) {
+    throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', { usage: usage ?? null })
+  }
   return {
     text,
     reasoning: reasoning || undefined,
     finishReason: payload.incomplete_details?.reason ?? payload.status ?? null,
-    usage: payload.usage
-      ? {
-          promptTokens: input,
-          completionTokens: output,
-          totalTokens: payload.usage.total_tokens ?? input + output,
-          ...(payload.usage.input_tokens_details?.cached_tokens !== undefined
-            ? { cachedTokens: payload.usage.input_tokens_details.cached_tokens }
-            : {}),
-          ...(payload.usage.output_tokens_details?.reasoning_tokens !== undefined
-            ? { reasoningTokens: payload.usage.output_tokens_details.reasoning_tokens }
-            : {}),
-        }
-      : undefined,
+    usage,
   }
 }
 

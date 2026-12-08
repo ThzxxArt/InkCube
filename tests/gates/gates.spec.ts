@@ -367,6 +367,19 @@ describe('15 门控 × 4 夹具', () => {
     expect(() => evaluateGate('PG-99' as never, baseContext())).toThrow('未知门控')
   })
 
+  it('P2 只校验章卡结构，不拿空正文判节拍覆盖/钩子失败', () => {
+    const context = baseContext('P2')
+    context.text = ''
+    expect(evaluateGate('PG-05', context)).toEqual([])
+    const missingBeat = baseContext('P2')
+    missingBeat.text = ''
+    missingBeat.plan = {
+      ...missingBeat.plan!,
+      beats: [{ goal: '', obstacle: '', turn: '' }],
+    }
+    expect(evaluateGate('PG-05', missingBeat).length).toBeGreaterThan(0)
+  })
+
   it('PG-15 同一阻断码只报告一次', () => {
     const context = baseContext('P6')
     context.text += '\n\n**粗体**'
@@ -385,7 +398,7 @@ describe('15 门控 × 4 夹具', () => {
     }
     context.review = {
       issues: [],
-      machineOverrides: [{ code: 'R-P-03', reason: '正文目标明确，机检误报', quote: '雾' }],
+      machineOverrides: [{ code: 'R-P-03', reason: '正文目标明确，机检误报', quote: QUOTE }],
     }
     const findings = evaluateGate('PG-15', context)
     expect(
@@ -400,7 +413,14 @@ describe('15 门控 × 4 夹具', () => {
 
     const legacy = baseContext('P6')
     legacy.review = {
-      issues: [{ code: 'R-P-05', severity: 'blocking', message: '机检误报：五拍均已落地' }],
+      issues: [
+        {
+          code: 'R-P-05',
+          severity: 'blocking',
+          message: '机检误报：五拍均已落地',
+          anchor: { quote: QUOTE },
+        },
+      ],
     }
     legacy.check!.machine = { hits: [{ code: 'R-P-05', severity: 'blocking', count: 1 }] }
     expect(
@@ -414,6 +434,18 @@ describe('15 门控 × 4 夹具', () => {
     unjustified.review = { issues: [], machineOverrides: [{ code: 'R-P-03' }] }
     expect(
       evaluateGate('PG-15', unjustified).filter(
+        (item) => item.code === 'R-P-03' && item.severity === 'blocking',
+      ),
+    ).toHaveLength(1)
+
+    const fakeQuote = baseContext('P6')
+    fakeQuote.check!.machine = { hits: [{ code: 'R-P-03', severity: 'blocking', count: 1 }] }
+    fakeQuote.review = {
+      issues: [],
+      machineOverrides: [{ code: 'R-P-03', reason: '误报', quote: '正文里没有这句' }],
+    }
+    expect(
+      evaluateGate('PG-15', fakeQuote).filter(
         (item) => item.code === 'R-P-03' && item.severity === 'blocking',
       ),
     ).toHaveLength(1)

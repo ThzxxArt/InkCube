@@ -209,10 +209,16 @@ describe('sandbox plugin host', () => {
       }
     ).plugins.get('ink-plugin-sandbox-late-crash')?.runtime
     expect(tool).toBeDefined()
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    expect(loader.get('ink-plugin-sandbox-late-crash')?.status).toBe('failed')
+    // 子进程退出是异步事件；固定 sleep 在 Windows/满载 CI 上会偶发早于 exit。
+    // 这里等待状态真正落到 failed，再断言贡献点与调用都被回收。
+    await vi.waitFor(
+      () => {
+        expect(loader.get('ink-plugin-sandbox-late-crash')?.status).toBe('failed')
+        expect(statuses.at(-1)?.status).toBe('failed')
+      },
+      { timeout: 5000, interval: 50 },
+    )
     expect(statuses.some((info) => info.id === 'ink-plugin-sandbox-late-crash')).toBe(true)
-    expect(statuses.at(-1)?.status).toBe('failed')
     expect(loader.getRegistry().getTool('sandbox.late')).toBeUndefined()
     expect(() =>
       runtime?.registerContributions({ tools: [], agents: [], gates: [], stages: [], ui: [] }, {}),

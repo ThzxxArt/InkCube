@@ -127,7 +127,8 @@ export async function consumeSse(
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       for (;;) {
-        const match = buffer.match(/\r?\n\r?\n/u)
+        // SSE 规范允许 CRLF / LF / CR 三种行结束；只认 CRLF 会丢弃裸 CR 流。
+        const match = buffer.match(/\r\n\r\n|\n\n|\r\r/u)
         if (!match || match.index === undefined) break
         const frame = buffer.slice(0, match.index)
         buffer = buffer.slice(match.index + match[0].length)
@@ -136,13 +137,18 @@ export async function consumeSse(
     }
     buffer += decoder.decode()
     if (buffer.trim()) emitFrame(buffer, onEvent)
+  } catch (error) {
+    // 业务回调（例如流内 error 帧）抛错时必须主动取消响应体；
+    // 只 releaseLock 会把连接留在半开状态，长会话里逐渐耗尽连接池。
+    await reader.cancel().catch(() => undefined)
+    throw error
   } finally {
     reader.releaseLock()
   }
 }
 
 function emitFrame(frame: string, onEvent: (event: SseEvent) => void): void {
-  const lines = frame.split(/\r?\n/u)
+  const lines = frame.split(/\r\n|\n|\r/u)
   let event: string | null = null
   const data: string[] = []
   for (const line of lines) {

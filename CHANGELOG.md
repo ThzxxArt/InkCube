@@ -6,6 +6,40 @@
 
 （暂无）
 
+## [0.1.23] - 2026-12-09
+
+### Added
+
+- **P6 前置不变式**：P7–P9 必须有存在、绑定当前正文、`verdict=pass` 且无机检 blocking 的 P6 check；P8/P9 会重新评估 P6/P7，手动 transition 不能再绕过失败的一致性校验。
+- **夜航/单章 P2 门控**：生成章卡后立即评估 P2；严格风格包会把 `styleStrict` 注入 P0–P9 的全部 GateContext。
+- **摘要/交接绑定正文**：`summary` / `handoff` 写入 `subjectHash`；正文变化时摘要、交接、final 一并失效；`restoreRevision` 与 `saveDraft` 共用可补偿的正文写入与 `gate_result` 清理。
+- **导入断点续传**：`state/import.json` 记录 pending 指纹、起始章与已导入数量；中途失败后重试只补缺失章节，不再从 `max+1` 重复导入。
+- **全局成本预占**：模型调用前按 token/价格预占日预算，结束后释放；多项目并行时不再同时通过“已落库成本”检查。
+- **失败调用计费**：空正文/截断错误携带的 usage 也写入 `cost_ledger`；Anthropic `cache_read` / `cache_creation` 并入 prompt token。
+- **价格覆盖生效**：`modelOverrides.price` 进入真实计费；探测快照绑定 `modelsUrl` 与认证指纹，跨端点旧价格不再复用。
+- **安全边界**：已存 LLM Key 只复用于同一 provider/baseUrl/modelsUrl/auth；`import.preview` 只读文件选择器白名单；外链仅允许 http(s)/mailto 并拦截顶级导航；Linux `basic_text` 后端不落盘密钥；`pipeline.submit` 严格校验 payload；CLI 导出文件名 slug 化；`archive.safePath` 拒绝绝对路径/盘符/大小写变体。
+- **存储可靠性**：书架索引/设置原子写并在写入前校验旧文件；SQLite 迁移 DDL 与 `user_version` 同事务；共享备份目录按项目 label 轮转。
+- **运行时**：SSE 响应体取消 + 空闲超时；沙箱在 `ready` 与激活之间崩溃也会通知宿主；项目锁 `O_EXCL` 原子抢占 + token 释放。
+
+### Fixed
+
+- **归档提交后误回滚**：DB 已提交后 journal/清理异常不再恢复旧正文，避免“DB done、磁盘旧稿”。
+- **恢复误判**：`matches=0` 不再一概视为“未开始”；目标被删除但备份仍在时先恢复备份。
+- **journal 短写/坏行**：写入循环直到完整，读取忽略截断尾行，坏行不再让整个项目恢复永久失败。
+- **导出静默缺章**：有 `content_hash` 的章节文件缺失或 hash 不一致时直接失败，不再输出空串。
+- **bundle 版本错位**：逐章校验 DB 快照与正文 hash；不再携带源项目 `journal.jsonl`，避免恢复后旧 projectId 触发外键错误；输出原子写。
+- **P7 实体覆盖**：空 `aliases` / 空 `summary` / 空 `status` 不再清空已有实体资料。
+- **场景分隔不一致**：机检评分改用与 PG-03 / Markdown 清洗一致的 `……` / `***` / `---` 转场定义，正常稿件不再固定丢 R-W-14 1 分。
+- **无引文复核**：`machineOverrides` 必须提供正文中真实存在的 quote，不能再凭 2 字理由放行 R-P/R-L blocker。
+- **设置/锁/恢复泄漏**：主文件损坏后保存不再覆盖健康 `.bak`；项目打开失败释放锁；备份先写 `.tmp`，半成品不会被当成有效备份。
+- **P2 空正文误判**：PG-05 在 P2 只校验章卡结构，覆盖率/钩子落地检查留给 P5。
+
+### Tests
+
+- 新增归档提交边界、恢复 `matches=0`、journal 坏行、受保护路径、bundle hash、导出缺章、导入续传、设置 `.bak`、项目锁 token、P6/P2/override 门控、摘要失效、缓存 usage、SSE 超时、全局预占等回归。
+- 测试基线：**658 个 Vitest / 80 文件**；覆盖率语句 95.45% / 分支 89.27% / 函数 97.36% / 行 96.74%；Chromium E2E 68 个；真实 Electron 4 个 + 1 个真实模型跳过。
+- 真实 `deepseek-flash` 回归：109.5 分归档，P0–P9 全绿；另一次输出触发 R-C-02 时被 P6/P9 连续性门控正确阻断。
+
 ## [0.1.22] - 2026-12-08
 
 ### Added

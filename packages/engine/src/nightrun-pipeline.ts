@@ -208,6 +208,7 @@ export class NightChapterPipeline {
       ledger: this.workspace.ledgerSnapshot(root),
       artifacts: this.workspace.gateArtifacts(root, chapterNo, emptyHash),
       stylePack: project.stylePack,
+      styleStrict: this.workspace.styleStrict(root),
       styleTargets: this.workspace.styleTargets(project.stylePack),
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
@@ -274,6 +275,32 @@ export class NightChapterPipeline {
       spentCents += planResponse.costCents
       plan = parsePlan(planResponse.text, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
+    }
+    const p2Report = evaluateGates({
+      ...baseGateContext,
+      stage: 'P2',
+      plan,
+      artifacts: this.workspace.gateArtifacts(root, chapterNo, emptyHash),
+    })
+    this.workspace.recordGateReport(root, chapterNo, 'P2', p2Report, {
+      pipelineStage: p2Report.pass ? 'P2' : 'P1',
+    })
+    if (!p2Report.pass) {
+      mark('P2', 'failed', `阻断 ${p2Report.blocking.length} 项`)
+      this.workspace.markStage(root, chapterNo, 'P2')
+      return {
+        score: 0,
+        words: 0,
+        rejected: p2Report.blocking.length,
+        costCents: spentCents,
+        gatePass: false,
+        archived: false,
+        report: p2Report,
+        title: plan.title,
+        scorePassed: false,
+        scoreAvailable: false,
+        blockingCodes: p2Report.blocking.map((finding) => finding.code),
+      }
     }
     this.workspace.markStage(root, chapterNo, 'P2')
     mark('P2', 'passed', plan.title)
@@ -596,6 +623,7 @@ export class NightChapterPipeline {
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       stylePack: project.stylePack,
+      styleStrict: this.workspace.styleStrict(root),
       styleTargets: this.workspace.styleTargets(project.stylePack),
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
@@ -979,6 +1007,7 @@ export class NightChapterPipeline {
         previousScore,
         rounds: input.attempt - 1,
         stylePack: project.stylePack,
+        styleStrict: this.workspace.styleStrict(root),
         styleTargets: this.workspace.styleTargets(project.stylePack),
         minScore: settings.minScore,
         rulepackVersion: RULEPACK_VERSION,

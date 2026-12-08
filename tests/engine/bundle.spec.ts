@@ -39,7 +39,8 @@ describe('project bundle', () => {
       expect(zip.file('manifest.json')).not.toBeNull()
       expect(zip.file('inkcube.db')).not.toBeNull()
       expect(zip.file('chapters/chapter-001.md')).not.toBeNull()
-      expect(zip.file('journal.jsonl')).not.toBeNull()
+      // 源项目的 pending journal 不随包迁移，恢复后由新项目自己的归档流程重建。
+      expect(zip.file('journal.jsonl')).toBeNull()
 
       const originalId = service.open(root).id
       const restoredRoot = join(base, 'restored')
@@ -78,6 +79,19 @@ describe('project bundle', () => {
       expect(existsSync(restoredRoot)).toBe(false)
       expect(service.list().map((item) => item.id)).toEqual([originalId])
       expect(service.readChapter(root, 1).text).toContain('打包正文')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文与 DB 快照 hash 不一致时拒绝打包', async () => {
+    const { base, root, service } = setup()
+    try {
+      writeFileSync(join(root, 'chapters/chapter-001.md'), '# 第1章 雾\n\n被篡改。', 'utf8')
+      await expect(createProjectBundle(root, join(base, 'bad.inkproject'))).rejects.toThrow(
+        InkError,
+      )
+      expect(existsSync(join(base, 'bad.inkproject'))).toBe(false)
     } finally {
       service.closeAll()
     }

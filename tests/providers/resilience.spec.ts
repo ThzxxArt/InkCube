@@ -13,6 +13,27 @@ function json(body: unknown, status = 200, headers?: Record<string, string>): Re
 }
 
 describe('provider request resilience', () => {
+  it('响应头已返回但正文永远不结束时，按空闲超时失败', async () => {
+    const hanging = (async () =>
+      new Response(
+        new ReadableStream({
+          start() {
+            // 故意不 enqueue / close，模拟服务端握手后挂死。
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch
+    const response = await fetchWithRetry(
+      hanging,
+      'https://example.test/chat',
+      {},
+      { timeoutMs: 50 },
+    )
+    await expect(response.text()).rejects.toMatchObject({
+      code: 'INK_LLM_UNAVAILABLE',
+    })
+  })
+
   it('retries 5xx and then succeeds', async () => {
     let calls = 0
     const provider = new OpenAICompatibleProvider({
