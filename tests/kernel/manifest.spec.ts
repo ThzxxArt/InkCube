@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import {
@@ -75,15 +75,17 @@ describe('plugin manifest', () => {
   })
 
   it('containment 开启时合法相对入口仍可解析', () => {
+    // Windows 会把 /tmp/plugin 解析到当前盘符，断言必须跟随平台路径。
+    const baseDir = resolve('/tmp/plugin')
     const parsed = parsePluginManifest(
       {
         ...manifest('ink-plugin-inside-01'),
         entry: { host: './src/index.ts', ui: './src/ui.ts' },
       },
-      { baseDir: '/tmp/plugin', enforceEntryContainment: true },
+      { baseDir, enforceEntryContainment: true },
     )
-    expect(parsed.entryPath).toBe('/tmp/plugin/src/index.ts')
-    expect(parsed.uiEntryPath).toBe('/tmp/plugin/src/ui.ts')
+    expect(parsed.entryPath).toBe(join(baseDir, 'src/index.ts'))
+    expect(parsed.uiEntryPath).toBe(join(baseDir, 'src/ui.ts'))
   })
 
   it('拒绝不兼容的宿主 / Node 版本', () => {
