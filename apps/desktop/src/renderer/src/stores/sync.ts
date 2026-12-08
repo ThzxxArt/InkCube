@@ -22,9 +22,16 @@ function initialVersions(): Record<DataScope, number> {
 
 export const useSyncStore = defineStore('sync', () => {
   const versions = reactive<Record<DataScope, number>>(initialVersions())
+  const versionsByProject = reactive<Record<string, Record<DataScope, number>>>({})
   const pipelineByChapter = reactive<Record<string, PipelineProgressEvent>>({})
   const last = ref<DataChangedEvent | null>(null)
+  const lastByProject = reactive<Record<string, DataChangedEvent>>({})
   let bound = false
+
+  function projectVersions(projectId: string): Record<DataScope, number> {
+    if (!versionsByProject[projectId]) versionsByProject[projectId] = initialVersions()
+    return versionsByProject[projectId]
+  }
 
   function bind(): void {
     if (bound || typeof window === 'undefined' || !window.ink) return
@@ -32,8 +39,13 @@ export const useSyncStore = defineStore('sync', () => {
     window.ink.sync?.onChanged((event) => {
       if (!event?.scopes) return
       last.value = event
+      if (event.projectId) lastByProject[event.projectId] = event
       for (const scope of event.scopes) {
         if (scope in versions) versions[scope] += 1
+        if (event.projectId) {
+          const scoped = projectVersions(event.projectId)
+          if (scope in scoped) scoped[scope] += 1
+        }
       }
     })
     window.ink.pipeline?.onProgress((event) => {
@@ -43,6 +55,9 @@ export const useSyncStore = defineStore('sync', () => {
       if (event.status !== 'running') {
         versions.pipeline += 1
         versions.chapter += 1
+        const scoped = projectVersions(event.projectId)
+        scoped.pipeline += 1
+        scoped.chapter += 1
       }
     })
   }
@@ -58,5 +73,15 @@ export const useSyncStore = defineStore('sync', () => {
     )
   }
 
-  return { versions, pipelineByChapter, last, bind, progressFor, isBusy }
+  return {
+    versions,
+    versionsByProject,
+    projectVersions,
+    pipelineByChapter,
+    last,
+    lastByProject,
+    bind,
+    progressFor,
+    isBusy,
+  }
 })

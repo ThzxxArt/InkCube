@@ -124,6 +124,47 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     })
     expect(themeAfterToggle).toBe('light')
 
+    // 多项目：真实创建第二本书，再从顶栏切换器进入并切回。
+    const secondProjectRoot = join(userData, 'book-two')
+    const secondProjectId = await page.evaluate(
+      async ({ rootPath, title }) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        const created = await ink.project.create({
+          title,
+          genre: '玄幻',
+          platform: 'qidian',
+          stylePack: 'hot-xuanhuan',
+          totalChapters: 80,
+          wordsMin: 1000,
+          wordsMax: 5000,
+          budgetCents: 5000,
+          rootPath,
+        })
+        const projects = await ink.project.list()
+        return { id: created.id, count: projects.length }
+      },
+      { rootPath: secondProjectRoot, title: '系统测试乙书' },
+    )
+    expect(secondProjectId.count).toBe(2)
+    await page.goto(`${appUrl}#/p/${projectId}/command`)
+    await page.reload()
+    await page.waitForSelector('.pipeline-board')
+    await page.locator('.project-switcher-trigger').click()
+    await expect(page.locator('.project-switcher-panel')).toContainText('系统测试乙书')
+    await page.locator('.project-switcher-item', { hasText: '系统测试乙书' }).click()
+    await expect(page).toHaveURL(new RegExp(`/p/${secondProjectId.id}/command`))
+    await expect(page.locator('.titlebar-project')).toContainText('系统测试乙书')
+    await page.locator('.project-switcher-trigger').click()
+    await page.locator('.project-switcher-item', { hasText: '雾港档案' }).click()
+    await expect(page).toHaveURL(new RegExp(`/p/${projectId}/command`))
+    await page.evaluate(
+      async ({ id, title }) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        await ink.project.delete({ projectId: id, confirmTitle: title })
+      },
+      { id: secondProjectId.id, title: '系统测试乙书' },
+    )
+
     // 真实编辑器：输入 → 防抖自动保存 → 重载仍在。
     await page.goto(`${appUrl}#/p/${projectId}/manuscript/1`)
     await page.waitForSelector('.ink-editor-content')

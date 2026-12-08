@@ -32,6 +32,104 @@ async function setProjectStyle(page: Page, style: string): Promise<void> {
     .toBe(accent.toLowerCase())
 }
 
+test('项目切换器从稿件台切书并刷新正文', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.page-header')
+  await expect(page.locator('.page-header h1')).toContainText('雾里的第七码头')
+  await expect(page.locator('.ink-editor-content')).toContainText('雾把码头吃掉了')
+
+  await page.locator('.project-switcher-trigger').click()
+  const panel = page.locator('.project-switcher-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('长夜账本')
+  await panel.locator('.project-switcher-item', { hasText: '长夜账本' }).click()
+
+  await expect(page).toHaveURL(/\/p\/demo-changye\/manuscript\/11/)
+  await expect(page.locator('.titlebar-project')).toContainText('长夜账本')
+  await expect(page.locator('.page-header h1')).toContainText('第11章 长夜')
+  await expect(page.locator('.ink-editor-content')).toContainText('长夜压在城头')
+})
+
+test('项目切换器在指挥台保持当前区块', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.locator('.project-switcher-trigger').click()
+  await page.locator('.project-switcher-item', { hasText: '长夜账本' }).click()
+  await expect(page).toHaveURL(/\/p\/demo-changye\/command$/)
+  await expect(page.locator('.titlebar-project')).toContainText('长夜账本')
+})
+
+test('命令面板可直接切换到另一项目', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.keyboard.press('Control+K')
+  await page.waitForSelector('.command-panel')
+  await page.keyboard.type('长夜')
+  const result = page.locator('.command-result', { hasText: '切换到《长夜账本》' })
+  await expect(result).toBeVisible()
+  await result.click()
+  await expect(page).toHaveURL(/\/p\/demo-changye\/command$/)
+  await expect(page.locator('.titlebar-project')).toContainText('长夜账本')
+})
+
+test('书架支持置顶、最近打开与筛选空态', async ({ page }) => {
+  await page.goto('/#/')
+  await page.waitForSelector('.project-card')
+  const second = page.locator('.project-card', { hasText: '长夜账本' })
+  await second.locator('.project-pin').click()
+  await expect(second.locator('.project-pin')).toHaveClass(/pinned/)
+
+  await page.reload()
+  await page.waitForSelector('.project-card')
+  await expect(page.locator('.project-card').first()).toContainText('长夜账本')
+  await expect(page.locator('.project-card').first().locator('.project-pin')).toHaveClass(/pinned/)
+
+  await page.getByPlaceholder('搜索书名 / 平台').fill('不存在的书')
+  await expect(page.locator('.shelf-filter-empty')).toContainText('没有匹配的项目')
+  await page.locator('.shelf-filter-empty').getByRole('button', { name: '清除筛选' }).click()
+  await expect(page.locator('.project-card')).toHaveCount(2)
+})
+
+test('后台项目运行状态在切换器与书架可见', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-changye',
+      chapterNo: 11,
+      stage: 'P4',
+      status: 'running',
+      message: '评审与机检',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.project-switcher-live')).toContainText('1 运行中')
+  await page.locator('.project-switcher-trigger').click()
+  await expect(page.locator('.project-switcher-item', { hasText: '长夜账本' })).toHaveClass(
+    /running/,
+  )
+
+  await page.getByRole('link', { name: '书架' }).click()
+  await page.waitForSelector('.project-card')
+  await expect(page.locator('.project-card', { hasText: '长夜账本' })).toContainText('运行中')
+})
+
+test('1024 宽度下标题栏与项目切换器不横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  )
+  expect(overflow).toBeLessThanOrEqual(1)
+  await page.locator('.project-switcher-trigger').click()
+  await expect(page.locator('.project-switcher-panel')).toBeVisible()
+  const panelBox = await page.locator('.project-switcher-panel').boundingBox()
+  expect(panelBox?.width ?? 0).toBeGreaterThan(300)
+  expect((panelBox?.x ?? 0) + (panelBox?.width ?? 0)).toBeLessThanOrEqual(1024)
+})
+
 test('命令面板搜索并跳转到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.app-shell')

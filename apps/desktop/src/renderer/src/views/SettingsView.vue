@@ -121,12 +121,16 @@ const logLevelOptions = [
   { label: 'warn', value: 'warn' },
   { label: 'error', value: 'error' },
 ]
+let projectLoadToken = 0
 async function loadProject(): Promise<void> {
-  if (!window.ink || !projectId.value) return
+  const id = projectId.value
+  if (!window.ink || !id) return
+  const token = ++projectLoadToken
   const [detail, checkpoint] = await Promise.all([
-    window.ink.project.detail(projectId.value),
-    window.ink.checkpoint.settings(projectId.value),
+    window.ink.project.detail(id),
+    window.ink.checkpoint.settings(id),
   ])
+  if (token !== projectLoadToken || projectId.value !== id) return
   applyProjectDetail(detail)
   checkpointEnabled.value = checkpoint.enabled
   checkpointEvery.value = checkpoint.every
@@ -149,23 +153,24 @@ async function loadSettings(): Promise<void> {
 
 async function save(): Promise<void> {
   if (!window.ink || saving.value) return
+  const targetProject = projectId.value
   saving.value = true
   try {
     const modelSaved = await modelPanel.value?.save()
     if (modelSaved === false) return
-    if (projectId.value) {
-      await window.ink.checkpoint.saveSettings(projectId.value, {
+    if (targetProject) {
+      await window.ink.checkpoint.saveSettings(targetProject, {
         enabled: checkpointEnabled.value,
         every: checkpointEvery.value,
       })
-      await window.ink.project.update(projectId.value, {
+      await window.ink.project.update(targetProject, {
         budgetCents: Math.round(projectSettings.value.budgetYuan * 100),
         minScore: projectSettings.value.minScore,
         totalChapters: projectSettings.value.totalChapters,
         wordsMin: projectSettings.value.wordsMin,
         wordsMax: projectSettings.value.wordsMax,
       })
-      await projectStore.load()
+      await projectStore.refresh()
     }
     const saved = await settingsStore.save({ ...appSettings.value })
     Object.assign(appSettings.value, saved)
@@ -411,6 +416,7 @@ watch(
                 轮硬上限。无人值守会跳过蓝图确认与归档抽查，仅建议在受控自动化环境使用。
               </p>
               <p class="panel-note">
+                每日预算按<strong>全部项目合计</strong>计算；多项目并行时会按当日实际花费复核。
                 每次模型调用前按 prompt + 输出上限预估；项目预算永远硬停，单章/日/夜航按策略在 10%
                 缓冲后硬停。
               </p>

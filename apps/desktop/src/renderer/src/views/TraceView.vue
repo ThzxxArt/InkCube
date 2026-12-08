@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NInputNumber, NSelect, NTag, useMessage } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import type { RunEvent } from '@inkcube/contract'
@@ -192,24 +192,32 @@ let liveTimer: ReturnType<typeof setInterval> | undefined
 let lastSeq = 0
 
 async function pollEvents(): Promise<void> {
-  if (!window.ink || !projectId.value) return
+  const activeProject = projectId.value
+  if (!window.ink || !activeProject) return
   try {
-    const result = await window.ink.events.subscribe(projectId.value, lastSeq)
+    const result = await window.ink.events.subscribe(activeProject, lastSeq)
+    if (projectId.value !== activeProject) return
     if (result.events.length === 0) return
     lastSeq = Math.max(lastSeq, ...result.events.map((event) => event.seq))
     const selected = traceStore.selectedRun
-    await traceStore.load(projectId.value)
+    await traceStore.load(activeProject)
+    if (projectId.value !== activeProject) return
     if (selected && traceStore.runs.some((run) => run.id === selected)) {
-      await traceStore.select(projectId.value, selected)
+      await traceStore.select(activeProject, selected)
     }
   } catch {
     // 轨迹轮询失败不打断页面；用户仍可手动刷新。
   }
 }
 
-useDataRefresh(['trace'], () => {
-  if (projectId.value) return traceStore.load(projectId.value)
-})
+useDataRefresh(
+  ['trace'],
+  () => {
+    if (projectId.value) return traceStore.load(projectId.value)
+  },
+  180,
+  () => projectId.value,
+)
 
 onMounted(() => {
   if (projectId.value) {
@@ -218,6 +226,17 @@ onMounted(() => {
     })
     liveTimer = setInterval(() => void pollEvents(), 5000)
   }
+})
+
+watch(projectId, async (next, previous) => {
+  if (!next || next === previous) return
+  selectedEvent.value = null
+  eventFilter.value = 'all'
+  invariant.value = null
+  busy.value = ''
+  lastSeq = 0
+  await traceStore.load(next)
+  lastSeq = Math.max(0, ...traceStore.events.map((event) => event.seq))
 })
 
 onBeforeUnmount(() => {

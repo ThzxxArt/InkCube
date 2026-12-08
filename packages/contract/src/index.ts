@@ -226,6 +226,12 @@ export interface ProjectSummary {
   createdAt?: string
   status?: ProjectStatus
   rootPath: string
+  /** 创作档案摘要：作者笔名，旧项目可能为空。 */
+  author?: string
+  /** 创作档案摘要：作品标签，旧项目可能为空。 */
+  tags?: string[]
+  /** 按项目评分门槛计算的健康度；列表页不必再猜默认门槛。 */
+  health?: ProjectHealth
 }
 
 export type ProjectHealth = 'green' | 'yellow' | 'red'

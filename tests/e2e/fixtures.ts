@@ -17,7 +17,28 @@ export const test = base.extend({
         createdAt: now,
         status: 'writing',
         rootPath: '/tmp/inkcube-demo',
+        author: '夜航员',
+        tags: ['雾港', '账本', '双时间线'],
+        health: 'green',
       }
+      const secondProject = {
+        id: 'demo-changye',
+        title: '长夜账本',
+        genre: '玄幻',
+        platform: 'qidian',
+        stylePack: 'hot-xuanhuan',
+        archivedChapters: 10,
+        totalChapters: 80,
+        averageScore: 116,
+        updatedAt: '2026-12-02T21:00:00+08:00',
+        createdAt: '2026-11-20T10:00:00+08:00',
+        status: 'writing',
+        rootPath: '/tmp/inkcube-changye',
+        author: '沈夜',
+        tags: ['长夜', '群像', '升级流'],
+        health: 'yellow',
+      }
+      const projectOf = (id: string) => (id === secondProject.id ? secondProject : project)
       ;(window as unknown as { __setArchived?: (value: number) => void }).__setArchived = (
         value: number,
       ) => {
@@ -28,8 +49,21 @@ export const test = base.extend({
       ) => {
         project.stylePack = value
       }
-      const chapterTexts = new Map<number, string>()
-      const defaultChapterText = (no: number) => `# 第${no}章 雾
+      const chapterTexts = new Map<string, string>()
+      const defaultChapterText = (projectId: string, no: number) =>
+        projectId === secondProject.id
+          ? `# 第${no}章 长夜
+
+长夜压在城头，灯火一盏盏熄灭。
+
+沈夜翻开账本，最后一页仍是空白。
+
+……
+
+城外传来号角，旧盟约被人撕开。
+
+账本第一行浮出一个陌生的名字。`
+          : `# 第${no}章 雾
 
 雾把码头吃掉了，连灯都只剩一团黄。
 
@@ -40,12 +74,15 @@ export const test = base.extend({
 管事老刁拦住了路，阿棠从雾里走出来。
 
 账本最后一页写着他自己的名字。`
-      const chapter = (no: number) => ({
-        projectId: project.id,
+      const chapter = (projectId: string, no: number) => ({
+        projectId,
         chapterNo: no,
-        title: `第${no}章 雾`,
-        text: chapterTexts.get(no) ?? defaultChapterText(no),
-        status: no <= 3 ? 'done' : 'P4',
+        title: projectId === secondProject.id ? `第${no}章 长夜` : `第${no}章 雾`,
+        text:
+          chapterTexts.get(`${projectId}:${no}`) ??
+          chapterTexts.get(String(no)) ??
+          defaultChapterText(projectId, no),
+        status: no <= (projectId === secondProject.id ? 10 : 3) ? 'done' : 'P4',
         wordCount: 2680,
         score: 118,
         contentHash: 'sha256-demo',
@@ -53,7 +90,7 @@ export const test = base.extend({
       ;(
         window as unknown as { __setChapterText?: (no: number, text: string) => void }
       ).__setChapterText = (no: number, text: string) => {
-        chapterTexts.set(no, text)
+        chapterTexts.set(`demo-wugang:${no}`, text)
       }
       const scores = {
         'R-W-01': 13,
@@ -222,51 +259,63 @@ export const test = base.extend({
             const state = window as unknown as { __projectListCalls?: number }
             state.__projectListCalls = (state.__projectListCalls ?? 0) + 1
             // 每次返回新对象，让 __setStyle 改源对象后刷新能得到新的响应式快照。
-            return [{ ...project }]
+            return [{ ...project }, { ...secondProject }]
           },
           create: async () => ({ id: project.id }),
           open: async () => undefined,
-          detail: async () => ({
-            ...project,
-            wordsMin: 2600,
-            wordsMax: 3400,
-            minScore: 120,
-            budgetCents: 3000,
-            totalWords: 186000,
-            scoredChapters: 4,
-            health: 'green',
-            recovery: { needsHumanReview: false, partial: [] },
-            meta: {
-              author: '夜航员',
-              tags: ['雾港', '账本', '双时间线'],
-              premise: '一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。',
-              sellingPoint: '连续反转的港口悬疑 + 账本规则。',
-              targetAudience: '男频悬疑读者',
-              pov: '第三人称限制视角',
-              mainline: '沈砚追查妹妹失踪，逐步发现账本与整座港口的交易。',
-              rhythm: '稳健推进，每章至少一次状态变化',
-              referenceWorks: ['雾中列车'],
-              forbidden: ['不写系统流'],
-              updateCadence: '日更 4000 字',
-              notes: '所有反转必须有前文物证。',
-            },
-          }),
-          update: async (_id: string, settings: Record<string, unknown>) => ({
-            ...project,
-            wordsMin: 2600,
-            wordsMax: 3400,
-            minScore: 120,
-            budgetCents: 3000,
-            totalWords: 186000,
-            scoredChapters: 4,
-            health: 'green',
-            recovery: { needsHumanReview: false, partial: [] },
-            ...settings,
-          }),
+          detail: async (id: string) => {
+            const selected = projectOf(id)
+            return {
+              ...selected,
+              wordsMin: 2600,
+              wordsMax: 3400,
+              minScore: 120,
+              budgetCents: 3000,
+              totalWords: selected.archivedChapters * 2680,
+              scoredChapters: selected.archivedChapters,
+              health: selected.health === 'yellow' ? 'yellow' : 'green',
+              recovery: { needsHumanReview: false, partial: [] },
+              meta: {
+                author: selected.author,
+                tags: selected.tags,
+                premise:
+                  id === secondProject.id
+                    ? '一个守夜人在长夜账本里看见王朝的第二种结局。'
+                    : '一个替人跑码头的巡夜人，在账本最后一页看见自己的名字。',
+                sellingPoint: '连续反转 + 账本规则。',
+                targetAudience: selected.genre === '玄幻' ? '男频玄幻读者' : '男频悬疑读者',
+                pov: '第三人称限制视角',
+                mainline: '追查失踪与旧账。',
+                rhythm: '稳健推进，每章至少一次状态变化',
+                referenceWorks: ['雾中列车'],
+                forbidden: ['不写系统流'],
+                updateCadence: '日更 4000 字',
+                notes: '所有反转必须有前文物证。',
+              },
+            }
+          },
+          update: async (id: string, settings: Record<string, unknown>) => {
+            const selected = projectOf(id)
+            return {
+              ...selected,
+              wordsMin: 2600,
+              wordsMax: 3400,
+              minScore: 120,
+              budgetCents: 3000,
+              totalWords: selected.archivedChapters * 2680,
+              scoredChapters: selected.archivedChapters,
+              health: 'green',
+              recovery: { needsHumanReview: false, partial: [] },
+              ...settings,
+            }
+          },
           delete: async () => ({ movedTo: '/tmp/inkcube-demo/backups/deleted-demo' }),
           copy: async () => ({ ...project, id: 'demo-copy', title: '雾港档案·副本' }),
           createSample: async () => project,
-          confirmStyle: async () => ({ stylePack: project.stylePack, confirmedAt: now }),
+          confirmStyle: async (id: string) => ({
+            stylePack: projectOf(id).stylePack,
+            confirmedAt: now,
+          }),
           reconciliation: async () => ({ needsHumanReview: false, partial: [] }),
           acknowledgeRecovery: async () => ({ needsHumanReview: false, partial: [] }),
         },
@@ -371,9 +420,9 @@ export const test = base.extend({
           },
         },
         chapter: {
-          read: async (_projectId: string, no: number) => chapter(no),
-          saveDraft: async (_projectId: string, no: number, text: string) => ({
-            ...chapter(no),
+          read: async (projectId: string, no: number) => chapter(projectId, no),
+          saveDraft: async (projectId: string, no: number, text: string) => ({
+            ...chapter(projectId, no),
             text,
           }),
           generate: async (_projectId: string, no: number) => ({
@@ -386,8 +435,8 @@ export const test = base.extend({
             status: 'done',
           }),
           onGenerateProgress: () => () => undefined,
-          revise: async (_projectId: string, no: number) => ({
-            text: chapter(no).text,
+          revise: async (projectId: string, no: number) => ({
+            text: chapter(projectId, no).text,
             costCents: 5,
             issues: 1,
           }),
@@ -432,27 +481,27 @@ export const test = base.extend({
               rulepackVersion: '1.0.0',
             },
           }),
-          suggest: async (_projectId: string, no: number) => ({
-            text: chapter(no).text.replace(
+          suggest: async (projectId: string, no: number) => ({
+            text: chapter(projectId, no).text.replace(
               '雾把码头吃掉了，连灯都只剩一团黄。',
               '雾把整座码头吞掉了，连灯都只剩一团昏黄。',
             ),
             costCents: 5,
             issues: 1,
           }),
-          applyRevision: async (_projectId: string, no: number, textValue: string) => ({
-            ...chapter(no),
+          applyRevision: async (projectId: string, no: number, textValue: string) => ({
+            ...chapter(projectId, no),
             text: textValue,
             status: 'P5',
           }),
-          revisions: async (_projectId: string, no: number) => [
+          revisions: async (projectId: string, no: number) => [
             {
               id: 'rev-2',
               kind: 'draft',
               actor: 'human:editor',
               createdAt: now,
               contentHash: 'hash-2',
-              preview: chapter(no).text.slice(0, 40),
+              preview: chapter(projectId, no).text.slice(0, 40),
             },
             {
               id: 'rev-1',
@@ -460,19 +509,19 @@ export const test = base.extend({
               actor: 'agent:drafter',
               createdAt: now,
               contentHash: 'hash-1',
-              preview: chapter(no).text.slice(0, 40),
+              preview: chapter(projectId, no).text.slice(0, 40),
             },
           ],
-          revisionContent: async (_projectId: string, no: number) => ({
+          revisionContent: async (projectId: string, no: number) => ({
             id: 'rev-2',
             kind: 'draft',
             actor: 'human:editor',
             createdAt: now,
             contentHash: 'hash-2',
-            preview: chapter(no).text.slice(0, 40),
-            content: chapter(no).text,
+            preview: chapter(projectId, no).text.slice(0, 40),
+            content: chapter(projectId, no).text,
           }),
-          restoreRevision: async (_projectId: string, no: number) => chapter(no),
+          restoreRevision: async (projectId: string, no: number) => chapter(projectId, no),
           compare: async (_projectId: string, no: number) => ({
             chapterNo: no,
             archivedAt: now,
@@ -615,19 +664,29 @@ export const test = base.extend({
           report: async () => '# 雾港档案 审稿报告\n',
         },
         outline: {
-          list: async () =>
+          list: async (projectId: string) =>
             [1, 2, 3, 4, 5, 6].map((no) => ({
               chapterNo: no,
-              title: no === 4 ? '雾里的第七码头' : `第${no}章`,
+              title:
+                projectId === secondProject.id
+                  ? `第${no}章 长夜`
+                  : no === 4
+                    ? '雾里的第七码头'
+                    : `第${no}章`,
               status: no <= 3 ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
               wordCount: no <= 4 ? 3120 + no : 0,
               score: no <= 4 ? 118 + no : null,
               beats: no <= 4 ? 6 : 0,
             })),
-          plan: async () => ({
-            title: '雾里的第七码头',
+          plan: async (projectId: string, no: number) => ({
+            title:
+              projectId === secondProject.id
+                ? `第${no}章 长夜`
+                : no === 4
+                  ? '雾里的第七码头'
+                  : `第${no}章`,
             pov: '沈砚',
-            goal: '找到账本',
+            goal: projectId === secondProject.id ? '守住长夜账本' : '找到账本',
             obstacle: '管事阻拦',
             hook: '账本最后一页',
             beats: Array.from({ length: 6 }, (_, index) => ({
@@ -1103,7 +1162,7 @@ export const test = base.extend({
               { title: '第二章 灯', content: '灯灭了。', startLine: 4, chars: 5 },
             ],
           }),
-          commit: async () => [chapter(1), chapter(2)],
+          commit: async (projectId: string) => [chapter(projectId, 1), chapter(projectId, 2)],
         },
         export: {
           project: async (_projectId: string, request: { format: string }) => ({

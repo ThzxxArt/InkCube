@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { NButton, NInput, NInputNumber, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
@@ -315,11 +315,29 @@ function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
   return 'default'
 }
 
-useDataRefresh(['worldbook'], () => load())
+useDataRefresh(
+  ['worldbook'],
+  () => load(),
+  180,
+  () => projectId.value,
+)
 
 onMounted(() => {
   chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)
   void load()
+})
+
+watch(projectId, async (next, previous) => {
+  if (!next || next === previous) return
+  entities.value = []
+  ledger.value = null
+  conflicts.value = []
+  query.value = ''
+  kindFilter.value = 'all'
+  show.value = false
+  reconciled.value = false
+  chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)
+  await load()
 })
 </script>
 

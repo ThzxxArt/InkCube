@@ -95,6 +95,8 @@ kbd {
 
 .titlebar {
   grid-area: title;
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 20px;
@@ -956,6 +958,303 @@ kbd {
 .project-meta strong {
   color: var(--ink-accent);
   font-family: var(--ink-font-mono);
+}
+
+.project-title-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.project-pin {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ink-line);
+  border-radius: 6px;
+  background: var(--ink-bg-2);
+  color: var(--ink-text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.project-pin:hover,
+.project-pin.pinned {
+  border-color: color-mix(in srgb, var(--ink-accent) 55%, var(--ink-line));
+  color: var(--ink-accent);
+}
+
+.project-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.project-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border: 1px solid var(--ink-line);
+  border-radius: 999px;
+  color: var(--ink-text-2);
+  font-size: 10px;
+}
+
+.project-badge.running {
+  border-color: color-mix(in srgb, var(--ink-ok) 45%, var(--ink-line));
+  color: var(--ink-ok);
+}
+
+.project-badge.running i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.project-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.shelf-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shelf-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+}
+
+.shelf-filter-empty {
+  padding: 44px 20px;
+}
+
+/* ---------------------------- 项目切换器 ---------------------------- */
+
+.project-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* 覆盖 .titlebar-project 的 overflow:hidden，否则下拉面板会被标题栏裁掉。 */
+  overflow: visible;
+  white-space: normal;
+}
+
+.project-switcher-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, 46vw);
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-text-1);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.project-switcher-trigger:hover,
+.project-switcher-trigger.open {
+  border-color: var(--ink-line);
+  background: var(--ink-bg-1);
+}
+
+.project-switcher-trigger strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-switcher-caption {
+  flex: 0 0 auto;
+  color: var(--ink-text-3);
+  font-size: 10px;
+}
+
+.project-switcher-live {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-ok) 16%, transparent);
+  color: var(--ink-ok);
+  font-size: 10px;
+}
+
+.project-switcher-caret {
+  color: var(--ink-text-3);
+  font-size: 10px;
+}
+
+.project-switcher-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, calc(100vw - 40px));
+  max-height: min(560px, calc(100vh - 90px));
+  padding: 12px;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background: var(--ink-bg-1);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38);
+}
+
+.project-switcher-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.project-switcher-head strong {
+  font-family: var(--ink-font-serif);
+  font-size: 15px;
+}
+
+.project-switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.project-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-switcher-item:hover {
+  background: var(--ink-bg-2);
+}
+
+.project-switcher-item.active {
+  border-color: color-mix(in srgb, var(--ink-accent) 42%, var(--ink-line));
+  background: color-mix(in srgb, var(--ink-accent) 8%, transparent);
+}
+
+.project-switcher-item.running {
+  border-left: 2px solid var(--ink-ok);
+}
+
+.project-switcher-cover {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 5px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--ink-accent) 24%, var(--ink-bg-2)),
+    var(--ink-bg-2)
+  );
+  color: var(--ink-accent);
+  font-family: var(--ink-font-serif);
+  font-size: 15px;
+}
+
+.project-switcher-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.project-switcher-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-switcher-title strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-switcher-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--ink-line);
+  border-radius: 999px;
+  color: var(--ink-text-3);
+  font-size: 9px;
+}
+
+.project-switcher-badge.running {
+  border-color: color-mix(in srgb, var(--ink-ok) 45%, var(--ink-line));
+  color: var(--ink-ok);
+}
+
+.project-switcher-check {
+  flex: 0 0 auto;
+  color: var(--ink-accent);
+  font-size: 10px;
+}
+
+.project-switcher-empty {
+  margin: 0;
+  padding: 18px 8px;
+  color: var(--ink-text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+.project-switcher-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-line);
+}
+
+.project-switcher-foot .ink-muted {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+@media (max-width: 1080px) {
+  .project-switcher-trigger {
+    max-width: 40vw;
+  }
 }
 
 .empty-panel {

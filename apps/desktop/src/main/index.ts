@@ -145,14 +145,13 @@ import {
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
 import { validateIpcArgs } from './ipc-validation'
+import { ProjectOperationLocks } from './operation-locks'
 
 let workspace: WorkspaceService
 let secrets: SecretService
 let mainWindow: BrowserWindow | null = null
 let nightRunActive = false
-let blueprintActive = false
-let chapterGenerationActive = false
-let chapterStageActive = false
+const operationLocks = new ProjectOperationLocks()
 const disabledPlugins = new Set<string>()
 const pluginRuntimeInfo = new Map<string, PluginRuntimeInfo>()
 const pluginReloadFailures = new Map<string, number>()
@@ -179,22 +178,12 @@ function clearCheckpointForUnattended(root: string): void {
   requireCheckpointClear(root)
 }
 
-function assertChapterOperationFree(): void {
-  if (chapterGenerationActive) {
-    throw new InkError(
-      'INK_PIPE_ALREADY_RUNNING',
-      '章节生成正在运行；请等待完成或先中止生成，再执行阶段操作',
-    )
-  }
-  if (chapterStageActive) {
-    throw new InkError('INK_PIPE_ALREADY_RUNNING', '已有阶段任务在运行；请等待完成后再操作')
-  }
-  if (nightRunActive) {
-    throw new InkError('INK_PIPE_ALREADY_RUNNING', '夜航正在运行；请等待完成或先中止夜航')
-  }
-  if (blueprintActive) {
-    throw new InkError('INK_PIPE_ALREADY_RUNNING', '蓝图生成正在运行；请等待完成后再操作')
-  }
+function anyOperationBusy(): boolean {
+  return nightRunActive || operationLocks.anyBusy()
+}
+
+function globalDayRemainingCents(): number {
+  return Math.max(0, appSettings.dayBudgetCents - workspace.globalTodayCostCents())
 }
 
 /** 自动化系统测试用：原生确认框无人可点，统一走可注入的确认函数。 */
@@ -271,6 +260,97 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.traceFork,
   IPC_CHANNELS.nightRunStart,
 ])
+
+/**
+ * 写操作按项目隔离：只锁目标项目正在运行的 AI 流程。
+ * 项目创建/恢复不锁定；插件与“导出全部”仍需全局无运行任务。
+ */
+const PROJECT_SCOPED_MUTATIONS = new Set<string>([
+  IPC_CHANNELS.projectUpdate,
+  IPC_CHANNELS.projectDelete,
+  IPC_CHANNELS.projectCopy,
+  IPC_CHANNELS.projectConfirmStyle,
+  IPC_CHANNELS.projectAcknowledgeRecovery,
+  IPC_CHANNELS.chapterSaveDraft,
+  IPC_CHANNELS.chapterGenerate,
+  IPC_CHANNELS.chapterRevise,
+  IPC_CHANNELS.chapterReview,
+  IPC_CHANNELS.chapterWorldPlan,
+  IPC_CHANNELS.chapterSemanticCheck,
+  IPC_CHANNELS.chapterSuggest,
+  IPC_CHANNELS.chapterApplyRevision,
+  IPC_CHANNELS.chapterRejectSuggestion,
+  IPC_CHANNELS.chapterRestoreRevision,
+  IPC_CHANNELS.chapterExempt,
+  IPC_CHANNELS.chapterSnapshot,
+  IPC_CHANNELS.chapterSyncLedger,
+  IPC_CHANNELS.chapterFinalize,
+  IPC_CHANNELS.outlinePlan,
+  IPC_CHANNELS.outlineSavePlan,
+  IPC_CHANNELS.blueprintGenerate,
+  IPC_CHANNELS.blueprintConfirm,
+  IPC_CHANNELS.blueprintSave,
+  IPC_CHANNELS.worldbookSave,
+  IPC_CHANNELS.worldbookSaveForeshadow,
+  IPC_CHANNELS.worldbookSaveLedger,
+  IPC_CHANNELS.worldbookReconcile,
+  IPC_CHANNELS.pipelineSubmit,
+  IPC_CHANNELS.pipelineArchive,
+  IPC_CHANNELS.pipelineTransition,
+  IPC_CHANNELS.pipelineRollback,
+  IPC_CHANNELS.checkpointPass,
+  IPC_CHANNELS.checkpointSaveSettings,
+  IPC_CHANNELS.importCommit,
+  IPC_CHANNELS.dataBackup,
+  IPC_CHANNELS.dataMaintain,
+  IPC_CHANNELS.traceReplay,
+  IPC_CHANNELS.traceFork,
+  IPC_CHANNELS.nightRunStart,
+])
+
+const GLOBAL_MUTATIONS = new Set<string>([
+  IPC_CHANNELS.pluginsToggle,
+  IPC_CHANNELS.pluginsReload,
+  IPC_CHANNELS.pluginsInstall,
+  IPC_CHANNELS.pluginsInstallMarket,
+  IPC_CHANNELS.pluginsUninstall,
+  IPC_CHANNELS.dataExportAll,
+])
+
+function mutationProjectId(channel: string, args: unknown[]): string | undefined {
+  if (!PROJECT_SCOPED_MUTATIONS.has(channel)) return undefined
+  const first = args[0]
+  if (
+    (channel === IPC_CHANNELS.projectDelete || channel === IPC_CHANNELS.projectCopy) &&
+    first &&
+    typeof first === 'object'
+  ) {
+    const projectId = (first as { projectId?: unknown }).projectId
+    return typeof projectId === 'string' ? projectId : undefined
+  }
+  return typeof first === 'string' ? first : undefined
+}
+
+function mutationConflict(channel: string, args: unknown[]): InkError | null {
+  if (!MUTATING_CHANNELS.has(channel)) return null
+  const projectId = mutationProjectId(channel, args)
+  if (projectId) {
+    const active = operationLocks.get(projectId)
+    if (!active) return null
+    return new InkError(
+      'INK_PIPE_ALREADY_RUNNING',
+      `这本书的${active.label}正在运行；请等待完成或先中止，再执行写操作`,
+      { projectId, kind: active.kind },
+    )
+  }
+  if (GLOBAL_MUTATIONS.has(channel) && anyOperationBusy()) {
+    return new InkError(
+      'INK_PIPE_ALREADY_RUNNING',
+      '有项目正在运行 AI 流程；全局写操作已锁定，请等待完成或先中止',
+    )
+  }
+  return null
+}
 
 function scopesForChannel(channel: string): DataScope[] {
   if (channel === 'ink:model:cost') return ['cost']
@@ -1678,6 +1758,17 @@ function createNightModel(
       const maxTokens = budget.totalTokens
       const temperature =
         pluginAgent?.temperature ?? builtinAgent?.temperature ?? prompt.temperature
+      // 每日预算是应用级上限：多项目并行时，每次调用前都按全部项目当日花费复核。
+      const globalTodayCents = workspace.globalTodayCostCents()
+      if (globalTodayCents >= appSettings.dayBudgetCents) {
+        throw new InkError(
+          'INK_COST_BUDGET_EXCEEDED',
+          `今日预算已被全部项目用尽：¥${(globalTodayCents / 100).toFixed(2)} / ¥${(
+            appSettings.dayBudgetCents / 100
+          ).toFixed(2)}`,
+          { globalTodayCents, dayBudgetCents: appSettings.dayBudgetCents },
+        )
+      }
       if (trace?.budget) {
         const current = workspace.costSummary(trace.projectId).projectCents
         const operationSpent = Math.max(0, current - trace.budget.baselineCents)
@@ -1825,8 +1916,7 @@ async function runBlueprint(
   request: BlueprintRequest,
 ): Promise<BlueprintReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  blueprintActive = true
+  operationLocks.begin(projectId, 'blueprint')
   const operationKey = `blueprint:${projectId}`
   const operation = new AbortController()
   const activity = new ModelActivityReporter('blueprint', projectId, 1, sendModelActivity)
@@ -1841,12 +1931,10 @@ async function runBlueprint(
     const settings = workspace.projectSettings(root)
     const meta = workspace.detail(root).meta
     const costSummary = workspace.costSummary(root)
+    const dayRemaining = globalDayRemainingCents()
     const budgetLimit = Math.max(
       1,
-      Math.min(
-        settings.budgetCents - costSummary.projectCents,
-        appSettings.dayBudgetCents - costSummary.todayCents,
-      ),
+      Math.min(settings.budgetCents - costSummary.projectCents, dayRemaining),
     )
     const nightModel = createNightModel(
       apiKey,
@@ -1950,7 +2038,7 @@ async function runBlueprint(
     throw error
   } finally {
     activeOperationControllers.delete(operationKey)
-    blueprintActive = false
+    operationLocks.end(projectId, 'blueprint')
   }
 }
 
@@ -1960,8 +2048,7 @@ async function generateChapter(
   request: ChapterGenerateRequest,
 ): Promise<ChapterGenerateReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterGenerationActive = true
+  operationLocks.begin(projectId, 'chapter')
   const operationKey = `chapter:${projectId}:${chapterNo}`
   const operation = new AbortController()
   const activity = new ModelActivityReporter('chapter', projectId, chapterNo, sendModelActivity)
@@ -1980,7 +2067,7 @@ async function generateChapter(
     const settings = workspace.projectSettings(root)
     const costSummary = workspace.costSummary(root)
     const remaining = Math.max(0, costSummary.budgetCents - costSummary.projectCents)
-    const dayRemaining = Math.max(0, appSettings.dayBudgetCents - costSummary.todayCents)
+    const dayRemaining = globalDayRemainingCents()
     const operationLimit = Math.max(
       0,
       Math.min(remaining, dayRemaining, appSettings.chapterBudgetCents),
@@ -2134,7 +2221,7 @@ async function generateChapter(
   } finally {
     cancelRequests.delete(operationKey)
     activeOperationControllers.delete(operationKey)
-    chapterGenerationActive = false
+    operationLocks.end(projectId, 'chapter')
   }
 }
 
@@ -2385,7 +2472,7 @@ function createStageModel(
       limitCents: Math.min(
         Math.max(1, settings.budgetCents - current.projectCents),
         appSettings.chapterBudgetCents,
-        Math.max(1, appSettings.dayBudgetCents - current.todayCents),
+        Math.max(1, globalDayRemainingCents()),
       ),
       baselineCents: current.projectCents,
       projectLimitCents: settings.budgetCents,
@@ -2433,8 +2520,7 @@ async function reviseChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2458,7 +2544,7 @@ async function reviseChapter(
       ),
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2468,8 +2554,7 @@ async function suggestChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2493,7 +2578,7 @@ async function suggestChapter(
       ),
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2503,8 +2588,7 @@ async function reviewChapter(
   request: ChapterReviewRequest,
 ): Promise<ChapterReviewReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2535,7 +2619,7 @@ async function reviewChapter(
       (result) => result.report.pass,
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2545,8 +2629,7 @@ async function worldPlanChapter(
   request: ChapterWorldPlanRequest,
 ): Promise<ChapterWorldPlanReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2577,7 +2660,7 @@ async function worldPlanChapter(
       (result) => result.report.pass,
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2587,8 +2670,7 @@ async function semanticCheckChapter(
   request: ChapterSemanticRequest,
 ): Promise<ChapterSemanticReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2619,25 +2701,23 @@ async function semanticCheckChapter(
       (result) => result.report.pass,
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
 async function applyChapterRevision(projectId: string, chapterNo: number, text: string) {
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     return await runWithStage(projectId, chapterNo, 'P5', '应用修订', async () =>
       new ChapterStageService(workspace).applyRevision(rootFor(projectId), chapterNo, text),
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
 async function checkChapter(projectId: string, chapterNo: number): Promise<GateReport> {
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     return await runWithStage(
       projectId,
@@ -2648,7 +2728,7 @@ async function checkChapter(projectId: string, chapterNo: number): Promise<GateR
       (result) => result.pass,
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2658,8 +2738,7 @@ async function syncChapterLedger(
   request: ChapterLedgerRequest,
 ): Promise<ChapterLedgerReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2690,7 +2769,7 @@ async function syncChapterLedger(
       (result) => result.report.pass,
     )
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2700,8 +2779,7 @@ async function finalizeChapter(
   request: ChapterFinalizeRequest,
 ): Promise<ChapterFinalizeReport> {
   const apiKey = requireLlmApiKey()
-  assertChapterOperationFree()
-  chapterStageActive = true
+  operationLocks.begin(projectId, 'stage')
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2742,7 +2820,7 @@ async function finalizeChapter(
     })
     return result
   } finally {
-    chapterStageActive = false
+    operationLocks.end(projectId, 'stage')
   }
 }
 
@@ -2752,8 +2830,13 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   if (request.budgetCents <= 0) {
     throw new InkError('INK_COST_BUDGET_EXCEEDED', '夜航预算必须 > 0')
   }
-  assertChapterOperationFree()
-
+  if (nightRunActive) {
+    throw new InkError(
+      'INK_PIPE_ALREADY_RUNNING',
+      '夜航正在运行；同一时间只允许一个夜航任务，请等待完成或先中止',
+    )
+  }
+  operationLocks.begin(projectId, 'nightrun')
   nightRunActive = true
   const operationKey = `nightrun:${projectId}`
   const operation = new AbortController()
@@ -2778,11 +2861,12 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
     if (remaining <= 0) {
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
     }
+    const dayRemaining = globalDayRemainingCents()
     const nightBudget = Math.min(
       request.budgetCents,
       remaining,
       appSettings.nightBudgetCents,
-      Math.max(1, appSettings.dayBudgetCents - costSummary.todayCents),
+      Math.max(1, dayRemaining),
     )
     const settings = {
       ...projectSettings,
@@ -2813,10 +2897,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         projectId,
         signal: operation.signal,
         budget: {
-          limitCents: Math.max(
-            1,
-            Math.min(nightBudget, appSettings.dayBudgetCents - costSummary.todayCents),
-          ),
+          limitCents: Math.max(1, Math.min(nightBudget, dayRemaining)),
           baselineCents: costSummary.projectCents,
           projectLimitCents: projectSettings.budgetCents,
           action: appSettings.budgetAction,
@@ -2887,6 +2968,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   } finally {
     activeOperationControllers.delete(operationKey)
     nightRunActive = false
+    operationLocks.end(projectId, 'nightrun')
   }
 }
 
@@ -2898,22 +2980,9 @@ function registerIpc(): void {
   ): void => {
     ipcMain.handle(channel, async (event, ...args) => {
       validateIpcArgs(channel, args)
-      const busy =
-        chapterGenerationActive || chapterStageActive || nightRunActive || blueprintActive
-      // 只有“当前没有任何写流程”时才允许保存草稿；阶段运行期间继续保存会与
-      // 评审/修订/归档使用的正文快照竞态，导致旧稿件被自动保存覆盖。
-      const allowDraftSave =
-        channel === IPC_CHANNELS.chapterSaveDraft &&
-        !chapterGenerationActive &&
-        !chapterStageActive &&
-        !nightRunActive &&
-        !blueprintActive
-      if (busy && MUTATING_CHANNELS.has(channel) && !allowDraftSave) {
-        throw new InkError(
-          'INK_PIPE_ALREADY_RUNNING',
-          'AI 流程正在运行；写操作已锁定，请等待完成或先中止当前流程',
-        )
-      }
+      // 只锁定同一本书；A 项目在生成时，B 项目仍可保存、生成与夜航。
+      const conflict = mutationConflict(channel, args)
+      if (conflict) throw conflict
       try {
         const result = await listener(event, ...args)
         if (MUTATING_CHANNELS.has(channel)) broadcastDataChanged(channel, args, result)
@@ -3191,77 +3260,93 @@ function registerIpc(): void {
       payload: unknown,
       idemKey?: string,
     ): Promise<GateReport> => {
-      assertChapterOperationFree()
-      const request = payload as
-        { text?: string; chapterNo?: number; briefDigest?: string } | undefined
-      if (!request?.briefDigest) {
-        throw new InkError('INK_BRIEF_STALE', '提交缺少任务书 digest')
+      operationLocks.begin(projectId, 'stage')
+      try {
+        const request = payload as
+          { text?: string; chapterNo?: number; briefDigest?: string } | undefined
+        if (!request?.briefDigest) {
+          throw new InkError('INK_BRIEF_STALE', '提交缺少任务书 digest')
+        }
+        const chapterNo = request?.chapterNo ?? 1
+        return await runWithStage(
+          projectId,
+          chapterNo,
+          stage as PipelineStage,
+          '提交阶段门控',
+          async () =>
+            workspace.submitStage(
+              rootFor(projectId),
+              chapterNo,
+              stage as PipelineStage,
+              request?.text,
+              idemKey,
+              request.briefDigest,
+            ),
+          (result) => result.pass,
+        )
+      } finally {
+        operationLocks.end(projectId, 'stage')
       }
-      const chapterNo = request?.chapterNo ?? 1
-      return runWithStage(
-        projectId,
-        chapterNo,
-        stage as PipelineStage,
-        '提交阶段门控',
-        async () =>
-          workspace.submitStage(
-            rootFor(projectId),
-            chapterNo,
-            stage as PipelineStage,
-            request?.text,
-            idemKey,
-            request.briefDigest,
-          ),
-        (result) => result.pass,
-      )
     },
   )
 
   handle(
     IPC_CHANNELS.pipelineArchive,
     async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> => {
-      assertChapterOperationFree()
-      const receipt = await runWithStage(projectId, chapterNo, 'P9', '归档', async () =>
-        workspace.archiveChapter(rootFor(projectId), chapterNo),
-      )
-      if (appSettings.unattendedMode) {
-        workspace.passCheckpoint(rootFor(projectId), '无人值守模式：手动归档后自动抽查')
+      operationLocks.begin(projectId, 'stage')
+      try {
+        const receipt = await runWithStage(projectId, chapterNo, 'P9', '归档', async () =>
+          workspace.archiveChapter(rootFor(projectId), chapterNo),
+        )
+        if (appSettings.unattendedMode) {
+          workspace.passCheckpoint(rootFor(projectId), '无人值守模式：手动归档后自动抽查')
+        }
+        return receipt
+      } finally {
+        operationLocks.end(projectId, 'stage')
       }
-      return receipt
     },
   )
 
   handle(
     IPC_CHANNELS.pipelineTransition,
     async (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) => {
-      assertChapterOperationFree()
-      const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
-      if (to !== 'done' && to !== 'idle') {
-        sendPipelineProgress({
-          projectId,
-          chapterNo,
-          stage: to as PipelineStage,
-          status: 'passed',
-          message: '人工迁移',
-        })
+      operationLocks.begin(projectId, 'stage')
+      try {
+        const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+        if (to !== 'done' && to !== 'idle') {
+          sendPipelineProgress({
+            projectId,
+            chapterNo,
+            stage: to as PipelineStage,
+            status: 'passed',
+            message: '人工迁移',
+          })
+        }
+        return result
+      } finally {
+        operationLocks.end(projectId, 'stage')
       }
-      return result
     },
   )
 
   handle(
     IPC_CHANNELS.pipelineRollback,
     async (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
-      assertChapterOperationFree()
-      const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
-      sendPipelineProgress({
-        projectId,
-        chapterNo,
-        stage: to,
-        status: 'passed',
-        message: '回滚',
-      })
-      return result
+      operationLocks.begin(projectId, 'stage')
+      try {
+        const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
+        sendPipelineProgress({
+          projectId,
+          chapterNo,
+          stage: to,
+          status: 'passed',
+          message: '回滚',
+        })
+        return result
+      } finally {
+        operationLocks.end(projectId, 'stage')
+      }
     },
   )
   handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {

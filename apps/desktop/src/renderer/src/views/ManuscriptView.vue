@@ -165,7 +165,7 @@ async function refreshAncillary(): Promise<void> {
   const busy = sync.isBusy(projectId.value)
   const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRounds, nextOutline] =
     await Promise.all([
-      // outline.plan 是写通道：夜航/生成期间会被全局写锁拒绝。
+      // outline.plan 是写通道：同一本书的夜航/生成期间会被项目写锁拒绝。
       // 运行中保留当前章卡，等阶段结束后的 dataChanged 再刷新。
       busy
         ? Promise.resolve(plan.value)
@@ -196,6 +196,7 @@ function goChapter(target: number): void {
 
 async function saveChapter(saveChapterNo: number): Promise<void> {
   if (!projectId.value || !canEdit.value) return
+  const targetProject = projectId.value
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
   autosave = undefined
@@ -203,14 +204,14 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   firstDirtyAt = 0
   saveState.value = 'saving'
   saveError.value = ''
-  const saved = await chapterStore.save(projectId.value, saveChapterNo, text.value)
-  if (saved) {
+  const saved = await chapterStore.save(targetProject, saveChapterNo, text.value)
+  if (saved && projectId.value === targetProject) {
     saveState.value = 'saved'
     await loadRevisions(saveChapterNo)
     if (window.ink) {
-      comparison.value = await window.ink.chapter.compare(projectId.value, saveChapterNo)
+      comparison.value = await window.ink.chapter.compare(targetProject, saveChapterNo)
     }
-  } else {
+  } else if (!saved) {
     saveState.value = 'error'
     saveError.value = chapterStore.error ?? '保存失败'
   }
@@ -673,17 +674,23 @@ watch(runningPipeline, (event) => {
   void router.push(`/p/${projectId.value}/manuscript/${event.chapterNo}`)
 })
 
-useDataRefresh(['chapter', 'pipeline'], async () => {
-  if (!projectId.value || !window.ink) return
-  if (sync.last?.channel === 'ink:chapter:save-draft') return
-  if (sync.last?.chapterNo !== undefined && sync.last.chapterNo !== chapterNo.value) return
-  const previous = chapterStore.current?.text ?? ''
-  const dirty = text.value !== previous
-  const next = await window.ink.chapter.read(projectId.value, chapterNo.value)
-  chapterStore.current = next
-  if (!dirty) text.value = next.text
-  await refreshAncillary()
-})
+useDataRefresh(
+  ['chapter', 'pipeline'],
+  async () => {
+    if (!projectId.value || !window.ink) return
+    const last = sync.lastByProject[projectId.value] ?? sync.last
+    if (last?.channel === 'ink:chapter:save-draft') return
+    if (last?.chapterNo !== undefined && last.chapterNo !== chapterNo.value) return
+    const previous = chapterStore.current?.text ?? ''
+    const dirty = text.value !== previous
+    const next = await window.ink.chapter.read(projectId.value, chapterNo.value)
+    chapterStore.current = next
+    if (!dirty) text.value = next.text
+    await refreshAncillary()
+  },
+  180,
+  () => projectId.value,
+)
 
 onMounted(async () => {
   window.addEventListener('keydown', onShortcut)
@@ -714,19 +721,52 @@ watch(
 )
 
 watch(
-  () => route.params.chapterNo,
-  async (_value, previous) => {
-    if (!projectId.value) return
-    // 切换章节前必须先把上一章尚未落盘的输入写回“上一章”。
-    // 否则 800ms 自动保存会在路由切换后才触发，把旧正文写进新章号。
-    if (previous !== undefined && ready.value && canEdit.value) {
-      const current = chapterStore.current?.text ?? ''
-      if (text.value !== current) await saveChapter(Number(previous))
+  [projectId, () => route.params.chapterNo],
+  async ([nextProject, nextChapterRaw], [previousProject, previousChapterRaw]) => {
+    if (!nextProject) return
+    const nextChapter = Number(nextChapterRaw ?? 1)
+    const previousChapter = Number(previousChapterRaw ?? 1)
+    if (nextProject === previousProject && nextChapter === previousChapter) return
+    // 先把上一章/上一本书尚未落盘的输入写回旧位置，再刷新新项目。
+    const previousText = text.value
+    const previousCurrent = chapterStore.current?.text ?? ''
+    const wasEditable = ready.value && canEdit.value
+    if (autosave) clearTimeout(autosave)
+    if (autosaveDeadline) clearTimeout(autosaveDeadline)
+    autosave = undefined
+    autosaveDeadline = undefined
+    firstDirtyAt = 0
+    if (wasEditable && previousProject && previousText !== previousCurrent) {
+      try {
+        await window.ink?.chapter.saveDraft(previousProject, previousChapter, previousText)
+      } catch {
+        // 旧项目可能已被删除或正在运行写流程；切项目不能因此中断。
+      }
     }
-    await chapterStore.load(projectId.value, chapterNo.value)
-    text.value = chapterStore.current?.text ?? ''
+
+    ready.value = false
+    generating.value = false
+    stageBusy.value = ''
+    stageMessage.value = ''
+    plan.value = null
+    issues.value = []
+    comparison.value = null
+    involved.value = []
+    revisions.value = []
     selectedRevision.value = null
+    revisionDetail.value = null
+    suggestionHunks.value = []
+    suggestionAccepted.value = []
+    modelActivity.value = null
+    generationProgress.value = ''
+    saveState.value = 'saved'
+    saveError.value = ''
+
+    await projectStore.loadDetail()
+    await chapterStore.load(nextProject, nextChapter)
+    text.value = chapterStore.current?.text ?? ''
     await refreshAncillary()
+    ready.value = true
     await nextTick()
     focusGateQuery()
   },

@@ -100,6 +100,63 @@ describe('workspace service', () => {
     }
   })
 
+  it('书架去重，并按全部项目聚合当日成本', () => {
+    const base = tempProject()
+    const shelf = join(base, 'shelf.json')
+    const service = new WorkspaceService(shelf)
+    const firstRoot = join(base, 'book-a')
+    const secondRoot = join(base, 'book-b')
+    try {
+      const first = service.create({ ...input(firstRoot), title: '甲书' })
+      const second = service.create({ ...input(secondRoot), title: '乙书' })
+      writeFileSync(shelf, JSON.stringify([firstRoot, firstRoot, secondRoot]), 'utf8')
+      expect(service.list()).toHaveLength(2)
+
+      service.recordCost(firstRoot, {
+        agentId: 'drafter',
+        model: 'flash',
+        tokensIn: 10,
+        tokensOut: 20,
+        costCents: 40,
+      })
+      service.recordCost(secondRoot, {
+        agentId: 'drafter',
+        model: 'flash',
+        tokensIn: 10,
+        tokensOut: 20,
+        costCents: 60,
+      })
+      expect(service.globalTodayCostCents()).toBe(100)
+
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(firstRoot)
+      if (!handle) throw new Error('handle missing')
+      handle.database.db
+        .prepare("UPDATE cost_ledger SET day = '2000-01-01' WHERE project_id = ?")
+        .run(first.id)
+      expect(service.globalTodayCostCents()).toBe(60)
+      expect(service.list().find((item) => item.id === second.id)?.title).toBe('乙书')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('删除后同路径重建，旧 projectId 不会命中新库', () => {
+    const { service, root } = workspace()
+    try {
+      const first = service.create(input(root))
+      service.deleteProject({ projectId: first.id, confirmTitle: '雾港档案' })
+      const second = service.create(input(root))
+      expect(second.id).not.toBe(first.id)
+      expect(service.rootFor(first.id)).toBeUndefined()
+      expect(() => service.readChapter(first.id, 1)).toThrow(InkError)
+      expect(service.rootFor(second.id)).toBe(root)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('章节读取、草稿保存、状态与质量台', async () => {
     const { service, root } = workspace()
     try {

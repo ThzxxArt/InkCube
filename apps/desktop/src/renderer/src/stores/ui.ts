@@ -12,7 +12,9 @@ export const useUiStore = defineStore('ui', () => {
   const systemReducedMotion = ref(false)
   const language = ref<'zh-CN' | 'en-US'>('zh-CN')
   const commandOpen = ref(false)
+  const projectSwitcherOpen = ref(false)
   const nightRunRunning = ref(false)
+  const nightRunProjectId = ref<string | null>(null)
   const pluginContribution = ref<PluginUiContribution | null>(null)
 
   const isDark = computed(
@@ -86,7 +88,9 @@ export const useUiStore = defineStore('ui', () => {
     reducedMotion,
     language,
     commandOpen,
+    projectSwitcherOpen,
     nightRunRunning,
+    nightRunProjectId,
     pluginContribution,
     applySettings,
     toggleDrawer,

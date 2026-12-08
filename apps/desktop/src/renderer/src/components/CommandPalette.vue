@@ -24,7 +24,36 @@ interface PaletteCommand {
   title: string
   subtitle: string
   to: string
+  kindLabel?: string
+  projectId?: string
 }
+
+const projectCommands = computed<PaletteCommand[]>(() =>
+  [...projectStore.projects]
+    .sort((left, right) => {
+      const pinned =
+        Number(projectStore.isPinned(right.id)) - Number(projectStore.isPinned(left.id))
+      if (pinned !== 0) return pinned
+      const leftRecent = projectStore.recentIds.indexOf(left.id)
+      const rightRecent = projectStore.recentIds.indexOf(right.id)
+      if (leftRecent !== -1 || rightRecent !== -1) {
+        if (leftRecent === -1) return 1
+        if (rightRecent === -1) return -1
+        return leftRecent - rightRecent
+      }
+      return right.updatedAt.localeCompare(left.updatedAt)
+    })
+    .map((project) => ({
+      key: `project:${project.id}`,
+      title: `切换到《${project.title}》`,
+      subtitle: `${project.genre} · ${project.platform} · ${project.archivedChapters}/${project.totalChapters} 章${
+        project.id === projectId.value ? ' · 当前项目' : ''
+      }`,
+      to: `/p/${project.id}/command`,
+      kindLabel: '项目',
+      projectId: project.id,
+    })),
+)
 
 const baseCommands = computed<PaletteCommand[]>(() => {
   const id = projectId.value
@@ -77,6 +106,7 @@ const baseCommands = computed<PaletteCommand[]>(() => {
     },
     { key: 'plugins', title: '打开插件台', subtitle: '安装、权限与运行时', to: '/plugins' },
     { key: 'settings', title: '打开设置', subtitle: '模型、密钥、预算与数据', to: '/settings' },
+    ...projectCommands.value,
   ]
 })
 
@@ -237,6 +267,7 @@ function open(hit: SearchHit): void {
 }
 
 function runCommand(command: PaletteCommand): void {
+  if (command.projectId) projectStore.select(command.projectId)
   void router.push(command.to)
   close()
 }
@@ -277,7 +308,7 @@ function openEntity(): void {
         >
           <div class="command-result-head">
             <strong>{{ command.title }}</strong>
-            <span class="ink-chip">命令</span>
+            <span class="ink-chip">{{ command.kindLabel ?? '命令' }}</span>
           </div>
           <p>{{ command.subtitle }}</p>
         </button>

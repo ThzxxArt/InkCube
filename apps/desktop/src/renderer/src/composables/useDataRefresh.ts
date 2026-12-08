@@ -5,18 +5,25 @@ import { useSyncStore } from '@/stores/sync'
 /**
  * 订阅主进程的数据变更广播，按 scope 做防抖刷新。
  *
- * 页面不再依赖“离开再回来”或 20 秒轮询；任何写操作完成后主进程都会广播，
- * 同一本书的所有页面共享同一份最新快照。
+ * 传入 projectId 后只跟踪该项目的版本号；A 项目在后台夜航时，B 项目页面
+ * 不会因为 A 的 chapter/quality 事件反复重取快照。
  */
 export function useDataRefresh(
   scopes: DataScope[],
   refresh: () => void | Promise<void>,
   delay = 180,
+  projectId?: string | (() => string),
 ): void {
   const sync = useSyncStore()
   let timer: ReturnType<typeof setTimeout> | undefined
+  const resolveProjectId = (): string | undefined =>
+    typeof projectId === 'function' ? projectId() : projectId
   watch(
-    () => scopes.map((scope) => sync.versions[scope]).join(':'),
+    () => {
+      const active = resolveProjectId()
+      const versions = active ? sync.versionsByProject[active] : sync.versions
+      return `${active ?? 'global'}:${scopes.map((scope) => versions?.[scope] ?? 0).join(':')}`
+    },
     () => {
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {

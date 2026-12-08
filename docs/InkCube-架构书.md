@@ -417,6 +417,8 @@ interface PipelineService {
 
 **唯一写入口的强制手段**：`chapters/`、`ledger_*` 表的写权限只授予 `ink-pipeline` 插件的进程身份；其它插件调用 `ctx.store` 的写方法一律校验 `callerPlugin === 'ink-pipeline'`，否则 `INK_WRITE_FORBIDDEN`。
 
+**桌面主进程写锁**：IPC 边界按 `projectId` 维护项目级操作锁；同一项目的生成、人工阶段、蓝图与夜航互斥，不同项目可并行。插件安装、导出全部等全局写操作仍要求无运行任务。每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核；详见 ADR-0013。
+
 ### 6.4 `ctx.gates` — 门控求值
 
 ```ts

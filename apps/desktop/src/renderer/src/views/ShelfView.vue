@@ -22,15 +22,17 @@ import type {
 } from '@inkcube/contract'
 import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
+import { useSyncStore } from '@/stores/sync'
 
 const message = useMessage()
 const store = useProjectStore()
+const sync = useSyncStore()
 const router = useRouter()
 const route = useRoute()
 const query = ref('')
 const genreFilter = ref<string>('all')
 const statusFilter = ref<'all' | 'writing' | 'completed'>('all')
-const sortBy = ref<'activity' | 'score' | 'progress' | 'created'>('activity')
+const sortBy = ref<'activity' | 'recent' | 'score' | 'progress' | 'created'>('activity')
 const busy = ref('')
 
 const genreOptions = [
@@ -52,6 +54,7 @@ const genreOptions = [
 ]
 const sortOptions = [
   { label: '最近活动', value: 'activity' },
+  { label: '最近打开', value: 'recent' },
   { label: '质量', value: 'score' },
   { label: '进度', value: 'progress' },
   { label: '创建时间', value: 'created' },
@@ -71,9 +74,25 @@ const projects = computed(() => {
       (project) =>
         !keyword ||
         project.title.toLowerCase().includes(keyword) ||
-        project.platform.includes(keyword),
+        project.genre.toLowerCase().includes(keyword) ||
+        project.platform.toLowerCase().includes(keyword) ||
+        project.stylePack.toLowerCase().includes(keyword) ||
+        project.author?.toLowerCase().includes(keyword) ||
+        project.tags?.some((tag) => tag.toLowerCase().includes(keyword)),
     )
     .sort((a, b) => {
+      // 置顶项目永远优先，其余按当前排序规则。
+      const pinned = Number(store.isPinned(b.id)) - Number(store.isPinned(a.id))
+      if (pinned !== 0) return pinned
+      if (sortBy.value === 'recent') {
+        const left = store.recentIds.indexOf(a.id)
+        const right = store.recentIds.indexOf(b.id)
+        if (left !== -1 || right !== -1) {
+          if (left === -1) return 1
+          if (right === -1) return -1
+          return left - right
+        }
+      }
       if (sortBy.value === 'score') return (b.averageScore ?? 0) - (a.averageScore ?? 0)
       if (sortBy.value === 'progress') {
         return b.archivedChapters / b.totalChapters - a.archivedChapters / a.totalChapters
@@ -85,7 +104,30 @@ const projects = computed(() => {
     })
 })
 
+const hasFilters = computed(
+  () => Boolean(query.value.trim()) || genreFilter.value !== 'all' || statusFilter.value !== 'all',
+)
+const recentProjectId = computed(() => store.recentIds[0] ?? '')
+
+function clearFilters(): void {
+  query.value = ''
+  genreFilter.value = 'all'
+  statusFilter.value = 'all'
+}
+
+function togglePin(project: ProjectSummary): void {
+  const pinned = store.togglePin(project.id)
+  message.success(pinned ? `已置顶《${project.title}》` : `已取消置顶《${project.title}》`)
+}
+
+function runningOf(project: ProjectSummary): boolean {
+  return sync.isBusy(project.id)
+}
+
 function healthOf(project: ProjectSummary): 'ok' | 'warn' | 'danger' {
+  if (project.health) {
+    return project.health === 'green' ? 'ok' : project.health === 'yellow' ? 'warn' : 'danger'
+  }
   if (store.detail?.id === project.id) {
     return store.detail.health === 'green'
       ? 'ok'
@@ -96,6 +138,10 @@ function healthOf(project: ProjectSummary): 'ok' | 'warn' | 'danger' {
   if (project.averageScore === null) return 'ok'
   if (project.averageScore >= 120) return 'ok'
   return project.averageScore >= 105 ? 'warn' : 'danger'
+}
+
+function healthTitle(project: ProjectSummary): string {
+  return healthOf(project) === 'ok' ? '健康' : healthOf(project) === 'warn' ? '需要注意' : '风险'
 }
 
 function openProject(id: string): void {
@@ -146,7 +192,7 @@ async function confirmCopy(): Promise<void> {
       title: copyForm.title.trim(),
       rootPath: copyForm.rootPath.trim(),
     })
-    await store.load()
+    await store.refresh()
     showCopy.value = false
     message.success('项目已复制（仅复制大纲 / 账本，不含正文）')
   } catch (error) {
@@ -180,7 +226,7 @@ async function confirmDelete(): Promise<void> {
       projectId: deleteTarget.value.id,
       confirmTitle: deleteConfirm.value.trim(),
     })
-    await store.load()
+    await store.refresh()
     showDelete.value = false
     message.success(`已移入回收区：${result.movedTo}`)
   } catch (error) {
@@ -269,7 +315,7 @@ async function confirmRestore(): Promise<void> {
       bundlePath: restoreForm.bundlePath.trim(),
       targetPath: restoreForm.targetPath.trim(),
     })
-    await store.load()
+    await store.refresh()
     store.select(project.id)
     showRestore.value = false
     message.success(`已恢复《${project.title}》`)
@@ -402,7 +448,7 @@ async function confirmImport(): Promise<void> {
       chapters: preview.value.chapters,
       source: importForm.filePath,
     })
-    await store.load()
+    await store.refresh()
     store.select(projectId)
     showImport.value = false
     message.success(`已导入 ${imported.length} 章，状态为 P3（草稿）`)
@@ -450,7 +496,7 @@ onMounted(() => {
 
     <div v-if="store.loading" class="empty-panel">正在读取书架…</div>
 
-    <div v-else-if="projects.length === 0" class="empty-panel">
+    <div v-else-if="store.projects.length === 0" class="empty-panel">
       <h2>书架还是空的</h2>
       <p class="ink-muted">从 5 步开书向导开始，或打开示例项目《雾港档案》。</p>
       <div class="page-actions">
@@ -462,54 +508,95 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-else class="shelf-grid">
-      <article
-        v-for="project in projects"
-        :key="project.id"
-        class="project-card"
-        @click="openProject(project.id)"
-      >
-        <div class="project-cover" :data-genre="project.genre">
-          <span>{{ project.title.slice(0, 1) }}</span>
-        </div>
-        <div class="project-body">
-          <div class="project-title-row">
-            <h2>{{ project.title }}</h2>
-            <n-tag size="small" :bordered="false" type="warning">{{ project.genre }}</n-tag>
+    <div v-else class="shelf-results">
+      <div class="shelf-summary">
+        <span class="ink-muted">
+          显示 {{ projects.length }} / 共 {{ store.projects.length }} 个项目
+          <template v-if="store.pinnedIds.length"> · {{ store.pinnedIds.length }} 个置顶 </template>
+        </span>
+        <button v-if="hasFilters" type="button" class="shelf-action" @click="clearFilters">
+          清除筛选
+        </button>
+      </div>
+
+      <div v-if="projects.length === 0" class="empty-panel shelf-filter-empty">
+        <h2>没有匹配的项目</h2>
+        <p class="ink-muted">当前筛选条件下没有项目；可以清除筛选或换个关键词。</p>
+        <n-button secondary @click="clearFilters">清除筛选</n-button>
+      </div>
+
+      <div v-else class="shelf-grid">
+        <article
+          v-for="project in projects"
+          :key="project.id"
+          class="project-card"
+          @click="openProject(project.id)"
+        >
+          <div class="project-cover" :data-genre="project.genre">
+            <span>{{ project.title.slice(0, 1) }}</span>
           </div>
-          <p class="ink-muted">
-            {{ project.platform }} · {{ project.stylePack }} · {{ project.archivedChapters }}/{{
-              project.totalChapters
-            }}
-            章
-          </p>
-          <n-progress
-            type="line"
-            :percentage="
-              Math.round((project.archivedChapters / Math.max(1, project.totalChapters)) * 100)
-            "
-            :show-indicator="false"
-            color="#C8A15A"
-          />
-          <div class="project-meta">
-            <span
-              >均分 <strong>{{ project.averageScore ?? '—' }}</strong></span
-            >
-            <span>最近活动 {{ project.updatedAt.slice(0, 10) }}</span>
-            <span class="health-dot" :class="healthOf(project)" />
+          <div class="project-body">
+            <div class="project-title-row">
+              <h2>{{ project.title }}</h2>
+              <div class="project-title-tags">
+                <n-tag size="small" :bordered="false" type="warning">{{ project.genre }}</n-tag>
+                <button
+                  type="button"
+                  class="project-pin"
+                  :class="{ pinned: store.isPinned(project.id) }"
+                  :title="store.isPinned(project.id) ? '取消置顶' : '置顶项目'"
+                  :aria-label="store.isPinned(project.id) ? '取消置顶' : '置顶项目'"
+                  @click.stop="togglePin(project)"
+                >
+                  {{ store.isPinned(project.id) ? '★' : '☆' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="runningOf(project) || project.id === recentProjectId" class="project-badges">
+              <span v-if="runningOf(project)" class="project-badge running">
+                <i aria-hidden="true" />运行中
+              </span>
+              <span v-if="project.id === recentProjectId" class="project-badge">最近打开</span>
+            </div>
+            <p class="ink-muted">
+              {{ project.platform }} · {{ project.stylePack }} · {{ project.archivedChapters }}/{{
+                project.totalChapters
+              }}
+              章<template v-if="project.author"> · {{ project.author }}</template>
+            </p>
+            <p v-if="project.tags?.length" class="project-tag-row">
+              <span v-for="tag in project.tags.slice(0, 4)" :key="tag" class="ink-chip">{{
+                tag
+              }}</span>
+            </p>
+            <n-progress
+              type="line"
+              :percentage="
+                Math.round((project.archivedChapters / Math.max(1, project.totalChapters)) * 100)
+              "
+              :show-indicator="false"
+              color="#C8A15A"
+            />
+            <div class="project-meta">
+              <span
+                >均分 <strong>{{ project.averageScore ?? '—' }}</strong></span
+              >
+              <span>最近活动 {{ project.updatedAt.slice(0, 10) }}</span>
+              <span class="health-dot" :class="healthOf(project)" :title="healthTitle(project)" />
+            </div>
+            <div @click.stop>
+              <plugin-slot slot="shelf.card.badge" variant="chips" compact />
+            </div>
+            <div class="shelf-actions" @click.stop>
+              <button type="button" class="shelf-action" @click="openCopy(project)">复制</button>
+              <button type="button" class="shelf-action" @click="openExport(project)">导出</button>
+              <button type="button" class="shelf-action danger" @click="openDelete(project)">
+                删除
+              </button>
+            </div>
           </div>
-          <div @click.stop>
-            <plugin-slot slot="shelf.card.badge" variant="chips" compact />
-          </div>
-          <div class="shelf-actions" @click.stop>
-            <button type="button" class="shelf-action" @click="openCopy(project)">复制</button>
-            <button type="button" class="shelf-action" @click="openExport(project)">导出</button>
-            <button type="button" class="shelf-action danger" @click="openDelete(project)">
-              删除
-            </button>
-          </div>
-        </div>
-      </article>
+        </article>
+      </div>
     </div>
 
     <n-modal

@@ -51,6 +51,10 @@ router.beforeEach(async (to) => {
   const projectStore = useProjectStore()
   if (projectStore.projects.length === 0) await projectStore.load()
   if (!projectStore.projects.some((project) => project.id === routeProjectId)) {
+    // 书架可能是旧快照（例如项目刚被恢复/外部创建）；先强制刷新一次再决定。
+    await projectStore.refresh()
+  }
+  if (!projectStore.projects.some((project) => project.id === routeProjectId)) {
     return { path: '/', replace: true }
   }
   if (projectStore.activeId !== routeProjectId) projectStore.select(routeProjectId)

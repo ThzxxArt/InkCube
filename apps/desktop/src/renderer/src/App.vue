@@ -24,6 +24,7 @@ import CommandPalette from './components/CommandPalette.vue'
 import GateStrip from './components/GateStrip.vue'
 import NextStepCard from './components/NextStepCard.vue'
 import PluginSlot from './components/PluginSlot.vue'
+import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import StageRail from './components/StageRail.vue'
 import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
@@ -42,7 +43,7 @@ const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.12')
+const appVersion = ref('0.1.13')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -192,6 +193,11 @@ const drawerTabs = computed(() =>
 )
 const isEnglish = computed(() => ui.language === 'en-US')
 const themeOverrides = computed(() => createThemeOverrides(ui.isDark, ui.fontScale))
+const nightRunProject = computed(
+  () =>
+    projectStore.projects.find((project) => project.id === ui.nightRunProjectId)?.title ??
+    '其他项目',
+)
 const contributionData = computed(
   () => Object.entries(ui.pluginContribution?.data ?? {}) as Array<[string, unknown]>,
 )
@@ -417,7 +423,10 @@ function scheduleShellRefresh(): void {
 }
 
 watch(
-  () => sync.versions.project,
+  () => {
+    const scoped = projectId.value ? sync.versionsByProject[projectId.value] : undefined
+    return `${projectId.value}:${scoped?.project ?? 0}`
+  },
   () => {
     if (projectRefreshTimer) clearTimeout(projectRefreshTimer)
     projectRefreshTimer = setTimeout(() => {
@@ -427,17 +436,18 @@ watch(
   },
 )
 
-watch(
-  () => [
-    sync.versions.chapter,
-    sync.versions.quality,
-    sync.versions.cost,
-    sync.versions.worldbook,
-    sync.versions.checkpoint,
-    sync.versions.pipeline,
-  ],
-  scheduleShellRefresh,
-)
+watch(() => {
+  const scoped = projectId.value ? sync.versionsByProject[projectId.value] : undefined
+  return [
+    projectId.value,
+    scoped?.chapter ?? 0,
+    scoped?.quality ?? 0,
+    scoped?.cost ?? 0,
+    scoped?.worldbook ?? 0,
+    scoped?.checkpoint ?? 0,
+    scoped?.pipeline ?? 0,
+  ].join(':')
+}, scheduleShellRefresh)
 
 watch(
   () => sync.versions.plugins,
@@ -494,8 +504,15 @@ watch(
 )
 
 function onKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
+    event.preventDefault()
+    ui.commandOpen = false
+    ui.projectSwitcherOpen = !ui.projectSwitcherOpen
+    return
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
+    ui.projectSwitcherOpen = false
     ui.commandOpen = !ui.commandOpen
     return
   }
@@ -562,29 +579,25 @@ function onKeydown(event: KeyboardEvent): void {
             </div>
           </div>
 
-          <div class="titlebar-project">
-            <span class="ink-muted">{{ projectStore.activeProject?.title ?? '未打开项目' }}</span>
-            <n-tag v-if="projectStore.activeProject" size="small" :bordered="false" type="warning">
-              {{ projectStore.activeProject.genre }} · {{ projectStore.activeProject.platform }}
-            </n-tag>
-            <span
-              v-if="liveStageLabel"
-              class="global-live"
-              :class="{ 'is-failed': liveProgress?.status === 'failed' }"
+          <project-switcher />
+
+          <span
+            v-if="liveStageLabel"
+            class="global-live"
+            :class="{ 'is-failed': liveProgress?.status === 'failed' }"
+          >
+            <i aria-hidden="true" />
+            {{ liveStageLabel }}
+            <button
+              type="button"
+              class="global-live-cancel"
+              :disabled="cancelling"
+              title="第一次点击等待当前阶段完成后中止；再次点击强制中止"
+              @click.stop="cancelActiveOperation"
             >
-              <i aria-hidden="true" />
-              {{ liveStageLabel }}
-              <button
-                type="button"
-                class="global-live-cancel"
-                :disabled="cancelling"
-                title="第一次点击等待当前阶段完成后中止；再次点击强制中止"
-                @click.stop="cancelActiveOperation"
-              >
-                {{ cancelling ? '请求中…' : '中止' }}
-              </button>
-            </span>
-          </div>
+              {{ cancelling ? '请求中…' : '中止' }}
+            </button>
+          </span>
 
           <div class="titlebar-actions">
             <n-button quaternary size="small" @click="ui.commandOpen = !ui.commandOpen">
@@ -598,8 +611,9 @@ function onKeydown(event: KeyboardEvent): void {
               size="small"
               :bordered="false"
               :type="ui.nightRunRunning ? 'warning' : 'success'"
+              :title="ui.nightRunRunning ? `夜航正在《${nightRunProject}》运行` : '夜航待机'"
             >
-              {{ ui.nightRunRunning ? '夜航运行中' : '夜航待机' }}
+              {{ ui.nightRunRunning ? `夜航 · ${nightRunProject}` : '夜航待机' }}
             </n-tag>
             <n-button quaternary size="small" @click="toggleTheme">
               {{ ui.isDark ? '亮色' : '暗色' }}

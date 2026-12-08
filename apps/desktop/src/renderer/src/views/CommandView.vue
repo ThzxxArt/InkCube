@@ -130,7 +130,7 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
     blueprintResult.value = `${report.volumes} 卷 · ${report.chapters} 张章卡 · ${report.entities} 个实体 · ${report.logline}`
     blueprintProgress.value = '蓝图与章卡已生成'
     message.success('蓝图与章卡已生成，可在章卡表查看')
-    await store.load()
+    await store.refresh()
     await loadData()
   } catch (error) {
     const aborted =
@@ -210,8 +210,29 @@ onBeforeUnmount(() => {
   unsubscribeActivity?.()
 })
 
-useDataRefresh(['project', 'quality', 'pipeline', 'outline'], () => {
-  if (projectId.value) return loadData()
+useDataRefresh(
+  ['project', 'quality', 'pipeline', 'outline'],
+  () => {
+    if (projectId.value) return loadData()
+  },
+  180,
+  () => projectId.value,
+)
+
+watch(projectId, async (next, previous) => {
+  if (!next || next === previous) return
+  foreshadows.value = []
+  qualityRows.value = []
+  blueprintGate.value = null
+  blueprintResult.value = ''
+  blueprintProgress.value = ''
+  blueprintActivity.value = null
+  blueprintDraft.value = null
+  blueprintJson.value = ''
+  blueprintError.value = ''
+  showBlueprint.value = false
+  nightOpen.value = false
+  await loadData()
 })
 
 watch(

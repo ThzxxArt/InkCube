@@ -211,7 +211,8 @@ export class ProjectService {
     try {
       const row = database.db
         .prepare(
-          `SELECT id, title, genre, platform, style_pack, total_chapters, created_at, root_path
+          `SELECT id, title, genre, platform, style_pack, total_chapters, min_score,
+                  created_at, root_path, meta_json
            FROM project WHERE root_path = ?`,
         )
         .get(resolve(rootPath)) as
@@ -222,8 +223,10 @@ export class ProjectService {
             platform: ProjectSummary['platform']
             style_pack: ProjectSummary['stylePack']
             total_chapters: number
+            min_score: number
             created_at: string
             root_path: string
+            meta_json: string | null
           }
         | undefined
       if (!row) throw new InkError('INK_PROJECT_NOT_FOUND', `项目不存在：${rootPath}`)
@@ -242,6 +245,16 @@ export class ProjectService {
            )`,
         )
         .get(row.id, row.id, row.id) as { value: string | null }
+      const averageScore = average.avg === null ? null : Math.round(average.avg)
+      const meta = parseProjectMeta(row.meta_json)
+      const health =
+        averageScore === null
+          ? 'green'
+          : averageScore >= row.min_score
+            ? 'green'
+            : averageScore >= row.min_score - 15
+              ? 'yellow'
+              : 'red'
       return {
         id: row.id,
         title: row.title,
@@ -250,12 +263,36 @@ export class ProjectService {
         stylePack: row.style_pack,
         archivedChapters: chapters.count,
         totalChapters: row.total_chapters,
-        averageScore: average.avg === null ? null : Math.round(average.avg),
+        averageScore,
         updatedAt: activity.value ?? row.created_at,
         createdAt: row.created_at,
         status: chapters.count >= row.total_chapters ? 'completed' : 'writing',
         rootPath: row.root_path,
+        ...(meta.author ? { author: meta.author } : {}),
+        ...(meta.tags.length ? { tags: meta.tags } : {}),
+        health,
       }
+    } finally {
+      database.close()
+    }
+  }
+
+  /**
+   * 只读统计某项目某天的成本，用于跨项目每日预算。
+   * 这里不获取项目锁：列表/预算聚合不应因为项目正在被当前实例使用而失败。
+   */
+  costTotal(rootPath: string, day: string): number {
+    const databasePath = join(rootPath, 'inkcube.db')
+    if (!existsSync(databasePath)) return 0
+    const database = openDatabase({ path: databasePath })
+    try {
+      const row = database.db
+        .prepare(
+          `SELECT COALESCE(SUM(cost_cents), 0) AS total
+           FROM cost_ledger WHERE day = ?`,
+        )
+        .get(day) as { total: number }
+      return row.total
     } finally {
       database.close()
     }

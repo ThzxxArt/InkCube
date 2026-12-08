@@ -6,6 +6,40 @@
 
 （暂无）
 
+## [0.1.13] - 2026-12-08
+
+### Added
+
+- **顶栏项目切换器**：任意项目页可直接切换；显示当前项目、题材/平台、后台运行数量；支持搜索、置顶/运行/当前标记；快捷键 `Ctrl+Shift+P`。
+- **命令面板项目切换**：命令面板列出全部项目，可直接跳到目标项目指挥台。
+- **书架置顶与最近打开**：星标置顶、最近打开排序、最近打开徽标、后台运行徽标；置顶与最近记录按安装实例持久化，项目删除后自动清理。
+- **项目摘要增强**：`ProjectSummary` 增加可选 `author`、`tags`、`health`；书架可显示作者、标签与按项目门槛计算的真实健康度。
+- **跨项目日预算**：每日预算按全部登记项目当天 `cost_ledger` 合计，并在每次模型调用前复核。
+- **后台夜航跨项目提示**：标题栏显示夜航所属项目；切换项目后夜航面板可回到运行项目或中止后台任务。
+
+### Changed
+
+- **项目级写锁**：章节生成、人工阶段、蓝图与夜航从全局互斥改为按 `projectId` 互斥；A 书运行时 B 书仍可保存、生成与夜航。插件安装/导出全部仍要求全局无运行任务。
+- **项目切换页面隔离**：指挥台、章卡表、设定集、质量台、轨迹台、稿件台监听项目变化并重载；稿件台切书前把未保存草稿写回原项目。
+- **数据刷新按项目过滤**：`useDataRefresh` 使用项目级版本号，后台项目事件不再触发当前项目反复重取。
+- **严格 activeProject**：不再回退到列表第一本；项目详情请求带令牌，避免快速切换时旧响应覆盖新项目。
+- **夜间运行状态**：记录夜航所属项目，避免切书后中止错项目。
+
+### Fixed
+
+- 删除活动项目后 `activeId` 与 localStorage 不一致。
+- 项目列表重复路径、同路径删除后重建时旧 `projectId` 误命中新库。
+- 书架筛选无结果时误显示“书架还是空的”。
+- 切换项目后稿件台、质量台、轨迹台等页面可能残留上一项目数据。
+- 项目切换期间详情/质量/轨迹请求乱序覆盖。
+
+### Tests
+
+- 新增项目锁互斥/并行测试、跨项目日成本聚合、书架去重、同路径重建旧 ID 失效测试。
+- 新增 E2E：稿件台切书刷新正文、指挥台保留区块、命令面板切项目、置顶/最近打开、筛选空态、后台运行标识、1024 宽度布局。
+- 真实 Electron 新增第二本书创建 → 切换器进入 → 切回 → 删除。
+- 测试基线：**551 个 Vitest / 70 文件**；**60 个 Chromium E2E**（47 交互 + 13 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.82% / 分支 89.05% / 函数 97.37% / 行 96.96%。
+
 ## [0.1.12] - 2026-12-07
 
 ### Added
@@ -446,7 +480,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.13
 [0.1.12]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.12
 [0.1.11]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.11
 [0.1.10]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.10

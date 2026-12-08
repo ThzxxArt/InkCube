@@ -189,22 +189,29 @@ export class WorkspaceService {
   }
 
   list(): ProjectSummary[] {
-    return this.shelfRoots()
-      .map((root) => {
-        try {
-          return this.projects.summary(root)
-        } catch (error) {
-          console.error('[inkcube] project list skipped:', root, error)
-          return null
-        }
-      })
-      .filter((item): item is ProjectSummary => item !== null)
+    const seenRoots = new Set<string>()
+    const seenIds = new Set<string>()
+    const items: ProjectSummary[] = []
+    for (const root of this.shelfRoots()) {
+      const resolved = resolve(root)
+      if (seenRoots.has(resolved)) continue
+      seenRoots.add(resolved)
+      try {
+        const summary = this.projects.summary(resolved)
+        if (seenIds.has(summary.id)) continue
+        seenIds.add(summary.id)
+        items.push(summary)
+      } catch (error) {
+        console.error('[inkcube] project list skipped:', root, error)
+      }
+    }
+    return items
   }
 
   create(input: CreateProjectInput): ProjectSummary {
     const handle = this.projects.create(input)
+    this.bindProject(handle.id, handle.rootPath)
     this.handles.set(handle.rootPath, handle)
-    this.projectRoots.set(handle.id, handle.rootPath)
     this.register(handle.rootPath)
     return this.projects.summary(handle.rootPath)
   }
@@ -371,6 +378,7 @@ export class WorkspaceService {
       rmSync(root, { recursive: true, force: true })
     }
     this.removeFromShelf(root)
+    this.projectRoots.delete(input.projectId)
     return { movedTo: target }
   }
 
@@ -401,7 +409,7 @@ export class WorkspaceService {
       meta: this.detail(sourceRoot).meta,
     })
     this.handles.set(handle.rootPath, handle)
-    this.projectRoots.set(handle.id, handle.rootPath)
+    this.bindProject(handle.id, handle.rootPath)
     this.register(handle.rootPath)
     this.confirmStyle(handle.rootPath)
     for (const directory of ['outline', 'plans', 'ledger']) {
@@ -466,7 +474,7 @@ export class WorkspaceService {
       },
     })
     this.handles.set(handle.rootPath, handle)
-    this.projectRoots.set(handle.id, handle.rootPath)
+    this.bindProject(handle.id, handle.rootPath)
     this.register(handle.rootPath)
     const project = this.projects.summary(root)
     this.confirmStyle(root)
@@ -3455,6 +3463,28 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * 跨项目当日成本合计。
+   *
+   * `dayBudgetCents` 是应用级硬上限，不是每本书各一份；多项目并行时
+   * 必须把所有已登记项目的 cost_ledger 加起来，否则每本书都能刷满日预算。
+   */
+  globalTodayCostCents(day = new Date().toISOString().slice(0, 10)): number {
+    const seen = new Set<string>()
+    let total = 0
+    for (const root of this.shelfRoots()) {
+      const resolved = resolve(root)
+      if (seen.has(resolved)) continue
+      seen.add(resolved)
+      try {
+        total += this.projects.costTotal(resolved, day)
+      } catch (error) {
+        console.error('[inkcube] global cost skipped:', root, error)
+      }
+    }
+    return total
+  }
+
   search(rootPathInput: string, query: string, limit = 30): SearchHit[] {
     const { root } = this.handleFor(rootPathInput)
     return searchProject(root, query, { limit })
@@ -4547,7 +4577,7 @@ export class WorkspaceService {
         return false
       }
     })
-    if (byId) this.projectRoots.set(rootPathInput, byId)
+    if (byId) this.bindProject(rootPathInput, byId)
     return byId ?? direct
   }
 
@@ -4557,22 +4587,36 @@ export class WorkspaceService {
     if (!handle) {
       handle = this.projects.open(root)
       this.handles.set(root, handle)
-      this.projectRoots.set(handle.id, root)
+      this.bindProject(handle.id, root)
       this.register(root)
     }
     return { root, handle }
   }
 
+  /**
+   * 同一路径可能先被旧项目占用，删除后又创建了新项目。
+   * 绑定新 ID 时必须清掉指向同一路径的旧映射，否则旧 ID 会误命中新库。
+   */
+  private bindProject(projectId: string, rootPath: string): void {
+    const resolved = resolve(rootPath)
+    for (const [id, root] of this.projectRoots) {
+      if (id !== projectId && resolve(root) === resolved) this.projectRoots.delete(id)
+    }
+    this.projectRoots.set(projectId, resolved)
+  }
+
   private register(rootPath: string): void {
+    const resolved = resolve(rootPath)
     const roots = this.shelfRoots()
-    if (!roots.includes(rootPath)) {
-      roots.push(rootPath)
+    if (!roots.some((item) => resolve(item) === resolved)) {
+      roots.push(resolved)
       writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
     }
   }
 
   private removeFromShelf(rootPath: string): void {
-    const roots = this.shelfRoots().filter((item) => resolve(item) !== resolve(rootPath))
+    const resolved = resolve(rootPath)
+    const roots = this.shelfRoots().filter((item) => resolve(item) !== resolved)
     writeFileSync(this.shelfPath, JSON.stringify(roots, null, 2), 'utf8')
   }
 
@@ -4580,9 +4624,11 @@ export class WorkspaceService {
     if (!existsSync(this.shelfPath)) return []
     try {
       const value = JSON.parse(readFileSync(this.shelfPath, 'utf8')) as unknown
-      return Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === 'string')
-        : []
+      if (!Array.isArray(value)) return []
+      const roots = value
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => resolve(item))
+      return [...new Set(roots)]
     } catch {
       return []
     }

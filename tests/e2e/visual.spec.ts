@@ -60,6 +60,19 @@ test('视觉基线 · 命令面板', async ({ page }) => {
   })
 })
 
+test('视觉基线 · 项目切换器', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await stabilize(page)
+  await page.locator('.project-switcher-trigger').click()
+  await page.waitForSelector('.project-switcher-panel')
+  await page.waitForTimeout(300)
+  await assertNoHorizontalOverflow(page)
+  await expect(page).toHaveScreenshot('project-switcher.png', {
+    fullPage: false,
+    animations: 'disabled',
+  })
+})
+
 test('主舞台可交互：书架进入项目', async ({ page }) => {
   await page.goto('/#/')
   await page.waitForSelector('.project-card')

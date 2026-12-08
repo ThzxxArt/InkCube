@@ -87,6 +87,10 @@ describe('project service (FR-PRJ-01/02)', () => {
         updateCadence: '日更 4000 字',
         notes: '所有反转都要有物证',
       })
+      const summary = new ProjectService().summary(root)
+      expect(summary.author).toBe('夜航员')
+      expect(summary.tags).toEqual(['港口', '账本'])
+      expect(summary.health).toBe('green')
     } finally {
       handle.close()
     }

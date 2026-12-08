@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -232,9 +232,22 @@ onMounted(() => {
   if (projectId.value) void qualityStore.load(projectId.value)
 })
 
-useDataRefresh(['quality', 'chapter'], () => {
-  if (projectId.value) return qualityStore.load(projectId.value)
+watch(projectId, async (next, previous) => {
+  if (!next || next === previous) return
+  statusFilter.value = 'all'
+  sortBy.value = 'chapter'
+  sortDirection.value = 'asc'
+  await qualityStore.load(next)
 })
+
+useDataRefresh(
+  ['quality', 'chapter'],
+  () => {
+    if (projectId.value) return qualityStore.load(projectId.value)
+  },
+  180,
+  () => projectId.value,
+)
 </script>
 
 <template>

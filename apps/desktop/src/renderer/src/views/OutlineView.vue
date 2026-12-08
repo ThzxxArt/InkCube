@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { NButton, NInput, NInputNumber, NModal, NTag, useMessage } from 'naive-ui'
 import type { ChapterPlanInput, OutlineRow } from '@inkcube/contract'
@@ -119,7 +119,20 @@ onMounted(() => {
   void load()
 })
 
-useDataRefresh(['outline'], () => load())
+watch(projectId, async (next, previous) => {
+  if (!next || next === previous) return
+  rows.value = []
+  query.value = ''
+  show.value = false
+  await load()
+})
+
+useDataRefresh(
+  ['outline'],
+  () => load(),
+  180,
+  () => projectId.value,
+)
 </script>
 
 <template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
@@ -28,6 +29,7 @@ const emit = defineEmits<{
 }>()
 
 const message = useMessage()
+const router = useRouter()
 const ui = useUiStore()
 const projectStore = useProjectStore()
 const settingsStore = useSettingsStore()
@@ -42,8 +44,14 @@ const minScore = ref<number | null>(120)
 const autoRevise = ref(true)
 const onError = ref<'pause' | 'skip'>('pause')
 const running = ref(false)
+const runProjectId = ref('')
+const reportProjectId = ref('')
 const progress = ref('')
 const activity = ref<ModelActivity | null>(null)
+const runningHere = computed(() => running.value && runProjectId.value === props.projectId)
+const runningProject = computed(() =>
+  projectStore.projects.find((project) => project.id === ui.nightRunProjectId),
+)
 const operationBusy = computed(() => sync.isBusy(props.projectId))
 const activityStages = computed(() =>
   expandStageStatuses(
@@ -87,12 +95,21 @@ async function saveKey(): Promise<void> {
 
 async function start(): Promise<void> {
   if (!window.ink || !props.projectId || running.value || operationBusy.value) return
+  if (ui.nightRunRunning) {
+    message.warning(
+      `夜航正在《${runningProject.value?.title ?? '其他项目'}》运行；同一时间只允许一个夜航任务`,
+    )
+    return
+  }
   if (!keyConfigured.value) {
     message.warning('请先在设置中配置模型 API Key')
     return
   }
   running.value = true
+  runProjectId.value = props.projectId
+  reportProjectId.value = props.projectId
   ui.nightRunRunning = true
+  ui.nightRunProjectId = props.projectId
   report.value = null
   activity.value = null
   progress.value = '准备夜航…'
@@ -113,7 +130,7 @@ async function start(): Promise<void> {
       : report.value.paused
         ? '预算或质量触发挂起，保留断点'
         : '夜航完成'
-    await projectStore.load()
+    await projectStore.refresh()
   } catch (error) {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
@@ -126,13 +143,24 @@ async function start(): Promise<void> {
     unsubscribe()
     running.value = false
     ui.nightRunRunning = false
+    ui.nightRunProjectId = null
   }
 }
 
 async function cancel(): Promise<void> {
-  if (!window.ink || !running.value) return
+  if (!window.ink) return
+  const target = runProjectId.value || ui.nightRunProjectId || props.projectId
+  if (!target) return
   progress.value = '正在中止夜航…'
-  await window.ink.run.cancel(`nightrun:${props.projectId}`)
+  await window.ink.run.cancel(`nightrun:${target}`)
+}
+
+function goRunningProject(): void {
+  const id = ui.nightRunProjectId
+  if (!id) return
+  projectStore.select(id)
+  visible.value = false
+  void router.push(`/p/${id}/command`)
 }
 
 function statusType(status: 'done' | 'skipped' | 'paused'): 'success' | 'warning' | 'error' {
@@ -165,6 +193,18 @@ watch(
       await projectStore.loadDetail()
       minScore.value = projectStore.detail?.minScore ?? 120
     }
+  },
+)
+
+watch(
+  () => props.projectId,
+  (next, previous) => {
+    if (!next || !previous || next === previous) return
+    if (!running.value || runProjectId.value !== previous) return
+    visible.value = false
+    const title =
+      projectStore.projects.find((project) => project.id === previous)?.title ?? '上一项目'
+    message.info(`夜航仍在《${title}》后台继续；可从项目切换器返回查看或中止`)
   },
 )
 </script>
@@ -221,12 +261,25 @@ watch(
     </n-alert>
     <p v-else class="panel-note">密钥已配置 · 尾号 {{ keyTail }}</p>
 
+    <n-alert
+      v-if="ui.nightRunRunning && !runningHere"
+      type="warning"
+      :bordered="false"
+      class="nightrun-alert"
+    >
+      夜航正在《{{ runningProject?.title ?? '其他项目' }}》后台运行；同一时间只允许一个夜航任务。
+      <div class="page-actions wrap" style="margin-top: 8px">
+        <n-button size="small" secondary @click="goRunningProject">回到该项目</n-button>
+        <n-button size="small" secondary @click="cancel">中止后台夜航</n-button>
+      </div>
+    </n-alert>
+
     <ModelActivityPanel
-      v-if="running && (activity || progress)"
+      v-if="runningHere && (activity || progress)"
       :activity="activity"
       title="夜航正在推进"
       :fallback="progress || '正在连接模型…'"
-      :active="running"
+      :active="runningHere"
       :stages="activityStages"
       class="nightrun-activity"
     />
@@ -234,19 +287,21 @@ watch(
     <div class="page-actions wrap nightrun-actions">
       <n-button
         type="primary"
-        :loading="running"
-        :disabled="running || operationBusy"
+        :loading="runningHere"
+        :disabled="runningHere || operationBusy || (ui.nightRunRunning && !runningHere)"
         @click="start"
       >
-        {{ running ? '夜航运行中' : '开始夜航' }}
+        {{ runningHere ? '夜航运行中' : '开始夜航' }}
       </n-button>
-      <n-button v-if="running" type="warning" secondary data-allow-busy @click="cancel"
+      <n-button v-if="runningHere" type="warning" secondary data-allow-busy @click="cancel"
         >中止夜航</n-button
       >
-      <span v-if="progress && !running" class="ink-muted">{{ progress }}</span>
+      <span v-if="progress && !runningHere && reportProjectId === projectId" class="ink-muted">{{
+        progress
+      }}</span>
     </div>
 
-    <template v-if="report">
+    <template v-if="report && reportProjectId === projectId">
       <div class="stat-grid nightrun-stats">
         <div class="stat-card">
           <span class="stat-label">完成</span><strong>{{ report.completed }}</strong>
