@@ -144,6 +144,7 @@ import {
   loadLlmSettings,
   saveLlmSettings,
   validateLlmSettings,
+  writeJsonAtomic,
   llmConfigured,
   applyLlmLimits,
   applyModelOverrides,
@@ -1513,30 +1514,32 @@ function fallbackCapability(id: string): ModelCapability {
 }
 
 function storedCapabilities(): ModelCapabilitySnapshot | null {
-  try {
-    if (!existsSync(modelCapabilitiesPath())) return null
-    const raw = JSON.parse(
-      readFileSync(modelCapabilitiesPath(), 'utf8'),
-    ) as Partial<ModelCapabilitySnapshot>
-    if (!Array.isArray(raw.models) || !raw.models.length) return null
-    // 旧版本探测快照是美元价；忽略它，避免把美元价格当人民币展示/计费。
-    if (raw.priceCurrency !== 'CNY') return null
-    const settings = loadLlmSettings(llmSettingsPath())
-    if (raw.provider !== undefined && raw.provider !== settings.provider) return null
-    if (raw.baseUrl !== undefined && raw.baseUrl !== settings.baseUrl) return null
-    return {
-      defaults: raw.defaults ?? {},
-      models: raw.models as ModelCapability[],
-      source: 'probe',
-      provider: raw.provider,
-      baseUrl: raw.baseUrl,
-      probedAt: raw.probedAt,
-      available: raw.available,
-      priceCurrency: 'CNY',
+  const read = (path: string): ModelCapabilitySnapshot | null => {
+    if (!existsSync(path)) return null
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<ModelCapabilitySnapshot>
+      if (!Array.isArray(raw.models) || !raw.models.length) return null
+      // 旧版本探测快照是美元价；忽略它，避免把美元价格当人民币展示/计费。
+      if (raw.priceCurrency !== 'CNY') return null
+      const settings = loadLlmSettings(llmSettingsPath())
+      if (raw.provider !== undefined && raw.provider !== settings.provider) return null
+      if (raw.baseUrl !== undefined && raw.baseUrl !== settings.baseUrl) return null
+      return {
+        defaults: raw.defaults ?? {},
+        models: raw.models as ModelCapability[],
+        source: 'probe',
+        provider: raw.provider,
+        baseUrl: raw.baseUrl,
+        probedAt: raw.probedAt,
+        available: raw.available,
+        priceCurrency: 'CNY',
+      }
+    } catch {
+      return null
     }
-  } catch {
-    return null
   }
+  // 探测快照也走原子写；主文件损坏时回退上一次健康快照。
+  return read(modelCapabilitiesPath()) ?? read(`${modelCapabilitiesPath()}.bak`)
 }
 
 function configCapabilities(): ModelCapabilitySnapshot | null {
@@ -1663,9 +1666,7 @@ async function probeModelCapabilities(request?: LlmSaveRequest): Promise<ModelCa
     priceCurrency: 'CNY',
   }
   // 目录快照按 provider + baseUrl 绑定；草稿探测也会落盘，保存后无需重新探测。
-  const path = modelCapabilitiesPath()
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(snapshot, null, 2), 'utf8')
+  writeJsonAtomic(modelCapabilitiesPath(), snapshot)
   return withConfiguredSettings(snapshot, settings)
 }
 
@@ -2290,6 +2291,7 @@ async function generateChapter(
         score: result.score,
         minScore,
         scorePassed: result.scorePassed,
+        scoreAvailable: result.scoreAvailable,
         archived: result.archived,
         gatePass: result.gatePass,
         words: result.words,
@@ -2297,9 +2299,15 @@ async function generateChapter(
         blockingCodes: result.blockingCodes,
       })
       const codes = result.blockingCodes
-      const summary = `第 ${attemptNo}/${maxAttempts} 轮：${result.score} 分（门槛 ${minScore}，${
-        result.scorePassed ? '分数达标' : '分数未达标'
-      }）· ${
+      const scoreLabel =
+        result.scoreAvailable === false
+          ? '未进入 P4 评分'
+          : result.scorePassed
+            ? '分数达标'
+            : '分数未达标'
+      const summary = `第 ${attemptNo}/${maxAttempts} 轮：${
+        result.scoreAvailable === false ? '—' : `${result.score} 分`
+      }（${result.scoreAvailable === false ? scoreLabel : `门槛 ${minScore}，${scoreLabel}`}）· ${
         result.archived
           ? '已归档'
           : `阻断 ${result.report.blocking.length} 项${codes.length ? `（${codes.join('、')}）` : ''}`
@@ -2333,9 +2341,11 @@ async function generateChapter(
     let attempt = 1
     let stopReason: ChapterGenerateStopReason = outcome.archived
       ? 'archived'
-      : outcome.scorePassed
-        ? 'gate-blocked'
-        : 'score-below-threshold'
+      : outcome.scoreAvailable === false
+        ? 'preflight-blocked'
+        : outcome.scorePassed
+          ? 'gate-blocked'
+          : 'score-below-threshold'
     // 自动修订轮数由应用设置 0–5 控制；每轮都会带上上一轮评审、机检扣分与
     // P6 语义失败项。分数已达标但同一组阻断连续出现时不再空转。
     while (request.autoRevise && !outcome.archived && attempt < maxAttempts) {
@@ -2370,15 +2380,27 @@ async function generateChapter(
         stopReason = 'archived'
         break
       }
-      stopReason = outcome.scorePassed ? 'gate-blocked' : 'score-below-threshold'
-      if (outcome.scorePassed && sameBlocking(previous.blockingCodes, outcome.blockingCodes)) {
+      stopReason =
+        outcome.scoreAvailable === false
+          ? 'preflight-blocked'
+          : outcome.scorePassed
+            ? 'gate-blocked'
+            : 'score-below-threshold'
+      if (
+        sameBlocking(previous.blockingCodes, outcome.blockingCodes) &&
+        (outcome.scorePassed || outcome.scoreAvailable === false)
+      ) {
         stopReason = 'no-progress'
-        const message = `分数 ${outcome.score} 已达标，但阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
+        const label =
+          outcome.scoreAvailable === false ? 'P3/P5 前置门控' : `分数 ${outcome.score} 已达标`
+        const message = `${label}的阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
         sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
         activity.stage(message)
         break
       }
-      if (attempt >= maxAttempts && outcome.scorePassed) stopReason = 'max-rounds'
+      if (attempt >= maxAttempts) {
+        stopReason = outcome.scoreAvailable === false ? 'preflight-blocked' : 'max-rounds'
+      }
     }
     cost.settle(reservation, costCents, { agentId: 'drafter', projectId })
     if (appSettings.unattendedMode && outcome.archived) {
@@ -2387,8 +2409,14 @@ async function generateChapter(
     activity.end(
       outcome.archived
         ? `第 ${chapterNo} 章已归档 · ${outcome.score} 分 · ${outcome.costCents} 分钱`
-        : `第 ${chapterNo} 章未归档 · ${outcome.score} 分（${
-            outcome.scorePassed ? '分数已达标' : '分数未达标'
+        : `第 ${chapterNo} 章未归档 · ${
+            outcome.scoreAvailable === false ? '未进入 P4 评分' : `${outcome.score} 分`
+          }（${
+            outcome.scoreAvailable === false
+              ? 'P3/P5 前置门控阻断'
+              : outcome.scorePassed
+                ? '分数已达标'
+                : '分数未达标'
           }）· ${outcome.report.blocking.length} 个阻断项`,
     )
     return {
@@ -2401,6 +2429,7 @@ async function generateChapter(
       status: outcome.archived ? 'done' : 'skipped',
       minScore,
       scorePassed: outcome.scorePassed,
+      scoreAvailable: outcome.scoreAvailable,
       blockingCodes: outcome.blockingCodes,
       attempts,
       maxAttempts,

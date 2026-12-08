@@ -372,19 +372,23 @@ watch(
                 size="small"
                 :bordered="false"
                 :type="
-                  record.scorePassed === false
-                    ? 'error'
-                    : record.status === 'done'
-                      ? 'success'
-                      : 'warning'
+                  record.status === 'done'
+                    ? 'success'
+                    : record.scoreAvailable === false
+                      ? 'warning'
+                      : record.scorePassed === false
+                        ? 'error'
+                        : 'warning'
                 "
               >
                 {{
                   record.status === 'done'
                     ? '已归档'
-                    : record.scorePassed === false
-                      ? '分数未达标'
-                      : '分数达标/门控阻断'
+                    : record.scoreAvailable === false
+                      ? '未进入 P4 评分'
+                      : record.scorePassed === false
+                        ? '分数未达标'
+                        : '分数达标/门控阻断'
                 }}
               </n-tag>
               <span v-if="record.blockingCodes?.length" class="mono ink-muted">

@@ -14,6 +14,7 @@ import {
   SCORE_DIMENSIONS,
   computeScore,
   countChars,
+  formatChapterHeading,
   inspectWordCount,
   isPassingScore,
   resolveWordTarget,
@@ -96,6 +97,8 @@ export interface NightChapterOutcome extends NightRunChapterResult {
   title: string
   /** 分数是否达到 minScore；与 gatePass 分开，避免“分数够但流程还在转”。 */
   scorePassed: boolean
+  /** false 表示 P3/P5 前置门控阻断，本轮未进入 P4 评分。 */
+  scoreAvailable: boolean
   /** 当前轮阻断码；用于自动修订诊断与“同一阻断不再空转”判断。 */
   blockingCodes: string[]
 }
@@ -119,6 +122,8 @@ export interface ReviewPayload {
     anchor?: { quote: string }
   }>
   proofs: Array<{ kind: string; quote: string }>
+  /** 评审官对 R-P/R-L 叙事启发式机检的逐条误报复核；硬规则不可覆盖。 */
+  machineOverrides?: Array<{ code: string; reason?: string; quote?: string }>
 }
 
 interface SummaryPayload {
@@ -226,6 +231,7 @@ export class NightChapterPipeline {
           report,
           title: this.workspace.readChapter(root, chapterNo).title,
           scorePassed: false,
+          scoreAvailable: false,
           blockingCodes: report.blocking.map((finding) => finding.code),
         }
       }
@@ -333,7 +339,7 @@ export class NightChapterPipeline {
       contextMeta: draftRequest.contextMeta,
     })
     spentCents += draftResponse.costCents
-    const draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
+    let draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
     this.workspace.saveDraft(
       root,
       chapterNo,
@@ -341,18 +347,153 @@ export class NightChapterPipeline {
       'agent:drafter',
       input.attempt > 1 ? 'revise' : 'draft',
     )
+    let draftWords = inspectWordCount(draft, wordTarget)
+    const originalDraft = draft
+    // 真实模型会无视“700–1000 字”的提示写到 1200+。P3 字数不达标时
+    // 最多做两轮定向长度修复；第二轮用于吸收“压缩过头/仍然超长”的常见情况。
+    if (draftWords.gateState !== 'ok') {
+      const repairMaxTokens = Math.min(
+        input.maxOutputTokens ?? 16_000,
+        Math.max(1600, Math.ceil(wordTarget.max * 1.25)),
+      )
+      const repairNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+      for (
+        let repairRound = 1;
+        repairRound <= 2 && draftWords.gateState !== 'ok';
+        repairRound += 1
+      ) {
+        const currentWords = draftWords
+        const repairRequest = buildRoleRequest(
+          'drafter',
+          {
+            project,
+            chapterNo,
+            settings,
+            plan,
+            worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+            blueprint: this.safeBlueprint(root),
+            ledger: this.workspace.ledgerSnapshot(root),
+            ...repairNarrative,
+            currentText: draft,
+            review: null,
+            semanticIssues: [],
+            priorGateIssues: [],
+            styleTargets: this.workspace.styleTargets(project.stylePack),
+            extraBlocks: [
+              {
+                id: 'length_repair',
+                kind: 'issues' as const,
+                priority: 0,
+                required: true,
+                content: `只做字数修复，不要重写剧情。当前 ${currentWords.chars} 字；必须输出 ${wordTarget.min}–${wordTarget.max} 字（门控允许 ${currentWords.allowedMin}–${currentWords.allowedMax}）。${
+                  currentWords.chars > wordTarget.max
+                    ? `删除重复解释、无效描写与同义反复，压缩 ${currentWords.chars - wordTarget.max} 字以上。`
+                    : `补足场景动作、对话、感官细节与因果衔接，至少补 ${wordTarget.min - currentWords.chars} 字。`
+                }保留章卡节拍、关键转折、章末钩子和所有已发生事实；输出完整正文，不要只输出补丁。`,
+              },
+            ],
+          },
+          { revise: true, contextTokens: input.contextTokens, reservedOut: repairMaxTokens },
+        )
+        progress(
+          `第 ${chapterNo} 章：字数修复第 ${repairRound}/2 轮（当前 ${currentWords.chars} 字，目标 ${wordTarget.min}–${wordTarget.max}）`,
+        )
+        try {
+          const repairResponse = await model.complete({
+            purpose: input.attempt > 1 ? 'revise' : 'draft',
+            chapterNo,
+            modelRole: 'drafter',
+            temperature: 0.3,
+            maxTokens: repairMaxTokens,
+            budget: { wordTargetMax: wordTarget.max },
+            system: repairRequest.system,
+            prompt: repairRequest.prompt,
+            contextMeta: repairRequest.contextMeta,
+          })
+          spentCents += repairResponse.costCents
+          const repaired = normalizeDraft(repairResponse.text, chapterNo, plan.title)
+          if (!repaired.trim() || repaired === draft) break
+          const repairedWords = inspectWordCount(repaired, wordTarget)
+          // 修复稿必须真的更接近目标；否则保留当前最佳稿，让门控给出可读阻断。
+          if (repairedWords.gateState === 'ok' || repairedWords.distance < currentWords.distance) {
+            draft = repaired
+            draftWords = repairedWords
+          }
+        } catch (error) {
+          // 修复调用失败不应丢掉已经落盘的原稿；继续走门控，让用户看到真实原因。
+          progress(
+            `第 ${chapterNo} 章：字数修复失败，保留当前最佳稿（${
+              error instanceof Error ? error.message : String(error)
+            }）`,
+          )
+          break
+        }
+      }
+      if (draft !== originalDraft) {
+        this.workspace.saveDraft(root, chapterNo, draft, 'agent:drafter', 'revise')
+      }
+    }
     // 自动修订与人工 P5 分开计数，稿件台才能显示“自动几轮 / 人工几轮”。
     if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
     const subjectHash = createHash('sha256').update(draft).digest('hex')
     // 自动修订产物的阶段必须是 P5；继续写成 P3 会让重载/取消后的状态与事件不一致。
     const draftStage = input.attempt > 1 ? 'P5' : 'P3'
     this.workspace.markStage(root, chapterNo, draftStage)
-    const draftWords = inspectWordCount(draft, wordTarget)
     mark(
       draftStage,
       draftWords.gateState === 'ok' ? 'passed' : 'failed',
       `${draftWords.chars} 字 / 目标 ${wordTarget.min}–${wordTarget.max}（门控 ${draftWords.allowedMin}–${draftWords.allowedMax}）`,
     )
+
+    // P3/P5 是 P4 的前置内容门控。先在这里拦住字数/排版/结构问题，
+    // 不再为一篇必然被拒的稿子支付 P4 评审、P6 语义和 P7 账本调用。
+    const draftArtifacts = this.workspace.gateArtifacts(root, chapterNo, subjectHash)
+    const draftGateContext: GateContext = {
+      ...baseGateContext,
+      stage: input.attempt > 1 ? 'P5' : 'P3',
+      text: draft,
+      plan,
+      artifacts: draftArtifacts,
+      prevChapterText:
+        chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
+      ledger: this.workspace.ledgerSnapshot(root),
+      subjectHash,
+    }
+    const draftStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5'] : ['P3']
+    const draftReports = draftStages.map((gateStage) => ({
+      stage: gateStage,
+      report: evaluateGates({ ...draftGateContext, stage: gateStage }),
+    }))
+    const draftFindings = dedupeFindings(draftReports.flatMap((entry) => entry.report.blocking))
+    if (draftFindings.length > 0) {
+      const failedDraftStage = draftReports.find((entry) => !entry.report.pass)?.stage ?? draftStage
+      const report: GateReport = {
+        pass: false,
+        blocking: draftFindings,
+        advisory: dedupeFindings(draftReports.flatMap((entry) => entry.report.advisory)),
+        evaluatedAt: new Date().toISOString(),
+        rulepackVersion: RULEPACK_VERSION,
+      }
+      this.workspace.recordGateReport(root, chapterNo, failedDraftStage, report, {
+        score: 0,
+        pipelineStage: failedDraftStage,
+      })
+      mark(failedDraftStage, 'failed', `前置阻断 ${draftFindings.length} 项`)
+      this.workspace.markStage(root, chapterNo, failedDraftStage)
+      return {
+        score: 0,
+        words: countChars(draft),
+        rejected: draftFindings.length,
+        costCents: spentCents,
+        gatePass: false,
+        archived: false,
+        report,
+        title: plan.title,
+        scorePassed: false,
+        scoreAvailable: false,
+        blockingCodes: draftFindings.map((finding) => finding.code),
+      }
+    }
     stopIfRequested()
 
     progress(`第 ${chapterNo} 章：评审与机检`)
@@ -419,6 +560,7 @@ export class NightChapterPipeline {
       total: score.total,
       issues: review.issues,
       proofs: review.proofs,
+      ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
       machine: { dimensions: machine.dimensions, hits: machine.hits },
       reviewedAt: new Date().toISOString(),
     })
@@ -442,7 +584,13 @@ export class NightChapterPipeline {
         schemaVersion: 1,
       },
       plan,
-      review: { subjectHash, scores, issues: review.issues, proofs: review.proofs },
+      review: {
+        subjectHash,
+        scores,
+        issues: review.issues,
+        proofs: review.proofs,
+        ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
+      },
       artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
       ledger: this.workspace.ledgerSnapshot(root),
       prevChapterText:
@@ -513,6 +661,7 @@ export class NightChapterPipeline {
         report: aggregateReport,
         title: plan.title,
         scorePassed,
+        scoreAvailable: true,
         blockingCodes: preflightFindings.map((finding) => finding.code),
       }
     }
@@ -622,6 +771,7 @@ export class NightChapterPipeline {
         report: p6Report,
         title: plan.title,
         scorePassed,
+        scoreAvailable: true,
         blockingCodes: p6Report.blocking.map((finding) => finding.code),
       }
     }
@@ -698,6 +848,7 @@ export class NightChapterPipeline {
         report: p7Report,
         title: plan.title,
         scorePassed,
+        scoreAvailable: true,
         blockingCodes: p7Report.blocking.map((finding) => finding.code),
       }
     }
@@ -806,6 +957,7 @@ export class NightChapterPipeline {
           scores,
           issues: review.issues,
           proofs: review.proofs,
+          ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
         },
         check: {
           subjectHash,
@@ -884,6 +1036,7 @@ export class NightChapterPipeline {
       report,
       title: plan.title,
       scorePassed,
+      scoreAvailable: true,
       blockingCodes: report.blocking.map((finding) => finding.code),
     }
   }
@@ -1072,7 +1225,19 @@ export function parseReview(text: string): ReviewPayload {
     kind: String(proof.kind ?? 'quote'),
     quote: String(proof.quote ?? ''),
   }))
-  return { scores, issues, proofs }
+  const machineOverrides = Array.isArray((raw as { machineOverrides?: unknown }).machineOverrides)
+    ? ((raw as { machineOverrides: Array<Record<string, unknown>> }).machineOverrides ?? [])
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          code: String(item.code ?? '').trim(),
+          reason: String(item.reason ?? '').trim(),
+          quote: String(item.quote ?? '').trim() || undefined,
+        }))
+        .filter((item) => item.code && item.reason.length >= 2)
+    : []
+  return { scores, issues, proofs, ...(machineOverrides.length ? { machineOverrides } : {}) }
 }
 
 export function groundReview(review: ReviewPayload, text: string): ReviewPayload {
@@ -1104,7 +1269,15 @@ export function groundReview(review: ReviewPayload, text: string): ReviewPayload
     if (!issue.anchor?.quote) return issue
     return text.includes(issue.anchor.quote.trim()) ? issue : { ...issue, anchor: undefined }
   })
-  return { ...review, proofs, issues }
+  const machineOverrides = review.machineOverrides?.map((item) =>
+    item.quote && !text.includes(item.quote) ? { ...item, quote: undefined } : item,
+  )
+  return {
+    ...review,
+    proofs,
+    issues,
+    ...(machineOverrides?.length ? { machineOverrides } : {}),
+  }
 }
 
 function parseSemantic(text: string): SemanticPayload[] {
@@ -1162,19 +1335,38 @@ function extractJson(text: string): unknown {
 function normalizeDraft(text: string, chapterNo: number, title: string): string {
   const value = sanitizeGeneratedMarkdown(text)
   const heading = `# 第${chapterNo}章 ${title}`
+  const fullHeading = formatChapterHeading(chapterNo, title)
+  const duplicateHeadings = new Set([fullHeading, title, `第${chapterNo}章 ${title}`])
   const withSingleHeading = (content: string): string => {
-    let seen = false
-    return content
-      .split('\n')
-      .map((line) => {
-        if (!/^#\s+/u.test(line)) return line
-        if (!seen) {
-          seen = true
-          return line
+    const output: string[] = []
+    let seenHeading = false
+    let headingText = ''
+    let bodyLines = 0
+    for (const line of content.split('\n')) {
+      if (/^#\s+/u.test(line)) {
+        if (seenHeading) continue
+        seenHeading = true
+        headingText = line.replace(/^#\s+/u, '').trim()
+        output.push(line)
+        continue
+      }
+      const trimmed = line.trim()
+      if (trimmed) {
+        bodyLines += 1
+        // 真实模型常在 H1 后重复一行纯文本标题；这不是正文，必须清掉。
+        if (
+          bodyLines <= 2 &&
+          (trimmed === headingText || duplicateHeadings.has(trimmed.replace(/^第\d+章\s*/u, '')))
+        ) {
+          continue
         }
-        return line.replace(/^#\s+/u, '')
-      })
+      }
+      output.push(line)
+    }
+    return output
       .join('\n')
+      .replace(/\n{3,}/gu, '\n\n')
+      .replace(/^\n+|\n+$/gu, '')
   }
   if (!value.startsWith('# ')) return `${heading}\n\n${withSingleHeading(value)}\n`
   return `${withSingleHeading(value)}\n`

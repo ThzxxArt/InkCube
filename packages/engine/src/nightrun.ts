@@ -22,6 +22,8 @@ export interface NightRunChapterResult {
   gatePass?: boolean
   /** 分数是否达到门槛；用于区分“分数不够”与“分数够但门控阻断”。 */
   scorePassed?: boolean
+  /** false 表示 P3/P5 前置门控阻断，本轮没有 P4 评分。 */
+  scoreAvailable?: boolean
   /** 当前轮阻断码；同一组连续出现时停止空转。 */
   blockingCodes?: string[]
 }
@@ -125,14 +127,19 @@ export class NightRunService {
           rejected: result.rejected,
           costCents: result.costCents,
           scorePassed,
+          scoreAvailable: result.scoreAvailable ?? true,
           blockingCodes: result.blockingCodes ?? [],
           attempts,
         }
         if (!passed) {
           if (options.onError === 'pause') {
-            report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分（${
-              scorePassed ? '分数已达标' : '分数未达标'
-            }），阻断 ${result.rejected} 项${result.blockingCodes?.length ? `：${result.blockingCodes.join('、')}` : ''}`
+            const scoreLabel =
+              result.scoreAvailable === false
+                ? '未进入 P4 评分'
+                : scorePassed
+                  ? '分数已达标'
+                  : '分数未达标'
+            report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分（${scoreLabel}），阻断 ${result.rejected} 项${result.blockingCodes?.length ? `：${result.blockingCodes.join('、')}` : ''}`
             report.records.push({ ...record, status: 'paused' })
             report.paused = true
             break

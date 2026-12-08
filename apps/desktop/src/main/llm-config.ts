@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type {
@@ -150,8 +158,8 @@ function cloneDefaults(provider: LlmProviderId): LlmSettings {
   }
 }
 
-export function loadLlmSettings(path: string): LlmSettings {
-  if (!existsSync(path)) return cloneDefaults('deepseek')
+function readLlmSettingsFile(path: string): LlmSettings | null {
+  if (!existsSync(path)) return null
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<LlmSettings>
     const provider = isProvider(raw.provider) ? raw.provider : 'deepseek'
@@ -189,7 +197,41 @@ export function loadLlmSettings(path: string): LlmSettings {
       modelOverrides: normalizeModelOverrides(raw.modelOverrides, false),
     }
   } catch {
-    return cloneDefaults('deepseek')
+    return null
+  }
+}
+
+export function loadLlmSettings(path: string): LlmSettings {
+  // 与 app settings 一致：主文件损坏时回退上一次成功写入的 .bak，
+  // 不再静默切回 DeepSeek 默认配置。
+  return (
+    readLlmSettingsFile(path) ?? readLlmSettingsFile(`${path}.bak`) ?? cloneDefaults('deepseek')
+  )
+}
+
+/** 原子写 JSON，并在覆盖前保留可解析的 `.bak`。 */
+export function writeJsonAtomic(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true })
+  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(temporary, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600 })
+  try {
+    try {
+      if (existsSync(path)) {
+        JSON.parse(readFileSync(path, 'utf8'))
+        copyFileSync(path, `${path}.bak`)
+      }
+    } catch {
+      // 旧文件已损坏时保留上一份健康备份。
+    }
+    try {
+      renameSync(temporary, path)
+    } catch {
+      copyFileSync(temporary, path)
+      rmSync(temporary, { force: true })
+    }
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
   }
 }
 
@@ -238,9 +280,7 @@ export function validateLlmSettings(settings: LlmSettings): LlmSettings {
 }
 
 export function saveLlmSettings(path: string, settings: LlmSettings): void {
-  const normalized = validateLlmSettings(settings)
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(normalized, null, 2), 'utf8')
+  writeJsonAtomic(path, validateLlmSettings(settings))
 }
 
 export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {

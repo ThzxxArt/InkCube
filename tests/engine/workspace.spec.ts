@@ -673,6 +673,78 @@ scores:
     }
   })
 
+  it('过期 review 的 blocking issue 不再混入当前批注', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第一版正文。')
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第二版正文已经改过。')
+      service.saveReview(root, 1, {
+        subjectHash: 'old-subject',
+        scores: {},
+        issues: [{ code: 'R-P-03', severity: 'blocking', message: '旧版主线问题' }],
+      })
+      expect(service.issues(root, 1).some((issue) => issue.code === 'R-P-03')).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('人工 P6 提交会消费 review.machineOverrides', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const text = `# 第1章 雾
+
+${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标词。`).join('\n\n')}
+
+……
+
+最后一段没有明显钩子。`
+      service.saveDraft(root, 1, text)
+      const hash = service.readChapter(root, 1).contentHash ?? ''
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        chapter: 1,
+        subjectHash: hash,
+        scores,
+        issues: [{ code: 'R-P-01', severity: 'blocking', message: '机检误报：末段有钩子' }],
+        proofs: [],
+        machineOverrides: ['R-P-01', 'R-P-03', 'R-P-04', 'R-P-08'].map((code) => ({
+          code,
+          reason: '人工核对正文后确认机检误报',
+          quote: '最后一段',
+        })),
+      })
+      // 被复核为误报的 review issue 不应继续出现在批注区。
+      expect(service.issues(root, 1).some((issue) => issue.code === 'R-P-01')).toBe(false)
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        chapter: 1,
+        subjectHash: hash,
+        machine: { total: 0, hits: [] },
+        semantic: [],
+        verdict: 'pass',
+        checkedAt: new Date().toISOString(),
+      })
+      service.markStage(root, 1, 'P5')
+      const report = service.submitStage(root, 1, 'P6', text)
+      expect(report.pass).toBe(true)
+      expect(
+        report.advisory.some(
+          (item) =>
+            ['R-P-01', 'R-P-03', 'R-P-04', 'R-P-08'].includes(item.code) &&
+            item.message.includes('复核为误报'),
+        ),
+      ).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('正文改动后清空旧门控结果，避免批注显示上一版阻断', () => {
     const { service, root } = workspace()
     try {
@@ -751,6 +823,35 @@ scores:
         blockingCount: 0,
       })
       expect(service.readChapter(root, 1).status).toBe('P3')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文改动后质量台与章卡表不再显示上一版评审分', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第一版正文。')
+      const hash = service.readChapter(root, 1).contentHash ?? ''
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        chapter: 1,
+        subjectHash: hash,
+        scores,
+        issues: [],
+        proofs: [],
+      })
+      expect(service.quality(root)[0]?.score).toBe(150)
+      expect(service.outline(root)[0]?.score).toBe(150)
+
+      service.saveDraft(root, 1, '# 第1章 雾\n\n第二版正文已经改过。')
+      expect(service.readChapter(root, 1).score).toBeNull()
+      expect(service.quality(root)[0]?.score).toBeNull()
+      expect(service.outline(root)[0]?.score).toBeNull()
     } finally {
       service.closeAll()
     }

@@ -268,6 +268,8 @@ function stopReasonLabel(reason: ChapterGenerateStopReason | null): string {
       return '停止原因：分数未达标'
     case 'gate-blocked':
       return '停止原因：分数已达标，但仍有门控阻断'
+    case 'preflight-blocked':
+      return '停止原因：P3/P5 前置门控阻断，尚未进入 P4 评分'
     case 'no-progress':
       return '停止原因：连续两轮同一组阻断，自动修订不再空转'
     case 'max-rounds':
@@ -828,13 +830,17 @@ async function generate(): Promise<void> {
     generationStopReason.value = report.stopReason ?? null
     generationProgress.value = report.archived
       ? `已归档 · ${report.score} 分`
-      : `未归档 · ${report.score} 分（${report.scorePassed ? '分数已达标' : '分数未达标'}）/ ${report.blocking} 个阻断项`
+      : report.scoreAvailable === false
+        ? `未归档 · 未进入 P4 评分（P3/P5 前置门控阻断）/ ${report.blocking} 个阻断项`
+        : `未归档 · ${report.score} 分（${report.scorePassed ? '分数已达标' : '分数未达标'}）/ ${report.blocking} 个阻断项`
     message[report.archived ? 'success' : 'warning'](
       report.archived
         ? '本章生成并归档'
-        : report.scorePassed
-          ? `分数 ${report.score} 已达标，但仍有 ${report.blocking} 个门控阻断；请查看批注`
-          : `分数 ${report.score} 未达标；请查看 P4 评分与批注`,
+        : report.scoreAvailable === false
+          ? `P3/P5 前置门控阻断 ${report.blocking} 项，尚未进入 P4 评分；请查看批注`
+          : report.scorePassed
+            ? `分数 ${report.score} 已达标，但仍有 ${report.blocking} 个门控阻断；请查看批注`
+            : `分数 ${report.score} 未达标；请查看 P4 评分与批注`,
     )
   } catch (error) {
     const messageText = error instanceof Error ? error.message : String(error)
@@ -1249,8 +1255,14 @@ onBeforeUnmount(() => {
           }"
         >
           <span class="mono">第 {{ item.attempt }} 轮</span>
-          <strong>{{ item.score }} 分</strong>
-          <span>{{ item.scorePassed ? '分数达标' : '分数未达标' }}</span>
+          <strong>{{ item.scoreAvailable === false ? '—' : `${item.score} 分` }}</strong>
+          <span>{{
+            item.scoreAvailable === false
+              ? '未进入 P4 评分'
+              : item.scorePassed
+                ? '分数达标'
+                : '分数未达标'
+          }}</span>
           <span>{{ item.archived ? '已归档' : `${item.blocking} 项阻断` }}</span>
           <span v-if="item.blockingCodes.length" class="mono ink-muted">{{
             item.blockingCodes.join(' · ')

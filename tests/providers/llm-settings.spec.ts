@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -291,5 +291,28 @@ describe('LLM settings migration', () => {
       context: 1_000_000,
       maxOutput: 393_216,
     })
+  })
+
+  it('LLM 设置原子保存并在主文件损坏时回退 .bak', () => {
+    const path = join(tempProject(), 'llm.json')
+    const first = {
+      ...LLM_DEFAULTS.deepseek,
+      baseUrl: 'https://first.example/v1',
+      stream: true,
+    }
+    const second = {
+      ...LLM_DEFAULTS.anthropic,
+      baseUrl: 'https://second.example/v1',
+      stream: false,
+    }
+    saveLlmSettings(path, first)
+    saveLlmSettings(path, second)
+    expect(existsSync(`${path}.bak`)).toBe(true)
+    expect(loadLlmSettings(path).baseUrl).toBe(second.baseUrl)
+    writeFileSync(path, '{broken', 'utf8')
+    const recovered = loadLlmSettings(path)
+    expect(recovered.baseUrl).toBe(first.baseUrl)
+    expect(recovered.provider).toBe('deepseek')
+    expect(recovered.stream).toBe(true)
   })
 })

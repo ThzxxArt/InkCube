@@ -343,6 +343,7 @@ export class ChapterStageService {
       total,
       issues: review.issues,
       proofs: review.proofs,
+      ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
       machine: { dimensions: machine.dimensions, hits: machine.hits },
       reviewedAt: new Date().toISOString(),
     })
@@ -542,6 +543,24 @@ export class ChapterStageService {
       throw new InkError(
         'INK_SCORE_BELOW_THRESHOLD',
         'P8 定稿前必须存在通过质量门槛的 P4 评审；请先完成 P4 评审并达到门槛',
+      )
+    }
+    // 先跑 P3/P5/P4 内容门槛，再调用摘要模型。否则字数不达标的章节
+    // 也会先落一份 summary/final，随后 P8 才失败，留下与新正文不一致的产物。
+    const preflight = this.workspace.submitStage(
+      root,
+      chapterNo,
+      'P8',
+      chapter.text,
+      undefined,
+      undefined,
+      { dryRun: true, contentOnly: true },
+    )
+    if (!preflight.pass) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `P8 前置门控未通过：${preflight.blocking.map((finding) => finding.code).join(', ')}`,
+        preflight,
       )
     }
     const request = buildRoleRequest(

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-601%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.95%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.20-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-610%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.86%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.21-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.20**：稿件台真实回归修复——三栏在 1440/1280 宽度恢复可见，全局全景改为覆盖层；章卡读取不再被写锁挡住，YAML 原子写入并保留 `.bak`；实体按类型着色；P4 评分卡常驻显示总分/门槛/达标与失效状态；P3/P5 字数阻断不再被 P4 通过报告覆盖，自动修订遇到连续同一阻断会停止空转；字数门控、机检 R-W-14 与稿件台统一使用章卡目标区间。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.21**：代码审计与真实 DeepSeek 回归——P3/P5 前置门控在 P4 前短路，初稿超字数最多两轮定向修复；章卡重复标题自动清理；R-P/R-L 叙事机检改为章卡短语/节拍覆盖匹配，并允许 P4 用带理由的 `machineOverrides` 复核误报（格式/连续性/合规硬规则不可覆盖）；LLM 设置与能力快照原子保存 + `.bak`；过期评审分不再污染质量台；P8 定稿在调用摘要模型前先跑 P3/P5/P4 前置门控。真实 `deepseek-flash` 已跑通流式 P0–P9 归档。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -318,7 +318,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（601 个 / 75 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（610 个 / 75 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -382,13 +382,27 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **601 个测试 / 75 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.95%** / 分支 **89.54%** / 函数 **97.54%** / 行 **97.10%** |
+| Vitest | **610 个测试 / 75 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.86%** / 分支 **89.48%** / 函数 **97.50%** / 行 **97.08%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.21 代码审计与真实 DeepSeek 回归（2026-12-08）：**
+
+- **P3/P5 前置短路**：字数/排版/结构阻断在 P4 前拦住，不再为一篇必然被拒的稿子支付评审、语义和账本调用。
+- **长度修复**：初稿或修订稿超出章卡目标时，最多两轮定向压缩/扩写；仍不达标才进入门控，并显示“未进入 P4 评分”。
+- **章卡重复标题**：模型在 H1 后重复一行纯文本标题时自动清理，避免 R-F-08/R-P 误报。
+- **叙事机检降误报**：R-P-01/03/04/05/08 改为章卡短语任意 4 字窗口 + 双字覆盖率匹配；节拍覆盖 ≥80% 时不再判“主线零推进”。
+- **误报复核**：P4 评审可用带理由和正文引文的 `machineOverrides` 复核 R-P/R-L 启发式误报；R-F/R-C/R-X/R-W 硬规则不可覆盖。该结论会进入 P6 门控与人工提交，而不是只写进 review 文件。
+- **真实 DeepSeek**：`deepseek-flash` + 流式 + 思考，真实跑通目录/非流式/流式/JSON 评审与 P0–P9 单章归档。
+- **设置可靠性**：`llm.json` 与模型能力快照改为原子写 + `.bak`，主文件损坏不再静默回到默认 provider。
+- **评分失效**：正文改动后 `chapter.score` 清零，质量台/章卡表不再显示上一版评审分。
+- **P8 前置门控**：定稿在调用摘要模型前先跑 P3/P5/P4；失败不会留下与新正文不一致的 summary/final。
+- **P7 数值字段兜底**：模型把 `since/weight/plantedChapter` 写成“三年前/高”时收敛为有限整数，不再触发 SQLite `NOT NULL` 原生崩溃。
+- **测试**：610 个 Vitest / 75 文件；68 个 Chromium E2E；真实 Electron 4 个；覆盖率 95.86% / 89.48% / 97.50% / 97.08%。
 
 **v0.1.20 稿件台与字数门控修复（2026-12-08）：**
 
@@ -622,7 +636,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.20** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.21** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

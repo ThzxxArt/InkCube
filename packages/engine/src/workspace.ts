@@ -851,7 +851,7 @@ export class WorkspaceService {
            VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
            ON CONFLICT(project_id, no) DO UPDATE SET
              title = excluded.title, status = 'P3', word_count = excluded.word_count,
-             content_hash = excluded.content_hash, archived_at = NULL`,
+             score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
         )
         .run(handle.id, chapterNo, title, countChars(text), hash)
       // 正文一旦变化，旧的 P4/P6/P7/P8 结论全部失效。必须同步把进度投影
@@ -980,7 +980,7 @@ export class WorkspaceService {
            VALUES (?, ?, ?, 'P3', ?, NULL, ?, NULL)
            ON CONFLICT(project_id, no) DO UPDATE SET
              title = excluded.title, status = 'P3', word_count = excluded.word_count,
-             content_hash = excluded.content_hash, archived_at = NULL`,
+             score = NULL, content_hash = excluded.content_hash, archived_at = NULL`,
         )
         .run(handle.id, chapterNo, title, countChars(detail.content), hash)
       handle.database.db
@@ -1125,8 +1125,18 @@ export class WorkspaceService {
     const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
     const reviewFresh = !reviewHash || !chapter.contentHash || reviewHash === chapter.contentHash
     if (reviewFresh) {
+      const overrides = reviewOverrideCodes(review)
       const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
-      for (const item of reviewIssues) add(item, 'advisory')
+      for (const item of reviewIssues) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          overrides.has(String((item as { code?: unknown }).code ?? ''))
+        ) {
+          continue
+        }
+        add(item, 'advisory')
+      }
     }
     return issues
   }
@@ -1631,6 +1641,7 @@ export class WorkspaceService {
     textInput?: string,
     idemKey?: string,
     briefDigest?: string,
+    options: { dryRun?: boolean; contentOnly?: boolean } = {},
   ): GateReport {
     if (briefDigest !== undefined) {
       const expected = this.brief(rootPathInput, stage)
@@ -1767,7 +1778,7 @@ export class WorkspaceService {
     const review = toGateReview(mergedReview, subjectHash)
     if (mergedReview) {
       if (review?.scores) mergedReview.total = computeScore(chapterNo, review.scores).total
-      this.saveReview(root, chapterNo, mergedReview)
+      if (!options.dryRun) this.saveReview(root, chapterNo, mergedReview)
     }
     const previousRow = handle.database.db
       .prepare(
@@ -1847,8 +1858,9 @@ export class WorkspaceService {
     // 会把评审里的正常 blocker 误判成“修订后仍有 blocker”。
     const contentStages: PipelineStage[] =
       revisionStats.total > 0 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
-    const gateStages: PipelineStage[] =
-      stage === 'P9'
+    const gateStages: PipelineStage[] = options.contentOnly
+      ? contentStages
+      : stage === 'P9'
         ? [...contentStages, 'P9']
         : stage === 'P8'
           ? [...contentStages, 'P8']
@@ -1873,6 +1885,7 @@ export class WorkspaceService {
       rulepackVersion: RULEPACK_VERSION,
     }
     const report = this.applyExemptions(root, chapterNo, rawReport)
+    if (options.dryRun) return { ...report, idempotent: false }
     const nextStage = report.pass || currentStage === stage ? stage : currentStage
     const now = Date.now()
     handle.database.transaction(() => {
@@ -1996,7 +2009,8 @@ export class WorkspaceService {
     const { root, handle } = this.handleFor(rootPathInput)
     const rows = handle.database.db
       .prepare(
-        `SELECT c.no, c.title, c.status, c.word_count, c.score, COALESCE(p.blocking_count, 0) AS blocking_count
+        `SELECT c.no, c.title, c.status, c.word_count, c.score, c.content_hash,
+                COALESCE(p.blocking_count, 0) AS blocking_count
          FROM chapter c LEFT JOIN pipeline_state p ON p.project_id = c.project_id AND p.chapter_no = c.no
          WHERE c.project_id = ? ORDER BY c.no`,
       )
@@ -2006,10 +2020,13 @@ export class WorkspaceService {
       status: string
       word_count: number
       score: number | null
+      content_hash: string | null
       blocking_count: number
     }>
     return rows.map((row) => {
       const review = this.readReview(root, row.no)
+      const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
+      const fresh = !reviewHash || !row.content_hash || reviewHash === row.content_hash
       const modelValues = recordScores(
         review?.modelScores && typeof review.modelScores === 'object'
           ? review.modelScores
@@ -2029,13 +2046,14 @@ export class WorkspaceService {
         status: row.status,
         wordCount: row.word_count,
         // P4 已出分但尚未归档时，chapter.score 仍为空；质量台应显示真实评审分。
-        score: row.score ?? final?.total ?? null,
+        // 正文改过之后旧评审必须失效，不能把上一版分数当成当前分。
+        score: fresh ? (row.score ?? final?.total ?? null) : null,
         blockingCount: row.blocking_count,
-        modelScore: review ? computeScore(row.no, modelValues).total : null,
-        machineTotal,
-        groupA: final?.groupA ?? null,
-        groupB: final?.groupB ?? null,
-        groupC: final?.groupC ?? null,
+        modelScore: fresh && review ? computeScore(row.no, modelValues).total : null,
+        machineTotal: fresh ? machineTotal : null,
+        groupA: fresh ? (final?.groupA ?? null) : null,
+        groupB: fresh ? (final?.groupB ?? null) : null,
+        groupC: fresh ? (final?.groupC ?? null) : null,
       }
     })
   }
@@ -3658,7 +3676,10 @@ export class WorkspaceService {
     const project = this.projects.summary(root)
     const rows = this.quality(root)
     const details = Object.fromEntries(
-      rows.map((row) => [row.chapterNo, this.reviewDetail(root, row.chapterNo)]),
+      rows.map((row) => {
+        const detail = this.reviewDetail(root, row.chapterNo)
+        return [row.chapterNo, detail && !detail.stale ? detail : null]
+      }),
     )
     const issues: QualityReportIssue[] = []
     const seen = new Set<string>()
@@ -3697,10 +3718,12 @@ export class WorkspaceService {
       const chapter = this.readChapter(root, row.chapterNo)
       const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
       if (reviewHash && chapter.contentHash && reviewHash !== chapter.contentHash) continue
+      const overrides = reviewOverrideCodes(review)
       const reviewItems = Array.isArray(review?.issues) ? review.issues : []
       for (const item of reviewItems) {
         if (!item || typeof item !== 'object') continue
         const issue = item as { code?: unknown; severity?: unknown; message?: unknown }
+        if (overrides.has(String(issue.code ?? ''))) continue
         pushIssue(row.chapterNo, issue.code, issue.severity, issue.message)
       }
     }
@@ -4233,11 +4256,11 @@ export class WorkspaceService {
                   handle.id,
                   code,
                   title,
-                  Number(operation.plantedChapter ?? chapterNo),
+                  finiteInteger(operation.plantedChapter, chapterNo),
                   plannedPayoff,
                   paidChapter,
                   state,
-                  Number(operation.weight ?? 1),
+                  Math.max(1, finiteInteger(operation.weight, 1)),
                 )
             }
             result.foreshadows += 1
@@ -4305,18 +4328,13 @@ export class WorkspaceService {
             const existing = handle.database.db
               .prepare('SELECT id FROM ledger_faction WHERE project_id = ? AND a = ? AND b = ?')
               .get(handle.id, a, b) as { id: string } | undefined
+            const since = finiteInteger(operation.since, chapterNo)
             if (existing) {
               handle.database.db
                 .prepare(
                   'UPDATE ledger_faction SET chapter_no = ?, relation = ?, since = ?, evidence = ? WHERE id = ?',
                 )
-                .run(
-                  chapterNo,
-                  relation,
-                  Number(operation.since ?? chapterNo),
-                  String(operation.evidence ?? ''),
-                  existing.id,
-                )
+                .run(chapterNo, relation, since, String(operation.evidence ?? ''), existing.id)
             } else {
               handle.database.db
                 .prepare(
@@ -4331,7 +4349,7 @@ export class WorkspaceService {
                   a,
                   b,
                   relation,
-                  Number(operation.since ?? chapterNo),
+                  since,
                   String(operation.evidence ?? ''),
                 )
             }
@@ -5176,6 +5194,36 @@ function classifyLocked(value: string): Record<string, string> {
   return { detail: value }
 }
 
+/** 模型可能把数值字段写成“三年前/高”等文本；SQLite NOT NULL 列必须有有限整数。 */
+function finiteInteger(value: unknown, fallback: number): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback
+}
+
+function reviewOverrideCodes(review: Record<string, unknown> | null): Set<string> {
+  const codes = new Set<string>()
+  const overrideable = /^R-(P|L)-\d{2}$/u
+  const overrides = Array.isArray(review?.machineOverrides) ? review.machineOverrides : []
+  for (const item of overrides) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as { code?: unknown; reason?: unknown }
+    const code = String(record.code ?? '')
+    if (overrideable.test(code) && String(record.reason ?? '').trim().length >= 2) {
+      codes.add(code)
+    }
+  }
+  const issues = Array.isArray(review?.issues) ? review.issues : []
+  for (const item of issues) {
+    if (!item || typeof item !== 'object') continue
+    const issue = item as { code?: unknown; message?: unknown }
+    const code = String(issue.code ?? '')
+    if (overrideable.test(code) && /机检误报|机器误报/u.test(String(issue.message ?? ''))) {
+      codes.add(code)
+    }
+  }
+  return codes
+}
+
 function readYamlObject(path: string): Record<string, unknown> | null {
   const read = (candidate: string): Record<string, unknown> | null => {
     if (!existsSync(candidate)) return null
@@ -5226,11 +5274,24 @@ function toGateReview(
           severity: (item.severity === 'blocking' || item.severity === 'report'
             ? item.severity
             : 'advisory') as 'blocking' | 'advisory' | 'report',
+          message: typeof item.message === 'string' ? item.message : '',
           anchor:
             item.anchor && typeof item.anchor === 'object'
               ? { quote: String((item.anchor as { quote?: unknown }).quote ?? '') }
               : undefined,
         }))
+    : []
+  const machineOverrides = Array.isArray(raw.machineOverrides)
+    ? raw.machineOverrides
+        .filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+        )
+        .map((item) => ({
+          code: String(item.code ?? ''),
+          reason: String(item.reason ?? ''),
+          quote: String(item.quote ?? '') || undefined,
+        }))
+        .filter((item) => item.code && item.reason.trim().length >= 2)
     : []
   const proofs = Array.isArray(raw.proofs)
     ? raw.proofs
@@ -5247,5 +5308,6 @@ function toGateReview(
     scores,
     issues,
     proofs,
+    ...(machineOverrides.length ? { machineOverrides } : {}),
   }
 }

@@ -375,6 +375,50 @@ describe('15 门控 × 4 夹具', () => {
     expect(findings.filter((finding) => finding.code === 'R-F-01')).toHaveLength(1)
   })
 
+  it('P4 可复核 R-P/R-L 启发式误报，但不能覆盖格式/连续性硬规则', () => {
+    const context = baseContext('P6')
+    context.check!.machine = {
+      hits: [
+        { code: 'R-P-03', severity: 'blocking', count: 1 },
+        { code: 'R-F-01', severity: 'blocking', count: 1 },
+      ],
+    }
+    context.review = {
+      issues: [],
+      machineOverrides: [{ code: 'R-P-03', reason: '正文目标明确，机检误报', quote: '雾' }],
+    }
+    const findings = evaluateGate('PG-15', context)
+    expect(
+      findings.filter((item) => item.code === 'R-P-03' && item.severity === 'blocking'),
+    ).toHaveLength(0)
+    expect(findings.some((item) => item.code === 'R-P-03' && item.severity === 'advisory')).toBe(
+      true,
+    )
+    expect(
+      findings.filter((item) => item.code === 'R-F-01' && item.severity === 'blocking'),
+    ).toHaveLength(1)
+
+    const legacy = baseContext('P6')
+    legacy.review = {
+      issues: [{ code: 'R-P-05', severity: 'blocking', message: '机检误报：五拍均已落地' }],
+    }
+    legacy.check!.machine = { hits: [{ code: 'R-P-05', severity: 'blocking', count: 1 }] }
+    expect(
+      evaluateGate('PG-15', legacy).filter(
+        (item) => item.code === 'R-P-05' && item.severity === 'blocking',
+      ),
+    ).toHaveLength(0)
+
+    const unjustified = baseContext('P6')
+    unjustified.check!.machine = { hits: [{ code: 'R-P-03', severity: 'blocking', count: 1 }] }
+    unjustified.review = { issues: [], machineOverrides: [{ code: 'R-P-03' }] }
+    expect(
+      evaluateGate('PG-15', unjustified).filter(
+        (item) => item.code === 'R-P-03' && item.severity === 'blocking',
+      ),
+    ).toHaveLength(1)
+  })
+
   it('插件声明式门控参与求值并独立返回 XG', () => {
     const context = baseContext()
     if (context.plan) context.plan.pov = '不在场的人'

@@ -35,9 +35,12 @@ export interface GateReview {
   issues?: Array<{
     code: string
     severity: 'blocking' | 'advisory' | 'report'
+    message?: string
     anchor?: { quote: string }
   }>
   proofs?: Array<{ kind: string; quote: string }>
+  /** P4 评审对叙事/语言启发式机检的误报复核；只允许覆盖 R-P/R-L。 */
+  machineOverrides?: Array<{ code: string; reason?: string; quote?: string }>
 }
 
 export interface GateCheck {
@@ -609,6 +612,33 @@ function gate14(context: GateContext): GateFinding[] {
   return findings.map((item) => item.finding)
 }
 
+/** 只允许评审官复核叙事/语言启发式；格式、连续性、合规与评分规则不可覆盖。 */
+const OVERRIDABLE_MACHINE_CODE = /^R-(P|L)-\d{2}$/u
+
+function machineOverrideCodes(review: GateReview | undefined): Set<string> {
+  const codes = new Set<string>()
+  for (const item of review?.machineOverrides ?? []) {
+    if (
+      OVERRIDABLE_MACHINE_CODE.test(item.code) &&
+      typeof item.reason === 'string' &&
+      item.reason.trim().length >= 2
+    ) {
+      codes.add(item.code)
+    }
+  }
+  // 兼容旧评审：模型已明确写出“机检误报”的 issue 同样视为复核结论。
+  for (const item of review?.issues ?? []) {
+    if (
+      OVERRIDABLE_MACHINE_CODE.test(item.code) &&
+      typeof item.message === 'string' &&
+      /机检误报|机器误报/u.test(item.message)
+    ) {
+      codes.add(item.code)
+    }
+  }
+  return codes
+}
+
 function gate15(context: GateContext): GateFinding[] {
   if (!applies(context, ['P6'])) return []
   const findings: GateFinding[] = []
@@ -618,12 +648,30 @@ function gate15(context: GateContext): GateFinding[] {
     seen.add(code)
     findings.push(finding('PG-15', code, 'blocking', message))
   }
-  for (const item of blockingCodes(context)) push(item.code, item.message)
+  const overrides = machineOverrideCodes(context.review)
+  const reviewed = new Set<string>()
+  const pushOverride = (code: string): void => {
+    if (reviewed.has(code)) return
+    reviewed.add(code)
+    findings.push(
+      finding(
+        'PG-15',
+        code,
+        'advisory',
+        `机检命中已由 P4 评审复核为误报：${code}`,
+        '保留为审计记录；如复核有误，重新评审 P4 后可恢复阻断',
+      ),
+    )
+  }
+  for (const item of blockingCodes(context)) {
+    if (overrides.has(item.code)) pushOverride(item.code)
+    else push(item.code, item.message)
+  }
   const machine = context.check?.machine?.hits ?? []
   for (const hit of machine) {
-    if (hit.severity === 'blocking' && (hit.count ?? 1) > 0) {
-      push(hit.code, `机检阻断项未清零：${hit.code}`)
-    }
+    if (hit.severity !== 'blocking' || (hit.count ?? 1) <= 0) continue
+    if (overrides.has(hit.code)) pushOverride(hit.code)
+    else push(hit.code, `机检阻断项未清零：${hit.code}`)
   }
   return findings
 }

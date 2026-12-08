@@ -379,6 +379,8 @@ export interface ChapterGenerateAttempt {
   score: number
   minScore: number
   scorePassed: boolean
+  /** false 表示 P3/P5 前置门控已阻断，本轮尚未进入 P4 评分。 */
+  scoreAvailable?: boolean
   archived: boolean
   gatePass: boolean
   words: number
@@ -387,7 +389,12 @@ export interface ChapterGenerateAttempt {
 }
 
 export type ChapterGenerateStopReason =
-  'archived' | 'score-below-threshold' | 'gate-blocked' | 'no-progress' | 'max-rounds'
+  | 'archived'
+  | 'score-below-threshold'
+  | 'gate-blocked'
+  | 'preflight-blocked'
+  | 'no-progress'
+  | 'max-rounds'
 
 export interface ChapterGenerateReport {
   chapterNo: number
@@ -399,6 +406,7 @@ export interface ChapterGenerateReport {
   status: 'done' | 'skipped' | 'paused'
   minScore?: number
   scorePassed?: boolean
+  scoreAvailable?: boolean
   blockingCodes?: string[]
   attempts?: ChapterGenerateAttempt[]
   maxAttempts?: number
@@ -639,6 +647,7 @@ export interface NightRunChapterRecord {
   costCents: number
   status: 'done' | 'skipped' | 'paused'
   scorePassed?: boolean
+  scoreAvailable?: boolean
   blockingCodes?: string[]
   attempts?: number
 }

@@ -47,6 +47,44 @@ describe('67 条机检码逐码夹具', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
+  it('章卡改写不误报 R-P-01/03/04/05/08', () => {
+    const plan = {
+      pov: '陆沉',
+      goal: '查明死者寄来的密钥是否指向已销毁的真实模型',
+      obstacle: '公司安保监控、断电倒计时与陆沉自身的记忆缺口',
+      hook: '断电前，屏幕打出：欢迎回来，陆沉。',
+      beats: [
+        { goal: '接收死者密钥', obstacle: '快递无寄件人', turn: '密钥解锁加密日志' },
+        { goal: '潜入封存机房', obstacle: '门禁记录上传', turn: '系统显示昨夜刷过门' },
+        { goal: '抢在断电前取证', obstacle: '机房三分钟后断电', turn: '镜像里出现相同的脸' },
+        { goal: '识破主管试探', obstacle: '主管套问密钥', turn: '主管承认回归日志' },
+        { goal: '确认回归者身份', obstacle: '声纹匹配陆沉', turn: '底档属于死去的搭档' },
+      ],
+    }
+    const body = [
+      '陆沉拆开信封，里面是一枚死者寄来的密钥。',
+      '他想起三年前被物理销毁的实验日志，以及那个真实模型。',
+      '公司安保监控亮着红灯，断电倒计时只剩三分钟。',
+      '……',
+      '他潜入封存机房，门禁记录却显示昨夜有人用他的编号刷开。',
+      '镜像画面里出现一张与陆沉相同的脸。',
+      '……',
+      '主管容姐套问密钥下落，脱口承认回归日志存在。',
+      '声纹底档指向三年前殉职的搭档。',
+      '倒计时归零前，屏幕打出最后一行字：欢迎回来，陆沉。',
+    ].join('\n\n')
+    const found = codes(`${title}${body}`, { plan })
+    for (const code of ['R-P-01', 'R-P-03', 'R-P-04', 'R-P-05', 'R-P-08']) {
+      expect(found.has(code), code).toBe(false)
+    }
+    // 目标句被完全改写，但五拍覆盖完整：仍应视为主线推进。
+    const rewrittenGoal = codes(`${title}${body}`, {
+      plan: { ...plan, goal: '一个正文完全没有逐字出现的目标表述' },
+    })
+    expect(rewrittenGoal.has('R-P-03')).toBe(false)
+    expect(rewrittenGoal.has('R-P-08')).toBe(false)
+  })
+
   it('…… 场景转场不算 R-P-02 缺失，Markdown --- 会记 R-F-01', () => {
     expect(codes(`${title}第一段足够长。\n\n……\n\n第二段足够长。`).has('R-P-02')).toBe(false)
     expect(codes(`${title}第一段足够长。\n\n---\n\n第二段足够长。`).has('R-F-01')).toBe(true)

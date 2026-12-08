@@ -688,6 +688,8 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         ),
       ).rejects.toMatchObject({ code: 'INK_GATE_BLOCKED' })
       expect(service.readChapter(root, 1).status).not.toBe('done')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(false)
     } finally {
       service.closeAll()
     }
@@ -869,6 +871,26 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         { op: 'address.upsert', from: '阿棠', to: '沈砚', term: '砚哥', evidence: '当众' },
       ])
       expect(fourth).toMatchObject({ factions: 1, powers: 1, addresses: 1 })
+
+      // 真实模型会把 since/weight 写成“三年前/高”；不能把 NaN 直接写进 NOT NULL 列。
+      service.applyLedgerDelta(root, 5, [
+        { op: 'faction.upsert', a: '甲', b: '乙', relation: '敌对', since: '三年前' },
+        {
+          op: 'foreshadow.upsert',
+          code: 'FS-TEXT',
+          title: '文本数值',
+          plantedChapter: '去年',
+          weight: '高',
+        },
+      ])
+      expect(
+        service.ledgerOverview(root).factions.find((item) => item.a === '甲' && item.b === '乙')
+          ?.since,
+      ).toBe(5)
+      expect(service.foreshadows(root).find((item) => item.code === 'FS-TEXT')).toMatchObject({
+        plantedChapter: 5,
+        weight: 1,
+      })
 
       expect(() =>
         service.applyLedgerDelta(root, 1, [{ op: 'entity.upsert', kind: '', name: '' }]),

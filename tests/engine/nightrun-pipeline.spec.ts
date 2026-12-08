@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import { countChars, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
   NightChapterPipeline,
   WorkspaceService,
@@ -665,7 +665,52 @@ describe('night chapter pipeline', () => {
     }
   })
 
-  it('P3 字数阻断不会被 P4 通过覆盖，并在结果里区分分数与门控', async () => {
+  it('P4 的 machineOverrides 会进入 P6 门控，放行启发式误报', async () => {
+    const { service, root, project } = setup()
+    try {
+      const badPlan = {
+        ...plan,
+        goal: '完全不同的主线目标',
+        obstacle: '完全不同的阻力',
+        hook: '完全不同的章末钩子',
+        beats: plan.beats.map((beat, index) => ({
+          goal: `虚构节拍${index + 1}`,
+          obstacle: `虚构阻力${index + 1}`,
+          turn: `虚构转折${index + 1}`,
+        })),
+      }
+      const overrideCodes = ['R-P-03', 'R-P-04', 'R-P-05', 'R-P-08']
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            review: {
+              ...review,
+              machineOverrides: overrideCodes.map((code) => ({
+                code,
+                reason: '人工核对正文后确认机检误报',
+                quote: QUOTE,
+              })),
+            },
+          }),
+          plan: badPlan,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      expect(outcome.blockingCodes).not.toContain('R-P-03')
+      const saved = service.readReview(root, 1)?.machineOverrides as
+        Array<{ code: string }> | undefined
+      expect(saved?.map((item) => item.code)).toEqual(expect.arrayContaining(overrideCodes))
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P3 字数阻断在 P4 前短路，不为一篇必然被拒的稿子支付评审', async () => {
     const { service, root, project } = setup()
     try {
       const settings = {
@@ -674,15 +719,86 @@ describe('night chapter pipeline', () => {
         wordsMax: 9500,
       }
       const longPlan = { ...plan, wordTarget: { min: 9000, max: 9500 } }
+      let reviewCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'review') reviewCalls += 1
+          return base.complete(request)
+        },
+      }
       const outcome = await new NightChapterPipeline(service).run(
         root,
-        { project, chapterNo: 1, attempt: 1, model: fakeModel(), plan: longPlan },
+        { project, chapterNo: 1, attempt: 1, model, plan: longPlan },
         settings,
       )
-      expect(outcome.scorePassed).toBe(true)
+      expect(reviewCalls).toBe(0)
+      expect(outcome.scorePassed).toBe(false)
+      expect(outcome.scoreAvailable).toBe(false)
       expect(outcome.gatePass).toBe(false)
       expect(outcome.blockingCodes).toContain('R-W-14')
+      expect(service.readReview(root, 1)).toBeNull()
       expect(service.issues(root, 1).map((issue) => issue.code)).toContain('R-W-14')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('初稿超字数时先做一次长度修复，再进入 P4', async () => {
+    const { service, root, project } = setup()
+    try {
+      const repairedBody = [
+        ...Array.from({ length: 12 }, (_, index) => `第${index + 1}段动作有推进。`),
+        '……',
+      ].join('\n\n')
+      const repaired = `# 第1章 雾\n\n${repairedBody}\n`
+      const prompts: string[] = []
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft') prompts.push(request.prompt)
+          if (request.purpose === 'draft' && request.prompt.includes('### current_text')) {
+            return { text: repaired, costCents: 1 }
+          }
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service)
+        .run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model,
+            plan: { ...plan, wordTarget: { min: 100, max: 120 } },
+            shouldStop: () => prompts.length >= 2,
+          },
+          service.projectSettings(root),
+        )
+        .catch((error: unknown) => error)
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1]).toContain('字数硬约束')
+      expect(outcome).toMatchObject({ code: 'INK_RUN_CANCELLED' })
+      const text = service.readChapter(root, 1).text
+      expect(countChars(text)).toBeGreaterThanOrEqual(100)
+      expect(countChars(text)).toBeLessThanOrEqual(120)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文首部重复纯文本标题会被清理', async () => {
+    const { service, root, project } = setup()
+    try {
+      const duplicated = `# 第1章 雾\n\n第1章 雾\n\n${DRAFT.split('\n').slice(2).join('\n')}`
+      await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel({ draft: duplicated }) },
+        service.projectSettings(root),
+      )
+      const text = service.readChapter(root, 1).text
+      expect(text.match(/第1章 雾/gu)).toHaveLength(1)
     } finally {
       service.closeAll()
     }
@@ -963,6 +1079,17 @@ describe('night chapter pipeline', () => {
     const sparse = parseReview(JSON.stringify({ scores: review.scores }))
     expect(sparse.issues).toEqual([])
     expect(sparse.proofs).toEqual([])
+    const withOverrides = parseReview(
+      JSON.stringify({
+        scores: review.scores,
+        issues: [],
+        proofs: [],
+        machineOverrides: [{ code: 'R-P-03', reason: '目标明确', quote: QUOTE }, {}],
+      }),
+    )
+    expect(withOverrides.machineOverrides).toEqual([
+      { code: 'R-P-03', reason: '目标明确', quote: QUOTE },
+    ])
   })
 
   it('无标题正文自动补标题，空 JSON 与非法 JSON 抛错', async () => {

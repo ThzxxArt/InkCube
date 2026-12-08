@@ -35,6 +35,7 @@ export interface ChapterPlanSnapshot {
   beats?: Array<{ goal: string; obstacle: string; turn: string }>
   pov?: string
   goal?: string
+  obstacle?: string
   hook?: string
 }
 
@@ -416,33 +417,110 @@ function sixShortParagraphs(text: string): boolean {
   return false
 }
 
+const PLAN_STOP_BIGRAMS = new Set([
+  '一个',
+  '一些',
+  '什么',
+  '这个',
+  '那个',
+  '自己',
+  '已经',
+  '没有',
+  '不能',
+  '可以',
+  '他们',
+  '我们',
+  '你们',
+  '就是',
+  '还是',
+  '因为',
+  '所以',
+  '但是',
+  '然后',
+  '现在',
+  '时候',
+  '如果',
+  '以及',
+  '并且',
+  '或者',
+  '起来',
+  '出来',
+  '进去',
+  '过来',
+  '下去',
+  '的时',
+  '的人',
+  '的事',
+  '一种',
+])
+
+function normalizePlanText(value: string): string {
+  return value.replace(/[\s，。！？、；：""''（）《》【】…—\-·,.!?;:()[\]]/gu, '')
+}
+
+/**
+ * 章卡短语与正文的匹配。
+ *
+ * 旧实现只拿前 4 个字做 includes：
+ * - “调出对话日志” vs 正文“调取对话日志”会误判；
+ * - “断电前，屏幕打出：欢迎回来” vs 正文结尾“欢迎回来”也会误判。
+ * 现在优先任意 4 字窗口，其次用去停用词后的双字覆盖率，既保留
+ * “必须真的写到章卡内容”的约束，又不会被同义改写误伤。
+ */
+function matchesPlanPhrase(text: string, phrase: string): boolean {
+  const compactText = normalizePlanText(text)
+  const compactPhrase = normalizePlanText(phrase)
+  if (!compactPhrase) return false
+  if (compactPhrase.length <= 4) return compactText.includes(compactPhrase)
+  for (let index = 0; index <= compactPhrase.length - 4; index += 1) {
+    if (compactText.includes(compactPhrase.slice(index, index + 4))) return true
+  }
+  const chars = [...compactPhrase]
+  const grams = [
+    ...new Set(chars.slice(0, -1).map((char, index) => `${char}${chars[index + 1]}`)),
+  ].filter((gram) => !PLAN_STOP_BIGRAMS.has(gram))
+  if (grams.length < 2) return compactText.includes(compactPhrase)
+  const hits = grams.filter((gram) => compactText.includes(gram)).length
+  return hits >= Math.max(2, Math.ceil(grams.length * 0.2))
+}
+
 function detectPlot(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const last = paragraphs(text).at(-1) ?? ''
   const hook = context.plan?.hook?.trim()
   const hasHook =
-    (hook &&
-      hook.length >= 2 &&
-      (last.includes(hook.slice(0, 4)) || text.slice(-300).includes(hook.slice(0, 4)))) ||
+    (hook && hook.length >= 2 && matchesPlanPhrase(text.slice(-400), hook)) ||
     HOOK_WORDS.some((word) => last.includes(word))
   if (!hasHook) out.push(finding('R-P-01', '章末无钩子'))
   // 场景转场统一用单独一行 ……；旧稿的 *** / --- 仍识别为转场，
   // 但会被 R-F-01 标记为 Markdown 残留。
   const sceneCount = text.split(/\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/u).length
   if (sceneCount < 2) out.push(finding('R-P-02', '场景数不足'))
+  const beats = context.plan?.beats ?? []
+  const coveredBeats =
+    beats.length === 0
+      ? 0
+      : beats.filter((beat) =>
+          [beat.goal, beat.obstacle, beat.turn].some(
+            (item) => item.trim().length > 0 && matchesPlanPhrase(text, item),
+          ),
+        ).length
+  const beatCoverage = beats.length > 0 ? coveredBeats / beats.length : 0
+  const beatsCovered = beats.length > 0 && beatCoverage >= 0.8
+  // 章卡节拍覆盖 ≥80% 已经证明主线在推进；此时再因“目标句没有逐字出现”
+  // 判 R-P-03/R-P-08 会把“改写但推进完整”的正文误杀。
   const goal = context.plan?.goal?.trim()
   const hasGoal =
-    (goal && goal.length >= 2 && text.includes(goal.slice(0, 4))) ||
-    GOAL_WORDS.some((word) => text.includes(word))
+    (goal && goal.length >= 2 && matchesPlanPhrase(text, goal)) ||
+    GOAL_WORDS.some((word) => text.includes(word)) ||
+    beatsCovered
   if (!hasGoal) out.push(finding('R-P-03', '主线零推进'))
-  if (!CONFLICT_WORDS.some((word) => text.includes(word))) out.push(finding('R-P-04', '冲突缺失'))
-  const beats = context.plan?.beats ?? []
-  if (beats.length > 0) {
-    const covered = beats.filter((beat) =>
-      [beat.goal, beat.obstacle, beat.turn].some((item) => text.includes(item.slice(0, 4))),
-    ).length
-    if (covered / beats.length < 0.8) out.push(finding('R-P-05', '节拍覆盖不足'))
-  }
+  const obstacle = context.plan?.obstacle?.trim()
+  const hasConflict =
+    CONFLICT_WORDS.some((word) => text.includes(word)) ||
+    Boolean(obstacle && obstacle.length >= 2 && matchesPlanPhrase(text, obstacle))
+  if (!hasConflict) out.push(finding('R-P-04', '冲突缺失'))
+  if (beats.length > 0 && !beatsCovered) out.push(finding('R-P-05', '节拍覆盖不足'))
   const dump = paragraphs(text).find(
     (paragraph) =>
       countChars(paragraph) > 300 && !/[“"「]/.test(paragraph) && !/[跑打走冲]/u.test(paragraph),
