@@ -259,6 +259,33 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('自动修订后的阶段是 P5，不是 P3', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveDraft(root, 1, DRAFT)
+      let stop = false
+      const run = new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 2,
+          model: fakeModel(),
+          shouldStop: () => stop,
+          onStage: (event) => {
+            if (event.stage === 'P5' && event.status === 'passed') stop = true
+          },
+        },
+        service.projectSettings(root),
+      )
+      await expect(run).rejects.toMatchObject({ code: 'INK_RUN_CANCELLED' })
+      expect(service.pipelineStatus(root, 1).stage).toBe('P5')
+      expect(service.readChapter(root, 1).status).toBe('P5')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('桌面端全流程：语义 P6 / 账本 P7 / 终审 P8 产物真实落盘', async () => {
     const { service, root, project } = setup()
     try {

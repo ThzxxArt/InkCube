@@ -53,11 +53,49 @@ describe('contribution registry', () => {
     registry.assertEmpty()
   })
 
+  it('手动 dispose 后不残留闭包，dispose 可重复调用', () => {
+    const registry = new ContributionRegistry()
+    const disposer = registry.registerTool(tool)
+    expect(registry.disposerCount()).toBe(1)
+    disposer()
+    expect(registry.disposerCount()).toBe(0)
+    expect(() => disposer()).not.toThrow()
+    expect(registry.disposerCount()).toBe(0)
+    registry.assertEmpty()
+  })
+
   it('重复注册被拒绝', () => {
     const registry = new ContributionRegistry()
     registry.registerTool(tool)
     expect(() => registry.registerTool(tool)).toThrow()
     registry.disposeAll()
+  })
+
+  it('空注册表 details 不产生伪造条目', () => {
+    const registry = new ContributionRegistry()
+    expect(registry.details()).toEqual({ tools: [], agents: [], gates: [], stages: [] })
+    registry.assertEmpty()
+  })
+
+  it('覆盖 disposer 可重复调用，且不会误删后注册的条目', () => {
+    const registry = new ContributionRegistry()
+    const agent = (title: string) => ({
+      id: 'continuity',
+      title,
+      modelRole: 'continuity',
+      allowedTools: [],
+      temperature: 0.2,
+      maxOutputTokens: 100,
+      budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 100 },
+    })
+    const first = registry.registerAgent(agent('旧'), 'ink-plugin-old')
+    registry.registerAgent(agent('新'), 'ink-plugin-new')
+    first()
+    expect(registry.getAgent('continuity')?.title).toBe('新')
+    expect(() => first()).not.toThrow()
+    expect(registry.getAgent('continuity')?.title).toBe('新')
+    registry.disposeAll()
+    registry.assertEmpty()
   })
 
   it('assertEmpty 在残留时抛错', () => {

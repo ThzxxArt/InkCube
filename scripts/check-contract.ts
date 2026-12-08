@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { PLUGIN_KINDS, STYLE_PACKS } from '@inkcube/contract'
 import { loadPluginManifest } from '@inkcube/kernel'
+import { NARRATIVE_RULES, RULE_CODES, RULE_CONSUMERS, RULE_GUIDANCE } from '@inkcube/rules'
 
 const root = resolve(import.meta.dirname, '..')
 const errors: string[] = []
@@ -134,6 +135,19 @@ else {
   if (entries.length !== 67) errors.push(`rulepack codes 应为 67，实际 ${entries.length}`)
   const blocking = entries.filter((entry) => entry.severity === 'blocking').length
   if (blocking !== 29) errors.push(`rulepack blocking 应为 29，实际 ${blocking}`)
+  const yamlCodes = Object.keys(codes as Record<string, unknown>).sort()
+  const tsCodes = RULE_CODES.map((code) => code.code).sort()
+  if (JSON.stringify(yamlCodes) !== JSON.stringify(tsCodes)) {
+    errors.push('rulepack YAML 与 RULE_CODES 不一致')
+  }
+  for (const code of yamlCodes) {
+    if (!RULE_GUIDANCE[code]) errors.push(`规则 ${code} 缺详细说明`)
+    if (!RULE_CONSUMERS[code]?.length) errors.push(`规则 ${code} 没有消费方`)
+    if (!RULE_CONSUMERS[code]?.includes('engine')) errors.push(`规则 ${code} 缺 engine 消费方`)
+  }
+}
+for (const rule of NARRATIVE_RULES) {
+  if (rule.consumers.length === 0) errors.push(`叙事规则 ${rule.id} 没有消费方`)
 }
 
 for (const schemaFile of readdirSync(resolve(root, 'resources/schemas'))) {

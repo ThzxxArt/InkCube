@@ -42,7 +42,7 @@ describe('plugin runtime context', () => {
         secrets: ['keychain://demo'],
         ui: { slots: ['drawer.cards'] },
       },
-      ['tool', 'stage'],
+      ['tool', 'stage', 'ui'],
     )
 
     const info = await loader.install(
@@ -104,7 +104,7 @@ describe('plugin runtime context', () => {
     })
     expect(wrongKind.status).toBe('failed')
     expect(wrongKind.error).toContain('kind 未声明 stage')
-    const wrongUi = await loader.install(manifest('ink-plugin-wrong-ui'), {
+    const wrongUi = await loader.install(manifest('ink-plugin-wrong-ui', {}, ['ui']), {
       apply(ctx) {
         ctx.registerUi('drawer.cards', { id: 'x', title: 'X', component: {} })
       },

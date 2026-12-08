@@ -76,6 +76,22 @@ describe('plugin lifecycle', () => {
     loader.assertNoResidue()
   })
 
+  it('未声明 ui kind 的插件不能注入 UI 插槽', async () => {
+    const loader = makeLoader(tempProject())
+    const info = await loader.install(
+      manifest('ink-plugin-ui-denied-01', { ui: { slots: ['drawer.cards'] } }, ['tool']),
+      {
+        apply(ctx) {
+          ctx.registerUi('drawer.cards', { id: 'card', title: 'Card', component: {} })
+        },
+      },
+    )
+    expect(info.status).toBe('failed')
+    expect(info.error).toContain('未声明 ui')
+    await loader.disposeAll()
+    loader.assertNoResidue()
+  })
+
   it('非 Error 抛出与 named apply 导出', async () => {
     const loader = makeLoader(tempProject())
     const stringFailure = await loader.install(manifest('ink-plugin-broken-02'), {

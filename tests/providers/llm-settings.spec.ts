@@ -220,6 +220,11 @@ describe('LLM settings migration', () => {
       maxOutput: 8000,
       supportsThinking: false,
     })
+    const largeDefault = applyModelOverrides(snapshot, [{ id: 'custom-large' }])
+    expect(largeDefault.models.find((model) => model.id === 'custom-large')).toMatchObject({
+      context: 1_000_000,
+      maxOutput: 384_000,
+    })
     expect(
       llmConfigured(
         {

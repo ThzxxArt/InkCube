@@ -325,7 +325,8 @@ export class NightChapterPipeline {
     // 自动修订与人工 P5 分开计数，稿件台才能显示“自动几轮 / 人工几轮”。
     if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
     const subjectHash = createHash('sha256').update(draft).digest('hex')
-    this.workspace.markStage(root, chapterNo, 'P3')
+    // 自动修订产物的阶段必须是 P5；继续写成 P3 会让重载/取消后的状态与事件不一致。
+    this.workspace.markStage(root, chapterNo, input.attempt > 1 ? 'P5' : 'P3')
     mark(input.attempt > 1 ? 'P5' : 'P3', 'passed', `${countChars(draft)} 字`)
     stopIfRequested()
 

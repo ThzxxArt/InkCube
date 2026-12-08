@@ -741,12 +741,14 @@ function mergeModelOverride(
 function newModelFromOverride(
   override: LlmModelOverride,
 ): ModelCapabilitySnapshot['models'][number] {
-  const context = override.context ?? 64_000
+  const context = override.context ?? 1_000_000
   const supportsThinking = override.supportsThinking ?? Boolean(override.reasoningEfforts?.length)
+  // 未显式给 maxOutput 时按“半个上下文 / 最多 384k”兜底，避免自定义模型又被 8k 卡死。
+  const defaultMaxOutput = Math.min(384_000, Math.floor(context / 2))
   return {
     id: override.id,
     context,
-    maxOutput: Math.min(override.maxOutput ?? 8_000, context),
+    maxOutput: Math.min(override.maxOutput ?? defaultMaxOutput, context),
     supportsTools: override.supportsTools ?? false,
     supportsJson: override.supportsJson ?? false,
     supportsThinking,

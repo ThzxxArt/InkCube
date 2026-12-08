@@ -6,6 +6,32 @@
 
 （暂无）
 
+## [0.1.19] - 2026-12-08
+
+### Fixed
+
+- **人工 P4 评审丢失机检维度**：人工 P4 现在和夜航一致，先计算机检分与命中，再与模型分数合并；机检维度（R-W-08/10/13/14/15）优先，修复“模型分够、机检分被忽略”的问题。
+- **人工 P6 覆盖机检结果**：`semanticCheck` 写入 `check.yaml` 时保留 `machine.total/hits`，不再用纯语义结果覆盖机检命中，避免 PG-15 误判。
+- **自动修订阶段错标**：夜航 attempt>1 的产物阶段写为 **P5**，不再落成 P3；取消/重载后的状态与 P5 事件一致。
+- **插件清单非法 semver 崩溃**：`engines.inkcube/node` 现在是合法 semver range 校验；非法宿主/Node 版本返回 `INK_PLUGIN_INCOMPATIBLE`，不再抛原生 TypeError。
+- **插件注册闭包泄漏**：`ContributionRegistry` 手动 disposer 调用后从内部数组移除；重复 dispose 不会误删后注册的贡献点。
+- **theme 插件误杀**：UI 注入现在允许 `kind: [ui]` 或 `kind: [theme]`；普通 tool/agent 插件仍禁止越权注入 UI 插槽。
+- **设置文件损坏**：应用设置改为临时文件 + rename 原子落盘，并保留 `.bak`；主文件损坏时回退备份，不再静默重置全部设置。
+- **插件市场地址非法**：设置保存与加载只接受 http(s) URL，`file://`/`javascript:` 等回落默认地址。
+- **自定义模型 8k 兜底**：新增模型未显式填 context/maxOutput 时按 1M 上下文 / 384k 输出（maxOutput 不超过上下文一半，最高 384k），不再默认 64k/8k。
+
+### Changed
+
+- **规则包闭环检查**：`check:contract` 现在同时校验 YAML 67 码与 TypeScript `RULE_CODES` 一致、每条码有详细说明与 `engine` 消费方、每条叙事规则至少一个消费方，防止规则包漂移/孤立规则。
+
+### Tests
+
+- 新增设置原子保存、备份恢复、非法 URL 回退测试。
+- 新增插件 semver range、theme UI 注入、注册表 disposer 泄漏与重复 dispose 测试。
+- 新增人工 P4 机检合并、P6 机检保留、自动修订 P5 阶段测试。
+- 新增规则包 YAML/TS 漂移与消费方闭合测试。
+- 测试基线：**587 个 Vitest / 74 文件**；覆盖率语句 95.98% / 分支 89.55% / 函数 97.65% / 行 97.11%；Chromium E2E 68 个；真实 Electron 4 个。
+
 ## [0.1.18] - 2026-12-08
 
 ### Added

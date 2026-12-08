@@ -154,7 +154,19 @@ const appSettings = z.object({
   reducedMotion: z.boolean(),
   language: z.enum(['zh-CN', 'en-US']),
   autoSave: z.boolean(),
-  pluginRegistryUrl: z.string().trim().min(1).max(2048),
+  pluginRegistryUrl: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine((value) => {
+      try {
+        const url = new URL(value)
+        return url.protocol === 'http:' || url.protocol === 'https:'
+      } catch {
+        return false
+      }
+    }, '插件市场地址必须是 http(s) URL'),
   devMode: z.boolean(),
   backupRetention: z.number().int().min(1).max(50),
   chapterBudgetCents: z.number().int().min(1).max(100_000_000),

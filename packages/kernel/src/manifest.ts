@@ -48,6 +48,11 @@ const permissionsSchema = z
   })
   .strict()
 
+const semverRangeSchema = z
+  .string()
+  .min(1)
+  .refine((value) => semver.validRange(value) !== null, '必须是合法 semver 范围')
+
 const manifestSchema = z
   .object({
     apiVersion: z.literal('inkcube/v1'),
@@ -71,8 +76,8 @@ const manifestSchema = z
     license: z.string().min(1).optional(),
     engines: z
       .object({
-        inkcube: z.string().min(1),
-        node: z.string().min(1),
+        inkcube: semverRangeSchema,
+        node: semverRangeSchema,
       })
       .strict(),
     entry: z
@@ -146,6 +151,12 @@ export function parsePluginManifest(
 
   const hostVersion = options.hostVersion ?? '0.1.0'
   const nodeVersion = options.nodeVersion ?? process.versions.node
+  if (semver.valid(hostVersion) === null) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `宿主版本非法：${hostVersion}`)
+  }
+  if (semver.valid(nodeVersion) === null) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `Node 版本非法：${nodeVersion}`)
+  }
   if (!semver.satisfies(hostVersion, manifest.engines.inkcube)) {
     throw new InkError(
       'INK_PLUGIN_INCOMPATIBLE',

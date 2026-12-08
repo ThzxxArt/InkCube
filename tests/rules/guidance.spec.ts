@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 import { SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
   DIMENSION_GUIDANCE,
@@ -63,6 +66,18 @@ describe('规则包详细说明层', () => {
       const consumers = RULE_CONSUMERS[code.code] ?? []
       expect(consumers.length, `${code.code} 没有消费方`).toBeGreaterThan(0)
       expect(consumers, `${code.code} 缺少机检引擎消费方`).toContain('engine')
+    }
+  })
+
+  it('YAML 规则包与 TypeScript 规则目录不漂移', () => {
+    const raw = parseYaml(
+      readFileSync(resolve(process.cwd(), 'resources/rulepacks/zh-base.rulepack.yaml'), 'utf8'),
+    ) as { codes?: Record<string, unknown> }
+    expect(raw.codes).toBeDefined()
+    expect(Object.keys(raw.codes!).sort()).toEqual(RULE_CODES.map((code) => code.code).sort())
+    for (const code of Object.keys(raw.codes!)) {
+      expect(RULE_GUIDANCE[code], `${code} 缺详细说明`).toBeDefined()
+      expect(RULE_CONSUMERS[code], `${code} 缺消费方`).toContain('engine')
     }
   })
 

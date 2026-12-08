@@ -316,15 +316,19 @@ export class ChapterStageService {
       budget: { textChars: chapter.text.length },
     })
     const review = groundReview(parseReview(response.text), chapter.text)
-    const total = computeScore(chapterNo, review.scores).total
+    // 与夜航 P4 对齐：机检维度优先，模型只负责 model/hybrid 维度与问题清单。
+    const scores = { ...review.scores, ...machine.dimensions }
+    const total = computeScore(chapterNo, scores).total
     this.workspace.saveReview(root, chapterNo, {
       schema: 'inkcube/review@1',
       chapter: chapterNo,
       subjectHash: chapter.contentHash ?? '',
-      scores: review.scores,
+      modelScores: review.scores,
+      scores,
       total,
       issues: review.issues,
       proofs: review.proofs,
+      machine: { dimensions: machine.dimensions, hits: machine.hits },
     })
     const report = this.workspace.submitStage(root, chapterNo, 'P4', chapter.text)
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P4')
@@ -426,8 +430,21 @@ export class ChapterStageService {
       schema: 'inkcube/check@1',
       chapter: chapterNo,
       subjectHash: chapter.contentHash ?? '',
+      // 语义检查不能覆盖掉 P6 机检结果；否则 PG-15 会误以为本章没有机检命中。
+      machine: {
+        total: machine.findings.length,
+        hits: machine.findings.map((finding) => ({
+          code: finding.code,
+          severity: finding.severity,
+          count: 1,
+        })),
+      },
       semantic,
-      verdict: semantic.every((item) => item.pass) ? 'pass' : 'fail',
+      verdict:
+        semantic.some((item) => !item.pass) ||
+        machine.findings.some((finding) => finding.severity === 'blocking')
+          ? 'fail'
+          : 'pass',
       checkedAt: new Date().toISOString(),
     })
     const report = this.workspace.submitStage(root, chapterNo, 'P6', chapter.text)

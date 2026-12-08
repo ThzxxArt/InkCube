@@ -480,6 +480,8 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(result.report.pass).toBe(true)
       expect(service.readChapter(root, 1).status).toBe('P4')
       expect(service.readReview(root, 1)?.total).toBe(result.total)
+      expect(service.readReview(root, 1)?.modelScores).toBeDefined()
+      expect(service.readReview(root, 1)?.machine).toBeDefined()
       service.saveDraft(root, 2, '')
       await expect(
         stages.review(root, project, 2, fakeModel({ review: reviewPayload })),
@@ -841,6 +843,39 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(report.blocking.some((finding) => finding.code === 'SEM-01')).toBe(true)
       expect(service.readCheck(root, 1)?.semantic).toEqual([
         { id: 'SEM-01', pass: false, note: '人物状态冲突' },
+      ])
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P6 语义检查保留机检命中，不覆盖 check 文件', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveReview(root, 1, {
+        scores: Object.fromEntries(
+          SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+        ),
+        issues: [],
+        proofs: [],
+      })
+      service.markStage(root, 1, 'P4')
+      const result = await new ChapterStageService(service).semanticCheck(
+        root,
+        project,
+        1,
+        fakeModel({ semantic: semanticPayload }),
+      )
+      expect(result.issues).toBe(0)
+      const check = service.readCheck(root, 1)
+      expect(check?.machine).toBeDefined()
+      expect(check?.semantic).toHaveLength(5)
+      expect((check?.semantic as Array<{ id: string }>).map((item) => item.id)).toEqual([
+        'SEM-01',
+        'SEM-02',
+        'SEM-03',
+        'SEM-04',
+        'SEM-05',
       ])
     } finally {
       service.closeAll()

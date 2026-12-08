@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 import type { AppSettings } from '@inkcube/contract'
 
@@ -21,21 +29,62 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   unattendedMode: false,
 }
 
-export function loadAppSettings(path: string): AppSettings {
-  if (!existsSync(path)) return { ...DEFAULT_APP_SETTINGS }
+function readSettingsFile(path: string): AppSettings | null {
+  if (!existsSync(path)) return null
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<AppSettings>
     return normalizeSettings(raw)
   } catch {
-    return { ...DEFAULT_APP_SETTINGS }
+    return null
   }
+}
+
+export function loadAppSettings(path: string): AppSettings {
+  // 主文件损坏时回退到上一次成功写入的备份；两者都不可用才使用默认值。
+  return readSettingsFile(path) ?? readSettingsFile(`${path}.bak`) ?? { ...DEFAULT_APP_SETTINGS }
 }
 
 export function saveAppSettings(path: string, settings: AppSettings): AppSettings {
   const normalized = normalizeSettings(settings)
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(normalized, null, 2), 'utf8')
+  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(temporary, JSON.stringify(normalized, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  })
+  try {
+    // 备份失败不应阻塞本次保存；主文件仍通过原子替换落盘。
+    try {
+      if (existsSync(path)) copyFileSync(path, `${path}.bak`)
+    } catch {
+      // 忽略备份错误
+    }
+    try {
+      renameSync(temporary, path)
+    } catch {
+      // 某些平台不允许 rename 覆盖现有文件，退化为复制 + 清理临时文件。
+      copyFileSync(temporary, path)
+      rmSync(temporary, { force: true })
+    }
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
   return normalized
+}
+
+function normalizeRegistryUrl(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  const trimmed = value.trim()
+  if (!trimmed) return DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? trimmed
+      : DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  } catch {
+    return DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  }
 }
 
 function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
@@ -74,10 +123,7 @@ function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
     reducedMotion: raw.reducedMotion === true,
     language,
     autoSave: raw.autoSave !== false,
-    pluginRegistryUrl:
-      typeof raw.pluginRegistryUrl === 'string' && raw.pluginRegistryUrl.trim()
-        ? raw.pluginRegistryUrl.trim()
-        : DEFAULT_APP_SETTINGS.pluginRegistryUrl,
+    pluginRegistryUrl: normalizeRegistryUrl(raw.pluginRegistryUrl),
     devMode: raw.devMode === true,
     backupRetention,
     chapterBudgetCents: cents(raw.chapterBudgetCents, DEFAULT_APP_SETTINGS.chapterBudgetCents),

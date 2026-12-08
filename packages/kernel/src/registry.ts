@@ -18,7 +18,6 @@ export interface ContributionSnapshot {
 interface RegistrySlot<T> {
   value: T
   pluginId: string
-  overrides: string[]
 }
 
 interface OverrideEntry<T> {
@@ -69,6 +68,7 @@ export class ContributionRegistry {
     this.ui.set(key, { slot, contribution, pluginId })
     const disposer = (): void => {
       this.ui.delete(key)
+      this.forgetDisposer(disposer)
     }
     this.disposers.push(disposer)
     return disposer
@@ -120,7 +120,6 @@ export class ContributionRegistry {
         id,
         title: title(slot.value),
         pluginId: slot.pluginId,
-        ...(slot.overrides.length ? { overrides: [...slot.overrides] } : {}),
       }))
     const overrideEntries = <T>(map: Map<string, OverrideSlot<T>>, title: (value: T) => string) =>
       [...map.entries()].map(([id, slot]) => {
@@ -162,6 +161,11 @@ export class ContributionRegistry {
     }
   }
 
+  /** 仅用于生命周期测试：手动 dispose 后不应继续在数组中保留闭包。 */
+  disposerCount(): number {
+    return this.disposers.length
+  }
+
   assertEmpty(): void {
     const snapshot = this.snapshot()
     if (Object.values(snapshot).some((count) => count !== 0)) {
@@ -187,14 +191,20 @@ export class ContributionRegistry {
     label: string,
   ): () => void {
     if (map.has(key)) throw new Error(`贡献点重复：${label}`)
-    map.set(key, { value, pluginId, overrides: [] })
+    map.set(key, { value, pluginId })
     const disposer = (): void => {
+      this.forgetDisposer(disposer)
       const current = map.get(key)
       if (current?.value !== value || current.pluginId !== pluginId) return
       map.delete(key)
     }
     this.disposers.push(disposer)
     return disposer
+  }
+
+  private forgetDisposer(disposer: () => void): void {
+    const index = this.disposers.indexOf(disposer)
+    if (index >= 0) this.disposers.splice(index, 1)
   }
 
   private registerOverride<T>(
@@ -208,6 +218,7 @@ export class ContributionRegistry {
     slot.history = [...new Set([...slot.history, pluginId])]
     map.set(key, slot)
     const disposer = (): void => {
+      this.forgetDisposer(disposer)
       const current = map.get(key)
       if (!current) return
       const index = current.entries.findIndex(

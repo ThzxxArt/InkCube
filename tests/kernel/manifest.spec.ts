@@ -47,6 +47,18 @@ describe('plugin manifest', () => {
     expect(() => parsePluginManifest({ ...manifest(), kind: [] })).toThrow(InkError)
   })
 
+  it('拒绝非法 semver 范围，不抛原生 TypeError', () => {
+    expect(() =>
+      parsePluginManifest({
+        ...manifest(),
+        engines: { inkcube: 'not-a-range', node: '>=24.9.0' },
+      }),
+    ).toThrow(InkError)
+    expect(() =>
+      parsePluginManifest(manifest(), { hostVersion: 'dev', nodeVersion: '24.9.0' }),
+    ).toThrow(InkError)
+  })
+
   it('拒绝不兼容的宿主 / Node 版本', () => {
     expect(() =>
       parsePluginManifest(manifest(), { hostVersion: '9.0.0', nodeVersion: '24.9.0' }),

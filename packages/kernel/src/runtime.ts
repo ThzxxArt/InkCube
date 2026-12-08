@@ -99,6 +99,10 @@ export class PluginContextImpl implements PluginContext {
     slot: Parameters<PluginContext['registerUi']>[0],
     contribution: Parameters<PluginContext['registerUi']>[1],
   ): void {
+    // theme 插件通过 UI 贡献点注入 token，不要求再声明一个 ui kind。
+    if (!this.manifest.kind.includes('ui') && !this.manifest.kind.includes('theme')) {
+      throw new Error('插件清单 kind 未声明 ui/theme，拒绝注册 UI 插槽')
+    }
     if (!(this.manifest.permissions.ui?.slots ?? []).includes(slot)) {
       throw new Error(`插件未获授权注入 UI 插槽：${slot}`)
     }
