@@ -1,6 +1,7 @@
 import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { DataChangedEvent, DataScope, PipelineProgressEvent } from '@inkcube/contract'
+import { useRuntimeStore } from './runtime'
 
 const SCOPES: DataScope[] = [
   'project',
@@ -14,6 +15,7 @@ const SCOPES: DataScope[] = [
   'checkpoint',
   'plugins',
   'settings',
+  'runtime',
 ]
 
 function initialVersions(): Record<DataScope, number> {
@@ -21,6 +23,7 @@ function initialVersions(): Record<DataScope, number> {
 }
 
 export const useSyncStore = defineStore('sync', () => {
+  const runtime = useRuntimeStore()
   const versions = reactive<Record<DataScope, number>>(initialVersions())
   const versionsByProject = reactive<Record<string, Record<DataScope, number>>>({})
   const pipelineByChapter = reactive<Record<string, PipelineProgressEvent>>({})
@@ -67,6 +70,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   function isBusy(projectId?: string): boolean {
+    if (runtime.isRunning(projectId)) return true
     return Object.values(pipelineByChapter).some(
       (event) =>
         event.status === 'running' && (projectId === undefined || event.projectId === projectId),

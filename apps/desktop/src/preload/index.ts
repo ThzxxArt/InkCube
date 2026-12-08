@@ -6,6 +6,9 @@ const api: InkBridge = {
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
   },
+  runtime: {
+    snapshot: () => ipcRenderer.invoke(IPC_CHANNELS.runtimeSnapshot),
+  },
   model: {
     onActivity: (listener) => {
       const handler = (_event: unknown, activity: Parameters<typeof listener>[0]): void =>

@@ -238,6 +238,12 @@ export const test = base.extend({
             platform: 'linux',
           }),
         },
+        runtime: {
+          snapshot: async () => {
+            const state = window as unknown as { __runtimeOperations?: unknown[] }
+            return { operations: state.__runtimeOperations ?? [], at: now }
+          },
+        },
         model: {
           onActivity: (listener: (activity: unknown) => void) => {
             ;(
@@ -1147,7 +1153,13 @@ export const test = base.extend({
           },
           rollback: async () => undefined,
         },
-        run: { cancel: async () => undefined, replay: async () => 'run' },
+        run: {
+          cancel: async (runId: string) => {
+            const state = window as unknown as { __cancelledRuns?: string[] }
+            state.__cancelledRuns = [...(state.__cancelledRuns ?? []), runId]
+          },
+          replay: async () => 'run',
+        },
         events: { subscribe: async () => ({ events: [] }) },
         fs: {
           pickDirectory: async () => '/tmp/inkcube-demo',

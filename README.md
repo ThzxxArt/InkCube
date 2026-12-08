@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-551%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-552%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.82%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.13-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.14-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.13**：多项目工作台——顶栏项目切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目切换保留当前区块并刷新数据，不再串书。写锁从全局收敛到项目级：A 书生成时 B 书仍可保存、生成与夜航；每日预算改为全部项目合计。三平台安装包由 CI 原生构建。它不是“一键出书机”，而是把长篇小说创作过程工程化的本地工作台。
+> **正式发行版 · v0.1.14**：流水线运行任务可恢复——主进程 `runtime.snapshot` 暴露后台章节/阶段/蓝图/夜航，窗口重载后顶栏、书架、项目切换器与夜航面板自动恢复；切换器可直接中止任意项目任务。单章任务只锁本章，其他章节仍可保存草稿。真实 `deepseek-flash` 已完成单章归档、双项目并行归档与取消恢复。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -109,7 +109,8 @@
 - **兜底轮询**：阶段运行中 5 秒兜底刷新，空闲 20 秒；推送是主路径，轮询只做断线保险。
 - **自动修订可配**：设置页可调 0–5 轮，总尝试次数 = 轮数 + 1；人工 P5 修订仍保留 3 轮硬上限。
 - **可选无人值守**：开启后自动通过 G-B 蓝图确认与 G-C 归档抽查，配合“生成这一章/夜航”即可不逐阶段人工点击；闸门失败仍会停下，不会无限重试。
-- **项目级写锁**：整章生成、人工阶段、夜航、蓝图按 `projectId` 互斥，不同项目可并行；A 书后台运行时 B 书仍可保存与生成。插件安装/导出全部等全局写操作仍要求无运行任务。
+- **项目级写锁**：整章生成、人工阶段、夜航、蓝图按 `projectId` 互斥，不同项目可并行；A 书后台运行时 B 书仍可保存与生成。单章任务只锁本章，其他章节仍可存草稿；插件安装/导出全部等全局写操作仍要求无运行任务。
+- **运行任务快照**：主进程 `runtime.snapshot` 暴露后台章节/阶段/蓝图/夜航；窗口重载、项目切换后顶栏、书架、切换器与夜航面板恢复状态，并可直接中止。
 - **项目切换不串书**：顶栏切换器保留当前区块并重载新项目数据；详情、质量、轨迹请求带令牌，旧响应不会覆盖新项目；稿件台切书前先把草稿写回原书。
 - **跨项目日预算**：每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核。
 - **协作式中止**：单章生成第一次点中止只登记请求，当前 P 阶段完成并落盘后在阶段边界停下；再次点击才强制中止。P9 归档一旦开始会完成，避免半归档。
@@ -266,7 +267,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
 | 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
 | 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
-| 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计 |
+| 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -316,9 +317,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（551 个 / 70 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（552 个 / 70 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（60 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（62 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -380,13 +381,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **551 个测试 / 70 个文件**，全部通过 |
+| Vitest | **552 个测试 / 70 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.82%** / 分支 **89.05%** / 函数 **97.37%** / 行 **96.96%** |
-| Chromium E2E | **60 个**（47 交互 + 13 视觉基线） |
+| Chromium E2E | **62 个**（49 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.14 流水线运行任务恢复（2026-12-08）：**
+
+- **运行任务快照**：主进程 `runtime.snapshot` 暴露后台章节/阶段/蓝图/夜航；窗口重载后顶栏、书架、切换器与夜航面板恢复状态。
+- **后台任务区**：项目切换器列出全部运行任务，可直接中止；不再需要先切回对应项目。
+- **写锁边界**：单章生成/阶段只锁本章，其他章节仍可保存草稿；夜航/蓝图仍锁全书；修复 `pipelineSubmit` 误释放阶段锁。
+- **重载恢复**：章节任务恢复为只读+可中止；夜航恢复为本项目/其他项目提示；任务结束后锁释放、草稿保存恢复。
+- **发送隔离**：窗口销毁或发送失败不会中断模型调用与归档落盘。
+- **真实 DeepSeek**：`deepseek-flash` 单章归档 110.5 分；双项目并行 114.5 / 117.5 分、最大并发 2；P3 取消后锁释放且草稿可保存。
+- **测试**：552 个 Vitest / 70 文件；62 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.82% / 89.05% / 97.37% / 96.96%。
 
 **v0.1.13 多项目工作台（2026-12-08）：**
 
@@ -528,7 +539,7 @@ inkcube/
 
 | 文档 | 回答什么问题 |
 | --- | --- |
-| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（99 FR / 41 NFR / 12 AC） |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 41 NFR / 13 AC） |
 | [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / “墨与光”视觉系统） |
 | [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
 | [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码 |
@@ -551,7 +562,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.13** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.14** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

@@ -6,6 +6,36 @@
 
 （暂无）
 
+## [0.1.14] - 2026-12-08
+
+### Added
+
+- **运行任务快照**：主进程通过 `runtime.snapshot` 暴露当前项目任务（取消键、类型、章节、开始时间）；渲染进程启动/重载后恢复顶栏运行条、书架与切换器标记。
+- **后台任务区**：项目切换器列出所有运行中的项目任务，可直接中止；夜航面板可识别本项目/其他项目的后台夜航。
+- **跨章节草稿保存**：单章生成/阶段任务只锁本章，其他章节仍可保存草稿；夜航/蓝图仍锁全书。
+
+### Changed
+
+- **运行状态判定**：`sync.isBusy` 合并主进程快照与 pipeline 事件；稿件台、阶段按钮、自动保存与 P3/P5 落盘统一使用。
+- **稿件台只读边界**：按当前任务章节判断编辑器只读，不再整本书一律只读。
+- **渲染层发送隔离**：模型活动、数据变更、流水线进度与夜航进度统一走安全发送，窗口销毁或发送失败不会反向中断落盘。
+- **项目切换器任务取消**：中止按钮直接使用快照里的操作键，重载后仍可用。
+
+### Fixed
+
+- 修复 `pipelineSubmit` 校验失败时可能误释放已有阶段锁。
+- 修复窗口重载后看不到后台章节生成/夜航、无法取消的问题。
+- 修复单章生成时其他章节自动保存被项目锁误拒绝。
+- 修复夜航面板在重载后允许再次点击开始、但主进程拒绝的问题。
+- 修复稿件台在后台任务期间仍允许编辑并触发保存失败的问题。
+
+### Tests
+
+- 新增运行锁元数据、跨章节草稿判定、IPC 快照参数校验。
+- 新增 E2E：重载恢复章节任务、恢复夜航任务、任务区中止、1024 宽度不溢出（沿用）。
+- 真实 DeepSeek `deepseek-flash` 回归：目录 / 非流式 / 流式连通；单项目真实 P0–P9 归档 110.5 分；双项目并行归档 114.5 / 117.5 分，最大并发 2；P3 阶段取消后锁释放且草稿可保存。
+- 测试基线：**552 个 Vitest / 70 文件**；**62 个 Chromium E2E**（49 交互 + 13 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.82% / 分支 89.05% / 函数 97.37% / 行 96.96%。
+
 ## [0.1.13] - 2026-12-08
 
 ### Added
@@ -480,7 +510,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.14
 [0.1.13]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.13
 [0.1.12]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.12
 [0.1.11]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.11

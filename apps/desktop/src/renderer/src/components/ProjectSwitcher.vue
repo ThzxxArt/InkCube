@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NInput, NTag } from 'naive-ui'
+import { NInput, NTag, useMessage } from 'naive-ui'
 import type { InputInst } from 'naive-ui'
-import type { ProjectSummary } from '@inkcube/contract'
+import type { ProjectSummary, RuntimeOperation } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
+import { useRuntimeStore } from '@/stores/runtime'
 import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
 
 const route = useRoute()
 const router = useRouter()
+const message = useMessage()
 const store = useProjectStore()
+const runtimeStore = useRuntimeStore()
 const sync = useSyncStore()
 const ui = useUiStore()
 const query = ref('')
+const cancellingKey = ref('')
 const root = ref<HTMLElement | null>(null)
 const inputRef = ref<InputInst | null>(null)
 
@@ -25,6 +29,33 @@ const open = computed({
 })
 const active = computed(() => store.activeProject)
 const runningCount = computed(() => store.projects.filter((item) => sync.isBusy(item.id)).length)
+const tasks = computed(() =>
+  runtimeStore.operations.map((operation) => ({
+    ...operation,
+    title:
+      store.projects.find((project) => project.id === operation.projectId)?.title ?? '未知项目',
+  })),
+)
+
+function taskLabel(operation: RuntimeOperation & { title: string }): string {
+  return `${operation.title} · ${operation.label}${
+    operation.chapterNo ? ` · 第 ${operation.chapterNo} 章` : ''
+  }`
+}
+
+async function cancelTask(operation: RuntimeOperation): Promise<void> {
+  if (cancellingKey.value) return
+  cancellingKey.value = operation.key
+  try {
+    await runtimeStore.cancel(operation.key)
+    message.info(`已请求中止：${operation.label}；当前阶段完成后停下`)
+    await runtimeStore.refresh(true)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    cancellingKey.value = ''
+  }
+}
 
 const projects = computed(() => {
   const keyword = query.value.trim().toLowerCase()
@@ -156,6 +187,23 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         @keydown.esc="close"
         @keydown.enter.prevent="chooseFirst"
       />
+      <div v-if="tasks.length" class="project-switcher-tasks">
+        <div class="project-switcher-task-head">
+          <span>后台任务</span>
+          <span class="ink-muted">{{ tasks.length }} 个</span>
+        </div>
+        <div v-for="task in tasks" :key="task.key" class="project-switcher-task">
+          <span :title="taskLabel(task)">{{ taskLabel(task) }}</span>
+          <button
+            type="button"
+            class="shelf-action"
+            :disabled="cancellingKey === task.key"
+            @click.stop="cancelTask(task)"
+          >
+            {{ cancellingKey === task.key ? '请求中…' : '中止' }}
+          </button>
+        </div>
+      </div>
       <div class="project-switcher-list">
         <button
           v-for="project in projects"

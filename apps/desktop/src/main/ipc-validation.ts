@@ -240,6 +240,7 @@ const exportRequest = z.object({
 
 const noArgs = new Set<string>([
   IPC_CHANNELS.appInfo,
+  IPC_CHANNELS.runtimeSnapshot,
   IPC_CHANNELS.projectList,
   IPC_CHANNELS.pluginsList,
   IPC_CHANNELS.pluginsRuntime,

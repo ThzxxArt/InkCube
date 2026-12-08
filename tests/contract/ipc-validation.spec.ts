@@ -102,11 +102,13 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P99'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.styleProfile, ['unknown-style'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.appInfo, ['unexpected'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.runtimeSnapshot, ['unexpected'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.settingsSave, [{ theme: 'neon' }])).toThrow(InkError)
   })
 
   it('可选尾参缺失时按 undefined 处理', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.projectSample, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.runtimeSnapshot, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsAudit, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.traceReplay, [projectId, 'run-1'])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.dataMaintain, [projectId])).not.toThrow()

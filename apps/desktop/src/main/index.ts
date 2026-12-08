@@ -93,6 +93,7 @@ import {
   type ProjectSummary,
   type RecoveryStatus,
   type RunEvent,
+  type RuntimeSnapshot,
   type SecretStatus,
   type Stage,
   type StylePackId,
@@ -145,7 +146,8 @@ import {
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
 import { validateIpcArgs } from './ipc-validation'
-import { ProjectOperationLocks } from './operation-locks'
+import { ProjectOperationLocks, allowsDraftSaveWhileActive } from './operation-locks'
+import type { ProjectOperationKind, ProjectOperationMeta } from './operation-locks'
 
 let workspace: WorkspaceService
 let secrets: SecretService
@@ -186,6 +188,34 @@ function globalDayRemainingCents(): number {
   return Math.max(0, appSettings.dayBudgetCents - workspace.globalTodayCostCents())
 }
 
+function beginProjectOperation(
+  projectId: string,
+  kind: ProjectOperationKind,
+  meta: ProjectOperationMeta,
+): void {
+  operationLocks.begin(projectId, kind, meta)
+  broadcastDataChanged('ink:runtime:changed', [projectId, meta.chapterNo], null)
+}
+
+function endProjectOperation(projectId: string, kind: ProjectOperationKind): void {
+  if (!operationLocks.end(projectId, kind)) return
+  broadcastDataChanged('ink:runtime:changed', [projectId], null)
+}
+
+function runtimeSnapshot(): RuntimeSnapshot {
+  return {
+    operations: operationLocks.entries().map(({ projectId, operation }) => ({
+      key: operation.key,
+      projectId,
+      kind: operation.kind,
+      label: operation.label,
+      ...(operation.chapterNo !== undefined ? { chapterNo: operation.chapterNo } : {}),
+      startedAt: new Date(operation.startedAt).toISOString(),
+    })),
+    at: new Date().toISOString(),
+  }
+}
+
 /** 自动化系统测试用：原生确认框无人可点，统一走可注入的确认函数。 */
 async function confirmAction(options: Electron.MessageBoxOptions): Promise<boolean> {
   if (automationMode) return true
@@ -200,9 +230,18 @@ interface NightModelHooks {
   onDelta?: (event: ModelDeltaEvent) => void
 }
 
-function sendModelActivity(activity: ModelActivity): void {
+function sendToRenderer(channel: string, ...args: unknown[]): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
-  mainWindow.webContents.send(IPC_CHANNELS.modelActivity, activity)
+  try {
+    mainWindow.webContents.send(channel, ...args)
+  } catch (error) {
+    // 窗口关闭/重载瞬间发送广播不能反过来中断正在落盘的流水线。
+    console.error(`[inkcube] renderer send failed: ${channel}`, error)
+  }
+}
+
+function sendModelActivity(activity: ModelActivity): void {
+  sendToRenderer(IPC_CHANNELS.modelActivity, activity)
 }
 
 const MUTATING_CHANNELS = new Set<string>([
@@ -337,6 +376,10 @@ function mutationConflict(channel: string, args: unknown[]): InkError | null {
   if (projectId) {
     const active = operationLocks.get(projectId)
     if (!active) return null
+    if (channel === IPC_CHANNELS.chapterSaveDraft) {
+      const chapterNo = typeof args[1] === 'number' ? args[1] : undefined
+      if (allowsDraftSaveWhileActive(active, chapterNo)) return null
+    }
     return new InkError(
       'INK_PIPE_ALREADY_RUNNING',
       `这本书的${active.label}正在运行；请等待完成或先中止，再执行写操作`,
@@ -354,6 +397,7 @@ function mutationConflict(channel: string, args: unknown[]): InkError | null {
 
 function scopesForChannel(channel: string): DataScope[] {
   if (channel === 'ink:model:cost') return ['cost']
+  if (channel.startsWith('ink:runtime:')) return ['runtime', 'pipeline']
   if (channel.startsWith('ink:project:')) return ['project']
   if (channel.startsWith('ink:chapter:')) {
     return ['chapter', 'quality', 'outline', 'worldbook', 'project', 'pipeline', 'cost', 'trace']
@@ -429,7 +473,7 @@ function broadcastDataChanged(channel: string, args: unknown[], result: unknown)
     ...context,
     at: new Date().toISOString(),
   }
-  mainWindow.webContents.send(IPC_CHANNELS.dataChanged, event)
+  sendToRenderer(IPC_CHANNELS.dataChanged, event)
 }
 
 function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
@@ -439,7 +483,7 @@ function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
     ...event,
     at: new Date().toISOString(),
   }
-  mainWindow.webContents.send(IPC_CHANNELS.pipelineProgress, payload)
+  sendToRenderer(IPC_CHANNELS.pipelineProgress, payload)
   // 初稿/章卡/评审/语义/账本/摘要/归档都会改变页面数据；只走灯带会让
   // 夜航中的大纲、世界书与质量台一直到整轮结束才刷新。
   const dataStages: string[] = ['P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']
@@ -1916,7 +1960,10 @@ async function runBlueprint(
   request: BlueprintRequest,
 ): Promise<BlueprintReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'blueprint')
+  beginProjectOperation(projectId, 'blueprint', {
+    key: `blueprint:${projectId}`,
+    chapterNo: 1,
+  })
   const operationKey = `blueprint:${projectId}`
   const operation = new AbortController()
   const activity = new ModelActivityReporter('blueprint', projectId, 1, sendModelActivity)
@@ -1992,7 +2039,7 @@ async function runBlueprint(
       tags: request.tags ?? meta?.tags,
       preserveEdits: request.preserveEdits,
       onProgress: (message) => {
-        mainWindow?.webContents.send(IPC_CHANNELS.blueprintProgress, message)
+        sendToRenderer(IPC_CHANNELS.blueprintProgress, message)
         activity.stage(message)
         const stage: PipelineStage | null = message.startsWith('P1')
           ? 'P1'
@@ -2038,7 +2085,7 @@ async function runBlueprint(
     throw error
   } finally {
     activeOperationControllers.delete(operationKey)
-    operationLocks.end(projectId, 'blueprint')
+    endProjectOperation(projectId, 'blueprint')
   }
 }
 
@@ -2048,7 +2095,10 @@ async function generateChapter(
   request: ChapterGenerateRequest,
 ): Promise<ChapterGenerateReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'chapter')
+  beginProjectOperation(projectId, 'chapter', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   const operationKey = `chapter:${projectId}:${chapterNo}`
   const operation = new AbortController()
   const activity = new ModelActivityReporter('chapter', projectId, chapterNo, sendModelActivity)
@@ -2151,7 +2201,7 @@ async function generateChapter(
         onStage,
         shouldStop: () => cancelRequests.has(operationKey),
         onProgress: (message) => {
-          mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+          sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
           activity.stage(message)
         },
       },
@@ -2177,7 +2227,7 @@ async function generateChapter(
           onStage,
           shouldStop: () => cancelRequests.has(operationKey),
           onProgress: (message) => {
-            mainWindow?.webContents.send(IPC_CHANNELS.chapterGenerateProgress, message)
+            sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
             activity.stage(message)
           },
         },
@@ -2221,7 +2271,7 @@ async function generateChapter(
   } finally {
     cancelRequests.delete(operationKey)
     activeOperationControllers.delete(operationKey)
-    operationLocks.end(projectId, 'chapter')
+    endProjectOperation(projectId, 'chapter')
   }
 }
 
@@ -2520,7 +2570,10 @@ async function reviseChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2544,7 +2597,7 @@ async function reviseChapter(
       ),
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2554,7 +2607,10 @@ async function suggestChapter(
   request: ChapterReviseRequest,
 ): Promise<ChapterReviseReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2578,7 +2634,7 @@ async function suggestChapter(
       ),
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2588,7 +2644,10 @@ async function reviewChapter(
   request: ChapterReviewRequest,
 ): Promise<ChapterReviewReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2619,7 +2678,7 @@ async function reviewChapter(
       (result) => result.report.pass,
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2629,7 +2688,10 @@ async function worldPlanChapter(
   request: ChapterWorldPlanRequest,
 ): Promise<ChapterWorldPlanReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2660,7 +2722,7 @@ async function worldPlanChapter(
       (result) => result.report.pass,
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2670,7 +2732,10 @@ async function semanticCheckChapter(
   request: ChapterSemanticRequest,
 ): Promise<ChapterSemanticReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -2701,23 +2766,29 @@ async function semanticCheckChapter(
       (result) => result.report.pass,
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
 async function applyChapterRevision(projectId: string, chapterNo: number, text: string) {
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     return await runWithStage(projectId, chapterNo, 'P5', '应用修订', async () =>
       new ChapterStageService(workspace).applyRevision(rootFor(projectId), chapterNo, text),
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
 async function checkChapter(projectId: string, chapterNo: number): Promise<GateReport> {
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     return await runWithStage(
       projectId,
@@ -2728,7 +2799,7 @@ async function checkChapter(projectId: string, chapterNo: number): Promise<GateR
       (result) => result.pass,
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2738,7 +2809,10 @@ async function syncChapterLedger(
   request: ChapterLedgerRequest,
 ): Promise<ChapterLedgerReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2769,7 +2843,7 @@ async function syncChapterLedger(
       (result) => result.report.pass,
     )
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2779,7 +2853,10 @@ async function finalizeChapter(
   request: ChapterFinalizeRequest,
 ): Promise<ChapterFinalizeReport> {
   const apiKey = requireLlmApiKey()
-  operationLocks.begin(projectId, 'stage')
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
   try {
     const root = rootFor(projectId)
     const project = requireProject(projectId)
@@ -2820,7 +2897,7 @@ async function finalizeChapter(
     })
     return result
   } finally {
-    operationLocks.end(projectId, 'stage')
+    endProjectOperation(projectId, 'stage')
   }
 }
 
@@ -2836,7 +2913,10 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
       '夜航正在运行；同一时间只允许一个夜航任务，请等待完成或先中止',
     )
   }
-  operationLocks.begin(projectId, 'nightrun')
+  beginProjectOperation(projectId, 'nightrun', {
+    key: `nightrun:${projectId}`,
+    label: '夜航',
+  })
   nightRunActive = true
   const operationKey = `nightrun:${projectId}`
   const operation = new AbortController()
@@ -2945,7 +3025,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
               })
             },
             onProgress: (message) => {
-              mainWindow?.webContents.send(IPC_CHANNELS.nightRunProgress, message)
+              sendToRenderer(IPC_CHANNELS.nightRunProgress, message)
               activity.stage(message)
             },
           },
@@ -2968,7 +3048,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
   } finally {
     activeOperationControllers.delete(operationKey)
     nightRunActive = false
-    operationLocks.end(projectId, 'nightrun')
+    endProjectOperation(projectId, 'nightrun')
   }
 }
 
@@ -3005,6 +3085,7 @@ function registerIpc(): void {
     migrationVersion: 2,
     logLevel: appSettings.logLevel,
   }))
+  handle(IPC_CHANNELS.runtimeSnapshot, (): RuntimeSnapshot => runtimeSnapshot())
 
   handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
     const items = workspace.list()
@@ -3260,7 +3341,7 @@ function registerIpc(): void {
       payload: unknown,
       idemKey?: string,
     ): Promise<GateReport> => {
-      operationLocks.begin(projectId, 'stage')
+      let operationStarted = false
       try {
         const request = payload as
           { text?: string; chapterNo?: number; briefDigest?: string } | undefined
@@ -3268,6 +3349,11 @@ function registerIpc(): void {
           throw new InkError('INK_BRIEF_STALE', '提交缺少任务书 digest')
         }
         const chapterNo = request?.chapterNo ?? 1
+        beginProjectOperation(projectId, 'stage', {
+          key: `chapter:${projectId}:${chapterNo}`,
+          chapterNo,
+        })
+        operationStarted = true
         return await runWithStage(
           projectId,
           chapterNo,
@@ -3285,7 +3371,7 @@ function registerIpc(): void {
           (result) => result.pass,
         )
       } finally {
-        operationLocks.end(projectId, 'stage')
+        if (operationStarted) endProjectOperation(projectId, 'stage')
       }
     },
   )
@@ -3293,7 +3379,10 @@ function registerIpc(): void {
   handle(
     IPC_CHANNELS.pipelineArchive,
     async (_event, projectId: string, chapterNo: number): Promise<ArchiveReceipt> => {
-      operationLocks.begin(projectId, 'stage')
+      beginProjectOperation(projectId, 'stage', {
+        key: `chapter:${projectId}:${chapterNo}`,
+        chapterNo,
+      })
       try {
         const receipt = await runWithStage(projectId, chapterNo, 'P9', '归档', async () =>
           workspace.archiveChapter(rootFor(projectId), chapterNo),
@@ -3303,7 +3392,7 @@ function registerIpc(): void {
         }
         return receipt
       } finally {
-        operationLocks.end(projectId, 'stage')
+        endProjectOperation(projectId, 'stage')
       }
     },
   )
@@ -3311,7 +3400,10 @@ function registerIpc(): void {
   handle(
     IPC_CHANNELS.pipelineTransition,
     async (_event, projectId: string, chapterNo: number, to: Stage, reason?: string) => {
-      operationLocks.begin(projectId, 'stage')
+      beginProjectOperation(projectId, 'stage', {
+        key: `chapter:${projectId}:${chapterNo}`,
+        chapterNo,
+      })
       try {
         const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
         if (to !== 'done' && to !== 'idle') {
@@ -3325,7 +3417,7 @@ function registerIpc(): void {
         }
         return result
       } finally {
-        operationLocks.end(projectId, 'stage')
+        endProjectOperation(projectId, 'stage')
       }
     },
   )
@@ -3333,7 +3425,10 @@ function registerIpc(): void {
   handle(
     IPC_CHANNELS.pipelineRollback,
     async (_event, projectId: string, chapterNo: number, to: PipelineStage, reason: string) => {
-      operationLocks.begin(projectId, 'stage')
+      beginProjectOperation(projectId, 'stage', {
+        key: `chapter:${projectId}:${chapterNo}`,
+        chapterNo,
+      })
       try {
         const result = await workspace.transitionStage(rootFor(projectId), chapterNo, to, reason)
         sendPipelineProgress({
@@ -3345,7 +3440,7 @@ function registerIpc(): void {
         })
         return result
       } finally {
-        operationLocks.end(projectId, 'stage')
+        endProjectOperation(projectId, 'stage')
       }
     },
   )
@@ -3354,7 +3449,7 @@ function registerIpc(): void {
     if (operationController && runId.startsWith('chapter:')) {
       if (!cancelRequests.has(runId)) {
         cancelRequests.add(runId)
-        mainWindow?.webContents.send(
+        sendToRenderer(
           IPC_CHANNELS.chapterGenerateProgress,
           '已请求中止：等待当前阶段完成并落盘…再次点击可强制中止',
         )

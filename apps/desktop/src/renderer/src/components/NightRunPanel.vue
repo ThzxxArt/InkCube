@@ -15,6 +15,7 @@ import {
 import type { ModelActivity, NightRunReport } from '@inkcube/contract'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
+import { useRuntimeStore } from '@/stores/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
@@ -32,6 +33,7 @@ const message = useMessage()
 const router = useRouter()
 const ui = useUiStore()
 const projectStore = useProjectStore()
+const runtimeStore = useRuntimeStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const visible = computed({
@@ -48,9 +50,18 @@ const runProjectId = ref('')
 const reportProjectId = ref('')
 const progress = ref('')
 const activity = ref<ModelActivity | null>(null)
-const runningHere = computed(() => running.value && runProjectId.value === props.projectId)
+const nightRunTask = computed(
+  () => runtimeStore.operations.find((operation) => operation.kind === 'nightrun') ?? null,
+)
+const nightRunTaskHere = computed(() => nightRunTask.value?.projectId === props.projectId)
+const anyNightRun = computed(() => Boolean(nightRunTask.value) || running.value)
+const runningHere = computed(
+  () => (running.value && runProjectId.value === props.projectId) || nightRunTaskHere.value,
+)
 const runningProject = computed(() =>
-  projectStore.projects.find((project) => project.id === ui.nightRunProjectId),
+  projectStore.projects.find(
+    (project) => project.id === (nightRunTask.value?.projectId ?? ui.nightRunProjectId),
+  ),
 )
 const operationBusy = computed(() => sync.isBusy(props.projectId))
 const activityStages = computed(() =>
@@ -95,7 +106,7 @@ async function saveKey(): Promise<void> {
 
 async function start(): Promise<void> {
   if (!window.ink || !props.projectId || running.value || operationBusy.value) return
-  if (ui.nightRunRunning) {
+  if (anyNightRun.value) {
     message.warning(
       `夜航正在《${runningProject.value?.title ?? '其他项目'}》运行；同一时间只允许一个夜航任务`,
     )
@@ -149,14 +160,18 @@ async function start(): Promise<void> {
 
 async function cancel(): Promise<void> {
   if (!window.ink) return
-  const target = runProjectId.value || ui.nightRunProjectId || props.projectId
-  if (!target) return
+  const key =
+    nightRunTask.value?.key ??
+    (runProjectId.value || ui.nightRunProjectId
+      ? `nightrun:${runProjectId.value || ui.nightRunProjectId}`
+      : '')
+  if (!key) return
   progress.value = '正在中止夜航…'
-  await window.ink.run.cancel(`nightrun:${target}`)
+  await window.ink.run.cancel(key)
 }
 
 function goRunningProject(): void {
-  const id = ui.nightRunProjectId
+  const id = nightRunTask.value?.projectId ?? ui.nightRunProjectId
   if (!id) return
   projectStore.select(id)
   visible.value = false
@@ -200,7 +215,8 @@ watch(
   () => props.projectId,
   (next, previous) => {
     if (!next || !previous || next === previous) return
-    if (!running.value || runProjectId.value !== previous) return
+    const runningProjectId = nightRunTask.value?.projectId ?? runProjectId.value
+    if (!anyNightRun.value || runningProjectId !== previous) return
     visible.value = false
     const title =
       projectStore.projects.find((project) => project.id === previous)?.title ?? '上一项目'
@@ -262,7 +278,7 @@ watch(
     <p v-else class="panel-note">密钥已配置 · 尾号 {{ keyTail }}</p>
 
     <n-alert
-      v-if="ui.nightRunRunning && !runningHere"
+      v-if="anyNightRun && !nightRunTaskHere"
       type="warning"
       :bordered="false"
       class="nightrun-alert"
@@ -270,7 +286,18 @@ watch(
       夜航正在《{{ runningProject?.title ?? '其他项目' }}》后台运行；同一时间只允许一个夜航任务。
       <div class="page-actions wrap" style="margin-top: 8px">
         <n-button size="small" secondary @click="goRunningProject">回到该项目</n-button>
-        <n-button size="small" secondary @click="cancel">中止后台夜航</n-button>
+        <n-button size="small" secondary data-allow-busy @click="cancel">中止后台夜航</n-button>
+      </div>
+    </n-alert>
+    <n-alert
+      v-else-if="nightRunTaskHere && !running"
+      type="info"
+      :bordered="false"
+      class="nightrun-alert"
+    >
+      已从主进程恢复后台夜航状态；进度事件会在下一次刷新后继续。
+      <div class="page-actions wrap" style="margin-top: 8px">
+        <n-button size="small" secondary data-allow-busy @click="cancel">中止后台夜航</n-button>
       </div>
     </n-alert>
 
@@ -288,7 +315,7 @@ watch(
       <n-button
         type="primary"
         :loading="runningHere"
-        :disabled="runningHere || operationBusy || (ui.nightRunRunning && !runningHere)"
+        :disabled="runningHere || operationBusy || (anyNightRun && !runningHere)"
         @click="start"
       >
         {{ runningHere ? '夜航运行中' : '开始夜航' }}

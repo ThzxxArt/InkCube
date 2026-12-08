@@ -29,6 +29,7 @@ import StageRail from './components/StageRail.vue'
 import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
 import { contributionAppliesToStyle, usePluginStore } from './stores/plugins'
+import { useRuntimeStore } from './stores/runtime'
 import { useSettingsStore } from './stores/settings'
 import { useSyncStore } from './stores/sync'
 import { useUiStore } from './stores/ui'
@@ -40,10 +41,11 @@ const router = useRouter()
 const projectStore = useProjectStore()
 const gateStore = useGateStore()
 const pluginStore = usePluginStore()
+const runtimeStore = useRuntimeStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.13')
+const appVersion = ref('0.1.14')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -55,6 +57,7 @@ const PIPELINE_STAGES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', '
 
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const activeStylePack = computed(() => projectStore.activeProject?.stylePack ?? '')
+const runtimeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
 const routeProjectId = computed(() =>
   typeof route.params.projectId === 'string' ? route.params.projectId : '',
 )
@@ -66,7 +69,7 @@ const activePipelineChapter = computed<number | null>(() => {
         (event.status === 'running' || event.status === 'failed'),
     )
     .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
-  return active[0]?.chapterNo ?? null
+  return active[0]?.chapterNo ?? runtimeOperation.value?.chapterNo ?? null
 })
 const manuscriptChapter = computed(() => {
   if (route.name === 'manuscript') return Number(route.params.chapterNo ?? 1)
@@ -83,22 +86,21 @@ const manuscriptChapter = computed(() => {
 })
 // 底部栏/门控灯带永远跟随“正在生成的章节”，而不是当前路由停留的旧章节。
 const dockChapter = computed(() => activePipelineChapter.value ?? manuscriptChapter.value)
-const operationRunning = computed(() =>
-  Object.values(sync.pipelineByChapter).some(
-    (event) => event.projectId === projectId.value && event.status === 'running',
-  ),
-)
+const operationRunning = computed(() => (projectId.value ? sync.isBusy(projectId.value) : false))
 const cancelling = ref(false)
 
 async function cancelActiveOperation(): Promise<void> {
   const event = liveProgress.value
-  if (!event || event.status !== 'running' || !window.ink) return
-  const key =
-    event.operation === 'nightrun'
+  const runtime = runtimeOperation.value
+  if (!runtime && (!event || event.status !== 'running')) return
+  if (!window.ink) return
+  const key = runtime
+    ? runtime.key
+    : event?.operation === 'nightrun'
       ? `nightrun:${projectId.value}`
-      : event.operation === 'blueprint'
+      : event?.operation === 'blueprint'
         ? `blueprint:${projectId.value}`
-        : `chapter:${projectId.value}:${event.chapterNo}`
+        : `chapter:${projectId.value}:${event?.chapterNo}`
   cancelling.value = true
   try {
     await window.ink.run.cancel(key)
@@ -118,6 +120,13 @@ const liveStageLabel = computed(() => {
   return `第 ${event.chapterNo} 章 · ${event.stage} ${
     event.status === 'failed' ? '失败' : (event.message ?? '运行中')
   }${event.status === 'running' ? ' · 写操作锁定' : ''}`
+})
+const runtimeLiveLabel = computed(() => {
+  const operation = runtimeOperation.value
+  if (!operation || liveStageLabel.value) return ''
+  return `${operation.label}${
+    operation.chapterNo ? ` · 第 ${operation.chapterNo} 章` : ''
+  } · 后台运行 · 写操作锁定`
 })
 const shellStageStatuses = computed<Record<string, 'running' | 'passed' | 'failed' | 'cancelled'>>(
   () => {
@@ -193,10 +202,15 @@ const drawerTabs = computed(() =>
 )
 const isEnglish = computed(() => ui.language === 'en-US')
 const themeOverrides = computed(() => createThemeOverrides(ui.isDark, ui.fontScale))
+const runtimeNightRun = computed(
+  () => runtimeStore.operations.find((operation) => operation.kind === 'nightrun') ?? null,
+)
+const nightRunRunning = computed(() => Boolean(runtimeNightRun.value) || ui.nightRunRunning)
 const nightRunProject = computed(
   () =>
-    projectStore.projects.find((project) => project.id === ui.nightRunProjectId)?.title ??
-    '其他项目',
+    projectStore.projects.find(
+      (project) => project.id === (runtimeNightRun.value?.projectId ?? ui.nightRunProjectId),
+    )?.title ?? '其他项目',
 )
 const contributionData = computed(
   () => Object.entries(ui.pluginContribution?.data ?? {}) as Array<[string, unknown]>,
@@ -386,6 +400,7 @@ async function toggleTheme(): Promise<void> {
 
 onMounted(() => {
   sync.bind()
+  void runtimeStore.refresh()
   void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
   void projectStore
     .load()
@@ -448,6 +463,13 @@ watch(() => {
     scoped?.pipeline ?? 0,
   ].join(':')
 }, scheduleShellRefresh)
+
+watch(
+  () => sync.versions.runtime,
+  () => {
+    void runtimeStore.refresh()
+  },
+)
 
 watch(
   () => sync.versions.plugins,
@@ -582,12 +604,12 @@ function onKeydown(event: KeyboardEvent): void {
           <project-switcher />
 
           <span
-            v-if="liveStageLabel"
+            v-if="liveStageLabel || runtimeLiveLabel"
             class="global-live"
             :class="{ 'is-failed': liveProgress?.status === 'failed' }"
           >
             <i aria-hidden="true" />
-            {{ liveStageLabel }}
+            {{ liveStageLabel || runtimeLiveLabel }}
             <button
               type="button"
               class="global-live-cancel"
@@ -610,10 +632,10 @@ function onKeydown(event: KeyboardEvent): void {
             <n-tag
               size="small"
               :bordered="false"
-              :type="ui.nightRunRunning ? 'warning' : 'success'"
-              :title="ui.nightRunRunning ? `夜航正在《${nightRunProject}》运行` : '夜航待机'"
+              :type="nightRunRunning ? 'warning' : 'success'"
+              :title="nightRunRunning ? `夜航正在《${nightRunProject}》运行` : '夜航待机'"
             >
-              {{ ui.nightRunRunning ? `夜航 · ${nightRunProject}` : '夜航待机' }}
+              {{ nightRunRunning ? `夜航 · ${nightRunProject}` : '夜航待机' }}
             </n-tag>
             <n-button quaternary size="small" @click="toggleTheme">
               {{ ui.isDark ? '亮色' : '暗色' }}

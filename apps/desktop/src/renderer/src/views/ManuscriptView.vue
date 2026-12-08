@@ -27,6 +27,7 @@ import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
+import { useRuntimeStore } from '@/stores/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 
@@ -34,6 +35,7 @@ const message = useMessage()
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+const runtimeStore = useRuntimeStore()
 const chapterStore = useChapterStore()
 const gateStore = useGateStore()
 const pluginStore = usePluginStore()
@@ -90,8 +92,21 @@ const stageRunning = computed(
   () => Boolean(stageBusy.value) && currentStageProgress.value?.status === 'running',
 )
 const pipelineRunning = computed(() => currentStageProgress.value?.status === 'running')
+// 同一本书的后台任务会持有项目级写锁；单章生成/阶段只锁本章，
+// 编辑其他章节仍可安全保存草稿；夜航/蓝图会跨章写入，编辑器一律只读。
+const projectOperationBusy = computed(() => {
+  if (!projectId.value) return false
+  const operation = runtimeStore.operationForProject(projectId.value)
+  if (!operation) return sync.isBusy(projectId.value)
+  if (operation.kind === 'nightrun' || operation.kind === 'blueprint') return true
+  return operation.chapterNo === undefined || operation.chapterNo === chapterNo.value
+})
 const operationBusy = computed(
-  () => generating.value || Boolean(stageBusy.value) || pipelineRunning.value,
+  () =>
+    generating.value ||
+    Boolean(stageBusy.value) ||
+    pipelineRunning.value ||
+    projectOperationBusy.value,
 )
 const remotePipeline = computed(() => {
   const event = runningPipeline.value
@@ -153,9 +168,11 @@ const changedHunks = computed(() =>
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 const beats = computed(() => plan.value?.beats ?? [])
 const hook = computed(() => plan.value?.hook ?? '')
-// 人工阶段运行时要允许先把未保存正文落盘，所以这里不把 stageBusy 算进 canEdit；
-// 编辑器只读由 operationBusy 单独控制。
-const canEdit = computed(() => !isDone.value && !generating.value && !pipelineRunning.value)
+// 人工阶段启动前会先落盘；任务一旦运行，项目写锁会让编辑器只读。
+// 编辑器只读由 operationBusy 统一控制。
+const canEdit = computed(
+  () => !isDone.value && !generating.value && !pipelineRunning.value && !projectOperationBusy.value,
+)
 let autosave: ReturnType<typeof setTimeout> | undefined
 let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0

@@ -130,6 +130,92 @@ test('1024 宽度下标题栏与项目切换器不横向溢出', async ({ page }
   expect((panelBox?.x ?? 0) + (panelBox?.width ?? 0)).toBeLessThanOrEqual(1024)
 })
 
+test('重载后按主进程快照恢复后台任务并可中止', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as unknown as { __runtimeOperations?: unknown[] }
+    state.__runtimeOperations = [
+      {
+        key: 'chapter:demo-wugang:4',
+        projectId: 'demo-wugang',
+        kind: 'chapter',
+        label: '章节生成',
+        chapterNo: 4,
+        startedAt: '2026-12-08T01:00:00.000Z',
+      },
+      {
+        key: 'nightrun:demo-changye',
+        projectId: 'demo-changye',
+        kind: 'nightrun',
+        label: '夜航',
+        startedAt: '2026-12-08T01:01:00.000Z',
+      },
+    ]
+  })
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await expect(page.locator('.project-switcher-live')).toContainText('2 运行中')
+  await expect(page.locator('.global-live')).toContainText('章节生成')
+  await expect(page.locator('.global-live')).toContainText('后台运行')
+  await expect(page.locator('.titlebar-actions')).toContainText('夜航 · 长夜账本')
+
+  await page.locator('.project-switcher-trigger').click()
+  const tasks = page.locator('.project-switcher-tasks')
+  await expect(tasks).toContainText('后台任务')
+  await expect(tasks).toContainText('雾港档案 · 章节生成 · 第 4 章')
+  await expect(tasks).toContainText('长夜账本 · 夜航')
+  await tasks.locator('.project-switcher-task').first().getByRole('button').click()
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __cancelledRuns?: string[] }).__cancelledRuns ?? [],
+      ),
+    )
+    .toContain('chapter:demo-wugang:4')
+
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    location.hash = '#/p/demo-wugang/command?nightrun=1'
+  })
+  await expect(page.locator('.nightrun-modal')).toContainText('夜航正在《长夜账本》后台运行')
+
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await expect(page.locator('.ink-editor-content')).toHaveAttribute('contenteditable', 'false')
+  await expect(page.getByRole('button', { name: '生成这一章' })).toBeDisabled()
+})
+
+test('重载后夜航任务在本项目内恢复并可中止', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as unknown as {
+      __runtimeOperations?: unknown[]
+      __cancelledRuns?: string[]
+    }
+    state.__runtimeOperations = [
+      {
+        key: 'nightrun:demo-wugang',
+        projectId: 'demo-wugang',
+        kind: 'nightrun',
+        label: '夜航',
+        startedAt: '2026-12-08T01:00:00.000Z',
+      },
+    ]
+  })
+  await page.goto('/#/p/demo-wugang/command?nightrun=1')
+  await page.waitForSelector('.nightrun-modal')
+  await expect(page.locator('.titlebar-actions')).toContainText('夜航 · 雾港档案')
+  await expect(page.locator('.nightrun-modal')).toContainText('已从主进程恢复后台夜航状态')
+  const cancel = page.locator('.nightrun-modal').getByRole('button', { name: '中止后台夜航' })
+  await expect(cancel).toBeEnabled()
+  await cancel.click()
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __cancelledRuns?: string[] }).__cancelledRuns ?? [],
+      ),
+    )
+    .toContain('nightrun:demo-wugang')
+})
+
 test('命令面板搜索并跳转到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.app-shell')

@@ -410,6 +410,7 @@ export type DataScope =
   | 'checkpoint'
   | 'plugins'
   | 'settings'
+  | 'runtime'
 
 /** 主进程在数据变更后广播；渲染层按 scope 做失效刷新，避免各页面各拿一份旧快照。 */
 export interface DataChangedEvent {
@@ -417,6 +418,24 @@ export interface DataChangedEvent {
   scopes: DataScope[]
   projectId?: string
   chapterNo?: number
+  at: string
+}
+
+export type RuntimeOperationKind = 'chapter' | 'stage' | 'blueprint' | 'nightrun'
+
+/** 主进程当前真正持有的项目级运行任务；渲染层重载后据此恢复后台状态。 */
+export interface RuntimeOperation {
+  /** 传给 run.cancel 的操作键。 */
+  key: string
+  projectId: string
+  kind: RuntimeOperationKind
+  label: string
+  chapterNo?: number
+  startedAt: string
+}
+
+export interface RuntimeSnapshot {
+  operations: RuntimeOperation[]
   at: string
 }
 
@@ -1480,6 +1499,7 @@ export class InkError extends Error {
 
 export const IPC_CHANNELS = {
   appInfo: 'ink:app:info',
+  runtimeSnapshot: 'ink:runtime:snapshot',
   projectList: 'ink:project:list',
   projectCreate: 'ink:project:create',
   projectOpen: 'ink:project:open',
@@ -1600,6 +1620,9 @@ export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 export interface InkBridge {
   app: {
     info(): Promise<AppInfo>
+  }
+  runtime: {
+    snapshot(): Promise<RuntimeSnapshot>
   }
   model: {
     onActivity(listener: (activity: ModelActivity) => void): () => void
