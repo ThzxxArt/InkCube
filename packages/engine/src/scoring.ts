@@ -1,5 +1,11 @@
 import type { ChapterScore, GateSeverity } from '@inkcube/contract'
-import { computeScore, countChars, countParagraphs, SCORE_DIMENSIONS } from '@inkcube/domain'
+import {
+  computeScore,
+  countChars,
+  countParagraphs,
+  inspectWordCount,
+  SCORE_DIMENSIONS,
+} from '@inkcube/domain'
 import { detectAll, type DetectionContext, type DetectionFinding } from '@inkcube/rules'
 
 export interface MachineScoringContext extends DetectionContext {
@@ -180,13 +186,18 @@ function scoreStructure(
   const min = context.wordsMin ?? 0
   const max = context.wordsMax ?? Number.MAX_SAFE_INTEGER
   if (min > 0 && max > 0) {
-    if (chars < min || chars > max) {
-      score -= 2
+    const inspection = inspectWordCount(chars, { min, max })
+    if (inspection.state !== 'ok') {
+      // 规则书 R-W-14：区间内不扣；±5% 容差内 −0.5；真正越界才 −2。
+      // 之前任何偏差都按 −2 处理，会把“门控可放行的轻微字数偏差”直接
+      // 压到 minScore 以下，造成 P4/P5 无休止修订。
+      const deduction = inspection.gateState === 'ok' ? 0.5 : 2
+      score -= deduction
       hits.push({
         dimension: 'R-W-14',
         code: 'R-W-14',
-        deduction: 2,
-        evidence: `字数 ${chars} 越界`,
+        deduction,
+        evidence: `字数 ${chars} ${inspection.state === 'under' ? '低于' : '高于'}目标 [${inspection.min},${inspection.max}]（门控允许 ${inspection.allowedMin}–${inspection.allowedMax}）`,
       })
     }
   }

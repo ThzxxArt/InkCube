@@ -6,7 +6,14 @@ import {
   RULEPACK_VERSION,
   STYLE_PACKS,
 } from '@inkcube/contract'
-import { SCORE_DIMENSIONS, computeScore, countChars, countParagraphs } from '@inkcube/domain'
+import {
+  SCORE_DIMENSIONS,
+  computeScore,
+  countChars,
+  countParagraphs,
+  inspectWordCount,
+  validWordTarget,
+} from '@inkcube/domain'
 import { detectAll, type DetectionContext, type LedgerSnapshot } from '@inkcube/rules'
 
 export interface GateProject {
@@ -252,15 +259,23 @@ function gate02(context: GateContext): GateFinding[] {
 
 function gate03(context: GateContext): GateFinding[] {
   if (!applies(context, ['P3', 'P5'])) return []
-  const min = context.project?.wordsMin ?? context.plan?.wordTarget?.min ?? 0
-  const max = context.project?.wordsMax ?? context.plan?.wordTarget?.max ?? 0
+  // 章卡 wordTarget 是本章合同，优先于项目默认区间；两者不一致时，
+  // 之前会出现“稿件台按章卡显示超标、门控按项目区间放行”的假象。
+  const planTarget = validWordTarget(context.plan?.wordTarget)
+  const min = planTarget?.min ?? context.project?.wordsMin ?? 0
+  const max = planTarget?.max ?? context.project?.wordsMax ?? 0
   const findings: GateFinding[] = []
   if (min > 0 && max > 0) {
     const chars = countChars(context.text)
-    const tolerance = Math.ceil(max * 0.05)
-    if (chars < min - tolerance || chars > max + tolerance) {
+    const inspection = inspectWordCount(chars, { min, max })
+    if (inspection.gateState !== 'ok') {
       findings.push(
-        finding('PG-03', 'R-W-14', 'blocking', `字数 ${chars} 不在 [${min},${max}] ±5%`),
+        finding(
+          'PG-03',
+          'R-W-14',
+          'blocking',
+          `字数 ${chars} 不在 [${min},${max}] ±${inspection.tolerance}（门控允许 ${inspection.allowedMin}–${inspection.allowedMax}）`,
+        ),
       )
     }
   }

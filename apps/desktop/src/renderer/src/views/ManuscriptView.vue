@@ -4,12 +4,15 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
   ChapterArchiveComparison,
+  ChapterGenerateAttempt,
+  ChapterGenerateStopReason,
   ChapterIssue,
   ChapterPlanInput,
   ChapterRevisionDetail,
   ChapterRevisionStats,
   ChapterRevisionSummary,
   ModelActivity as ModelActivityEvent,
+  ReviewDetail,
   WorldEntity,
 } from '@inkcube/contract'
 import {
@@ -17,7 +20,11 @@ import {
   countChars,
   diffParagraphs,
   diffText,
+  GROUP_MAX,
+  inspectWordCount,
+  MACHINE_MAX,
   resolveAnchor,
+  resolveWordTarget,
   type ParagraphDiffHunk,
 } from '@inkcube/domain'
 import ManuscriptEditor from '@/components/ManuscriptEditor.vue'
@@ -32,6 +39,7 @@ import { useRuntimeStore } from '@/stores/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
+import { entityKindClass } from '@/utils/entity-kind'
 
 const message = useMessage()
 const route = useRoute()
@@ -72,6 +80,7 @@ const chapterOptions = computed(() => {
   return [...map.values()].sort((left, right) => left.value - right.value)
 })
 const issues = ref<ChapterIssue[]>([])
+const reviewDetail = ref<ReviewDetail | null>(null)
 const comparison = ref<ChapterArchiveComparison | null>(null)
 const involved = ref<WorldEntity[]>([])
 const revisions = ref<ChapterRevisionSummary[]>([])
@@ -95,6 +104,9 @@ const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
 const generationProgress = ref('')
+const generationLog = ref<string[]>([])
+const generationAttempts = ref<ChapterGenerateAttempt[]>([])
+const generationStopReason = ref<ChapterGenerateStopReason | null>(null)
 const modelActivity = ref<ModelActivityEvent | null>(null)
 const PIPELINE_STAGES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const
 const currentStageProgress = computed(() => sync.progressFor(projectId.value, chapterNo.value))
@@ -184,6 +196,15 @@ const acceptedChanges = computed(
 const changedHunks = computed(() =>
   suggestionHunks.value.map((hunk, index) => ({ hunk, index })).filter((item) => item.hunk.changed),
 )
+const suggestionText = computed(() =>
+  suggestionHunks.value.length
+    ? applyParagraphHunks(suggestionHunks.value, suggestionAccepted.value)
+    : '',
+)
+const suggestionWordState = computed(() => {
+  if (!suggestionText.value) return null
+  return inspectWordCount(suggestionText.value, wordTarget.value)
+})
 const diffOps = computed(() => diffText(chapterStore.current?.text ?? '', text.value))
 const beats = computed(() => plan.value?.beats ?? [])
 const hook = computed(() => plan.value?.hook ?? '')
@@ -193,24 +214,68 @@ const canEdit = computed(
   () => !isDone.value && !generating.value && !pipelineRunning.value && !projectOperationBusy.value,
 )
 const dirty = computed(() => text.value !== (chapterStore.current?.text ?? ''))
+const wordTarget = computed(() =>
+  resolveWordTarget(
+    plan.value,
+    projectStore.detail ?? { wordsMin: targetMin.value, wordsMax: targetMax.value },
+  ),
+)
+const targetInspection = computed(() => inspectWordCount(chars.value, wordTarget.value))
 const targetProgress = computed(() => {
-  const max = Math.max(1, targetMax.value)
+  const max = Math.max(1, targetInspection.value.allowedMax)
   return Math.min(100, Math.round((chars.value / max) * 100))
 })
 const targetMinPercent = computed(() =>
-  Math.min(100, Math.round((targetMin.value / Math.max(1, targetMax.value)) * 100)),
+  Math.min(
+    100,
+    Math.round((targetInspection.value.min / Math.max(1, targetInspection.value.allowedMax)) * 100),
+  ),
 )
 const targetState = computed(() => {
   if (chars.value === 0) return 'idle'
-  if (chars.value < targetMin.value) return 'under'
-  if (chars.value > targetMax.value) return 'over'
-  return 'ok'
+  return targetInspection.value.gateState === 'ok'
+    ? targetInspection.value.state === 'ok'
+      ? 'ok'
+      : 'tolerance'
+    : targetInspection.value.gateState
 })
 const targetMessage = computed(() => {
-  if (chars.value < targetMin.value) return `低于目标 ${targetMin.value - chars.value} 字`
-  if (chars.value > targetMax.value) return `超出目标 ${chars.value - targetMax.value} 字`
+  const inspection = targetInspection.value
+  if (inspection.chars < inspection.min) {
+    return `低于目标 ${inspection.distance} 字${inspection.gateState === 'ok' ? '（门控容差内）' : ' · 会被 PG-03 阻断'}`
+  }
+  if (inspection.chars > inspection.max) {
+    return `超出目标 ${inspection.distance} 字${inspection.gateState === 'ok' ? '（门控容差内）' : ' · 会被 PG-03 阻断'}`
+  }
   return '在目标区间内'
 })
+const reviewTagType = computed(() => {
+  if (!reviewDetail.value) return 'default'
+  if (reviewDetail.value.stale) return 'warning'
+  return reviewDetail.value.pass ? 'success' : 'error'
+})
+const reviewStateLabel = computed(() => {
+  const review = reviewDetail.value
+  if (!review) return '尚无 P4 评审'
+  if (review.stale) return '正文已改，评分失效'
+  return review.pass ? '分数达标' : '分数未达标'
+})
+function stopReasonLabel(reason: ChapterGenerateStopReason | null): string {
+  switch (reason) {
+    case 'archived':
+      return '已归档'
+    case 'score-below-threshold':
+      return '停止原因：分数未达标'
+    case 'gate-blocked':
+      return '停止原因：分数已达标，但仍有门控阻断'
+    case 'no-progress':
+      return '停止原因：连续两轮同一组阻断，自动修订不再空转'
+    case 'max-rounds':
+      return '停止原因：已达到自动修订轮数上限'
+    default:
+      return ''
+  }
+}
 const focusMode = ref(false)
 let drawerBeforeFocus: boolean | null = null
 const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
@@ -259,33 +324,45 @@ let autosave: ReturnType<typeof setTimeout> | undefined
 let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0
 
+let ancillaryToken = 0
 async function refreshAncillary(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  const busy = sync.isBusy(projectId.value)
-  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRevisionStats, nextOutline] =
-    await Promise.all([
-      // outline.plan 是写通道：同一本书的夜航/生成期间会被项目写锁拒绝。
-      // 运行中保留当前章卡，等阶段结束后的 dataChanged 再刷新。
-      busy
-        ? Promise.resolve(plan.value)
-        : window.ink.outline.plan(projectId.value, chapterNo.value),
-      window.ink.chapter.issues(projectId.value, chapterNo.value),
-      window.ink.chapter.compare(projectId.value, chapterNo.value),
-      window.ink.worldbook.involved(projectId.value, chapterNo.value),
-      window.ink.chapter.revisionStats(projectId.value, chapterNo.value),
-      window.ink.outline.list(projectId.value),
-    ])
-  plan.value = nextPlan
-  issues.value = nextIssues
-  comparison.value = nextComparison
-  involved.value = nextInvolved
-  revisionStats.value = nextRevisionStats
-  chapterRows.value = (nextOutline ?? []).map((row) => ({
-    chapterNo: row.chapterNo,
-    title: row.title,
-    status: row.status,
-  }))
-  await loadRevisions()
+  const token = ++ancillaryToken
+  const targetProject = projectId.value
+  const targetChapter = chapterNo.value
+  const results = await Promise.allSettled([
+    // outline.plan 是只读通道，不能被项目写锁挡住；否则流水线运行期间
+    // 章卡会被“保留旧值”，首次进入时就是空白且之后可能再也补不回来。
+    window.ink.outline.plan(targetProject, targetChapter),
+    window.ink.chapter.issues(targetProject, targetChapter),
+    window.ink.chapter.compare(targetProject, targetChapter),
+    window.ink.worldbook.involved(targetProject, targetChapter),
+    window.ink.chapter.revisionStats(targetProject, targetChapter),
+    window.ink.outline.list(targetProject),
+    window.ink.quality.detail(targetProject, targetChapter),
+  ])
+  if (token !== ancillaryToken || projectId.value !== targetProject) return
+  // 单项读取失败时保留旧值，不能因为 compare/统计失败把章卡和评分一起清空。
+  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextStats, nextOutline, nextReview] =
+    results
+  if (nextPlan?.status === 'fulfilled' && nextPlan.value) plan.value = nextPlan.value
+  if (nextIssues?.status === 'fulfilled') issues.value = nextIssues.value
+  if (nextComparison?.status === 'fulfilled') comparison.value = nextComparison.value
+  if (nextInvolved?.status === 'fulfilled') involved.value = nextInvolved.value
+  if (nextStats?.status === 'fulfilled') revisionStats.value = nextStats.value
+  if (nextOutline?.status === 'fulfilled') {
+    chapterRows.value = (nextOutline.value ?? []).map((row) => ({
+      chapterNo: row.chapterNo,
+      title: row.title,
+      status: row.status,
+    }))
+  }
+  if (nextReview?.status === 'fulfilled') reviewDetail.value = nextReview.value
+  try {
+    await loadRevisions()
+  } catch {
+    // 版本列表失败不影响章卡/评分/批注的可用性。
+  }
 }
 
 async function goChapter(target: number): Promise<void> {
@@ -730,9 +807,13 @@ async function generate(): Promise<void> {
   if (!(await saveIfDirty())) return
   generating.value = true
   generationProgress.value = '准备生成…'
+  generationLog.value = []
+  generationAttempts.value = []
+  generationStopReason.value = null
   modelActivity.value = null
   const unsubscribe = window.ink.chapter.onGenerateProgress((progress) => {
     generationProgress.value = progress
+    generationLog.value = [...generationLog.value.slice(-7), progress]
   })
   try {
     const report = await window.ink.chapter.generate(projectId.value, chapterNo.value, {
@@ -743,10 +824,18 @@ async function generate(): Promise<void> {
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
+    generationAttempts.value = report.attempts ?? []
+    generationStopReason.value = report.stopReason ?? null
     generationProgress.value = report.archived
       ? `已归档 · ${report.score} 分`
-      : `未归档 · ${report.score} 分 / ${report.blocking} 个阻断项`
-    message.success(report.archived ? '本章生成并归档' : '本章已生成，仍有阻断项')
+      : `未归档 · ${report.score} 分（${report.scorePassed ? '分数已达标' : '分数未达标'}）/ ${report.blocking} 个阻断项`
+    message[report.archived ? 'success' : 'warning'](
+      report.archived
+        ? '本章生成并归档'
+        : report.scorePassed
+          ? `分数 ${report.score} 已达标，但仍有 ${report.blocking} 个门控阻断；请查看批注`
+          : `分数 ${report.score} 未达标；请查看 P4 评分与批注`,
+    )
   } catch (error) {
     const messageText = error instanceof Error ? error.message : String(error)
     const aborted =
@@ -842,13 +931,16 @@ useDataRefresh(
   async () => {
     if (!projectId.value || !window.ink) return
     const last = sync.lastByProject[projectId.value] ?? sync.last
-    if (last?.channel === 'ink:chapter:save-draft') return
     if (last?.chapterNo !== undefined && last.chapterNo !== chapterNo.value) return
-    const previous = chapterStore.current?.text ?? ''
-    const dirty = text.value !== previous
-    const next = await window.ink.chapter.read(projectId.value, chapterNo.value)
-    chapterStore.current = next
-    if (!dirty) text.value = next.text
+    // 保存草稿事件不重读正文（避免打断输入），但必须刷新批注/评分：
+    // 正文一变，旧评分就 stale，旧门控结果也已在引擎侧清空。
+    if (last?.channel !== 'ink:chapter:save-draft') {
+      const previous = chapterStore.current?.text ?? ''
+      const dirty = text.value !== previous
+      const next = await window.ink.chapter.read(projectId.value, chapterNo.value)
+      chapterStore.current = next
+      if (!dirty) text.value = next.text
+    }
     await refreshAncillary()
   },
   180,
@@ -916,6 +1008,7 @@ watch(
     stageMessage.value = ''
     plan.value = null
     issues.value = []
+    reviewDetail.value = null
     comparison.value = null
     involved.value = []
     revisions.value = []
@@ -925,6 +1018,9 @@ watch(
     suggestionAccepted.value = []
     modelActivity.value = null
     generationProgress.value = ''
+    generationLog.value = []
+    generationAttempts.value = []
+    generationStopReason.value = null
     saveState.value = 'saved'
     saveError.value = ''
 
@@ -1083,7 +1179,7 @@ onBeforeUnmount(() => {
           >{{ pipelineRunning && !generating ? '中止当前流程' : '中止生成' }}</n-button
         >
         <n-button v-if="!isDone" type="primary" :disabled="operationBusy" @click="submit"
-          >提交 P4 评审</n-button
+          >提交 P4 门控</n-button
         >
       </div>
     </header>
@@ -1092,6 +1188,11 @@ onBeforeUnmount(() => {
       <div class="word-target-meta">
         <strong>{{ chars }} 字</strong>
         <span>目标 {{ targetMin }}–{{ targetMax }} 字</span>
+        <span class="ink-muted"
+          >门控允许 {{ targetInspection.allowedMin }}–{{ targetInspection.allowedMax }} 字（±{{
+            targetInspection.tolerance
+          }}）</span
+        >
         <span class="word-target-state">{{ targetMessage }}</span>
       </div>
       <div class="word-target-bar">
@@ -1128,6 +1229,41 @@ onBeforeUnmount(() => {
     <p v-else-if="generationProgress" class="panel-note generation-progress">
       {{ generationProgress }}
     </p>
+    <section
+      v-if="generationAttempts.length || generationStopReason || generationLog.length"
+      class="panel generation-attempts"
+    >
+      <div class="panel-head">
+        <h2>自动修订记录</h2>
+        <span class="ink-muted">P4 分数与门控阻断分开显示，不再猜是分数还是流程卡住</span>
+      </div>
+      <div v-if="generationAttempts.length" class="attempt-list">
+        <div
+          v-for="item in generationAttempts"
+          :key="item.attempt"
+          class="attempt-row"
+          :class="{
+            passed: item.archived,
+            blocked: !item.archived && item.scorePassed,
+            failed: !item.scorePassed,
+          }"
+        >
+          <span class="mono">第 {{ item.attempt }} 轮</span>
+          <strong>{{ item.score }} 分</strong>
+          <span>{{ item.scorePassed ? '分数达标' : '分数未达标' }}</span>
+          <span>{{ item.archived ? '已归档' : `${item.blocking} 项阻断` }}</span>
+          <span v-if="item.blockingCodes.length" class="mono ink-muted">{{
+            item.blockingCodes.join(' · ')
+          }}</span>
+        </div>
+      </div>
+      <p v-if="generationStopReason" class="panel-note">
+        {{ stopReasonLabel(generationStopReason) }}
+      </p>
+      <div v-if="generationLog.length" class="generation-log">
+        <p v-for="(line, index) in generationLog" :key="index">{{ line }}</p>
+      </div>
+    </section>
     <div class="stage-toolbar panel">
       <n-button
         size="small"
@@ -1247,11 +1383,58 @@ onBeforeUnmount(() => {
           <n-tag size="small" :bordered="false" type="info">{{ involved.length }}</n-tag>
         </div>
         <div v-if="involved.length" class="entity-chip-row involved-row">
-          <span v-for="entity in involved" :key="entity.id" class="ink-chip">
+          <span
+            v-for="entity in involved"
+            :key="entity.id"
+            class="ink-chip"
+            :class="entityKindClass(entity.kind)"
+            :title="entity.summary"
+          >
             {{ entity.name }} · {{ entity.kind }}
           </span>
         </div>
         <p v-else class="panel-note">账本中尚未匹配到本章实体；可在设定集补录。</p>
+
+        <div class="review-score-card" :class="{ stale: reviewDetail?.stale }">
+          <div class="review-score-head">
+            <span class="ink-muted">P4 评分</span>
+            <n-tag size="small" :bordered="false" :type="reviewTagType">
+              {{ reviewStateLabel }}
+            </n-tag>
+          </div>
+          <template v-if="reviewDetail">
+            <div class="review-score-value">
+              <strong>{{ reviewDetail.total }}</strong>
+              <span class="ink-muted"
+                >/ 门槛 {{ reviewDetail.minScore ?? projectStore.detail?.minScore ?? 120 }}</span
+              >
+            </div>
+            <div class="review-score-meta">
+              <span>A 组 {{ reviewDetail.groupA }}/{{ GROUP_MAX.A }}</span>
+              <span>模型自评 {{ reviewDetail.modelTotal ?? '—' }}</span>
+              <span>机检 {{ reviewDetail.machineTotal }}/{{ MACHINE_MAX }}</span>
+              <span>问题 {{ reviewDetail.issueCount ?? 0 }} 条</span>
+            </div>
+            <p v-if="reviewDetail.reviewedAt" class="panel-note">
+              评审于 {{ reviewDetail.reviewedAt.replace('T', ' ').slice(0, 16) }}
+            </p>
+            <p v-if="reviewDetail.stale" class="review-score-hint">
+              当前正文与评分快照不一致；以下分数只代表上一版正文，请重新评审 P4。
+            </p>
+            <ul
+              v-if="!reviewDetail.pass && reviewDetail.blockingReasons?.length"
+              class="review-score-reasons"
+            >
+              <li v-for="reason in reviewDetail.blockingReasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <p v-else-if="reviewDetail.pass" class="review-score-hint ok">
+              分数达到门槛；继续 P6 前请确认正文未再改动。
+            </p>
+          </template>
+          <p v-else class="panel-note">
+            还没有 P4 评审记录。点击“评审 P4”后，这里会显示总分、门槛、A 组、模型自评与机检分。
+          </p>
+        </div>
 
         <div class="panel-head">
           <h2>批注 / 问题</h2>
@@ -1352,6 +1535,18 @@ onBeforeUnmount(() => {
     >
       <p class="ink-muted">
         共 {{ changedHunks.length }} 段修改。取消勾选即保留该段原文；未修改段落不会写入建议列表。
+      </p>
+      <p
+        v-if="suggestionWordState"
+        class="panel-note"
+        :class="{ 'ink-danger': suggestionWordState.gateState !== 'ok' }"
+      >
+        接受后 {{ suggestionWordState.chars }} 字；目标 {{ suggestionWordState.min }}–{{
+          suggestionWordState.max
+        }}，门控允许 {{ suggestionWordState.allowedMin }}–{{ suggestionWordState.allowedMax }}。
+        <template v-if="suggestionWordState.gateState !== 'ok'">
+          当前建议会被 PG-03 阻断，建议先调整字数或只接受部分段落。
+        </template>
       </p>
       <div class="suggestion-list">
         <article v-for="{ hunk, index } in changedHunks" :key="index" class="suggestion-hunk">

@@ -4,12 +4,20 @@ import { join } from 'node:path'
 import {
   InkError,
   RULEPACK_VERSION,
+  type GateFinding,
   type GateReport,
   type PipelineStage,
   type ProjectSummary,
 } from '@inkcube/contract'
 import type { ChapterPlanInput } from '@inkcube/contract'
-import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
+import {
+  SCORE_DIMENSIONS,
+  computeScore,
+  countChars,
+  inspectWordCount,
+  isPassingScore,
+  resolveWordTarget,
+} from '@inkcube/domain'
 import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
@@ -86,6 +94,10 @@ export interface NightChapterOutcome extends NightRunChapterResult {
   archived: boolean
   report: GateReport
   title: string
+  /** 分数是否达到 minScore；与 gatePass 分开，避免“分数够但流程还在转”。 */
+  scorePassed: boolean
+  /** 当前轮阻断码；用于自动修订诊断与“同一阻断不再空转”判断。 */
+  blockingCodes: string[]
 }
 
 interface ChapterPlan {
@@ -213,6 +225,8 @@ export class NightChapterPipeline {
           archived: false,
           report,
           title: this.workspace.readChapter(root, chapterNo).title,
+          scorePassed: false,
+          blockingCodes: report.blocking.map((finding) => finding.code),
         }
       }
       this.workspace.markStage(root, chapterNo, stage)
@@ -259,6 +273,7 @@ export class NightChapterPipeline {
     mark('P2', 'passed', plan.title)
     stopIfRequested()
 
+    const wordTarget = resolveWordTarget(plan, settings)
     progress(`第 ${chapterNo} 章：生成初稿`)
     mark(input.attempt > 1 ? 'P5' : 'P3', 'running', input.attempt > 1 ? '定向修订' : '撰写初稿')
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
@@ -276,7 +291,7 @@ export class NightChapterPipeline {
     // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
     const draftMaxTokens = Math.min(
       input.maxOutputTokens ?? 16_000,
-      Math.max(1000, Math.ceil(plan.wordTarget.max * 0.95)),
+      Math.max(1000, Math.ceil(wordTarget.max * 0.95)),
     )
     const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
     const draftRequest = buildRoleRequest(
@@ -292,6 +307,10 @@ export class NightChapterPipeline {
         ...narrative,
         ...(currentDraftText ? { currentText: currentDraftText } : {}),
         review: previousReview,
+        machine:
+          previousReview?.machine && typeof previousReview.machine === 'object'
+            ? (previousReview.machine as Record<string, unknown>)
+            : undefined,
         semanticIssues,
         priorGateIssues,
         styleTargets: this.workspace.styleTargets(project.stylePack),
@@ -326,8 +345,14 @@ export class NightChapterPipeline {
     if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
     const subjectHash = createHash('sha256').update(draft).digest('hex')
     // 自动修订产物的阶段必须是 P5；继续写成 P3 会让重载/取消后的状态与事件不一致。
-    this.workspace.markStage(root, chapterNo, input.attempt > 1 ? 'P5' : 'P3')
-    mark(input.attempt > 1 ? 'P5' : 'P3', 'passed', `${countChars(draft)} 字`)
+    const draftStage = input.attempt > 1 ? 'P5' : 'P3'
+    this.workspace.markStage(root, chapterNo, draftStage)
+    const draftWords = inspectWordCount(draft, wordTarget)
+    mark(
+      draftStage,
+      draftWords.gateState === 'ok' ? 'passed' : 'failed',
+      `${draftWords.chars} 字 / 目标 ${wordTarget.min}–${wordTarget.max}（门控 ${draftWords.allowedMin}–${draftWords.allowedMax}）`,
+    )
     stopIfRequested()
 
     progress(`第 ${chapterNo} 章：评审与机检`)
@@ -344,8 +369,8 @@ export class NightChapterPipeline {
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
-      wordsMin: settings.wordsMin,
-      wordsMax: settings.wordsMax,
+      wordsMin: wordTarget.min,
+      wordsMax: wordTarget.max,
       entityNames,
     })
     const reviewNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
@@ -395,10 +420,8 @@ export class NightChapterPipeline {
       issues: review.issues,
       proofs: review.proofs,
       machine: { dimensions: machine.dimensions, hits: machine.hits },
+      reviewedAt: new Date().toISOString(),
     })
-    this.workspace.markStage(root, chapterNo, 'P4')
-    mark('P4', 'passed', `${score.total} 分`)
-    if (input.attempt === 1) mark('P5', 'passed', '首稿无需修订')
     stopIfRequested()
 
     // P3/P4 未通过时不得继续 P6/P7，否则会把失败草稿写进账本。
@@ -436,22 +459,48 @@ export class NightChapterPipeline {
       stage,
       report: evaluateGates({ ...preflightContext, stage }),
     }))
-    const preflightFindings = preflightReports.flatMap((entry) => entry.report.blocking)
     const failedStage = preflightReports.find((entry) => !entry.report.pass)?.stage ?? 'P4'
+    const preflightFindings = dedupeFindings(
+      preflightReports.flatMap((entry) => entry.report.blocking),
+    )
+    const preflightAdvisory = dedupeFindings(
+      preflightReports.flatMap((entry) => entry.report.advisory),
+    )
+    const p4Report = preflightReports.find((entry) => entry.stage === 'P4')?.report
+    const scorePassed = isPassingScore(score, settings.minScore)
+    // P4 的灯带状态必须同时反映“分数门槛”和“证据/维度门控”，
+    // 不能只看模型返回了分就报 passed。
+    const p4Passed = Boolean(p4Report?.pass) && scorePassed
+    mark(
+      'P4',
+      p4Passed ? 'passed' : 'failed',
+      `${score.total} 分 / 门槛 ${settings.minScore}${scorePassed ? ' · 分数达标' : ' · 分数未达标'}${
+        p4Report && !p4Report.pass ? ` · 阻断 ${p4Report.blocking.length} 项` : ''
+      }`,
+    )
+    if (input.attempt === 1 && p4Passed) mark('P5', 'passed', '首稿无需修订')
+
+    // 预检必须把 P3/P5/P4 的阻断合并成一份最新快照。之前逐阶段写入，
+    // 最后一条 P4（可能通过）会把前面 P3/P5 的字数/结构阻断挤掉，
+    // 导致批注区看不到真实阻断，下一轮修订也拿不到问题。
+    const aggregateReport: GateReport = {
+      pass: preflightFindings.length === 0,
+      blocking: preflightFindings,
+      advisory: preflightAdvisory,
+      evaluatedAt: new Date().toISOString(),
+      rulepackVersion: RULEPACK_VERSION,
+    }
     for (const entry of preflightReports) {
       this.workspace.recordGateReport(root, chapterNo, entry.stage, entry.report, {
         score: score.total,
         pipelineStage: failedStage,
       })
     }
+    this.workspace.recordGateReport(root, chapterNo, failedStage, aggregateReport, {
+      score: score.total,
+      pipelineStage: failedStage,
+    })
     if (preflightFindings.length > 0) {
-      const report: GateReport = {
-        pass: false,
-        blocking: preflightFindings,
-        advisory: preflightReports.flatMap((entry) => entry.report.advisory),
-        evaluatedAt: new Date().toISOString(),
-        rulepackVersion: RULEPACK_VERSION,
-      }
       mark(failedStage, 'failed', `预检阻断 ${preflightFindings.length} 项`)
       this.workspace.markStage(root, chapterNo, failedStage)
       return {
@@ -461,8 +510,10 @@ export class NightChapterPipeline {
         costCents: spentCents,
         gatePass: false,
         archived: false,
-        report,
+        report: aggregateReport,
         title: plan.title,
+        scorePassed,
+        blockingCodes: preflightFindings.map((finding) => finding.code),
       }
     }
 
@@ -570,6 +621,8 @@ export class NightChapterPipeline {
         archived: false,
         report: p6Report,
         title: plan.title,
+        scorePassed,
+        blockingCodes: p6Report.blocking.map((finding) => finding.code),
       }
     }
 
@@ -644,6 +697,8 @@ export class NightChapterPipeline {
         archived: false,
         report: p7Report,
         title: plan.title,
+        scorePassed,
+        blockingCodes: p7Report.blocking.map((finding) => finding.code),
       }
     }
     this.workspace.markStage(root, chapterNo, 'P7')
@@ -828,6 +883,8 @@ export class NightChapterPipeline {
       archived: passed,
       report,
       title: plan.title,
+      scorePassed,
+      blockingCodes: report.blocking.map((finding) => finding.code),
     }
   }
 
@@ -895,6 +952,16 @@ export class NightChapterPipeline {
       return null
     }
   }
+}
+
+function dedupeFindings(items: GateFinding[]): GateFinding[] {
+  const seen = new Set<string>()
+  return items.filter((item) => {
+    const key = `${item.gate}:${item.code}:${item.message}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function normalizePlan(

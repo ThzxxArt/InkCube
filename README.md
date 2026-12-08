@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-587%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.98%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.19-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-601%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.95%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.20-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.19**：内核与流水线缺陷修复——人工 P4 合并机检维度、人工 P6 保留机检命中、自动修订阶段修正为 P5；设置原子保存与备份恢复、插件 semver/UI kind/disposer 泄漏修复、自定义模型默认 1M/384k；规则包 YAML/TS 与消费方闭合检查进 CI。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.20**：稿件台真实回归修复——三栏在 1440/1280 宽度恢复可见，全局全景改为覆盖层；章卡读取不再被写锁挡住，YAML 原子写入并保留 `.bak`；实体按类型着色；P4 评分卡常驻显示总分/门槛/达标与失效状态；P3/P5 字数阻断不再被 P4 通过报告覆盖，自动修订遇到连续同一阻断会停止空转；字数门控、机检 R-W-14 与稿件台统一使用章卡目标区间。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -318,7 +318,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（587 个 / 74 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（601 个 / 75 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -382,13 +382,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **587 个测试 / 74 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.98%** / 分支 **89.55%** / 函数 **97.65%** / 行 **97.11%** |
+| Vitest | **601 个测试 / 75 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.95%** / 分支 **89.54%** / 函数 **97.54%** / 行 **97.10%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.20 稿件台与字数门控修复（2026-12-08）：**
+
+- **稿件台三栏可见**：≤1500 宽度不再把章卡与批注推到首屏外；全局全景改为覆盖层，稿件台始终使用完整主舞台。
+- **章卡偶发空白**：`outline.plan` 从写通道改回只读通道，流水线运行中也能读取章卡；YAML 原子写入 + `.bak` 回退，单项刷新失败不再清空整块数据。
+- **实体类型着色**：人物/地点/势力/道具/设定规则使用统一色语义，稿件台、全景与设定集一致。
+- **P4 评分常驻**：右侧新增评分卡，显示总分、门槛、A 组、模型自评、机检分、问题数、评审时间与“正文已改/评分失效”状态。
+- **P4/P5 不再盲循环**：P3/P5 字数阻断与 P4 报告合并为最新门控快照，批注区与下一轮修订都能看到；分数达标但同一组阻断连续出现时自动停止，并列出每轮分数/阻断/停止原因。
+- **字数限制一致**：章卡 `wordTarget` 优先于项目缺省区间；PG-03、R-W-14、稿件台与模型提示共用同一目标；R-W-14 按规则书 ±5% 容差扣 0.5，真正越界才扣 2；P8 定稿与 P9 归档会重跑 P3/P5/P4，手动流程也不能绕过字数门槛。
+- **测试**：601 个 Vitest / 75 文件；68 个 Chromium E2E；真实 Electron 4 个；覆盖率 95.95% / 89.54% / 97.54% / 97.10%。
 
 **v0.1.19 内核与流水线缺陷修复（2026-12-08）：**
 
@@ -612,7 +622,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.19** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.20** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

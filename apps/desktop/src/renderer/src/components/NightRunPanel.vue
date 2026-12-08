@@ -351,8 +351,10 @@ watch(
             <th>章</th>
             <th>状态</th>
             <th>得分</th>
+            <th>判定</th>
             <th>字数</th>
             <th>拒绝项</th>
+            <th>轮次</th>
             <th>花费</th>
           </tr>
         </thead>
@@ -365,8 +367,33 @@ watch(
               </n-tag>
             </td>
             <td class="mono">{{ record.score }}</td>
+            <td>
+              <n-tag
+                size="small"
+                :bordered="false"
+                :type="
+                  record.scorePassed === false
+                    ? 'error'
+                    : record.status === 'done'
+                      ? 'success'
+                      : 'warning'
+                "
+              >
+                {{
+                  record.status === 'done'
+                    ? '已归档'
+                    : record.scorePassed === false
+                      ? '分数未达标'
+                      : '分数达标/门控阻断'
+                }}
+              </n-tag>
+              <span v-if="record.blockingCodes?.length" class="mono ink-muted">
+                {{ record.blockingCodes.join(' · ') }}
+              </span>
+            </td>
             <td class="mono">{{ record.words }}</td>
             <td class="mono">{{ record.rejected }}</td>
+            <td class="mono">{{ record.attempts ?? 1 }}</td>
             <td class="mono">¥{{ (record.costCents / 100).toFixed(2) }}</td>
           </tr>
         </tbody>

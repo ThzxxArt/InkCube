@@ -167,6 +167,7 @@ const fixtures: Fixture[] = [
   fixture('PG-03', '通过', 'pass'),
   fixture('PG-03', '字数越界', 'blocking', (c) => {
     if (c.project) c.project.wordsMin = 9000
+    if (c.plan) c.plan.wordTarget = { min: 9000, max: 9500 }
   }),
   fixture('PG-03', '段落数边界', 'blocking', (c) => {
     c.text = `# 第1章 雾\n\n${QUOTE}`
@@ -666,6 +667,20 @@ describe('15 门控 × 4 夹具', () => {
     expect(
       evaluateGate('PG-03', missing).filter((item) => item.severity === 'blocking'),
     ).toHaveLength(1)
+  })
+
+  it('PG-03 以章卡 wordTarget 为准，与稿件台显示一致', () => {
+    const context = baseContext()
+    // 项目区间很宽，但本章章卡要求 9000–9500；正文只有约 200 字。
+    if (context.project) {
+      context.project.wordsMin = 10
+      context.project.wordsMax = 20000
+    }
+    context.plan = { ...context.plan, wordTarget: { min: 9000, max: 9500 } }
+    const blocking = evaluateGate('PG-03', context).filter((item) => item.severity === 'blocking')
+    expect(blocking).toHaveLength(1)
+    expect(blocking[0]?.message).toContain('门控允许')
+    expect(blocking[0]?.message).toContain('8525')
   })
 
   it('P1 校验世界规则产物，不要求章卡节拍', () => {

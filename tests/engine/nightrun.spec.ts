@@ -95,6 +95,38 @@ describe('night run', () => {
     }
   })
 
+  it('分数达标但同一组阻断连续出现时停止空转，并记录诊断', async () => {
+    const { night, close } = setup()
+    try {
+      const attempts: number[] = []
+      const report = await night.run(
+        { ...options, chapters: 1, autoRevise: true, maxReviseRounds: 4, onError: 'skip' },
+        async (_no, attempt) => {
+          attempts.push(attempt)
+          return {
+            score: 132,
+            words: 2600,
+            rejected: 1,
+            costCents: 1,
+            scorePassed: true,
+            gatePass: false,
+            blockingCodes: ['R-W-14'],
+          }
+        },
+      )
+      expect(attempts).toEqual([1, 2])
+      expect(report.records[0]).toMatchObject({
+        status: 'skipped',
+        score: 132,
+        scorePassed: true,
+        blockingCodes: ['R-W-14'],
+        attempts: 2,
+      })
+    } finally {
+      close()
+    }
+  })
+
   it('外部暂停条件在章节完成后生效', async () => {
     const { night, close } = setup()
     try {

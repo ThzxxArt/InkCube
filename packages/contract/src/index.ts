@@ -374,6 +374,21 @@ export interface ChapterGenerateRequest {
   reviewerModel?: string
 }
 
+export interface ChapterGenerateAttempt {
+  attempt: number
+  score: number
+  minScore: number
+  scorePassed: boolean
+  archived: boolean
+  gatePass: boolean
+  words: number
+  blocking: number
+  blockingCodes: string[]
+}
+
+export type ChapterGenerateStopReason =
+  'archived' | 'score-below-threshold' | 'gate-blocked' | 'no-progress' | 'max-rounds'
+
 export interface ChapterGenerateReport {
   chapterNo: number
   score: number
@@ -382,6 +397,12 @@ export interface ChapterGenerateReport {
   costCents: number
   blocking: number
   status: 'done' | 'skipped' | 'paused'
+  minScore?: number
+  scorePassed?: boolean
+  blockingCodes?: string[]
+  attempts?: ChapterGenerateAttempt[]
+  maxAttempts?: number
+  stopReason?: ChapterGenerateStopReason
 }
 
 /**
@@ -560,6 +581,18 @@ export interface ReviewDetail {
   groupC: number
   machineTotal: number
   dimensions: Record<string, number>
+  /** 当前项目门槛；用于稿件台直接显示“多少分算达标”。 */
+  minScore?: number
+  /** 总分/A 组/模型维度是否达到门槛（不代表正文未改）。 */
+  pass?: boolean
+  /** 评审快照是否已落后于当前正文。 */
+  stale?: boolean
+  subjectHash?: string
+  reviewedAt?: string | null
+  issueCount?: number
+  modelTotal?: number | null
+  /** 未达标的可读原因，直接展示给作者。 */
+  blockingReasons?: string[]
 }
 
 export interface TraceRunSummary {
@@ -605,6 +638,9 @@ export interface NightRunChapterRecord {
   rejected: number
   costCents: number
   status: 'done' | 'skipped' | 'paused'
+  scorePassed?: boolean
+  blockingCodes?: string[]
+  attempts?: number
 }
 
 export interface NightRunReport {

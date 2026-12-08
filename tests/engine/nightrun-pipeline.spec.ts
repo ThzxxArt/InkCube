@@ -665,6 +665,29 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P3 字数阻断不会被 P4 通过覆盖，并在结果里区分分数与门控', async () => {
+    const { service, root, project } = setup()
+    try {
+      const settings = {
+        ...service.projectSettings(root),
+        wordsMin: 9000,
+        wordsMax: 9500,
+      }
+      const longPlan = { ...plan, wordTarget: { min: 9000, max: 9500 } }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel(), plan: longPlan },
+        settings,
+      )
+      expect(outcome.scorePassed).toBe(true)
+      expect(outcome.gatePass).toBe(false)
+      expect(outcome.blockingCodes).toContain('R-W-14')
+      expect(service.issues(root, 1).map((issue) => issue.code)).toContain('R-W-14')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('第二次尝试带上次 P6 语义失败项', async () => {
     const { service, root, project } = setup()
     try {

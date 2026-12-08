@@ -93,6 +93,29 @@ kbd {
   grid-template-columns: var(--ink-layout-sidebar) minmax(0, 1fr);
 }
 
+/*
+ * 稿件台自带右侧批注/实体栏，不再为全局全景让出第三列。
+ * 全景改为覆盖层，需要时打开；否则 1440/1280 宽度下稿件台会被
+ * 挤成单列，章卡、P4 评分和实体被推到首屏之外。
+ */
+.app-shell.manuscript-shell:not(.drawer-closed) {
+  grid-template-areas:
+    'title title'
+    'sidebar main'
+    'dock dock';
+  grid-template-columns: var(--ink-layout-sidebar) minmax(0, 1fr);
+}
+
+.app-shell.manuscript-shell .drawer {
+  position: fixed;
+  z-index: 40;
+  top: 52px;
+  right: 0;
+  bottom: var(--ink-layout-dock);
+  width: var(--ink-layout-drawer);
+  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.28);
+}
+
 .titlebar {
   grid-area: title;
   position: relative;
@@ -369,6 +392,32 @@ kbd {
 .ink-chip.danger {
   border-color: color-mix(in srgb, var(--ink-danger) 45%, var(--ink-line));
   color: var(--ink-danger);
+}
+.ink-chip.warn {
+  border-color: color-mix(in srgb, var(--ink-warn) 45%, var(--ink-line));
+  color: var(--ink-warn);
+}
+
+/* 账本实体类型色：稿件台、全景抽屉与设定集保持同一语义。 */
+.ink-chip.kind-character {
+  border-color: color-mix(in srgb, var(--ink-info, #6c9bd2) 45%, var(--ink-line));
+  color: var(--ink-info, #6c9bd2);
+}
+.ink-chip.kind-location {
+  border-color: color-mix(in srgb, var(--ink-ok) 45%, var(--ink-line));
+  color: var(--ink-ok);
+}
+.ink-chip.kind-faction {
+  border-color: color-mix(in srgb, var(--ink-danger) 40%, var(--ink-line));
+  color: var(--ink-danger);
+}
+.ink-chip.kind-item {
+  border-color: color-mix(in srgb, var(--ink-accent) 45%, var(--ink-line));
+  color: var(--ink-accent);
+}
+.ink-chip.kind-rule {
+  border-color: color-mix(in srgb, var(--ink-warn) 45%, var(--ink-line));
+  color: var(--ink-warn);
 }
 
 .dock {
@@ -1535,6 +1584,14 @@ kbd {
   color: var(--ink-ok);
 }
 
+.word-target.is-tolerance .word-target-state {
+  color: var(--ink-warn);
+}
+
+.word-target.is-tolerance .word-target-bar i {
+  background: var(--ink-warn);
+}
+
 .word-target-bar {
   position: relative;
   height: 5px;
@@ -1684,6 +1741,109 @@ kbd {
   margin: 0 0 4px;
   font-size: 11px;
   line-height: 1.55;
+}
+
+.review-score-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ink-line);
+  border-left: 3px solid var(--ink-ok);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink-ok) 5%, transparent);
+}
+
+.review-score-card.stale {
+  border-left-color: var(--ink-warn);
+  background: color-mix(in srgb, var(--ink-warn) 6%, transparent);
+}
+
+.review-score-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.review-score-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.review-score-value strong {
+  color: var(--ink-text-1);
+  font-family: var(--ink-font-mono);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.review-score-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ink-text-3);
+  font-size: 10px;
+}
+
+.review-score-hint,
+.review-score-reasons {
+  margin: 0;
+  color: var(--ink-warn);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.review-score-hint.ok {
+  color: var(--ink-ok);
+}
+
+.review-score-reasons {
+  padding-left: 16px;
+}
+
+.generation-attempts .attempt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.attempt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--ink-line);
+  border-left: 2px solid var(--ink-warn);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.attempt-row.passed {
+  border-left-color: var(--ink-ok);
+}
+.attempt-row.failed {
+  border-left-color: var(--ink-danger);
+}
+.attempt-row.blocked {
+  border-left-color: var(--ink-warn);
+}
+
+.generation-log {
+  max-height: 120px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-top: 1px dashed var(--ink-line);
+  color: var(--ink-text-3);
+  font-family: var(--ink-font-mono);
+  font-size: 10px;
+}
+
+.generation-log p {
+  margin: 0 0 2px;
 }
 
 .editor-footer {
@@ -4078,24 +4238,19 @@ html {
   }
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 1080px) {
   .manuscript-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .manuscript-center {
     order: 1;
+    min-height: min(70vh, 640px);
   }
   .manuscript-left {
     order: 2;
   }
   .manuscript-right {
     order: 3;
-  }
-}
-
-@media (max-width: 1500px) {
-  .manuscript-center {
-    min-height: min(70vh, 640px);
   }
 }
 

@@ -42,6 +42,20 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     }
   })
 
+  it('R-W-14 按 ±5% 容差扣 0.5，真正越界才扣 2', () => {
+    const short = '字'.repeat(100)
+    const tolerance = scoreMachine(short, { wordsMin: 101, wordsMax: 1000 })
+    const toleranceHit = tolerance.hits.find(
+      (hit) => hit.dimension === 'R-W-14' && hit.evidence.includes('门控允许'),
+    )
+    expect(toleranceHit?.deduction).toBe(0.5)
+    const outside = scoreMachine(short, { wordsMin: 900, wordsMax: 1000 })
+    const outsideHit = outside.hits.find(
+      (hit) => hit.dimension === 'R-W-14' && hit.evidence.includes('门控允许'),
+    )
+    expect(outsideHit?.deduction).toBe(2)
+  })
+
   it('格式 / 结构 / 连续性扣分', () => {
     const format = scoreMachine(`${text}\n\n**粗体**`, context)
     expect(format.dimensions['R-W-13']).toBeLessThan(6)

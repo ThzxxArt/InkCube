@@ -64,6 +64,8 @@ import {
   extractChapterTitle,
   isLegalTransition,
   isPassingScore,
+  resolveWordTarget,
+  SCORE_DIMENSIONS,
   STAGE_INDEX,
 } from '@inkcube/domain'
 import { detectAll, RULE_CODE_MAP, type LedgerSnapshot } from '@inkcube/rules'
@@ -862,6 +864,11 @@ export class WorkspaceService {
              stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
         )
         .run(handle.id, chapterNo, Date.now())
+      // 正文变了，上一版正文的门控结论就必须失效；否则批注区会继续显示
+      // 旧阻断，质量台也会把已修复的问题算在头上。审计仍保留在 trace。
+      handle.database.db
+        .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+        .run(handle.id, chapterNo)
       handle.database.db
         .prepare(
           `INSERT INTO revision (id, project_id, chapter_no, kind, content, content_hash, parent_hash, created_at, actor)
@@ -1052,18 +1059,15 @@ export class WorkspaceService {
 
   issues(rootPathInput: string, chapterNo: number): ChapterIssue[] {
     const { root, handle } = this.handleFor(rootPathInput)
-    const text = this.readChapter(root, chapterNo).text
+    const chapter = this.readChapter(root, chapterNo)
+    const text = chapter.text
     const exemptions = new Map(
       this.exemptions(root, chapterNo).map((item) => [item.code, item.reason]),
     )
-    const row = handle.database.db
-      .prepare(
-        `SELECT stage, blocking_json, advisory_json FROM gate_result
-         WHERE project_id = ? AND chapter_no = ?
-         ORDER BY evaluated_at DESC, rowid DESC LIMIT 1`,
-      )
-      .get(handle.id, chapterNo) as
-      { stage: string; blocking_json: string; advisory_json: string } | undefined
+    // 一个章节可能在同一轮里依次记录 P3/P5/P4/P6/P9。只取“最后一条”
+    // 会让后写入的 P4 通过报告盖掉 P3/P5 的字数阻断；这里按阶段取最新，
+    // 再合并成当前仍未解决的完整问题清单。
+    const rows = this.latestGateRows(handle, chapterNo)
     const issues: ChapterIssue[] = []
     const add = (value: unknown, severity: 'blocking' | 'advisory' | 'report'): void => {
       if (!value || typeof value !== 'object') return
@@ -1113,14 +1117,42 @@ export class WorkspaceService {
         exemptionReason: reason,
       })
     }
-    if (row) {
+    for (const row of rows) {
       for (const item of parseJsonArray(row.blocking_json)) add(item, 'blocking')
       for (const item of parseJsonArray(row.advisory_json)) add(item, 'advisory')
     }
     const review = this.readReview(root, chapterNo)
-    const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
-    for (const item of reviewIssues) add(item, 'advisory')
+    const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
+    const reviewFresh = !reviewHash || !chapter.contentHash || reviewHash === chapter.contentHash
+    if (reviewFresh) {
+      const reviewIssues = Array.isArray(review?.issues) ? review.issues : []
+      for (const item of reviewIssues) add(item, 'advisory')
+    }
     return issues
+  }
+
+  /** 每个阶段只取最新一条门控快照，避免旧阶段阻断被后写入的阶段覆盖。 */
+  private latestGateRows(
+    handle: ProjectHandle,
+    chapterNo: number,
+  ): Array<{ stage: string; blocking_json: string; advisory_json: string }> {
+    const rows = handle.database.db
+      .prepare(
+        `SELECT stage, blocking_json, advisory_json FROM gate_result
+         WHERE project_id = ? AND chapter_no = ?
+         ORDER BY evaluated_at DESC, rowid DESC`,
+      )
+      .all(handle.id, chapterNo) as Array<{
+      stage: string
+      blocking_json: string
+      advisory_json: string
+    }>
+    const seen = new Set<string>()
+    return rows.filter((row) => {
+      if (seen.has(row.stage)) return false
+      seen.add(row.stage)
+      return true
+    })
   }
 
   exemptions(rootPathInput: string, chapterNo?: number): GateExemption[] {
@@ -1710,14 +1742,15 @@ export class WorkspaceService {
       entity.name,
       ...(entity.aliases ?? []),
     ])
+    const wordTarget = resolveWordTarget(plan, settings)
     const machine = scoreMachine(text, {
       chapterNo,
       plan: plan ?? undefined,
       ledger,
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
-      wordsMin: settings.wordsMin,
-      wordsMax: settings.wordsMax,
+      wordsMin: wordTarget.min,
+      wordsMax: wordTarget.max,
       entityNames,
       semantic,
     })
@@ -1728,6 +1761,7 @@ export class WorkspaceService {
           scores: mergeMachineScores(reviewRaw.scores, machine.dimensions),
           machine: { dimensions: machine.dimensions, hits: machine.hits },
           machineScoredAt: new Date().toISOString(),
+          reviewedAt: reviewRaw.reviewedAt ?? new Date().toISOString(),
         }
       : null
     const review = toGateReview(mergedReview, subjectHash)
@@ -1741,7 +1775,8 @@ export class WorkspaceService {
       )
       .get(handle.id, chapterNo) as { score: number | null; blocking_count: number } | undefined
     const previousScore = previousRow?.score ?? chapter.score ?? undefined
-    const rounds = this.revisionRounds(root, chapterNo)
+    const revisionStats = this.revisionRoundStats(root, chapterNo)
+    const rounds = revisionStats.manual
     const artifacts = this.gateArtifacts(root, chapterNo, subjectHash)
     const journal = (
       handle.database.db
@@ -1757,7 +1792,7 @@ export class WorkspaceService {
     const runEvents = handle.database.db
       .prepare('SELECT seq FROM run_event ORDER BY seq LIMIT 2000')
       .all() as Array<{ seq: number }>
-    const rawReport = evaluateGates({
+    const gateContext: GateContext = {
       stage,
       chapterNo,
       projectId: project.id,
@@ -1804,7 +1839,39 @@ export class WorkspaceService {
       journal,
       runEvents,
       externalGates: this.pluginGates?.(),
-    })
+    }
+    // P8/P9 是人工链路的总闸：不能只评估 P8/P9 自己的门控，否则
+    // 手动定稿可以绕过 P3/P5 字数与 P4 评分。P6/P7 仍由各自阶段
+    // 提交时把关，这里补上内容质量与分数门槛，避免“字数超了也能归档”。
+    // P5 只在发生过修订时参与“回归控制”；首稿没有修订却带上 P5，
+    // 会把评审里的正常 blocker 误判成“修订后仍有 blocker”。
+    const contentStages: PipelineStage[] =
+      revisionStats.total > 0 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
+    const gateStages: PipelineStage[] =
+      stage === 'P9'
+        ? [...contentStages, 'P9']
+        : stage === 'P8'
+          ? [...contentStages, 'P8']
+          : [stage]
+    const reports = gateStages.map((gateStage) =>
+      evaluateGates({ ...gateContext, stage: gateStage }),
+    )
+    const dedupe = (items: GateReport['blocking']): GateReport['blocking'] => {
+      const seen = new Set<string>()
+      return items.filter((item) => {
+        const key = `${item.gate}:${item.code}:${item.message}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
+    const rawReport: GateReport = {
+      pass: reports.every((entry) => entry.pass),
+      blocking: dedupe(reports.flatMap((entry) => entry.blocking)),
+      advisory: dedupe(reports.flatMap((entry) => entry.advisory)),
+      evaluatedAt: new Date().toISOString(),
+      rulepackVersion: RULEPACK_VERSION,
+    }
     const report = this.applyExemptions(root, chapterNo, rawReport)
     const nextStage = report.pass || currentStage === stage ? stage : currentStage
     const now = Date.now()
@@ -2876,14 +2943,13 @@ export class WorkspaceService {
 
   reviewDetail(rootPathInput: string, chapterNo: number): ReviewDetail | null {
     const { root } = this.handleFor(rootPathInput)
-    const path = join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`)
-    if (!existsSync(path)) return null
-    try {
-      const raw = parseYaml(readFileSync(path, 'utf8')) as
-        { scores?: Record<string, number | { score?: number }> } | undefined
-      if (!raw?.scores) return null
-      const values = Object.fromEntries(
-        Object.entries(raw.scores).map(([id, value]) => [
+    const raw = this.readReview(root, chapterNo)
+    if (!raw?.scores || typeof raw.scores !== 'object') return null
+    const normalizeValues = (source: unknown): Record<string, number> =>
+      Object.fromEntries(
+        Object.entries(
+          source && typeof source === 'object' ? (source as Record<string, unknown>) : {},
+        ).map(([id, value]) => [
           id,
           typeof value === 'number'
             ? value
@@ -2894,18 +2960,50 @@ export class WorkspaceService {
               : 0,
         ]),
       )
-      const score = computeScore(chapterNo, values)
-      return {
-        chapterNo,
-        total: score.total,
-        groupA: score.groupA,
-        groupB: score.groupB,
-        groupC: score.groupC,
-        machineTotal: score.machineTotal,
-        dimensions: score.dimensions,
+    const values = normalizeValues(raw.scores)
+    const score = computeScore(chapterNo, values)
+    const settings = this.projectSettings(root)
+    const chapter = this.readChapter(root, chapterNo)
+    const subjectHash = typeof raw.subjectHash === 'string' ? raw.subjectHash : ''
+    const stale = Boolean(subjectHash && chapter.contentHash && subjectHash !== chapter.contentHash)
+    const modelValues = raw.modelScores ? normalizeValues(raw.modelScores) : values
+    const modelTotal = computeScore(chapterNo, modelValues).total
+    const blockingReasons: string[] = []
+    if (score.total < settings.minScore) {
+      blockingReasons.push(`总分 ${score.total} < ${settings.minScore}`)
+    }
+    if (score.groupA < 60) blockingReasons.push(`A 组 ${score.groupA} < 60`)
+    for (const dimension of SCORE_DIMENSIONS) {
+      if (dimension.source !== 'machine' && (score.dimensions[dimension.id] ?? 0) <= 0) {
+        blockingReasons.push(`维度 ${dimension.id} ${dimension.name} 为 0（视为未评）`)
       }
-    } catch {
-      return null
+    }
+    let reviewedAt: string | null = typeof raw.reviewedAt === 'string' ? raw.reviewedAt : null
+    if (!reviewedAt) {
+      try {
+        reviewedAt = statSync(
+          join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`),
+        ).mtime.toISOString()
+      } catch {
+        reviewedAt = null
+      }
+    }
+    return {
+      chapterNo,
+      total: score.total,
+      groupA: score.groupA,
+      groupB: score.groupB,
+      groupC: score.groupC,
+      machineTotal: score.machineTotal,
+      dimensions: score.dimensions,
+      minScore: settings.minScore,
+      pass: score.total >= settings.minScore && score.groupA >= 60 && blockingReasons.length === 0,
+      stale,
+      subjectHash,
+      reviewedAt,
+      issueCount: Array.isArray(raw.issues) ? raw.issues.length : 0,
+      modelTotal,
+      blockingReasons,
     }
   }
 
@@ -3584,15 +3682,8 @@ export class WorkspaceService {
     for (const row of rows) {
       // 质量报告不能只看 review.yaml：P6/P7/P8 的机检与语义门控可能
       // 由后台生成链路写入 gate_result，同样属于“未解决 issue”。
-      const gateRow = handle.database.db
-        .prepare(
-          `SELECT blocking_json, advisory_json FROM gate_result
-           WHERE project_id = ? AND chapter_no = ?
-           ORDER BY evaluated_at DESC, rowid DESC LIMIT 1`,
-        )
-        .get(handle.id, row.chapterNo) as
-        { blocking_json: string; advisory_json: string } | undefined
-      if (gateRow) {
+      // 每个阶段只取最新一条，避免 P4 通过报告盖掉 P3/P5 的字数阻断。
+      for (const gateRow of this.latestGateRows(handle, row.chapterNo)) {
         for (const item of [
           ...parseJsonArray(gateRow.blocking_json),
           ...parseJsonArray(gateRow.advisory_json),
@@ -3603,6 +3694,9 @@ export class WorkspaceService {
         }
       }
       const review = this.readReview(root, row.chapterNo)
+      const chapter = this.readChapter(root, row.chapterNo)
+      const reviewHash = typeof review?.subjectHash === 'string' ? review.subjectHash : ''
+      if (reviewHash && chapter.contentHash && reviewHash !== chapter.contentHash) continue
       const reviewItems = Array.isArray(review?.issues) ? review.issues : []
       for (const item of reviewItems) {
         if (!item || typeof item !== 'object') continue
@@ -3729,33 +3823,28 @@ export class WorkspaceService {
   readChapterPlan(rootPathInput: string, chapterNo: number): ChapterPlanInput | null {
     const { root } = this.handleFor(rootPathInput)
     const path = join(root, 'plans', `ch${padded(chapterNo)}.chapter.yaml`)
-    if (!existsSync(path)) return null
-    try {
-      const raw = parseYaml(readFileSync(path, 'utf8')) as Partial<ChapterPlanInput> | null
-      if (!raw || typeof raw !== 'object') return null
-      return {
-        title: String(raw.title ?? ''),
-        pov: String(raw.pov ?? ''),
-        goal: String(raw.goal ?? ''),
-        obstacle: String(raw.obstacle ?? ''),
-        hook: String(raw.hook ?? ''),
-        beats: Array.isArray(raw.beats)
-          ? raw.beats.map((beat) => ({
-              goal: String(beat.goal ?? ''),
-              obstacle: String(beat.obstacle ?? ''),
-              turn: String(beat.turn ?? ''),
-            }))
-          : [],
-        wordTarget:
-          raw.wordTarget &&
-          typeof raw.wordTarget === 'object' &&
-          typeof raw.wordTarget.min === 'number' &&
-          typeof raw.wordTarget.max === 'number'
-            ? { min: raw.wordTarget.min, max: raw.wordTarget.max }
-            : undefined,
-      }
-    } catch {
-      return null
+    const raw = readYamlObject(path) as Partial<ChapterPlanInput> | null
+    if (!raw) return null
+    return {
+      title: String(raw.title ?? ''),
+      pov: String(raw.pov ?? ''),
+      goal: String(raw.goal ?? ''),
+      obstacle: String(raw.obstacle ?? ''),
+      hook: String(raw.hook ?? ''),
+      beats: Array.isArray(raw.beats)
+        ? raw.beats.map((beat) => ({
+            goal: String(beat.goal ?? ''),
+            obstacle: String(beat.obstacle ?? ''),
+            turn: String(beat.turn ?? ''),
+          }))
+        : [],
+      wordTarget:
+        raw.wordTarget &&
+        typeof raw.wordTarget === 'object' &&
+        typeof raw.wordTarget.min === 'number' &&
+        typeof raw.wordTarget.max === 'number'
+          ? { min: raw.wordTarget.min, max: raw.wordTarget.max }
+          : undefined,
     }
   }
 
@@ -4456,14 +4545,7 @@ export class WorkspaceService {
 
   readReview(rootPathInput: string, chapterNo: number): Record<string, unknown> | null {
     const { root } = this.handleFor(rootPathInput)
-    const path = join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`)
-    if (!existsSync(path)) return null
-    try {
-      const value = parseYaml(readFileSync(path, 'utf8')) as unknown
-      return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
-    } catch {
-      return null
-    }
+    return readYamlObject(join(root, 'reviews', `ch${padded(chapterNo)}.review.yaml`))
   }
 
   private copyLedgerTables(
@@ -4619,7 +4701,29 @@ export class WorkspaceService {
   ): string {
     const path = join(root, directory, filename)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, stringifyYaml(value), 'utf8')
+    const temporary = `${path}.${randomUUID()}.tmp`
+    writeFileSync(temporary, stringifyYaml(value), 'utf8')
+    try {
+      // 先留一份可解析的旧版本。稿件台会在流水线运行时刷新章卡/评分，
+      // 非原子写入会让读取方偶尔 parse 到半个 YAML，表现为“数据时有时无”。
+      if (existsSync(path)) {
+        try {
+          parseYaml(readFileSync(path, 'utf8'))
+          cpSync(path, `${path}.bak`)
+        } catch {
+          // 旧文件本身已损坏时不要覆盖掉上一份健康备份。
+        }
+      }
+      try {
+        renameSync(temporary, path)
+      } catch {
+        // Windows 上 rename 覆盖已存在文件可能失败；退化为复制后清理临时文件。
+        cpSync(temporary, path)
+        rmSync(temporary, { force: true })
+      }
+    } finally {
+      if (existsSync(temporary)) rmSync(temporary, { force: true })
+    }
     return path
   }
 
@@ -5073,15 +5177,19 @@ function classifyLocked(value: string): Record<string, string> {
 }
 
 function readYamlObject(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return null
-  try {
-    const value = parseYaml(readFileSync(path, 'utf8')) as unknown
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
-  } catch {
-    return null
+  const read = (candidate: string): Record<string, unknown> | null => {
+    if (!existsSync(candidate)) return null
+    try {
+      const value = parseYaml(readFileSync(candidate, 'utf8')) as unknown
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null
+    } catch {
+      return null
+    }
   }
+  // 主文件损坏或写入中途被读到时，回退到上一份健康快照。
+  return read(path) ?? read(`${path}.bak`)
 }
 
 function toGateReview(

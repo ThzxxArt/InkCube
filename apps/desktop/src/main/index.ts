@@ -29,8 +29,10 @@ import {
   type BlueprintReport,
   type BlueprintRequest,
   type ChapterArchiveComparison,
+  type ChapterGenerateAttempt,
   type ChapterGenerateReport,
   type ChapterGenerateRequest,
+  type ChapterGenerateStopReason,
   type ChapterFinalizeReport,
   type ChapterFinalizeRequest,
   type ChapterIssue,
@@ -104,6 +106,7 @@ import {
   ChapterStageService,
   NightChapterPipeline,
   NightRunService,
+  type NightChapterOutcome,
   WorkspaceService,
   ModelActivityReporter,
   computeModelBudget,
@@ -269,7 +272,6 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.chapterSnapshot,
   IPC_CHANNELS.chapterSyncLedger,
   IPC_CHANNELS.chapterFinalize,
-  IPC_CHANNELS.outlinePlan,
   IPC_CHANNELS.outlineSavePlan,
   IPC_CHANNELS.blueprintGenerate,
   IPC_CHANNELS.blueprintConfirm,
@@ -326,7 +328,6 @@ const PROJECT_SCOPED_MUTATIONS = new Set<string>([
   IPC_CHANNELS.chapterSnapshot,
   IPC_CHANNELS.chapterSyncLedger,
   IPC_CHANNELS.chapterFinalize,
-  IPC_CHANNELS.outlinePlan,
   IPC_CHANNELS.outlineSavePlan,
   IPC_CHANNELS.blueprintGenerate,
   IPC_CHANNELS.blueprintConfirm,
@@ -1755,6 +1756,12 @@ function agentForPurpose(purpose: string, modelRole: NightModelRequest['modelRol
   return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
 }
 
+function sameBlocking(left?: string[], right?: string[]): boolean {
+  const a = [...(left ?? [])].sort()
+  const b = [...(right ?? [])].sort()
+  return a.length > 0 && a.length === b.length && a.every((code, index) => code === b[index])
+}
+
 function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
   const active = signals.filter((signal): signal is AbortSignal => Boolean(signal))
   if (active.length <= 1) return active[0]
@@ -2269,6 +2276,38 @@ async function generateChapter(
         ...(event.message ? { message: event.message } : {}),
         attempt: currentAttempt,
       })
+      // P4 一落分就刷新稿件台，不必等整轮 P6/P7/P8 跑完。
+      if (event.stage === 'P4' && event.status !== 'running') {
+        broadcastDataChanged('ink:chapter:review', [projectId, chapterNo], null)
+      }
+    }
+    const minScore = request.minScore
+    const maxAttempts = request.autoRevise ? 1 + Math.max(0, appSettings.autoReviseRounds) : 1
+    const attempts: ChapterGenerateAttempt[] = []
+    const recordAttempt = (attemptNo: number, result: NightChapterOutcome): void => {
+      attempts.push({
+        attempt: attemptNo,
+        score: result.score,
+        minScore,
+        scorePassed: result.scorePassed,
+        archived: result.archived,
+        gatePass: result.gatePass,
+        words: result.words,
+        blocking: result.report.blocking.length,
+        blockingCodes: result.blockingCodes,
+      })
+      const codes = result.blockingCodes
+      const summary = `第 ${attemptNo}/${maxAttempts} 轮：${result.score} 分（门槛 ${minScore}，${
+        result.scorePassed ? '分数达标' : '分数未达标'
+      }）· ${
+        result.archived
+          ? '已归档'
+          : `阻断 ${result.report.blocking.length} 项${codes.length ? `（${codes.join('、')}）` : ''}`
+      }`
+      sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, summary)
+      activity.stage(summary)
+      // 每轮结束即刷新稿件台：P4 分数、阻断原因和章卡不必等整个自动修订结束。
+      broadcastDataChanged('ink:chapter:attempt', [projectId, chapterNo], result)
     }
     let outcome = await pipeline.run(
       root,
@@ -2287,15 +2326,25 @@ async function generateChapter(
           activity.stage(message)
         },
       },
-      { ...settings, minScore: request.minScore },
+      { ...settings, minScore },
     )
+    recordAttempt(1, outcome)
     let costCents = outcome.costCents
     let attempt = 1
-    // 自动修订轮数由应用设置 0–5 控制；每轮都会带上上一轮评审与 P6 语义失败项。
-    while (request.autoRevise && !outcome.archived && attempt < 1 + appSettings.autoReviseRounds) {
+    let stopReason: ChapterGenerateStopReason = outcome.archived
+      ? 'archived'
+      : outcome.scorePassed
+        ? 'gate-blocked'
+        : 'score-below-threshold'
+    // 自动修订轮数由应用设置 0–5 控制；每轮都会带上上一轮评审、机检扣分与
+    // P6 语义失败项。分数已达标但同一组阻断连续出现时不再空转。
+    while (request.autoRevise && !outcome.archived && attempt < maxAttempts) {
+      const previous = outcome
       attempt += 1
       currentAttempt = attempt
-      activity.stage(`第 ${attempt} 次尝试：带着上一轮评审与语义失败项重新生成`)
+      const nextMessage = `第 ${attempt} 次尝试：带着上一轮评审、机检扣分与门控阻断重新生成`
+      sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, nextMessage)
+      activity.stage(nextMessage)
       outcome = await pipeline.run(
         root,
         {
@@ -2313,9 +2362,23 @@ async function generateChapter(
             activity.stage(message)
           },
         },
-        { ...settings, minScore: request.minScore },
+        { ...settings, minScore },
       )
       costCents += outcome.costCents
+      recordAttempt(attempt, outcome)
+      if (outcome.archived) {
+        stopReason = 'archived'
+        break
+      }
+      stopReason = outcome.scorePassed ? 'gate-blocked' : 'score-below-threshold'
+      if (outcome.scorePassed && sameBlocking(previous.blockingCodes, outcome.blockingCodes)) {
+        stopReason = 'no-progress'
+        const message = `分数 ${outcome.score} 已达标，但阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
+        sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
+        activity.stage(message)
+        break
+      }
+      if (attempt >= maxAttempts && outcome.scorePassed) stopReason = 'max-rounds'
     }
     cost.settle(reservation, costCents, { agentId: 'drafter', projectId })
     if (appSettings.unattendedMode && outcome.archived) {
@@ -2324,7 +2387,9 @@ async function generateChapter(
     activity.end(
       outcome.archived
         ? `第 ${chapterNo} 章已归档 · ${outcome.score} 分 · ${outcome.costCents} 分钱`
-        : `第 ${chapterNo} 章未归档 · ${outcome.score} 分 · ${outcome.report.blocking.length} 个阻断项`,
+        : `第 ${chapterNo} 章未归档 · ${outcome.score} 分（${
+            outcome.scorePassed ? '分数已达标' : '分数未达标'
+          }）· ${outcome.report.blocking.length} 个阻断项`,
     )
     return {
       chapterNo,
@@ -2334,6 +2399,12 @@ async function generateChapter(
       costCents,
       blocking: outcome.report.blocking.length,
       status: outcome.archived ? 'done' : 'skipped',
+      minScore,
+      scorePassed: outcome.scorePassed,
+      blockingCodes: outcome.blockingCodes,
+      attempts,
+      maxAttempts,
+      stopReason,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -3123,6 +3194,9 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
                 ...(event.message ? { message: event.message } : {}),
                 attempt,
               })
+              if (event.stage === 'P4' && event.status !== 'running') {
+                broadcastDataChanged('ink:nightrun:review', [projectId, chapterNo], null)
+              }
             },
             onProgress: (message) => {
               sendToRenderer(IPC_CHANNELS.nightRunProgress, message)

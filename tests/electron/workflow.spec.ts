@@ -170,6 +170,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     await page.waitForSelector('.ink-editor-content')
     const unique = '系统测试：雾从码头尽头漫上来，沈砚把账本塞进怀里。'
     await page.locator('.ink-editor-content').click()
+    await page.keyboard.press('Control+End')
     await page.keyboard.insertText(unique)
     await page.waitForTimeout(1_200)
     await page.locator('.page-header h1').click()
@@ -181,6 +182,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     // 跨章切换：上一章尚未到 800ms 防抖窗口的输入必须写回上一章，不能写进新章。
     const crossChapter = '跨章保存：这句话属于第一章。'
     await page.locator('.ink-editor-content').click()
+    await page.keyboard.press('Control+End')
     await page.keyboard.insertText(crossChapter)
     await page.evaluate(
       ({ id }) => {

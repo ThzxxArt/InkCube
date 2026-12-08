@@ -229,7 +229,8 @@ describe('workspace service', () => {
       mkdirSync(join(root, 'reviews'), { recursive: true })
       writeFileSync(
         join(root, 'reviews/ch001.review.yaml'),
-        `scores:
+        `subjectHash: old-review
+scores:
   R-W-01: { score: 15 }
   R-W-02: { score: 15 }
   R-W-03: { score: 15 }
@@ -251,6 +252,16 @@ describe('workspace service', () => {
       const detail = service.reviewDetail(root, 1)
       expect(detail?.total).toBe(150)
       expect(detail?.groupA).toBe(90)
+      expect(detail).toMatchObject({
+        minScore: 120,
+        pass: true,
+        stale: false,
+        issueCount: 0,
+      })
+      expect(detail?.reviewedAt).toBeTruthy()
+      expect(detail?.blockingReasons).toEqual([])
+      service.saveDraft(root, 1, '# 第1章 雾\n\n正文已经改过。')
+      expect(service.reviewDetail(root, 1)?.stale).toBe(true)
       expect(service.reviewDetail(root, 2)).toBeNull()
       writeFileSync(join(root, 'reviews/ch002.review.yaml'), 'bad: [', 'utf8')
       expect(service.reviewDetail(root, 2)).toBeNull()
@@ -590,6 +601,101 @@ describe('workspace service', () => {
       })
       writeFileSync(join(root, 'plans/ch005.chapter.yaml'), '', 'utf8')
       expect(service.readChapterPlan(root, 5)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章卡/评分的 YAML 写入保留 .bak，主文件损坏时可回退', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      const plan = {
+        title: '第一版',
+        pov: '沈砚',
+        goal: '找到账本',
+        obstacle: '管事阻拦',
+        hook: '账本最后一页',
+        beats: Array.from({ length: 6 }, (_, index) => ({
+          goal: `目标${index + 1}`,
+          obstacle: '阻力',
+          turn: '转折',
+        })),
+        wordTarget: { min: 2600, max: 3400 },
+      }
+      service.saveChapterPlan(root, 1, plan)
+      service.saveChapterPlan(root, 1, { ...plan, title: '第二版' })
+      const planPath = join(root, 'plans/ch001.chapter.yaml')
+      expect(existsSync(`${planPath}.bak`)).toBe(true)
+      writeFileSync(planPath, 'bad: [', 'utf8')
+      expect(service.readChapterPlan(root, 1)?.title).toBe('第一版')
+
+      service.saveReview(root, 1, { scores: {}, issues: [], reviewedAt: 'first-review' })
+      service.saveReview(root, 1, { scores: {}, issues: [], reviewedAt: 'second-review' })
+      const reviewPath = join(root, 'reviews/ch001.review.yaml')
+      writeFileSync(reviewPath, 'bad: [', 'utf8')
+      expect(service.readReview(root, 1)?.reviewedAt).toBe('first-review')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('批注合并各阶段最新门控，后写入的 P4 通过不会盖掉 P3 字数阻断', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n正文。')
+      service.recordGateReport(root, 1, 'P3', {
+        pass: false,
+        blocking: [
+          {
+            gate: 'PG-03',
+            code: 'R-W-14',
+            severity: 'blocking',
+            message: '字数 2500 不在 [2600,3400] ±170',
+          },
+        ],
+        advisory: [],
+        evaluatedAt: '2026-12-08T00:00:00.000Z',
+        rulepackVersion: '1.0.0',
+      })
+      service.recordGateReport(root, 1, 'P4', {
+        pass: true,
+        blocking: [],
+        advisory: [],
+        evaluatedAt: '2026-12-08T00:00:01.000Z',
+        rulepackVersion: '1.0.0',
+      })
+      const issues = service.issues(root, 1)
+      expect(issues.map((issue) => issue.code)).toContain('R-W-14')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('正文改动后清空旧门控结果，避免批注显示上一版阻断', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n旧正文。')
+      service.recordGateReport(root, 1, 'P3', {
+        pass: false,
+        blocking: [
+          {
+            gate: 'PG-03',
+            code: 'R-W-14',
+            severity: 'blocking',
+            message: '字数不足',
+          },
+        ],
+        advisory: [],
+        evaluatedAt: new Date().toISOString(),
+        rulepackVersion: '1.0.0',
+      })
+      expect(service.issues(root, 1)).toHaveLength(1)
+      service.saveDraft(root, 1, '# 第1章 雾\n\n新正文。')
+      expect(service.issues(root, 1)).toHaveLength(0)
+      expect(service.pipelineStatus(root, 1).blockingCount).toBe(0)
     } finally {
       service.closeAll()
     }

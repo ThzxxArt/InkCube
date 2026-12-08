@@ -470,6 +470,77 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 建议消费上次机检扣分，缺标题时自动补章标题', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveDraft(root, 1, DRAFT)
+      const hash = service.readChapter(root, 1).contentHash ?? ''
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        chapter: 1,
+        subjectHash: hash,
+        modelScores: reviewPayload.scores,
+        scores: reviewPayload.scores,
+        issues: [],
+        proofs: reviewPayload.proofs,
+        machine: {
+          dimensions: { 'R-W-14': 3 },
+          hits: [
+            {
+              dimension: 'R-W-14',
+              code: 'R-W-14',
+              deduction: 2,
+              evidence: '字数 2400 低于目标 [2600,3400]',
+            },
+          ],
+        },
+      })
+      let prompt = ''
+      const result = await new ChapterStageService(service).suggest(root, project, 1, {
+        async complete(request) {
+          prompt = request.prompt
+          return { text: '沈砚走进雾里。', costCents: 1 }
+        },
+      })
+      expect(prompt).toContain('上次机检扣分项')
+      expect(prompt).toContain('字数 2400 低于目标')
+      expect(result.text.startsWith('# 第1章 雾')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P6 语义校验在没有章卡、非首章时仍能装配前章正文', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveDraft(root, 1, DRAFT)
+      service.saveDraft(root, 2, DRAFT)
+      const hash = service.readChapter(root, 2).contentHash ?? ''
+      service.saveReview(root, 2, {
+        schema: 'inkcube/review@1',
+        chapter: 2,
+        subjectHash: hash,
+        modelScores: reviewPayload.scores,
+        scores: reviewPayload.scores,
+        issues: [],
+        proofs: reviewPayload.proofs,
+      })
+      service.markStage(root, 2, 'P4')
+      let prompt = ''
+      const result = await new ChapterStageService(service).semanticCheck(root, project, 2, {
+        async complete(request) {
+          prompt = request.prompt
+          return { text: JSON.stringify(semanticPayload), costCents: 1 }
+        },
+      })
+      expect(result.semantic).toHaveLength(5)
+      expect(prompt).toContain('### current_text')
+      expect(prompt).toContain('### previous_text_ch001')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 独立评审写入 review 并推进状态', async () => {
     const { service, root, project } = setup()
     try {
@@ -593,6 +664,30 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(service.foreshadows(root).find((item) => item.code === 'FS-001')?.state).toBe(
         'advanced',
       )
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 定稿会重跑 P3/P5 字数门控，超出章卡目标不能归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveChapterPlan(root, 1, {
+        ...(service.readChapterPlan(root, 1) as NonNullable<
+          ReturnType<typeof service.readChapterPlan>
+        >),
+        wordTarget: { min: 9000, max: 9500 },
+      })
+      service.markStage(root, 1, 'P7')
+      await expect(
+        new ChapterStageService(service).finalize(
+          root,
+          project,
+          1,
+          fakeModel({ summary: summaryPayload }),
+        ),
+      ).rejects.toMatchObject({ code: 'INK_GATE_BLOCKED' })
+      expect(service.readChapter(root, 1).status).not.toBe('done')
     } finally {
       service.closeAll()
     }

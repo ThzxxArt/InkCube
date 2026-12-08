@@ -10,6 +10,7 @@ import type {
   WorldLedgerOverview,
 } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
+import { entityKindTagType } from '@/utils/entity-kind'
 
 const message = useMessage()
 const projectStore = useProjectStore()
@@ -308,11 +309,8 @@ function openCurrentLedgerRow(row: object): void {
   if (table) openLedgerEdit(table, row as Record<string, unknown>)
 }
 
-function kindType(kind: string): 'info' | 'success' | 'warning' | 'default' {
-  if (kind === '人物') return 'info'
-  if (kind === '地点') return 'success'
-  if (kind === '设定规则' || kind === '设定') return 'warning'
-  return 'default'
+function kindType(kind: string): 'info' | 'success' | 'warning' | 'error' | 'default' {
+  return entityKindTagType(kind)
 }
 
 useDataRefresh(

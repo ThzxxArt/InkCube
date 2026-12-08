@@ -1,6 +1,6 @@
 import type { BlueprintDocument, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
 import { RULEPACK_VERSION } from '@inkcube/contract'
-import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import { inspectWordCount, resolveWordTarget, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
   DIMENSION_GUIDANCE,
   NARRATIVE_RULES,
@@ -214,6 +214,8 @@ export function systemPromptFor(
   const rules = formatRulebook(ruleCodesForRole(role))
   const dimensions = formatDimensions()
   const style = formatStyleTargets(input.project.stylePack, input.styleTargets)
+  const wordTarget = resolveWordTarget(input.plan, input.settings)
+  const wordMidpoint = Math.round((wordTarget.min + wordTarget.max) / 2)
   const common = commonSystemHeader(
     roleTitle(role, options.archivistMode),
     roleObjective(role, input.chapterNo, options.archivistMode),
@@ -237,7 +239,7 @@ export function systemPromptFor(
         '## 输出契约',
         '- 只输出章节 Markdown 正文，不要解释、不要输出 YAML/JSON、不要写创作说明。',
         `- 第一行必须是「# 第${input.chapterNo}章 标题」；标题使用章卡 title。正文中不得再出现其他 # 标题。`,
-        `- 正文必须达到 ${input.settings.wordsMin}–${input.settings.wordsMax} 字（按去空白字符计）。`,
+        `- 字数硬约束：${wordTarget.min}–${wordTarget.max} 字（按去空白字符计），建议写到 ${wordMidpoint} 字附近；低于下限或高于上限都会被 PG-03 阻断。`,
         '- 至少 2 个场景，场景之间只用单独一行「……」。',
         '- 章末最后一段必须落实章卡 hook；不得总结收尾。',
         '- 修订模式下输出修订后的完整正文，不要只输出补丁；必须逐条解决用户消息中的 issues。',
@@ -673,7 +675,8 @@ export function contextBlocksFor(
 }
 
 function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMode): string {
-  const projectLine = `《${input.project.title}》（${input.project.genre} / ${input.project.platform} / ${input.project.stylePack}），第 ${input.chapterNo} 章，目标 ${input.settings.wordsMin}–${input.settings.wordsMax} 字。`
+  const target = resolveWordTarget(input.plan, input.settings)
+  const projectLine = `《${input.project.title}》（${input.project.genre} / ${input.project.platform} / ${input.project.stylePack}），第 ${input.chapterNo} 章，目标 ${target.min}–${target.max} 字。`
   switch (role) {
     case 'showrunner':
       return `为${projectLine}设计全书蓝图。`
@@ -696,6 +699,34 @@ function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMo
 
 function revisionInstructions(input: RoleContextInput): string {
   const parts: string[] = []
+  if (input.currentText) {
+    const target = resolveWordTarget(input.plan, input.settings)
+    const inspection = inspectWordCount(input.currentText, target)
+    const direction =
+      inspection.gateState === 'under'
+        ? `当前偏短，必须补写到至少 ${inspection.allowedMin} 字；优先补场景动作、对话、感官细节与因果衔接，不得灌水或重复解释。`
+        : inspection.gateState === 'over'
+          ? `当前偏长，必须压缩到不超过 ${inspection.allowedMax} 字；优先删重复解释、无效描写与同义反复，保留章卡节拍、关键转折和章末钩子。`
+          : inspection.state === 'ok'
+            ? '当前字数在目标区间内，修订时不得明显扩写或压缩。'
+            : `当前字数在门控容差内但不在目标区间；修订后应回到 ${target.min}–${target.max} 字。`
+    parts.push(
+      `### 字数硬约束\n- 目标 ${target.min}–${target.max} 字，门控允许 ${inspection.allowedMin}–${inspection.allowedMax} 字（±${inspection.tolerance}）。\n- 当前 ${inspection.chars} 字。${direction}`,
+    )
+  }
+  const machineHits = Array.isArray((input.machine as { hits?: unknown })?.hits)
+    ? ((input.machine as { hits: unknown[] }).hits as Array<Record<string, unknown>>)
+    : []
+  if (machineHits.length > 0) {
+    parts.push(
+      `### 上次机检扣分项（必须逐条消除）\n${machineHits
+        .map(
+          (hit) =>
+            `- ${String(hit.dimension ?? hit.code ?? 'R-W')} / ${String(hit.code ?? '')}：${String(hit.evidence ?? '')}（扣 ${String(hit.deduction ?? 0)} 分）`,
+        )
+        .join('\n')}`,
+    )
+  }
   const reviewIssues = Array.isArray(input.review?.issues) ? input.review.issues : []
   if (reviewIssues.length > 0) {
     parts.push(

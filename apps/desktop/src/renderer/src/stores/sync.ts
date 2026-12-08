@@ -22,6 +22,15 @@ function initialVersions(): Record<DataScope, number> {
   return Object.fromEntries(SCOPES.map((scope) => [scope, 0])) as Record<DataScope, number>
 }
 
+/** 运行事件超过这个时间仍未收到终态，视为上次会话残留，避免永久只读。 */
+const RUNNING_EVENT_TTL_MS = 30 * 60 * 1000
+
+function isFreshRunning(event: PipelineProgressEvent): boolean {
+  if (event.status !== 'running') return false
+  const at = Date.parse(event.at)
+  return Number.isFinite(at) && Date.now() - at < RUNNING_EVENT_TTL_MS
+}
+
 export const useSyncStore = defineStore('sync', () => {
   const runtime = useRuntimeStore()
   const versions = reactive<Record<DataScope, number>>(initialVersions())
@@ -66,14 +75,17 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   function progressFor(projectId: string, chapterNo: number): PipelineProgressEvent | null {
-    return pipelineByChapter[`${projectId}:${chapterNo}`] ?? null
+    const event = pipelineByChapter[`${projectId}:${chapterNo}`]
+    if (!event) return null
+    // 跨窗口重载/异常退出可能留下一条 running 事件；超过 TTL 后不再当作进行中。
+    return event.status === 'running' && !isFreshRunning(event) ? null : event
   }
 
   function isBusy(projectId?: string): boolean {
     if (runtime.isRunning(projectId)) return true
     return Object.values(pipelineByChapter).some(
       (event) =>
-        event.status === 'running' && (projectId === undefined || event.projectId === projectId),
+        isFreshRunning(event) && (projectId === undefined || event.projectId === projectId),
     )
   }
 

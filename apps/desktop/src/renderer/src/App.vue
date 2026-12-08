@@ -34,6 +34,7 @@ import { useSettingsStore } from './stores/settings'
 import { useSyncStore } from './stores/sync'
 import { useUiStore } from './stores/ui'
 import { createThemeOverrides } from './theme'
+import { entityKindClass } from './utils/entity-kind'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -45,7 +46,7 @@ const runtimeStore = useRuntimeStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.19')
+const appVersion = ref('0.1.20')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -190,6 +191,17 @@ const overdueCount = computed(
         item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
     ).length,
 )
+const onManuscriptRoute = computed(() => /\/manuscript\//u.test(route.path))
+// 稿件台自带右侧批注/实体栏；进入稿件台时收起全局全景，避免 1440/1280
+// 宽度下抽屉把稿件台挤成单列、把章卡和评分推到首屏之外。
+watch(
+  onManuscriptRoute,
+  (value) => {
+    if (value) ui.drawerOpen = false
+  },
+  { immediate: true },
+)
+
 const drawerCards = computed(() =>
   pluginStore
     .forSlot('drawer.cards')
@@ -589,7 +601,10 @@ function onKeydown(event: KeyboardEvent): void {
     <n-message-provider>
       <div
         class="app-shell"
-        :class="{ 'drawer-closed': !ui.drawerOpen }"
+        :class="{
+          'drawer-closed': !ui.drawerOpen,
+          'manuscript-shell': onManuscriptRoute,
+        }"
         :data-ai-busy="operationRunning ? 'true' : 'false'"
       >
         <header class="titlebar">
@@ -735,6 +750,7 @@ function onKeydown(event: KeyboardEvent): void {
                 v-for="entity in involved"
                 :key="entity.id"
                 class="ink-chip"
+                :class="entityKindClass(entity.kind)"
                 @click="router.push(`/p/${projectId}/world`)"
               >
                 {{ entity.name }} · {{ entity.kind }}

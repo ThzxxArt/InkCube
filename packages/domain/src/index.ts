@@ -3,6 +3,7 @@ import type { ChapterScore, ScoreDimension, Stage } from '@inkcube/contract'
 
 export * from './text.js'
 export * from './anchor.js'
+export * from './word-target.js'
 
 /* ------------------------------------------------------------------ */
 /* 状态机（架构书 §8.2 / 规则书 §2.1）                                 */

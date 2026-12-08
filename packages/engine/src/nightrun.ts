@@ -20,6 +20,10 @@ export interface NightRunChapterResult {
   rejected: number
   costCents: number
   gatePass?: boolean
+  /** 分数是否达到门槛；用于区分“分数不够”与“分数够但门控阻断”。 */
+  scorePassed?: boolean
+  /** 当前轮阻断码；同一组连续出现时停止空转。 */
+  blockingCodes?: string[]
 }
 
 export interface NightRunChapterRecord {
@@ -51,6 +55,12 @@ export type NightRunChapterRunner = (
  * 夜航调度：章数上限 + 预算上限 + 质量下限 + 自动修订 + 异常策略。
  * 任何预算越界立即挂起，不降级质量继续跑。
  */
+function sameBlocking(left?: string[], right?: string[]): boolean {
+  const a = [...(left ?? [])].sort()
+  const b = [...(right ?? [])].sort()
+  return a.length > 0 && a.length === b.length && a.every((code, index) => code === b[index])
+}
+
 export class NightRunService {
   constructor(private readonly cost: CostService) {}
 
@@ -90,47 +100,49 @@ export class NightRunService {
             attempts < maxAttempts &&
             (result.score < options.minScore || result.gatePass === false)
           ) {
+            const previous = result
             attempts += 1
             result = await runChapter(chapterNo, attempts)
+            // 分数已达标、阻断码却连续两轮完全一致：继续修订只是在烧钱，
+            // 明确停下并保留可读原因，让人工处理字数/结构等硬约束。
+            if (
+              result.score >= options.minScore &&
+              result.gatePass === false &&
+              sameBlocking(previous.blockingCodes, result.blockingCodes)
+            ) {
+              break
+            }
           }
         }
         this.cost.settle(reservation, result.costCents, { agentId: 'nightrun' })
         report.costCents += result.costCents
+        const scorePassed = result.scorePassed ?? result.score >= options.minScore
         const passed = result.gatePass !== false && result.score >= options.minScore
-        if (!passed) {
-          if (options.onError === 'pause') {
-            report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分，阻断 ${result.rejected} 项`
-            report.records.push({
-              chapterNo,
-              score: result.score,
-              words: result.words,
-              rejected: result.rejected,
-              costCents: result.costCents,
-              status: 'paused',
-            })
-            report.paused = true
-            break
-          }
-          report.skipped += 1
-          report.records.push({
-            chapterNo,
-            score: result.score,
-            words: result.words,
-            rejected: result.rejected,
-            costCents: result.costCents,
-            status: 'skipped',
-          })
-          continue
-        }
-        report.completed += 1
-        report.records.push({
+        const record = {
           chapterNo,
           score: result.score,
           words: result.words,
           rejected: result.rejected,
           costCents: result.costCents,
-          status: 'done',
-        })
+          scorePassed,
+          blockingCodes: result.blockingCodes ?? [],
+          attempts,
+        }
+        if (!passed) {
+          if (options.onError === 'pause') {
+            report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分（${
+              scorePassed ? '分数已达标' : '分数未达标'
+            }），阻断 ${result.rejected} 项${result.blockingCodes?.length ? `：${result.blockingCodes.join('、')}` : ''}`
+            report.records.push({ ...record, status: 'paused' })
+            report.paused = true
+            break
+          }
+          report.skipped += 1
+          report.records.push({ ...record, status: 'skipped' })
+          continue
+        }
+        report.completed += 1
+        report.records.push({ ...record, status: 'done' })
         if (options.shouldPause?.()) {
           report.paused = true
           break

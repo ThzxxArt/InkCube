@@ -4,7 +4,12 @@ import {
   type GateReport,
   type ProjectSummary,
 } from '@inkcube/contract'
-import { computeScore, formatChapterHeading, isPassingScore } from '@inkcube/domain'
+import {
+  computeScore,
+  formatChapterHeading,
+  isPassingScore,
+  resolveWordTarget,
+} from '@inkcube/domain'
 import { groundReview, parseReview } from './nightrun-pipeline.js'
 import { sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
@@ -171,13 +176,19 @@ export class ChapterStageService {
               quote: String(item.quote ?? ''),
             }))
         : []
-    const maxTokens = Math.min(16_000, Math.max(1200, plan?.wordTarget?.max ?? 3400))
+    const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
+    const maxTokens = Math.min(16_000, Math.max(1200, target.max))
+    const machine =
+      review.machine && typeof review.machine === 'object'
+        ? (review.machine as Record<string, unknown>)
+        : undefined
     const request = buildRoleRequest(
       'drafter',
       this.roleInput(root, project, chapterNo, {
         currentText: chapter.text,
         review,
         semanticIssues,
+        ...(machine ? { machine } : {}),
       }),
       { revise: true, reservedOut: maxTokens },
     )
@@ -188,7 +199,7 @@ export class ChapterStageService {
       maxTokens,
       temperature: 1.1,
       contextMeta: request.contextMeta,
-      budget: { wordTargetMax: plan?.wordTarget?.max },
+      budget: { wordTargetMax: target.max },
     })
     const text = normalizeRevision(response.text, chapterNo, chapter.title)
     return { text, costCents: response.costCents, issues: issues.length }
@@ -222,6 +233,8 @@ export class ChapterStageService {
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做一致性校验')
     this.assertCanEnterP6(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
+    const plan = this.workspace.readChapterPlan(root, chapterNo)
+    const target = resolveWordTarget(plan, settings)
     const ledger = this.workspace.ledgerSnapshot(root)
     const entityNames = (ledger.entities ?? []).flatMap((entity) => [
       entity.name,
@@ -229,12 +242,12 @@ export class ChapterStageService {
     ])
     const machine = scoreMachine(chapter.text, {
       chapterNo,
-      plan: this.workspace.readChapterPlan(root, chapterNo) ?? undefined,
+      ...(plan ? { plan } : {}),
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
-      wordsMin: settings.wordsMin,
-      wordsMax: settings.wordsMax,
+      wordsMin: target.min,
+      wordsMax: target.max,
       entityNames,
     })
     // P6 的 check 产物由机检生成；若正文未变，保留已跑过的 5 项语义结果。
@@ -280,6 +293,7 @@ export class ChapterStageService {
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法评审')
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
+    const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
     const entityNames = (ledger.entities ?? []).flatMap((entity) => [
       entity.name,
       ...(entity.aliases ?? []),
@@ -287,11 +301,12 @@ export class ChapterStageService {
     const machine = scoreMachine(chapter.text, {
       chapterNo,
       ...(plan ? { plan } : {}),
+      genre: project.genre,
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
-      wordsMin: this.workspace.projectSettings(root).wordsMin,
-      wordsMax: this.workspace.projectSettings(root).wordsMax,
+      wordsMin: target.min,
+      wordsMax: target.max,
       entityNames,
     })
     const request = buildRoleRequest(
@@ -329,6 +344,7 @@ export class ChapterStageService {
       issues: review.issues,
       proofs: review.proofs,
       machine: { dimensions: machine.dimensions, hits: machine.hits },
+      reviewedAt: new Date().toISOString(),
     })
     const report = this.workspace.submitStage(root, chapterNo, 'P4', chapter.text)
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P4')
@@ -382,6 +398,7 @@ export class ChapterStageService {
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const settings = this.workspace.projectSettings(root)
+    const target = resolveWordTarget(plan, settings)
     const entityNames = (ledger.entities ?? []).flatMap((entity) => [
       entity.name,
       ...(entity.aliases ?? []),
@@ -389,11 +406,12 @@ export class ChapterStageService {
     const machine = scoreMachine(chapter.text, {
       chapterNo,
       ...(plan ? { plan } : {}),
+      genre: project.genre,
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
-      wordsMin: settings.wordsMin,
-      wordsMax: settings.wordsMax,
+      wordsMin: target.min,
+      wordsMax: target.max,
       entityNames,
     })
     const request = buildRoleRequest(

@@ -1086,8 +1086,16 @@ test('流程运行中 P3/P5 落盘后稿件台实时显示正文', async ({ page
 test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/manuscript/4')
   await page.waitForSelector('.ink-editor-content')
+  await expect(page.locator('.manuscript-left')).toContainText('本章章卡')
+  await expect(page.locator('.beat-card')).toHaveCount(6)
   await expect(page.locator('.manuscript-right')).toContainText('本章涉及实体')
   await expect(page.locator('.manuscript-right')).toContainText('沈砚')
+  await expect(page.locator('.manuscript-right .ink-chip.kind-character').first()).toContainText(
+    '沈砚',
+  )
+  await expect(page.locator('.review-score-card')).toContainText('128')
+  await expect(page.locator('.review-score-card')).toContainText('分数达标')
+  await expect(page.locator('.review-score-card')).toContainText('门槛 120')
   await page.getByRole('button', { name: '评审 P4' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P4 评审')
   await page.getByRole('button', { name: '另存快照' }).click()
