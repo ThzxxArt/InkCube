@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -236,6 +236,33 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 任务书兼容缺失字段的 issue/semantic，并补齐修订标题', async () => {
+    const { service, root, project } = setup()
+    try {
+      const chapter = service.readChapter(root, 1)
+      service.saveReview(root, 1, {
+        subjectHash: chapter.contentHash,
+        issues: [{}],
+        proofs: [],
+      })
+      service.saveCheck(root, 1, {
+        subjectHash: chapter.contentHash,
+        semantic: [{ pass: false }],
+      })
+      let prompt = ''
+      const result = await new ChapterStageService(service).suggest(root, project, 1, {
+        async complete(request) {
+          prompt = request.prompt
+          return { text: '没有标题的修订正文。', costCents: 1 }
+        },
+      })
+      expect(prompt).toContain('revision_instructions')
+      expect(result.text.startsWith('# 第1章 雾')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5 修订后旧 P4 评审不能推进 P6/P7', async () => {
     const { service, root, project } = setup()
     try {
@@ -368,6 +395,68 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(prompt).toContain('SEM-01')
       expect(prompt).toContain('声音被夺走')
       expect(prompt).toContain('P6 语义连续性问题')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P4 评审与 P5 修订都拿到当前正文、前章正文与详细规则', async () => {
+    const { service, root, project } = setup()
+    try {
+      const chapterTwo = DRAFT.replace('# 第1章', '# 第2章')
+      service.saveDraft(root, 2, chapterTwo)
+      service.saveChapterPlan(root, 2, {
+        ...(service.readChapterPlan(root, 1) as NonNullable<
+          ReturnType<typeof service.readChapterPlan>
+        >),
+        title: '名字',
+      })
+      service.saveSummary(root, 1, summaryPayload.summary, summaryPayload.handoff)
+      const stages = new ChapterStageService(service)
+      let reviewSystem = ''
+      let reviewPrompt = ''
+      const result = await stages.review(root, project, 2, {
+        async complete(request) {
+          reviewSystem = request.system
+          reviewPrompt = request.prompt
+          return { text: JSON.stringify(reviewPayload), costCents: 1 }
+        },
+      })
+      expect(result.total).toBeGreaterThanOrEqual(120)
+      expect(reviewSystem).toContain('R-F-01')
+      expect(reviewSystem).toContain('N-01')
+      expect(reviewPrompt).toContain('### current_text')
+      expect(reviewPrompt).toContain('### previous_text_ch001')
+      expect(reviewPrompt).toContain('### summary_ch001')
+      expect(reviewPrompt).toContain('### machine_score')
+
+      service.markStage(root, 1, 'P4')
+      let revisePrompt = ''
+      await stages.suggest(root, project, 1, {
+        async complete(request) {
+          revisePrompt = request.prompt
+          return { text: DRAFT, costCents: 1 }
+        },
+      })
+      expect(revisePrompt).toContain('### current_text')
+      expect(revisePrompt).toContain('### revision_instructions')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('无章卡时评审仍能装配上下文；损坏蓝图回退为空切片', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      service.saveDraft(root, 3, DRAFT)
+      const result = await stages.review(root, project, 3, fakeModel({ review: reviewPayload }))
+      expect(result.total).toBeGreaterThan(0)
+
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      writeFileSync(join(root, 'outline/blueprint.yaml'), 'schema: [broken', 'utf8')
+      const fallback = await stages.review(root, project, 3, fakeModel({ review: reviewPayload }))
+      expect(fallback.total).toBeGreaterThan(0)
     } finally {
       service.closeAll()
     }

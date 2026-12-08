@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest'
+import type { BlueprintDocument, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import {
+  DIMENSION_GUIDANCE,
+  NARRATIVE_RULES,
+  RULE_CODES,
+  RULE_GUIDANCE,
+  type LedgerSnapshot,
+} from '@inkcube/rules'
+import {
+  buildRoleRequest,
+  contextBlocksFor,
+  modelConsumedNarrativeRules,
+  modelConsumedRuleCodes,
+  narrativeRulesForRole,
+  ruleCodesForRole,
+  type RoleContextInput,
+} from '@inkcube/engine'
+
+const project = {
+  id: 'demo',
+  title: '雾港档案',
+  genre: '悬疑',
+  platform: 'fanqie',
+  stylePack: 'cold-suspense',
+  archivedChapters: 2,
+  totalChapters: 20,
+  averageScore: 120,
+  updatedAt: '2026-12-08T00:00:00.000Z',
+  rootPath: '/tmp/demo/book',
+} as unknown as ProjectSummary
+
+const plan: ChapterPlanInput = {
+  title: '雾里的第七码头',
+  pov: '沈砚',
+  goal: '找到账本',
+  obstacle: '管事阻拦',
+  beats: [
+    { goal: '混入码头', obstacle: '盘查', turn: '鱼筐掩护' },
+    { goal: '找到账本', obstacle: '管事', turn: '阿棠引开' },
+    { goal: '与管事对峙', obstacle: '打手', turn: '断电' },
+    { goal: '拿到账本', obstacle: '暗锁', turn: '钥匙' },
+    { goal: '离开雾港', obstacle: '追兵', turn: '跳船' },
+  ],
+  hook: '账本最后一页写着他自己的名字',
+  wordTarget: { min: 2600, max: 3400 },
+}
+
+const ledger: LedgerSnapshot = {
+  entities: [
+    {
+      name: '沈砚',
+      aliases: ['阿砚'],
+      locked: { 左眼: '有疤' },
+      status: 'active',
+    },
+  ],
+  foreshadows: [
+    { code: 'FS-001', title: '账本名字', state: 'planted', plantedChapter: 2, plannedPayoff: 8 },
+  ],
+  timeline: [{ chapterNo: 2, storyTime: '雾港夜', location: '第七码头', cast: ['沈砚', '阿棠'] }],
+  items: [{ name: '账本', owner: '沈砚', state: 'holding', chapterNo: 2 }],
+  powers: [{ owner: '沈砚', name: '心眼', level: '一阶' }],
+  factions: [{ a: '沈砚', b: '老刁', relation: '敌对', since: 1 }],
+  addresses: [{ from: '阿棠', to: '沈砚', term: '砚哥' }],
+  taboos: [{ rule: '不得使用现代通讯设备' }],
+}
+
+const blueprint: BlueprintDocument = {
+  logline: '巡夜人在账本最后一页看见自己的名字。',
+  themes: ['身份'],
+  worldRules: [{ title: '雾港潮汐', detail: '雾中视觉半径不超过五米' }],
+  factions: [{ name: '码头帮', goal: '控制雾港' }],
+  characters: [{ name: '沈砚', role: '巡夜人', motivation: '查清父亲失踪', locked: '左眼有疤' }],
+  volumes: [{ title: '第一卷', chapters: 10, arc: '追查账本' }],
+  foreshadows: [{ code: 'FS-001', title: '账本名字', payoffChapter: 8 }],
+}
+
+function roleInput(overrides: Partial<RoleContextInput> = {}): RoleContextInput {
+  return {
+    project,
+    chapterNo: 3,
+    settings: { wordsMin: 2600, wordsMax: 3400, minScore: 120, budgetCents: 3000 },
+    plan,
+    worldPlan: {
+      rules: [{ title: '雾港潮汐', detail: '雾中视觉半径不超过五米' }],
+      locations: [{ name: '第七码头', detail: '东区入夜断电' }],
+      constraints: ['章内不得出现现代通讯设备'],
+      forbidden: ['御剑飞行'],
+    },
+    blueprint,
+    ledger,
+    recent: [
+      {
+        chapterNo: 1,
+        title: '雾',
+        summary: { 主线推进: '进入码头', 钩子: '账本', 下章接口: '找到账本' },
+        handoff: { nextChapter: 2, openThreads: ['账本'], notes: '去码头' },
+      },
+      {
+        chapterNo: 2,
+        title: '账本',
+        summary: { 主线推进: '拿到账本', 钩子: '名字', 下章接口: '离开码头' },
+        handoff: { nextChapter: 3, openThreads: ['名字'], notes: '追兵将至' },
+      },
+    ],
+    previous: {
+      chapterNo: 2,
+      title: '账本',
+      text: '# 第2章 账本\n\n沈砚在柜台下拿到账本，阿棠在门外望风。',
+    },
+    prior: {
+      chapterNo: 1,
+      title: '雾',
+      text: '# 第1章 雾\n\n雾把码头吃掉了，沈砚第一次见到阿棠。',
+    },
+    currentText: '# 第3章 名字\n\n沈砚翻开账本，最后一页写着他自己的名字。',
+    machine: {
+      total: 2,
+      hits: [{ code: 'R-S-02', severity: 'advisory', count: 1 }],
+      dimensions: { 'R-W-14': 5 },
+    },
+    review: {
+      issues: [{ code: 'R-P-01', severity: 'blocking', message: '章末钩子不足' }],
+    },
+    semanticIssues: [{ id: 'SEM-03', pass: false, note: '沈砚同时出现在码头与船坞' }],
+    priorGateIssues: [{ code: 'R-S-02', gate: 'PG-14', message: '对话占比偏低' }],
+    styleTargets: {
+      'R-S-01': [18, 26],
+      'R-S-02': [0.18, 0.28],
+    },
+    ...overrides,
+  }
+}
+
+describe('角色上下文装配', () => {
+  it('执笔：详细规则在 system，前两章正文/摘要/账本在 user', () => {
+    const request = buildRoleRequest('drafter', roleInput(), {
+      attempt: 2,
+      reservedOut: 12000,
+    })
+    expect(request.system).toContain('R-F-01')
+    expect(request.system).toContain(RULE_GUIDANCE['R-F-01']!.requirement)
+    expect(request.system).toContain('R-W-01')
+    expect(request.system).toContain('满分证据')
+    expect(request.system).toContain('R-S-02')
+    expect(request.system).toContain('0.18–0.28')
+    expect(request.system).toContain('N-01')
+    expect(request.system).toContain('开篇禁止纯环境锚定')
+    expect(request.system).toContain('N-10')
+    expect(request.system).toContain('无功能描写禁止')
+
+    expect(request.prompt).toContain('### chapter_plan')
+    expect(request.prompt).toContain('### world_plan')
+    expect(request.prompt).toContain('### summary_ch002')
+    expect(request.prompt).toContain('### handoff_ch002')
+    expect(request.prompt).toContain('### previous_text_ch002')
+    expect(request.prompt).toContain('### prior_text_ch001')
+    expect(request.prompt).toContain('### ledger')
+    expect(request.prompt).toContain('### revision_instructions')
+    expect(request.prompt).toContain('沈砚在柜台下拿到账本')
+    expect(request.prompt).not.toContain('## 写作规则')
+    expect(request.prompt).not.toContain(RULE_GUIDANCE['R-F-01']!.requirement)
+
+    const blocks = request.contextMeta.included.map((item) => item.block)
+    expect(blocks).toContain('role_rules')
+    expect(blocks).toContain('previous_text_ch002')
+    expect(blocks).toContain('prior_text_ch001')
+    const roleRules = request.contextMeta.included.find((item) => item.block === 'role_rules')
+    expect(roleRules?.kind).toBe('system')
+    expect(roleRules?.tokens).toBeGreaterThan(1000)
+  })
+
+  it('评审官：拿到全量详细规则、当前章、前两章正文、账本与机检', () => {
+    const request = buildRoleRequest('reviewer', roleInput(), { reservedOut: 5000 })
+    expect(request.system).toContain('全部 67 条')
+    expect(request.system).toContain('R-W-15')
+    expect(request.system).toContain(DIMENSION_GUIDANCE['R-W-15']!.description)
+    expect(request.prompt).toContain('### current_text')
+    expect(request.prompt).toContain('### previous_text_ch002')
+    expect(request.prompt).toContain('### prior_text_ch001')
+    expect(request.prompt).toContain('### machine_score')
+    expect(request.prompt).toContain('最后一页写着他自己的名字')
+  })
+
+  it('连续性：SEM 五项详细口径在 system，前两章正文在 user', () => {
+    const request = buildRoleRequest('continuity', roleInput(), { reservedOut: 3200 })
+    expect(request.system).toContain('SEM-03')
+    expect(request.system).toContain('同一人物同一时刻两处')
+    expect(request.system).toContain('只有能在当前章正文中找到逐字原句')
+    expect(request.system).toContain('N-02')
+    expect(request.system).toContain('角色知识边界')
+    expect(request.system).not.toContain('N-08')
+    expect(request.prompt).toContain('### previous_text_ch002')
+    expect(request.prompt).toContain('### prior_text_ch001')
+    expect(ruleCodesForRole('continuity')).toContain('R-C-03')
+    expect(ruleCodesForRole('continuity')).not.toContain('R-F-01')
+  })
+
+  it('归档整理员：摘要卡与账本 delta 使用不同契约', () => {
+    const summary = buildRoleRequest('archivist', roleInput(), {
+      archivistMode: 'summary',
+      reservedOut: 2600,
+    })
+    expect(summary.system).toContain('十个字段')
+    expect(summary.system).toContain('下章接口')
+    expect(summary.prompt).toContain('### current_text')
+    expect(summary.prompt).toContain('### summary_ch002')
+
+    const ledgerRequest = buildRoleRequest('archivist', roleInput(), {
+      archivistMode: 'ledger',
+      reservedOut: 4000,
+    })
+    expect(ledgerRequest.system).toContain('七类 delta')
+    expect(ledgerRequest.system).toContain('没有变化时输出 {"delta":[]}')
+    expect(ledgerRequest.prompt).toContain('### ledger')
+  })
+
+  it('67 条详细规则与全部叙事规则都有模型角色消费，评审官消费全量', () => {
+    expect(modelConsumedRuleCodes()).toHaveLength(RULE_CODES.length)
+    expect(ruleCodesForRole('reviewer')).toHaveLength(RULE_CODES.length)
+    expect(new Set(modelConsumedRuleCodes()).size).toBe(RULE_CODES.length)
+    expect(modelConsumedNarrativeRules()).toHaveLength(NARRATIVE_RULES.length)
+    expect(narrativeRulesForRole('reviewer').length).toBeGreaterThanOrEqual(30)
+    expect(narrativeRulesForRole('drafter').length).toBeGreaterThanOrEqual(25)
+  })
+
+  it('上下文块按角色裁剪：评审官不需要修订指令，执笔不需要当前正文', () => {
+    const reviewer = contextBlocksFor('reviewer', roleInput()).map((block) => block.id)
+    const drafter = contextBlocksFor('drafter', roleInput()).map((block) => block.id)
+    expect(reviewer).toContain('current_text')
+    expect(reviewer).not.toContain('revision_instructions')
+    expect(drafter).not.toContain('current_text')
+    expect(drafter).toContain('previous_text_ch002')
+  })
+})

@@ -2036,6 +2036,7 @@ async function runBlueprint(
           prompt: prompt.prompt,
           maxTokens: prompt.maxTokens,
           temperature: prompt.temperature,
+          ...(prompt.contextMeta ? { contextMeta: prompt.contextMeta } : {}),
           ...(prompt.budget ? { budget: prompt.budget } : {}),
         })
         return { text: response.text, costCents: response.costCents }
@@ -2591,6 +2592,7 @@ function createStageModel(
         prompt: prompt.prompt,
         maxTokens: prompt.maxTokens,
         temperature: prompt.temperature,
+        ...(prompt.contextMeta ? { contextMeta: prompt.contextMeta } : {}),
         ...(prompt.budget ? { budget: prompt.budget } : {}),
       })
       return { text: response.text, costCents: response.costCents }

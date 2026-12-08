@@ -1,3 +1,8 @@
+# 机检码清单（身份 / 级别 / owner）。
+# 详细要求、检查口径与消费方矩阵见 packages/rules/src/guidance.ts：
+# - RULE_GUIDANCE：67 条机检码的详细说明；
+# - NARRATIVE_RULES：脚本抓不到的叙事规则（N-01..N-36）；
+# - RULE_CONSUMERS / narrative.consumers：每条规则的消费方，禁止孤立规则。
 schema: inkcube/rulepack@1
 id: zh-base
 version: 1.0.0

@@ -1,0 +1,799 @@
+import type { BlueprintDocument, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import { RULEPACK_VERSION } from '@inkcube/contract'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
+import {
+  DIMENSION_GUIDANCE,
+  NARRATIVE_RULES,
+  RULE_CODES,
+  RULE_CODE_MAP,
+  RULE_CONSUMERS,
+  RULE_GUIDANCE,
+  SEMANTIC_CHECKS,
+  type LedgerSnapshot,
+  type NarrativeRule,
+} from '@inkcube/rules'
+import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
+import type { ProjectSettings, WorkspaceService } from './workspace.js'
+
+export type PromptRole =
+  'showrunner' | 'outliner' | 'worldsmith' | 'drafter' | 'reviewer' | 'continuity' | 'archivist'
+
+export type ArchivistMode = 'summary' | 'ledger'
+
+export interface RecentChapterSummary {
+  chapterNo: number
+  title?: string
+  summary: Record<string, unknown>
+  handoff?: Record<string, unknown>
+}
+
+export interface RoleContextInput {
+  project: ProjectSummary
+  chapterNo: number
+  settings: ProjectSettings
+  plan?: ChapterPlanInput | null
+  worldPlan?: Record<string, unknown> | null
+  blueprint?: BlueprintDocument | null
+  ledger?: LedgerSnapshot | null
+  recent?: RecentChapterSummary[]
+  previous?: { chapterNo: number; title: string; text: string } | null
+  prior?: { chapterNo: number; title: string; text: string } | null
+  currentText?: string
+  review?: Record<string, unknown> | null
+  check?: Record<string, unknown> | null
+  machine?: Record<string, unknown> | null
+  priorGateIssues?: Array<{ code: string; message: string; gate?: string }>
+  semanticIssues?: Array<Record<string, unknown>>
+  styleTargets?: Record<string, [number, number]>
+  /** 蓝图/开书等角色需要的作者偏好。 */
+  authorPreferences?: string
+  previousBlueprint?: BlueprintDocument | null
+  extraBlocks?: ContextBlock[]
+}
+
+export interface RoleRequestOptions {
+  contextTokens?: number
+  reservedOut?: number
+  archivistMode?: ArchivistMode
+  attempt?: number
+  /** 人工修订模式：即便没有 attempt 编号，也需要把当前正文带入。 */
+  revise?: boolean
+}
+
+export interface RoleRequest {
+  role: PromptRole
+  system: string
+  prompt: string
+  contextMeta: ContextMetaV2
+}
+
+const GROUP_TITLES: Record<string, string> = {
+  F: '格式与排版',
+  L: '语言与 AI 味',
+  P: '情节、结构与章卡',
+  C: '连续性、设定与账本',
+  X: '平台合规与版权',
+  S: '风格包指标',
+}
+
+const GROUP_ORDER = ['F', 'L', 'P', 'C', 'X', 'S'] as const
+
+/**
+ * 每个模型角色消费的详细规则集合。
+ *
+ * 评审官消费全部 67 条；执笔消费全部正文相关规则；连续性、账本、摘要、
+ * 章卡、世界观、总编各自消费其职责范围内的规则。测试会校验 67 条规则
+ * 至少被一个模型角色消费，并全部被机检门控消费。
+ */
+export function ruleCodesForRole(role: PromptRole): string[] {
+  return RULE_CODES.filter((definition) => RULE_CONSUMERS[definition.code]?.includes(role)).map(
+    (definition) => definition.code,
+  )
+}
+
+/** 当前角色消费的叙事规则；每条 N-* 规则都必须在规则包中声明 consumers。 */
+export function narrativeRulesForRole(role: PromptRole): NarrativeRule[] {
+  return NARRATIVE_RULES.filter((rule) => rule.consumers.includes(role))
+}
+
+/** 所有模型角色消费的机检码并集；用于审计“没有规则只存在于标题里”。 */
+export function modelConsumedRuleCodes(): string[] {
+  const roles: PromptRole[] = [
+    'showrunner',
+    'outliner',
+    'worldsmith',
+    'drafter',
+    'reviewer',
+    'continuity',
+    'archivist',
+  ]
+  const all = new Set<string>()
+  for (const role of roles) {
+    for (const code of ruleCodesForRole(role)) all.add(code)
+  }
+  return RULE_CODES.map((code) => code.code).filter((code) => all.has(code))
+}
+
+/** 所有模型角色消费的叙事规则并集。 */
+export function modelConsumedNarrativeRules(): NarrativeRule[] {
+  const roles: PromptRole[] = [
+    'showrunner',
+    'outliner',
+    'worldsmith',
+    'drafter',
+    'reviewer',
+    'continuity',
+    'archivist',
+  ]
+  const ids = new Set<string>()
+  for (const role of roles) {
+    for (const rule of narrativeRulesForRole(role)) ids.add(rule.id)
+  }
+  return NARRATIVE_RULES.filter((rule) => ids.has(rule.id))
+}
+
+function formatRulebook(codes: string[]): string {
+  if (codes.length === 0) return '（本角色不直接消费规则码；按输出契约执行。）'
+  const selected = new Set(codes)
+  const sections: string[] = []
+  for (const group of GROUP_ORDER) {
+    const entries = RULE_CODES.filter(
+      (definition) => definition.group === group && selected.has(definition.code),
+    )
+    if (entries.length === 0) continue
+    sections.push(`### ${group} ${GROUP_TITLES[group]}`)
+    for (const definition of entries) {
+      const guidance = RULE_GUIDANCE[definition.code]
+      sections.push(
+        `- **${definition.code} ${definition.title}**（${definition.severity}${
+          definition.exempt ? '，可豁免' : '，不可豁免'
+        }）：${guidance?.requirement ?? '按规则书执行。'} 检查：${guidance?.check ?? '机检。'}`,
+      )
+    }
+  }
+  return sections.join('\n')
+}
+
+function formatDimensions(): string {
+  return SCORE_DIMENSIONS.map((dimension) => {
+    const guidance = DIMENSION_GUIDANCE[dimension.id]
+    return `- **${dimension.id} ${dimension.name}**（0–${dimension.max}，${dimension.source}）：${
+      guidance?.description ?? ''
+    } 满分证据：${guidance?.fullScore ?? ''} 常见扣分：${guidance?.deductions ?? ''}`
+  }).join('\n')
+}
+
+function formatSemanticChecks(): string {
+  return SEMANTIC_CHECKS.map(
+    (item) => `- **${item.id} ${item.title}**：${item.requirement} 证据：${item.evidence}`,
+  ).join('\n')
+}
+
+function formatNarrativeRules(role: PromptRole): string {
+  const rules = narrativeRulesForRole(role)
+  if (rules.length === 0) return '（本角色不直接消费叙事规则；按输出契约执行。）'
+  return rules
+    .map(
+      (rule) =>
+        `- **${rule.id} ${rule.title}**（${rule.severity}）：${rule.requirement} 检查：${rule.check}`,
+    )
+    .join('\n')
+}
+
+function formatStyleTargets(stylePack: string, targets?: Record<string, [number, number]>): string {
+  if (!targets || Object.keys(targets).length === 0) return `风格包：${stylePack}。`
+  const lines = Object.entries(targets).map(([code, range]) => {
+    const title = RULE_CODE_MAP.get(code)?.title ?? code
+    return `- ${code} ${title}：${range[0]}–${range[1]}`
+  })
+  return [`风格包：${stylePack}`, ...lines].join('\n')
+}
+
+function commonSystemHeader(roleTitle: string, objective: string, narrativeRules: string): string {
+  return [
+    `你是 InkCube 的${roleTitle}。${objective}`,
+    '',
+    '## 稳定规则与上下文纪律',
+    '- 本 system 消息包含稳定规则、评分口径与输出契约；用户消息只包含本章可变数据，不重复堆叠规则。',
+    '- 动笔或下结论前，必须读完用户消息中的本章章卡、近章摘要、前文正文、账本、世界规则和问题清单。',
+    '- 前文正文是连续性的第一真相；摘要卡是索引。摘要与前文正文冲突时，以正文和账本锁定字段为准。',
+    '- 账本中的 locked 字段不可漂移；人物状态、物品归属、时间线、势力关系、称谓必须前后对账。',
+    '- 缺少某项数据时按现有事实处理，并在输出中保持可核验；不得编造未提供的前文、账本或规则。',
+    '- 规则必须按详细要求执行，不能只记住规则标题。',
+    '',
+    '## 叙事规则（N-系列，逐字执行）',
+    narrativeRules,
+  ].join('\n')
+}
+
+export function systemPromptFor(
+  role: PromptRole,
+  input: RoleContextInput,
+  options: RoleRequestOptions = {},
+): string {
+  const rules = formatRulebook(ruleCodesForRole(role))
+  const dimensions = formatDimensions()
+  const style = formatStyleTargets(input.project.stylePack, input.styleTargets)
+  const common = commonSystemHeader(
+    roleTitle(role, options.archivistMode),
+    roleObjective(role, input.chapterNo, options.archivistMode),
+    formatNarrativeRules(role),
+  )
+
+  switch (role) {
+    case 'drafter':
+      return [
+        common,
+        '',
+        '## 写作规则（规则包详细说明）',
+        rules,
+        '',
+        '## 风格目标',
+        style,
+        '',
+        '## 质量目标（15 维评分口径）',
+        dimensions,
+        '',
+        '## 输出契约',
+        '- 只输出章节 Markdown 正文，不要解释、不要输出 YAML/JSON、不要写创作说明。',
+        `- 第一行必须是「# 第${input.chapterNo}章 标题」；标题使用章卡 title。正文中不得再出现其他 # 标题。`,
+        `- 正文必须达到 ${input.settings.wordsMin}–${input.settings.wordsMax} 字（按去空白字符计）。`,
+        '- 至少 2 个场景，场景之间只用单独一行「……」。',
+        '- 章末最后一段必须落实章卡 hook；不得总结收尾。',
+        '- 修订模式下输出修订后的完整正文，不要只输出补丁；必须逐条解决用户消息中的 issues。',
+      ].join('\n')
+    case 'reviewer':
+      return [
+        common,
+        '',
+        '## 评审方法',
+        '- 先读本章正文，再对照章卡、前两章正文、近章摘要、账本、世界规则和机检结果。',
+        '- 任何 blocking 必须给出正文逐字引文；跨章冲突必须指出与前文章节或账本哪条事实冲突。',
+        '- 不得把文风偏好升级为 blocking；只有事实矛盾、规则违背、读者无法理解或无法定位的硬伤才是 blocking。',
+        '- 机检维度（R-W-08/10/13/14/15）以机检为准；模型不得用印象覆盖机检。',
+        '',
+        '## 详细规则清单（规则包 1.0.0，全部 67 条）',
+        rules,
+        '',
+        '## 15 维评分锚点',
+        dimensions,
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要 Markdown 代码围栏，不要解释：',
+        '{"scores":{"R-W-01":0,...全部 15 维...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}]}',
+        '- scores 必须覆盖 R-W-01..R-W-15，全部为数字；0 分只允许用于确实不可读的正文。',
+        '- proofs 恰好 3 条，quote 必须逐字出现在本章正文中且不少于 12 字。',
+        '- issue 的 code 必须来自规则包；anchor.quote 必须逐字可定位。',
+      ].join('\n')
+    case 'continuity':
+      return [
+        common,
+        '',
+        '## 连续性审查方法',
+        '- 你只做连续性审查，不改稿、不评分。必须同时对照本章正文、前两章正文、近章摘要、账本、世界规则与章卡。',
+        '- 只有能在当前章正文中找到逐字原句时才允许判 fail；找不到可引用句子时必须判 pass，不得凭推测。',
+        '- 同一章内先后到达不同地点不算地点冲突；必须有同一时刻的证据。',
+        '- 人物状态、物品状态、势力关系、称谓、数值和世界硬规则都要与账本逐项对账。',
+        '',
+        '## 5 项语义检查（PG-06 固定）',
+        formatSemanticChecks(),
+        '',
+        '## 连续性规则',
+        rules,
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要 Markdown 代码围栏，不要解释：',
+        '{"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}',
+        '- 必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 逐字引用本章正文。',
+      ].join('\n')
+    case 'archivist':
+      return [
+        common,
+        '',
+        options.archivistMode === 'ledger'
+          ? ledgerSystemContract(rules)
+          : summarySystemContract(rules),
+      ].join('\n')
+    case 'outliner':
+      return [
+        common,
+        '',
+        '## 章卡规则',
+        rules,
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
+        '{"title":"章节名（不含第N章）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":0,"max":0}}',
+        '- beats 恰好 5 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。',
+        '- hook 是 8–24 字、可直接放在章末的短句，不得写成剧情摘要。',
+        `- wordTarget 使用 ${input.settings.wordsMin}–${input.settings.wordsMax}，不得自行放大。`,
+        '- 章卡必须承接前章 handoff、未闭合线索和账本活跃伏笔；不得重复近 5 章桥段。',
+      ].join('\n')
+    case 'worldsmith':
+      return [
+        common,
+        '',
+        '## 世界观切片规则',
+        rules,
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
+        '{"rules":[{"title":"硬规则","detail":"不可违背的细节"}],"locations":[{"name":"地点","detail":"空间/氛围约束"}],"constraints":["本章必须遵守的限制"],"forbidden":["本章禁止出现的设定"]}',
+        '- rules 1–20 条；title 是规则名，detail 必须写清可执行/可核对的具体限制，不得只写标题。',
+        '- 每条规则必须来自蓝图或账本已有设定，不得凭空发明与主线冲突的新规则。',
+      ].join('\n')
+    case 'showrunner':
+      return [
+        common,
+        '',
+        '## 全书蓝图规则',
+        rules,
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
+        '{"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":""}],"volumes":[{"title":"第一卷","chapters":1,"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}',
+        '- characters 1–12；worldRules 1–20；volumes 至少 1；logline 非空。',
+        '- worldRules.detail 必须是具体硬设定，不能只写标题。',
+        '- locked 只写 20 字以内、可逐字核对的具体事实；没有必要时留空。',
+      ].join('\n')
+  }
+}
+
+function roleTitle(role: PromptRole, mode?: ArchivistMode): string {
+  switch (role) {
+    case 'showrunner':
+      return '总编'
+    case 'outliner':
+      return '章卡策划'
+    case 'worldsmith':
+      return '世界观约束整理员'
+    case 'drafter':
+      return '执笔'
+    case 'reviewer':
+      return '评审官'
+    case 'continuity':
+      return '连续性审稿员'
+    case 'archivist':
+      return mode === 'ledger' ? '账本整理员' : '归档整理员'
+  }
+}
+
+function roleObjective(role: PromptRole, chapterNo: number, mode?: ArchivistMode): string {
+  switch (role) {
+    case 'showrunner':
+      return '负责全书蓝图、世界硬规则、人物与卷结构，让后续章卡与正文有稳定的世界基线。'
+    case 'outliner':
+      return `负责第 ${chapterNo} 章章卡，把主线目标拆成可写、可核对的 5 个节拍。`
+    case 'worldsmith':
+      return `负责第 ${chapterNo} 章的世界切片，把蓝图与账本转成正文可直接遵守的硬约束。`
+    case 'drafter':
+      return `负责把第 ${chapterNo} 章章卡写成可归档正文，并对前文、账本与规则保持连续。`
+    case 'reviewer':
+      return `负责第 ${chapterNo} 章的 15 维评分、问题清单与 3 段阅读证明。`
+    case 'continuity':
+      return `负责第 ${chapterNo} 章的 5 项语义连续性与账本一致性审查。`
+    case 'archivist':
+      return mode === 'ledger'
+        ? `负责第 ${chapterNo} 章的七类账本 delta，只记录正文明确发生的变化。`
+        : `负责第 ${chapterNo} 章的摘要卡与 handoff，把本章状态变化准确落盘。`
+  }
+}
+
+function ledgerSystemContract(rules: string): string {
+  return [
+    '## 账本抽取规则',
+    rules,
+    '',
+    '## 七类 delta 契约',
+    '- entity.upsert：人物/地点/势力/设定规则；kind、name、aliases、summary、locked、status。',
+    '- item.upsert：物品；name、owner、state（holding/destroyed/transferred）、evidence。',
+    '- foreshadow.upsert：伏笔；code、title、state（planted/advanced/paid/abandoned）、plannedPayoff。',
+    '- timeline.add：storyTime、summary、location、cast。',
+    '- faction.upsert：a、b、relation、since、evidence。',
+    '- power.upsert：owner、name、level、cost、limits、evidence。',
+    '- address.upsert：from、to、term、context、evidence。',
+    '',
+    '## 抽取纪律',
+    '- 只抽取本章正文明确发生的变化；没有变化时输出 {"delta":[]}。',
+    '- 每个状态变化必须有正文 evidence；不得根据摘要或推测补写。',
+    '- 已有伏笔状态只能保持或前进，不得回退；正文未明确推进的伏笔不要输出。',
+    '- 不得编造正文未出现的人物、地点、物品、能力、势力或称谓。',
+    '- 人物/地点的别名、锁定字段、状态变化必须优先记录；这是跨章连续性的账本来源。',
+    '',
+    '## 输出契约',
+    '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
+    '{"delta":[{"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"}]}',
+  ].join('\n')
+}
+
+function summarySystemContract(rules: string): string {
+  return [
+    '## 摘要卡与交接规则',
+    rules,
+    '',
+    '## 十个字段的定义',
+    '- 主线推进：本章主线发生了什么不可逆变化（谁得到/失去/知道了什么）。',
+    '- 场景：主要地点与场景顺序。',
+    '- cast：本章实际出场人物。',
+    '- 道具变动：物品的获得、转移、损毁或丢失。',
+    '- 时间跨度：故事内时间（昼夜、时长、与上一章的间隔）。',
+    '- 伏笔动作：planted/advanced/paid/abandoned 的具体伏笔编号与动作。',
+    '- 情绪曲线：本章情绪从哪里到哪里，关键转折点。',
+    '- 钩子：章末留在读者脑中的具体问题/悬念。',
+    '- 风险：连续性风险、未解释动作、可能被下一章遗忘的事实。',
+    '- 下章接口：下一章必须承接的具体动作、地点、人物状态。',
+    '',
+    '## handoff 契约',
+    '{"nextChapter":N,"openThreads":["未闭合线索"],"notes":"下一章必须知道的事实"}',
+    '- handoff 必须与 summary 同级；openThreads 写具体线索，不写空泛主题。',
+    '- notes 必须写清角色知识边界：谁已经知道什么、谁还不能知道什么、下一章必须承接的动作与地点。',
+    '- 摘要卡必须能被下一章独立读懂；不得只写“继续调查”这类无信息量句子。',
+    '',
+    '## 输出契约',
+    '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
+    '{"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":0,"openThreads":[],"notes":""}}',
+    '- 十个字段都必须非空。',
+  ].join('\n')
+}
+
+function chapterHeading(chapterNo: number, title: string, text: string): string {
+  return text.trim() ? `第 ${chapterNo} 章 ${title}\n\n${text.trim()}` : ''
+}
+
+export function contextBlocksFor(
+  role: PromptRole,
+  input: RoleContextInput,
+  options: RoleRequestOptions = {},
+): ContextBlock[] {
+  const blocks: ContextBlock[] = []
+  const add = (block: ContextBlock): void => {
+    if (block.content.trim()) blocks.push(block)
+  }
+  const isReviewer = role === 'reviewer'
+  const isContinuity = role === 'continuity'
+  const isDrafter = role === 'drafter'
+  const isArchivist = role === 'archivist'
+  const mode = options.archivistMode
+
+  add({
+    id: 'task',
+    kind: 'brief',
+    priority: 1,
+    required: true,
+    content: taskBrief(role, input, mode),
+  })
+
+  if (input.blueprint && (role === 'showrunner' || role === 'outliner' || role === 'worldsmith')) {
+    add({
+      id: 'blueprint',
+      kind: 'blueprint',
+      priority: 2,
+      required: role === 'showrunner',
+      source: 'outline/blueprint.yaml',
+      content: jsonBlock('blueprint', 'blueprint', input.blueprint),
+    })
+  }
+  if (input.blueprint && (isDrafter || isReviewer || isContinuity || isArchivist)) {
+    add({
+      id: 'blueprint_cast',
+      kind: 'blueprint',
+      priority: 3,
+      required: true,
+      source: 'outline/blueprint.yaml#cast',
+      content: jsonBlock('blueprint_cast', 'blueprint', {
+        logline: input.blueprint.logline,
+        themes: input.blueprint.themes,
+        worldRules: input.blueprint.worldRules,
+        characters: input.blueprint.characters,
+        factions: input.blueprint.factions,
+      }),
+    })
+  }
+  if (input.previousBlueprint && role === 'showrunner') {
+    add({
+      id: 'previous_blueprint',
+      kind: 'blueprint',
+      priority: 3,
+      source: 'outline/blueprint.yaml#previous',
+      content: jsonBlock('previous_blueprint', 'blueprint', input.previousBlueprint),
+    })
+  }
+  if (input.authorPreferences && role === 'showrunner') {
+    add({
+      id: 'author_preferences',
+      kind: 'extra',
+      priority: 4,
+      content: input.authorPreferences,
+    })
+  }
+
+  if (
+    input.worldPlan &&
+    (isDrafter || isReviewer || isContinuity || isArchivist || role === 'worldsmith')
+  ) {
+    add({
+      id: 'world_plan',
+      kind: 'world_plan',
+      priority: 5,
+      required: true,
+      source: `plans/ch${padded(input.chapterNo)}.world.yaml`,
+      content: jsonBlock('world_plan', 'world_plan', input.worldPlan),
+    })
+  }
+
+  if (
+    input.plan &&
+    (isDrafter || isReviewer || isContinuity || role === 'outliner' || isArchivist)
+  ) {
+    add({
+      id: 'chapter_plan',
+      kind: 'chapter_plan',
+      priority: 6,
+      required: true,
+      source: `plans/ch${padded(input.chapterNo)}.chapter.yaml`,
+      content: jsonBlock('chapter_plan', 'chapter_plan', input.plan),
+    })
+  }
+
+  if (input.recent?.length) {
+    const previousNo = input.chapterNo - 1
+    input.recent
+      .slice()
+      .sort((left, right) => left.chapterNo - right.chapterNo)
+      .forEach((item, index) => {
+        const isPrevious = item.chapterNo === previousNo
+        add({
+          id: `summary_ch${padded(item.chapterNo)}`,
+          kind: 'prev_summary',
+          priority: 10 + index,
+          required: isPrevious && (isDrafter || isReviewer || isContinuity || isArchivist),
+          source: `summary/ch${padded(item.chapterNo)}.card.yaml`,
+          content: JSON.stringify(item.summary, null, 2),
+        })
+        if (isPrevious && item.handoff) {
+          add({
+            id: `handoff_ch${padded(item.chapterNo)}`,
+            kind: 'handoff',
+            priority: 20,
+            required: isDrafter || (isArchivist && mode === 'summary'),
+            source: `handoff/ch${padded(item.chapterNo)}.yaml`,
+            content: `下一章必须承接的角色状态、知识边界与未闭合线索：\n${jsonBlock(
+              'handoff',
+              'handoff',
+              item.handoff,
+            )}`,
+          })
+        }
+      })
+  }
+
+  const openThreads = (input.recent ?? [])
+    .map((item) => ({
+      chapterNo: item.chapterNo,
+      openThreads: Array.isArray(item.handoff?.openThreads) ? item.handoff.openThreads : [],
+      notes: typeof item.handoff?.notes === 'string' ? item.handoff.notes : '',
+    }))
+    .filter((item) => item.openThreads.length > 0 || item.notes)
+  if (
+    openThreads.length > 0 &&
+    (isDrafter || isReviewer || isContinuity || isArchivist || role === 'outliner')
+  ) {
+    add({
+      id: 'open_threads',
+      kind: 'handoff',
+      priority: 22,
+      required: isDrafter || isReviewer || isContinuity,
+      content: `近章未闭合线索与交接备注（必须承接，不得遗忘）：\n${JSON.stringify(
+        openThreads,
+        null,
+        2,
+      )}`,
+    })
+  }
+
+  if (input.previous && (isDrafter || isReviewer || isContinuity)) {
+    add({
+      id: `previous_text_ch${padded(input.previous.chapterNo)}`,
+      kind: 'prev_text',
+      priority: 30,
+      required: true,
+      source: `chapters/chapter-${padded(input.previous.chapterNo)}.md`,
+      content: chapterHeading(input.previous.chapterNo, input.previous.title, input.previous.text),
+    })
+  }
+  if (input.prior && (isReviewer || isContinuity || isDrafter)) {
+    add({
+      id: `prior_text_ch${padded(input.prior.chapterNo)}`,
+      kind: 'prev_text',
+      priority: 31,
+      required: isReviewer || isContinuity,
+      source: `chapters/chapter-${padded(input.prior.chapterNo)}.md`,
+      content: chapterHeading(input.prior.chapterNo, input.prior.title, input.prior.text),
+    })
+  }
+
+  if (
+    input.ledger &&
+    (isDrafter ||
+      isReviewer ||
+      isContinuity ||
+      isArchivist ||
+      role === 'outliner' ||
+      role === 'worldsmith')
+  ) {
+    add({
+      id: 'ledger',
+      kind: 'ledger',
+      priority: 32,
+      required: isDrafter || isReviewer || isContinuity || isArchivist,
+      source: 'inkcube.db#ledger_*',
+      content: jsonBlock('ledger', 'ledger', input.ledger),
+    })
+  }
+
+  if (input.machine && (isReviewer || isContinuity)) {
+    add({
+      id: 'machine_score',
+      kind: 'extra',
+      priority: 33,
+      required: isReviewer,
+      source: 'checks/ch' + padded(input.chapterNo) + '.check.yaml',
+      content: jsonBlock('machine_score', 'extra', input.machine),
+    })
+  }
+
+  const isRevision = options.revise === true || (options.attempt ?? 1) > 1
+  if (
+    input.currentText &&
+    (isReviewer || isContinuity || isArchivist || (isDrafter && isRevision))
+  ) {
+    add({
+      id: 'current_text',
+      kind: 'chapter_text',
+      priority: 50,
+      required: isReviewer || isContinuity || isArchivist || isRevision,
+      source: `chapters/chapter-${padded(input.chapterNo)}.md`,
+      content: input.currentText.trim(),
+    })
+  }
+
+  if (isDrafter) {
+    add({
+      id: 'revision_instructions',
+      kind: 'issues',
+      priority: 60,
+      required: options.attempt !== undefined && options.attempt > 1,
+      content: revisionInstructions(input),
+    })
+  }
+
+  for (const block of input.extraBlocks ?? []) add(block)
+
+  return blocks
+}
+
+function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMode): string {
+  const projectLine = `《${input.project.title}》（${input.project.genre} / ${input.project.platform} / ${input.project.stylePack}），第 ${input.chapterNo} 章，目标 ${input.settings.wordsMin}–${input.settings.wordsMax} 字。`
+  switch (role) {
+    case 'showrunner':
+      return `为${projectLine}设计全书蓝图。`
+    case 'outliner':
+      return `为${projectLine}生成章卡。必须先读蓝图、近章摘要、账本活跃线索；章卡要承接上一章 handoff。`
+    case 'worldsmith':
+      return `为${projectLine}生成可直接用于正文的世界切片。已有蓝图与账本如下；规则必须具体到可核对。`
+    case 'drafter':
+      return `写${projectLine}初稿。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
+    case 'reviewer':
+      return `评审${projectLine}正文。必须对照章卡、前两章正文、近章摘要、账本、世界规则与机检结果。`
+    case 'continuity':
+      return `对${projectLine}做 5 项语义连续性与账本一致性检查。必须对照前两章正文与近章摘要。`
+    case 'archivist':
+      return mode === 'ledger'
+        ? `从${projectLine}正文抽取七类账本 delta。只记录正文明确发生的变化，并给出 evidence。`
+        : `为${projectLine}生成 10 字段摘要卡与 handoff。必须让下一章独立读懂本章状态。`
+  }
+}
+
+function revisionInstructions(input: RoleContextInput): string {
+  const parts: string[] = []
+  const reviewIssues = Array.isArray(input.review?.issues) ? input.review.issues : []
+  if (reviewIssues.length > 0) {
+    parts.push(
+      `### 上次 P4 评审问题（必须逐条修复，保留已达标段落）\n${JSON.stringify(
+        reviewIssues,
+        null,
+        2,
+      )}`,
+    )
+  }
+  if (input.semanticIssues?.length) {
+    parts.push(
+      `### 上次 P6 语义连续性问题（失败项，必须逐条修复）\n${JSON.stringify(input.semanticIssues, null, 2)}`,
+    )
+  }
+  if (input.priorGateIssues?.length) {
+    parts.push(
+      `### 上一轮确定性门控阻断（必须逐条修复，不能只改文风）\n${input.priorGateIssues
+        .map((issue) => `- ${issue.code}${issue.gate ? ` / ${issue.gate}` : ''}: ${issue.message}`)
+        .join('\n')}`,
+    )
+  }
+  if (parts.length === 0) return ''
+  return `这是修订模式。输出修订后的完整正文，不要只输出补丁。\n\n${parts.join('\n\n')}`
+}
+
+export function buildRoleRequest(
+  role: PromptRole,
+  input: RoleContextInput,
+  options: RoleRequestOptions = {},
+): RoleRequest {
+  const system = systemPromptFor(role, input, options)
+  const blocks = contextBlocksFor(role, input, options)
+  const reservedOut =
+    options.reservedOut ??
+    Math.max(4000, Math.min(16_000, Math.round(input.settings.wordsMax * 1.2)))
+  const assembly = assembleContext(blocks, {
+    totalTokens: options.contextTokens ?? 64_000,
+    reservedOut,
+    fixedPrefix: system,
+    fixedPrefixId: 'role_rules',
+    fixedPrefixSource: `resources/rulepacks/zh-base.rulepack.yaml@${RULEPACK_VERSION}`,
+  })
+  return {
+    role,
+    system,
+    prompt: assembly.prompt,
+    contextMeta: assembly.meta,
+  }
+}
+
+/**
+ * 读取最近 N 章摘要、上一章/上上章正文。
+ * 这是所有角色共享的“前因后果”加载器，避免每个调用点各自实现一套。
+ */
+export function collectNarrativeContext(
+  workspace: WorkspaceService,
+  root: string,
+  chapterNo: number,
+  recentCount = 5,
+): Pick<RoleContextInput, 'recent' | 'previous' | 'prior'> {
+  const recent: RecentChapterSummary[] = []
+  for (let no = Math.max(1, chapterNo - recentCount); no < chapterNo; no += 1) {
+    const summary = workspace.readSummary(root, no)
+    if (!summary) continue
+    const chapter = workspace.readChapter(root, no)
+    recent.push({
+      chapterNo: no,
+      title: chapter.title,
+      summary: summary.summary,
+      handoff: summary.handoff,
+    })
+  }
+  const previous =
+    chapterNo > 1
+      ? (() => {
+          const chapter = workspace.readChapter(root, chapterNo - 1)
+          return chapter.text.trim()
+            ? { chapterNo: chapter.chapterNo, title: chapter.title, text: chapter.text }
+            : null
+        })()
+      : null
+  const prior =
+    chapterNo > 2
+      ? (() => {
+          const chapter = workspace.readChapter(root, chapterNo - 2)
+          return chapter.text.trim()
+            ? { chapterNo: chapter.chapterNo, title: chapter.title, text: chapter.text }
+            : null
+        })()
+      : null
+  return {
+    recent,
+    ...(previous ? { previous } : {}),
+    ...(prior ? { prior } : {}),
+  }
+}
+
+function padded(chapterNo: number): string {
+  return String(chapterNo).padStart(3, '0')
+}

@@ -4,7 +4,9 @@ import { parse as parseYaml } from 'yaml'
 import { InkError } from '@inkcube/contract'
 import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
 import { parseModelJson } from './model-json.js'
+import type { ContextMetaV2 } from './context.js'
 import type { ModelBudgetHint } from './model-budget.js'
+import { buildRoleRequest } from './role-context.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
 export interface BlueprintModelRequest {
@@ -13,6 +15,7 @@ export interface BlueprintModelRequest {
   prompt: string
   maxTokens: number
   temperature: number
+  contextMeta?: ContextMetaV2
   budget?: ModelBudgetHint
 }
 
@@ -108,12 +111,24 @@ export class BlueprintPipeline {
         previous = null
       }
     }
+    const blueprintRequest = buildRoleRequest(
+      'showrunner',
+      {
+        project,
+        chapterNo: 1,
+        settings,
+        previousBlueprint: previous,
+        authorPreferences: blueprintPreferences(chapterCount, options),
+      },
+      { reservedOut: 6000 },
+    )
     const blueprintResponse = await model.complete({
       purpose: 'blueprint',
-      system: '你是 InkCube 的总编。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: blueprintPrompt(project, settings, chapterCount, options, previous),
+      system: blueprintRequest.system,
+      prompt: blueprintRequest.prompt,
       maxTokens: 6000,
       temperature: 0.8,
+      contextMeta: blueprintRequest.contextMeta,
       budget: { chapterCount },
     })
     costCents += blueprintResponse.costCents
@@ -137,12 +152,32 @@ export class BlueprintPipeline {
       let batchPlans: PlannedChapter[] | null = null
       let lastError: unknown = null
       for (let attempt = 1; attempt <= 2 && !batchPlans; attempt += 1) {
+        const plansRequest = buildRoleRequest(
+          'outliner',
+          {
+            project,
+            chapterNo: startNo,
+            settings,
+            blueprint,
+            extraBlocks: [
+              {
+                id: 'plan_batch',
+                kind: 'extra',
+                priority: 2,
+                required: true,
+                content: `本批生成第 ${startNo}–${endNo} 章章卡，共 ${expected} 章；no 必须从 ${startNo} 连续到 ${endNo}。`,
+              },
+            ],
+          },
+          { reservedOut: Math.min(16000, expected * 900) },
+        )
         const plansResponse = await model.complete({
           purpose: 'plans',
-          system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-          prompt: plansPrompt(project, settings, startNo, endNo, blueprint),
+          system: plansRequest.system,
+          prompt: plansRequest.prompt,
           maxTokens: Math.min(16000, expected * 900),
           temperature: 0.9,
+          contextMeta: plansRequest.contextMeta,
           budget: { chapterCount: expected },
         })
         costCents += plansResponse.costCents
@@ -229,22 +264,8 @@ export class BlueprintPipeline {
   }
 }
 
-function blueprintPrompt(
-  project: ProjectSummary,
-  settings: ProjectSettings,
-  chapterCount: number,
-  options: BlueprintGenerateOptions,
-  previous: {
-    logline: string
-    themes: string[]
-    worldRules: Array<{ title: string; detail: string }>
-    factions: Array<{ name: string; goal: string }>
-    characters: Array<{ name: string; role: string; motivation: string; locked?: string }>
-    volumes: Array<{ title: string; chapters: number; arc: string }>
-    foreshadows: Array<{ code: string; title: string; payoffChapter?: number }>
-  } | null,
-): string {
-  const preference = [
+function blueprintPreferences(chapterCount: number, options: BlueprintGenerateOptions): string {
+  return [
     options.premise ? `作者前提：${options.premise}` : '',
     options.sellingPoint ? `核心卖点：${options.sellingPoint}` : '',
     options.mainline ? `主线要求：${options.mainline}` : '',
@@ -258,40 +279,10 @@ function blueprintPrompt(
     options.forbidden?.length ? `创作禁忌：${options.forbidden.join('；')}` : '',
     options.notes ? `补充说明：${options.notes}` : '',
     options.volumeCount ? `卷数要求：约 ${options.volumeCount} 卷` : '',
+    `本次先生成前 ${chapterCount} 章所需的世界观与卷结构。`,
   ]
     .filter(Boolean)
     .join('\n')
-  const preserved = previous
-    ? `\n这是重生成：以下条目是作者已确认或手工改过的内容，必须原样保留，不得改写：
-${JSON.stringify(previous, null, 2)}
-可以在保留条目的基础上补充新条目，但总数不得超过硬约束。`
-    : ''
-  return `为《${project.title}》（${project.genre}，平台 ${project.platform}，风格 ${project.stylePack}）设计全书蓝图。
-目标 ${project.totalChapters} 章，单章 ${settings.wordsMin}–${settings.wordsMax} 字；先生成前 ${chapterCount} 章所需的世界观与卷结构。
-${preference}${preserved}
-只输出 JSON：
-{"logline":"一句话故事","themes":["主题"],"worldRules":[{"title":"规则名","detail":"硬设定"}],"factions":[{"name":"势力","goal":"目标"}],"characters":[{"name":"人物","role":"角色定位","motivation":"动机","locked":""}],"volumes":[{"title":"第一卷","chapters":${chapterCount},"arc":"卷弧"}],"foreshadows":[{"code":"FS-001","title":"伏笔","payoffChapter":10}]}
-硬约束：characters 1–12 个；worldRules 1–20 个；volumes 至少 1 卷；logline 非空。
-locked 只在剧情确实需要不可漂移细节时填写，且必须是 20 字以内、可逐字核对的具体事实（如“左眼有疤”）；没有明确必要时留空，不要写剧情说明、身份反转或长段落，避免后续正文被模型自造锁死。`
-}
-
-function plansPrompt(
-  project: ProjectSummary,
-  settings: ProjectSettings,
-  startNo: number,
-  endNo: number,
-  blueprint: BlueprintPayload,
-): string {
-  const count = endNo - startNo + 1
-  return `为《${project.title}》生成第 ${startNo}–${endNo} 章章卡（共 ${count} 章）。
-蓝图：${JSON.stringify(blueprint)}
-单章目标 ${settings.wordsMin}–${settings.wordsMax} 字。
-只输出 JSON：
-{"plans":[{"no":${startNo},"title":"章节名","pov":"视角人物","goal":"主角目标","obstacle":"核心阻力","hook":"章末钩子","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}]}
-硬约束：plans 恰好 ${count} 个且 no 从 ${startNo} 连续到 ${endNo}；每章 beats 恰好 5 个；字段不能为空。
-beats 的 goal 必须是 4–8 字短语，obstacle/turn 各不超过 24 字；不要写成整句剧情梗概。
-hook 必须是 8–24 字、可直接放在章末的短句；不要写成剧情摘要。
-wordTarget 必须使用 ${settings.wordsMin}–${settings.wordsMax}，不得自行放大。`
 }
 
 export function mergeBlueprint(

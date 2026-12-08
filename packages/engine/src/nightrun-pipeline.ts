@@ -10,10 +10,11 @@ import {
 } from '@inkcube/contract'
 import type { ChapterPlanInput } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, computeScore, countChars } from '@inkcube/domain'
-import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
+import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
+import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
 import type { ModelBudgetHint } from './model-budget.js'
@@ -226,6 +227,19 @@ export class NightChapterPipeline {
       plan = normalizePlan(input.plan, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     } else {
+      const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
+      const request = buildRoleRequest(
+        'outliner',
+        {
+          project,
+          chapterNo,
+          settings,
+          blueprint: this.safeBlueprint(root),
+          ledger: this.workspace.ledgerSnapshot(root),
+          ...narrative,
+        },
+        { contextTokens: input.contextTokens, reservedOut: 1800 },
+      )
       const planResponse = await model.complete({
         purpose: 'plan',
         chapterNo,
@@ -233,8 +247,9 @@ export class NightChapterPipeline {
         temperature: 0.7,
         maxTokens: 1800,
         budget: { wordTargetMax: settings.wordsMax },
-        system: '你是 InkCube 的章卡策划。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-        prompt: planPrompt(project, chapterNo, settings),
+        system: request.system,
+        prompt: request.prompt,
+        contextMeta: request.contextMeta,
       })
       spentCents += planResponse.costCents
       plan = parsePlan(planResponse.text, settings)
@@ -247,33 +262,56 @@ export class NightChapterPipeline {
     progress(`第 ${chapterNo} 章：生成初稿`)
     mark(input.attempt > 1 ? 'P5' : 'P3', 'running', input.attempt > 1 ? '定向修订' : '撰写初稿')
     const previousReview = input.attempt > 1 ? this.workspace.readReview(root, chapterNo) : null
-    const assembled = this.draftContext(
-      root,
-      project,
-      chapterNo,
-      plan,
-      settings,
-      input.attempt,
-      previousReview,
-      input.contextTokens,
-      input.maxOutputTokens,
-      priorGateIssues,
+    const previousCheck = input.attempt > 1 ? this.workspace.readCheck(root, chapterNo) : null
+    const semanticIssues =
+      previousCheck && Array.isArray(previousCheck.semantic)
+        ? previousCheck.semantic.filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && item.pass === false,
+          )
+        : []
+    // 修订必须看到当前章正文；只看评审 issues 会让模型在没有原稿的情况下重写。
+    const currentDraftText =
+      input.attempt > 1 ? this.workspace.readChapter(root, chapterNo).text : undefined
+    // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
+    const draftMaxTokens = Math.min(
+      input.maxOutputTokens ?? 16_000,
+      Math.max(1000, Math.ceil(plan.wordTarget.max * 0.95)),
+    )
+    const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
+    const draftRequest = buildRoleRequest(
+      'drafter',
+      {
+        project,
+        chapterNo,
+        settings,
+        plan,
+        worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+        blueprint: this.safeBlueprint(root),
+        ledger: this.workspace.ledgerSnapshot(root),
+        ...narrative,
+        ...(currentDraftText ? { currentText: currentDraftText } : {}),
+        review: previousReview,
+        semanticIssues,
+        priorGateIssues,
+        styleTargets: this.workspace.styleTargets(project.stylePack),
+      },
+      {
+        attempt: input.attempt,
+        contextTokens: input.contextTokens,
+        reservedOut: draftMaxTokens,
+      },
     )
     const draftResponse = await model.complete({
       purpose: 'draft',
       chapterNo,
       modelRole: 'drafter',
       temperature: 1.4,
-      // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
-      maxTokens: Math.min(
-        input.maxOutputTokens ?? 16_000,
-        Math.max(1000, Math.ceil(plan.wordTarget.max * 0.95)),
-      ),
+      maxTokens: draftMaxTokens,
       budget: { wordTargetMax: plan.wordTarget.max },
-      system:
-        '你是 InkCube 的执笔。只输出章节 Markdown 正文；不要解释过程；不要输出 YAML 或 JSON。',
-      prompt: assembled.prompt,
-      contextMeta: assembled.meta,
+      system: draftRequest.system,
+      prompt: draftRequest.prompt,
+      contextMeta: draftRequest.contextMeta,
     })
     spentCents += draftResponse.costCents
     const draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
@@ -291,18 +329,6 @@ export class NightChapterPipeline {
 
     progress(`第 ${chapterNo} 章：评审与机检`)
     mark('P4', 'running', '评审与机检')
-    const reviewResponse = await model.complete({
-      purpose: 'review',
-      chapterNo,
-      modelRole: 'reviewer',
-      temperature: 0.2,
-      maxTokens: 5000,
-      budget: { textChars: draft.length },
-      system: '你是 InkCube 的评审官。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: reviewPrompt(project, chapterNo, draft),
-    })
-    spentCents += reviewResponse.costCents
-    const review = groundReview(parseReview(reviewResponse.text), draft)
     const ledger = this.workspace.ledgerSnapshot(root)
     const entityNames = (ledger.entities ?? []).flatMap((entity) => [
       entity.name,
@@ -319,6 +345,41 @@ export class NightChapterPipeline {
       wordsMax: settings.wordsMax,
       entityNames,
     })
+    const reviewNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+    const reviewRequest = buildRoleRequest(
+      'reviewer',
+      {
+        project,
+        chapterNo,
+        settings,
+        plan,
+        worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+        blueprint: this.safeBlueprint(root),
+        ledger,
+        ...reviewNarrative,
+        currentText: draft,
+        machine: {
+          total: machine.findings.length,
+          hits: machine.findings,
+          dimensions: machine.dimensions,
+        },
+        styleTargets: this.workspace.styleTargets(project.stylePack),
+      },
+      { contextTokens: input.contextTokens, reservedOut: 5000 },
+    )
+    const reviewResponse = await model.complete({
+      purpose: 'review',
+      chapterNo,
+      modelRole: 'reviewer',
+      temperature: 0.2,
+      maxTokens: 5000,
+      budget: { textChars: draft.length },
+      system: reviewRequest.system,
+      prompt: reviewRequest.prompt,
+      contextMeta: reviewRequest.contextMeta,
+    })
+    spentCents += reviewResponse.costCents
+    const review = groundReview(parseReview(reviewResponse.text), draft)
     const scores = { ...review.scores, ...machine.dimensions }
     const score = computeScore(chapterNo, scores)
     this.workspace.saveReview(root, chapterNo, {
@@ -406,6 +467,28 @@ export class NightChapterPipeline {
     mark('P6', 'running', '语义一致性校验')
     if (input.semanticCheck) {
       progress(`第 ${chapterNo} 章：语义一致性校验`)
+      const semanticNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+      const semanticRequest = buildRoleRequest(
+        'continuity',
+        {
+          project,
+          chapterNo,
+          settings,
+          plan,
+          worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+          blueprint: this.safeBlueprint(root),
+          ledger,
+          ...semanticNarrative,
+          currentText: draft,
+          machine: {
+            total: machine.findings.length,
+            hits: machine.findings,
+            dimensions: machine.dimensions,
+          },
+          styleTargets: this.workspace.styleTargets(project.stylePack),
+        },
+        { contextTokens: input.contextTokens, reservedOut: 3200 },
+      )
       const semanticResponse = await model.complete({
         purpose: 'semantic',
         chapterNo,
@@ -413,8 +496,9 @@ export class NightChapterPipeline {
         temperature: 0.1,
         maxTokens: 3200,
         budget: { textChars: draft.length },
-        system: '你是 InkCube 的连续性审稿员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-        prompt: semanticPrompt(project, chapterNo, draft),
+        system: semanticRequest.system,
+        prompt: semanticRequest.prompt,
+        contextMeta: semanticRequest.contextMeta,
       })
       spentCents += semanticResponse.costCents
       semantic = parseSemantic(semanticResponse.text)
@@ -491,6 +575,27 @@ export class NightChapterPipeline {
     mark('P7', 'running', '同步八类账本')
     if (input.syncLedger) {
       progress(`第 ${chapterNo} 章：同步八类账本`)
+      const ledgerNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+      const ledgerRequest = buildRoleRequest(
+        'archivist',
+        {
+          project,
+          chapterNo,
+          settings,
+          plan,
+          worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+          blueprint: this.safeBlueprint(root),
+          ledger,
+          ...ledgerNarrative,
+          currentText: draft,
+          styleTargets: this.workspace.styleTargets(project.stylePack),
+        },
+        {
+          archivistMode: 'ledger',
+          contextTokens: input.contextTokens,
+          reservedOut: 4000,
+        },
+      )
       const ledgerResponse = await model.complete({
         purpose: 'ledger',
         chapterNo,
@@ -498,8 +603,9 @@ export class NightChapterPipeline {
         temperature: 0.2,
         maxTokens: 4000,
         budget: { textChars: draft.length, entityCount: (ledger.entities ?? []).length },
-        system: '你是 InkCube 的账本整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-        prompt: ledgerPrompt(project, chapterNo, draft, ledger),
+        system: ledgerRequest.system,
+        prompt: ledgerRequest.prompt,
+        contextMeta: ledgerRequest.contextMeta,
       })
       spentCents += ledgerResponse.costCents
       this.workspace.applyLedgerDelta(
@@ -543,6 +649,27 @@ export class NightChapterPipeline {
 
     progress(`第 ${chapterNo} 章：摘要卡与交接`)
     mark('P8', 'running', '摘要卡与交接')
+    const summaryNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+    const summaryRequest = buildRoleRequest(
+      'archivist',
+      {
+        project,
+        chapterNo,
+        settings,
+        plan,
+        worldPlan: this.workspace.readWorldPlan(root, chapterNo),
+        blueprint: this.safeBlueprint(root),
+        ledger: this.workspace.ledgerSnapshot(root),
+        ...summaryNarrative,
+        currentText: draft,
+        styleTargets: this.workspace.styleTargets(project.stylePack),
+      },
+      {
+        archivistMode: 'summary',
+        contextTokens: input.contextTokens,
+        reservedOut: 2600,
+      },
+    )
     const summaryResponse = await model.complete({
       purpose: 'summary',
       chapterNo,
@@ -550,8 +677,9 @@ export class NightChapterPipeline {
       temperature: 0.4,
       maxTokens: 2600,
       budget: { textChars: draft.length },
-      system: '你是 InkCube 的归档整理员。只输出 JSON，不要解释，不要 Markdown 代码围栏。',
-      prompt: summaryPrompt(project, chapterNo, draft),
+      system: summaryRequest.system,
+      prompt: summaryRequest.prompt,
+      contextMeta: summaryRequest.contextMeta,
     })
     spentCents += summaryResponse.costCents
     const summary = parseSummary(summaryResponse.text)
@@ -757,276 +885,14 @@ export class NightChapterPipeline {
     return this.workspace.readWorldPlan(root, chapterNo)
   }
 
-  /**
-   * 任务书按 brief → 章卡 → 摘要 → 账本 → 设定 → 原文引用装配。
-   * 所有块整块进出预算，并把 context_meta.v2 写进轨迹。
-   */
-  private draftContext(
-    root: string,
-    project: ProjectSummary,
-    chapterNo: number,
-    plan: ChapterPlan,
-    settings: ProjectSettings,
-    attempt: number,
-    previousReview: Record<string, unknown> | null,
-    contextTokens?: number,
-    maxOutputTokens?: number,
-    priorGateIssues: Array<{ code: string; message: string; gate?: string }> = [],
-  ): ReturnType<typeof assembleContext> {
-    const blocks: ContextBlock[] = []
-    const summary = chapterNo > 1 ? this.workspace.readSummary(root, chapterNo - 1) : null
-    const worldPlan = this.workspace.readWorldPlan(root, chapterNo)
-    const ledger = this.workspace.ledgerSnapshot(root)
-    const previousText = chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : ''
-
-    blocks.push({
-      id: 'brief',
-      kind: 'brief',
-      priority: 1,
-      required: true,
-      content: `为《${project.title}》（${project.genre} / ${project.platform} / ${project.stylePack}）写第 ${chapterNo} 章。`,
-    })
-    blocks.push({
-      id: 'chapter_plan',
-      kind: 'chapter_plan',
-      priority: 2,
-      required: true,
-      source: `plans/ch${String(chapterNo).padStart(3, '0')}.chapter.yaml`,
-      content: jsonBlock('chapter_plan', 'chapter_plan', plan),
-    })
-    const suggestedMin = Math.round(
-      settings.wordsMin + (settings.wordsMax - settings.wordsMin) * 0.25,
-    )
-    const suggestedMax = Math.round(
-      settings.wordsMin + (settings.wordsMax - settings.wordsMin) * 0.75,
-    )
-    blocks.push({
-      id: 'writing_constraints',
-      kind: 'extra',
-      priority: 4,
-      required: true,
-      content: [
-        `- 硬性字数区间：${settings.wordsMin}–${settings.wordsMax} 字（按去空白字符计）；建议写到 ${suggestedMin}–${suggestedMax} 字；不足 ${settings.wordsMin} 字必须补写场景，不得提前收束；达到 ${settings.wordsMax} 字必须立即收束到 hook，不得继续扩写`,
-        '- 12–40 个自然段；单段 60–220 字；段间只空一行',
-        '- 至少 2 个场景；场景转场只用单独一行 ……（两个省略号字符），禁止使用 ***、---、___、* * * 等 Markdown 分割线',
-        '- 转场 …… 必须单独成行，前后各空一行；修订时不得删除已有转场',
-        '- 开头直接入戏；章末落实 hook',
-        `- 章末最后一段必须原样包含章卡钩子：${plan.hook}`,
-        `- 正文必须出现本章目标的前 6 个字：${plan.goal.slice(0, 6)}`,
-        '- 每个 beat.goal 的前 4 个字必须出现在正文对应场景里；不要为了逐字复述长句而牺牲可读性',
-        `- 标题行格式：# 第${chapterNo}章 ${plan.title}；正文中不得再出现其它 # 标题`,
-        '- 正文不得出现任何 Markdown 标签/标记：不得使用 # 标题（系统标题行除外）、**/__/* 强调、列表符号、引用 >、代码围栏/反引号、链接/图片、表格、HTML、***/---/___ 分割线',
-        '- 省略号只能使用……，破折号只能使用——；不得出现 ... 或 --',
-        '- 对话使用中文弯引号“”；正文必须连贯可读，禁止重复、乱码与无意义字符',
-        '- 只输出纯文本正文；系统会在最前面补章节标题行',
-      ].join('\n'),
-    })
-    blocks.push({
-      id: 'style_pack',
-      kind: 'style_pack',
-      priority: 8,
-      content: `风格包：${project.stylePack}。保持既有叙事视角与语言质感，不要解释设定。`,
-    })
-    if (summary) {
-      blocks.push({
-        id: 'prev_summary',
-        kind: 'prev_summary',
-        priority: 5,
-        source: `summary/ch${String(chapterNo - 1).padStart(3, '0')}.card.yaml`,
-        // 摘要卡必须以裸 JSON 交给装配器：超预算时要按字段裁剪，
-        // 包在 ```json 代码围栏里会让 JSON.parse 失败，裁剪永远不生效。
-        content: JSON.stringify(summary.summary, null, 2),
-      })
-      blocks.push({
-        id: 'prev_handoff',
-        kind: 'handoff',
-        priority: 6,
-        source: `handoff/ch${String(chapterNo - 1).padStart(3, '0')}.yaml`,
-        content: jsonBlock('prev_handoff', 'handoff', summary.handoff),
-      })
+  /** 只读取可用的蓝图；旧版/损坏蓝图不应阻塞角色上下文。 */
+  private safeBlueprint(root: string): RoleContextInput['blueprint'] {
+    try {
+      return this.workspace.blueprintDetail(root)
+    } catch {
+      return null
     }
-    if (worldPlan) {
-      blocks.push({
-        id: 'world_plan',
-        kind: 'world_plan',
-        priority: 3,
-        source: `plans/ch${String(chapterNo).padStart(3, '0')}.world.yaml`,
-        content: jsonBlock('world_plan', 'world_plan', worldPlan),
-      })
-    }
-    blocks.push({
-      id: 'ledger_slice',
-      kind: 'ledger',
-      priority: 7,
-      source: 'inkcube.db#ledger_*',
-      content: jsonBlock('ledger_slice', 'ledger', {
-        entities: ledger.entities ?? [],
-        foreshadows: (ledger.foreshadows ?? []).filter(
-          (item) => item.state === 'planted' || item.state === 'advanced',
-        ),
-        timeline: (ledger.timeline ?? []).slice(-3),
-        items: ledger.items ?? [],
-        powers: ledger.powers ?? [],
-        factions: ledger.factions ?? [],
-        addresses: ledger.addresses ?? [],
-        taboos: ledger.taboos ?? [],
-      }),
-    })
-    if (previousText.trim()) {
-      const paragraphs = previousText
-        .split(/\n\s*\n/u)
-        .map((paragraph) => paragraph.trim())
-        .filter(Boolean)
-      const tail: string[] = []
-      let tailChars = 0
-      for (let index = paragraphs.length - 1; index >= 0; index -= 1) {
-        const paragraph = paragraphs[index]!
-        if (tail.length > 0 && tailChars + paragraph.length > 800) break
-        tail.unshift(paragraph)
-        tailChars += paragraph.length
-      }
-      blocks.push({
-        id: 'prev_text_tail',
-        kind: 'prev_text',
-        priority: 9,
-        source: `chapters/chapter-${String(chapterNo - 1).padStart(3, '0')}.md`,
-        content: tail.join('\n\n').slice(-800),
-      })
-    }
-    if (attempt > 1 && previousReview) {
-      blocks.push({
-        id: 'review_issues',
-        kind: 'issues',
-        priority: 10,
-        required: true,
-        content: `这是第 ${attempt} 次修订。上次评审问题（必须逐条修复，并保持已达标部分）：\n${JSON.stringify(
-          previousReview.issues ?? [],
-          null,
-          2,
-        )}`,
-      })
-    }
-    if (attempt > 1) {
-      if (priorGateIssues.length > 0) {
-        blocks.push({
-          id: 'gate_issues',
-          kind: 'issues',
-          priority: 12,
-          required: true,
-          content: `上一轮确定性门控阻断（必须逐条修复，不能只改文风）：\n${priorGateIssues
-            .map(
-              (issue) => `- ${issue.code}${issue.gate ? ` / ${issue.gate}` : ''}: ${issue.message}`,
-            )
-            .join('\n')}`,
-        })
-      }
-    }
-    if (attempt > 1) {
-      const previousCheck = this.workspace.readCheck(root, chapterNo)
-      const semanticFailures = Array.isArray(previousCheck?.semantic)
-        ? previousCheck.semantic.filter(
-            (item): item is Record<string, unknown> =>
-              Boolean(item) && typeof item === 'object' && item.pass === false,
-          )
-        : []
-      if (semanticFailures.length > 0) {
-        blocks.push({
-          id: 'semantic_issues',
-          kind: 'issues',
-          priority: 11,
-          required: true,
-          content: `上次 P6 语义检查失败项（必须逐条修复，并保持已达标部分）：\n${JSON.stringify(
-            semanticFailures,
-            null,
-            2,
-          )}`,
-        })
-      }
-    }
-
-    return assembleContext(blocks, {
-      totalTokens: contextTokens ?? 64_000,
-      reservedOut: maxOutputTokens
-        ? Math.min(maxOutputTokens, Math.max(8000, plan.wordTarget.max * 2))
-        : Math.max(8000, plan.wordTarget.max * 2),
-    })
   }
-}
-
-function planPrompt(project: ProjectSummary, chapterNo: number, settings: ProjectSettings): string {
-  return `为《${project.title}》（${project.genre}，风格包 ${project.stylePack}）设计第 ${chapterNo} 章章卡。
-目标字数 ${settings.wordsMin}–${settings.wordsMax}。
-必须输出 JSON：
-{"title":"章节名（不含“第N章”）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":${settings.wordsMin},"max":${settings.wordsMax}}}
-beats 恰好 5 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语；hook 是 8–24 字短句。`
-}
-
-function reviewPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
-  const dimensions = SCORE_DIMENSIONS.map(
-    (dimension) => `${dimension.id}(${dimension.name}) 0–${dimension.max}`,
-  ).join('；')
-  return `评审《${project.title}》第 ${chapterNo} 章。
-维度与上限：${dimensions}
-评分锚点：达到可发布网文水平的完整章节，A 组六维通常应在 10–13 分，A 组合计应 ≥60；
-不要把所有维度都压在 5–8 分。只在有明确证据时扣到 5 分以下。
-severity 规则：只有事实矛盾、规则违背、读者无法理解或无法定位的硬伤才用 blocking；
-文风、节奏、人物厚度、信息密度等改进建议一律 advisory。
-输出 JSON：
-{"scores":{"R-W-01":0,...全部 15 个维度...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}]}
-proofs 必须恰好 3 条，quote 必须逐字出现在正文中，建议直接复制完整句子（≥12 字），不要改写、不要加省略号。
-如果找不到可引用句子，必须从正文原样复制较长片段，不得编造。
-scores 必须是数字，15 个维度都要给出；只有正文确实不可读时才给 0。
-正文：
-${draft}`
-}
-
-function semanticPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
-  return `对《${project.title}》第 ${chapterNo} 章做 5 项语义连续性检查：
-SEM-01 人物状态（死亡/重伤/失能是否仍常态行动）
-SEM-02 地点（同一时刻是否出现在两处）
-SEM-03 时间线（顺序、时长、昼夜是否矛盾）
-SEM-04 势力关系（敌对/盟友是否无过渡翻转）
-SEM-05 物品状态（损毁/交出后是否再次可用）
-只输出 JSON：
-{"semantic":[{"id":"SEM-01","pass":true,"note":"","quote":"正文原句"},{"id":"SEM-02","pass":true,"note":"","quote":""},{"id":"SEM-03","pass":true,"note":"","quote":""},{"id":"SEM-04","pass":true,"note":"","quote":""},{"id":"SEM-05","pass":true,"note":"","quote":""}]}
-必须恰好 5 项且 id 唯一；失败项 note 写清冲突，quote 必须逐字引用正文。
-只有能在正文中找到逐字原句时才允许判 pass=false；找不到可逐字复制的句子时必须判 pass=true，不要凭推测判失败。
-只报告明确、无法用合理动作衔接解释的矛盾；同一章内先后到达不同地点不算地点冲突。
-正文：
-${draft}`
-}
-
-function ledgerPrompt(
-  project: ProjectSummary,
-  chapterNo: number,
-  draft: string,
-  ledger: unknown,
-): string {
-  return `从《${project.title}》第 ${chapterNo} 章抽取状态变化。
-当前账本快照：${JSON.stringify(ledger)}
-只输出 JSON：
-{"delta":[
-{"op":"entity.upsert","kind":"人物|地点|势力|设定规则","name":"","aliases":[],"summary":"","locked":"","status":"active"},
-{"op":"item.upsert","name":"","owner":"","state":"holding|destroyed|transferred","evidence":""},
-{"op":"foreshadow.upsert","code":"FS-001","title":"","state":"planted|advanced|paid|abandoned","plannedPayoff":10},
-{"op":"timeline.add","storyTime":"","summary":"","location":"","cast":[]},
-{"op":"faction.upsert","a":"","b":"","relation":"","since":1,"evidence":""},
-{"op":"power.upsert","owner":"","name":"","level":"","cost":"","limits":"","evidence":""},
-{"op":"address.upsert","from":"","to":"","term":"","context":"","evidence":""}
-]}
-没有变化时输出 {"delta":[]}。不要编造正文未出现的实体。
-已有伏笔状态只能保持或前进，不得回退；正文未明确推进的伏笔不要输出。
-正文：
-${draft}`
-}
-
-function summaryPrompt(project: ProjectSummary, chapterNo: number, draft: string): string {
-  return `为《${project.title}》第 ${chapterNo} 章生成归档摘要卡与交接。
-输出 JSON：
-{"summary":{"主线推进":"","场景":"","cast":["人物"],"道具变动":"","时间跨度":"","伏笔动作":"","情绪曲线":"","钩子":"","风险":"","下章接口":""},"handoff":{"nextChapter":${chapterNo + 1},"openThreads":[],"notes":""}}
-十个字段都必须非空。handoff 必须与 summary 同级，不能放进 summary 内部。
-正文：
-${draft}`
 }
 
 function normalizePlan(

@@ -486,6 +486,69 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('第二章每个角色都拿到前章正文、摘要、账本与详细规则', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveDraft(root, 1, DRAFT)
+      service.saveSummary(root, 1, summary.summary, summary.handoff)
+      const chapterTwoDraft = DRAFT.replace('# 第1章', '# 第2章')
+      const requests: Array<{
+        purpose: string
+        system: string
+        prompt: string
+        contextMeta?: { included?: Array<{ block: string; kind?: string }> }
+      }> = []
+      const base = fakeModel({ draft: chapterTwoDraft })
+      const capturing: NightModel = {
+        async complete(request) {
+          requests.push(request)
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 2,
+          attempt: 1,
+          model: capturing,
+          plan,
+          semanticCheck: true,
+          syncLedger: true,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      const byPurpose = new Map(requests.map((request) => [request.purpose, request]))
+      for (const purpose of ['draft', 'review', 'semantic', 'ledger', 'summary']) {
+        const request = byPurpose.get(purpose)
+        expect(request, `${purpose} 请求缺失`).toBeDefined()
+        expect(request!.system).toContain('规则必须按详细要求执行')
+        expect(request!.contextMeta?.included?.some((block) => block.block === 'role_rules')).toBe(
+          true,
+        )
+      }
+      expect(byPurpose.get('draft')!.system).toContain('N-01')
+      expect(byPurpose.get('review')!.system).toContain('N-01')
+      expect(byPurpose.get('semantic')!.system).toContain('N-02')
+      expect(byPurpose.get('ledger')!.system).toContain('N-16')
+      expect(byPurpose.get('summary')!.system).toContain('N-19')
+      expect(byPurpose.get('draft')!.system).toContain('R-F-01')
+      expect(byPurpose.get('review')!.system).toContain('R-F-01')
+      expect(byPurpose.get('semantic')!.system).toContain('R-C-03')
+      expect(byPurpose.get('draft')!.prompt).toContain('### previous_text_ch001')
+      expect(byPurpose.get('draft')!.prompt).toContain('### summary_ch001')
+      expect(byPurpose.get('draft')!.prompt).toContain('### handoff_ch001')
+      expect(byPurpose.get('draft')!.prompt).toContain('雾把码头吃掉了')
+      expect(byPurpose.get('review')!.prompt).toContain('### current_text')
+      expect(byPurpose.get('review')!.prompt).toContain('### previous_text_ch001')
+      expect(byPurpose.get('review')!.prompt).toContain('### ledger')
+      expect(byPurpose.get('semantic')!.prompt).toContain('### previous_text_ch001')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('评价证明失配时门控阻断，保留草稿不归档', async () => {
     const { service, root, project } = setup()
     try {
@@ -578,6 +641,7 @@ describe('night chapter pipeline', () => {
   it('第二次尝试带上次 P6 语义失败项', async () => {
     const { service, root, project } = setup()
     try {
+      service.saveDraft(root, 1, DRAFT)
       service.saveCheck(root, 1, {
         schema: 'inkcube/check@1',
         chapter: 1,
@@ -624,6 +688,8 @@ describe('night chapter pipeline', () => {
       expect(draftPrompt).toContain('SEM-05')
       expect(draftPrompt).toContain('存单位置前后矛盾')
       expect(draftPrompt).toContain('场景数不足 2')
+      expect(draftPrompt).toContain('### current_text')
+      expect(draftPrompt).toContain('雾把码头吃掉了')
     } finally {
       service.closeAll()
     }

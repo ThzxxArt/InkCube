@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-555%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.89%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.16-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-570%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.99%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.17-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.16**：指挥台与稿件台体验修复——后台任务可跟随/中止，评分图带门槛与跳章，切章前强制落盘，新增字数目标条、上一章/下一章与专注写作；归档后流水线自动进入下一章。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.17**：角色上下文与规则包重构——67 条机检码全部补齐详细要求，新增 36 条模型叙事规则与消费方矩阵；每个角色按职责拿到前两章正文、近 5 章摘要、handoff、账本与当前正文；稳定规则进 system，章情数据进 user。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -318,7 +318,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（555 个 / 70 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（570 个 / 72 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -382,13 +382,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **555 个测试 / 70 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.89%** / 分支 **89.25%** / 函数 **97.40%** / 行 **97.00%** |
+| Vitest | **570 个测试 / 72 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.99%** / 分支 **89.56%** / 函数 **97.63%** / 行 **97.11%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.17 角色上下文与规则包重构（2026-12-08）：**
+
+- **规则包详细化**：67 条机检码全部补齐 requirement/check；新增 36 条 N 叙事规则，覆盖开篇、知识边界、对话、水字数、钩子、伏笔碎嘴、首次描写锁定等脚本抓不到的规则。
+- **禁止孤立规则**：机检码必须含 engine 消费方，叙事规则必须至少一个模型角色消费；评审官消费全量，执笔/连续性/归档/章卡/世界观/总编按职责取子集。
+- **system/user 分层**：角色身份、详细规则、评分口径、输出契约、风格目标进 system；章卡、前文、摘要、账本、当前正文、问题清单进 user。
+- **跨章上下文**：执笔/评审/连续性拿到近 5 章摘要、上一章/上上章完整正文、handoff、未闭合线索、8 类账本与蓝图人物/势力/世界规则切片。
+- **修订与评审**：P5 修订必须携带当前章正文；P4 评审前先计算机检分，机检结果作为只读事实块；SEM 口径统一为规则书 PG-06。
+- **轨迹台**：`context_meta` 新增 `role_rules` 系统块，每个角色的 system/user 装配都可查看。
+- **测试**：570 个 Vitest / 72 文件；68 个 Chromium E2E；真实 Electron 4 个；覆盖率 95.99% / 89.56% / 97.63% / 97.11%。
 
 **v0.1.16 指挥台与稿件台体验修复（2026-12-08）：**
 
@@ -582,7 +592,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.16** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.17** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

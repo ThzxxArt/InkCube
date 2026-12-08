@@ -6,7 +6,9 @@
  */
 
 export type ContextBlockKind =
+  | 'system'
   | 'brief'
+  | 'blueprint'
   | 'chapter_plan'
   | 'prev_summary'
   | 'handoff'
@@ -67,6 +69,13 @@ export interface AssembleContextOptions {
   totalTokens?: number
   /** 预留给输出的 token，默认 12000 */
   reservedOut?: number
+  /**
+   * 稳定前缀（通常是 system prompt）。它不进入 user prompt，但与 user 块共享
+   * 同一个上下文预算；轨迹里会作为 system 块单独列出。
+   */
+  fixedPrefix?: string
+  fixedPrefixId?: string
+  fixedPrefixSource?: string
 }
 
 const DEFAULT_TOTAL_TOKENS = 64_000
@@ -97,7 +106,18 @@ export function assembleContext(
   const dropped: ContextMetaV2['dropped'] = []
   const truncated: ContextMetaV2['truncated'] = []
   const accepted: Array<{ block: ContextBlock; content: string; tokens: number }> = []
-  let used = 0
+  const prefix = options.fixedPrefix?.trim() ?? ''
+  const prefixTokens = estimateTokens(prefix)
+  let used = prefixTokens
+  if (prefixTokens > 0) {
+    included.push({
+      block: options.fixedPrefixId ?? 'system',
+      kind: 'system',
+      tokens: prefixTokens,
+      ...(options.fixedPrefixSource ? { source: options.fixedPrefixSource } : {}),
+      ...(prefixTokens > budget ? { overBudget: true } : {}),
+    })
+  }
 
   const ordered = [...blocks].sort((left, right) => {
     if (left.required !== right.required) return left.required ? -1 : 1

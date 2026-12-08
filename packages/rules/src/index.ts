@@ -1,6 +1,7 @@
 import { DEFAULT_MIN_SCORE, RULEPACK_VERSION } from '@inkcube/contract'
 import type { GateFinding, GateReport, GateSeverity, RuleCodeGroup } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, countChars, countParagraphs } from '@inkcube/domain'
+import type { RuleConsumer } from './guidance.js'
 
 export interface RuleCodeDefinition {
   code: string
@@ -424,11 +425,57 @@ export const RULE_CODE_MAP: ReadonlyMap<string, RuleCodeDefinition> = new Map(
 export const BLOCKING_CODES = RULE_CODES.filter((code) => code.severity === 'blocking')
 export const ADVISORY_CODES = RULE_CODES.filter((code) => code.severity === 'advisory')
 
+/**
+ * 每条机检码的消费方。
+ *
+ * 机检引擎永远消费全部 67 条；模型角色按职责消费其子集。没有消费方的规则
+ * 不允许进入规则包，`tests/rules/guidance.spec.ts` 会做闭合校验。
+ */
+const GROUP_CONSUMERS: Record<RuleCodeGroup, RuleConsumer[]> = {
+  F: ['drafter', 'reviewer', 'engine'],
+  L: ['drafter', 'reviewer', 'engine'],
+  P: ['drafter', 'reviewer', 'outliner', 'showrunner', 'engine'],
+  C: [
+    'drafter',
+    'reviewer',
+    'continuity',
+    'archivist',
+    'outliner',
+    'worldsmith',
+    'showrunner',
+    'engine',
+  ],
+  X: ['drafter', 'reviewer', 'showrunner', 'engine'],
+  S: ['drafter', 'reviewer', 'engine'],
+}
+
+function consumersForCode(code: string, group: RuleCodeGroup): RuleConsumer[] {
+  const consumers = new Set<RuleConsumer>(GROUP_CONSUMERS[group])
+  if (code === 'R-L-11' || code === 'R-P-11') consumers.add('continuity')
+  if (code === 'R-P-01' || code === 'R-P-03' || code === 'R-P-12') consumers.add('archivist')
+  if (code === 'R-C-10' || code === 'R-C-11') {
+    consumers.add('worldsmith')
+    consumers.add('outliner')
+    consumers.add('showrunner')
+  }
+  if (code === 'R-P-05') consumers.add('worldsmith')
+  if (code === 'R-X-02' || code === 'R-X-06') consumers.add('worldsmith')
+  return [...consumers]
+}
+
+export const RULE_CONSUMERS: Readonly<Record<string, readonly RuleConsumer[]>> = Object.fromEntries(
+  RULE_CODES.map((definition) => [
+    definition.code,
+    consumersForCode(definition.code, definition.group),
+  ]),
+)
+
 export function codesByGroup(group: RuleCodeGroup): RuleCodeDefinition[] {
   return RULE_CODES.filter((code) => code.group === group)
 }
 
 export * from './detectors.js'
+export * from './guidance.js'
 
 export interface RulepackIntegrity {
   dimensions: number
