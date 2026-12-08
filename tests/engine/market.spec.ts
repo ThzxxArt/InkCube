@@ -15,6 +15,13 @@ const entry = {
   localPath: 'plugins/demo',
 }
 
+const remoteEntry = {
+  ...entry,
+  localPath: undefined,
+  downloadUrl: 'https://registry.test/demo.inkpkg',
+  checksum: `sha256:${'c'.repeat(64)}`,
+}
+
 function fetchWith(body: unknown, status = 200): typeof fetch {
   return (async () =>
     new Response(typeof body === 'string' ? body : JSON.stringify(body), {
@@ -40,21 +47,24 @@ describe('plugin market registry', () => {
     )
     expect(parsed).toHaveLength(1)
     expect(parsed[0]).toMatchObject({ source: 'bundled', localPath: 'plugins/demo' })
-    const curated = parseMarketIndex({
-      plugins: [
-        {
-          ...entry,
-          id: 'ink-plugin-market-curated',
-          category: '写作辅助',
-          tags: ['对话', '节奏'],
-          homepage: 'https://example.test/plugin',
-          changelog: '0.2.0 · 新增节奏提示',
-          featured: true,
-          downloads: 128,
-          publishedAt: '2026-12-07T00:00:00.000Z',
-        },
-      ],
-    })[0]
+    const curated = parseMarketIndex(
+      {
+        plugins: [
+          {
+            ...entry,
+            id: 'ink-plugin-market-curated',
+            category: '写作辅助',
+            tags: ['对话', '节奏'],
+            homepage: 'https://example.test/plugin',
+            changelog: '0.2.0 · 新增节奏提示',
+            featured: true,
+            downloads: 128,
+            publishedAt: '2026-12-07T00:00:00.000Z',
+          },
+        ],
+      },
+      'bundled',
+    )[0]
     expect(curated).toMatchObject({
       category: '写作辅助',
       tags: ['对话', '节奏'],
@@ -79,8 +89,49 @@ describe('plugin market registry', () => {
       downloadUrl: 'https://registry.test/minimal.inkpkg',
     })
     expect(minimal[0]?.author).toBeUndefined()
-    expect(parseMarketIndex([entry])).toHaveLength(1)
+    expect(parseMarketIndex([entry], 'bundled')).toHaveLength(1)
+    // 远端索引不能通过 localPath 安装本机目录，必须提供下载地址。
+    expect(parseMarketIndex([entry])).toHaveLength(0)
+    expect(parseMarketIndex([{ ...entry, localPath: '../escape' }], 'bundled')).toHaveLength(0)
+    expect(parseMarketIndex([{ ...entry, localPath: '/tmp/escape' }], 'bundled')).toHaveLength(0)
     expect(() => parseMarketIndex({})).toThrow(InkError)
+  })
+
+  it('同 id 取最高 semver，拒绝非法版本/URL，并解析生态运营字段', () => {
+    const parsed = parseMarketIndex({
+      plugins: [
+        { ...remoteEntry, id: 'ink-plugin-market-ver', version: '1.0.0' },
+        { ...remoteEntry, id: 'ink-plugin-market-ver', version: '1.1.0' },
+        { ...remoteEntry, id: 'ink-plugin-market-bad-version', version: 'latest' },
+        {
+          ...remoteEntry,
+          id: 'ink-plugin-market-bad-url',
+          downloadUrl: 'javascript:alert(1)',
+          checksum: undefined,
+        },
+        {
+          ...remoteEntry,
+          id: 'ink-plugin-market-official',
+          checksum: 'sha256:dev-placeholder',
+          verified: true,
+          license: 'MIT',
+          engines: { inkcube: '>=0.1.21 <2.0.0', node: '>=24.9.0' },
+        },
+      ],
+    })
+    expect(parsed.map((item) => item.id)).toEqual([
+      'ink-plugin-market-ver',
+      'ink-plugin-market-official',
+    ])
+    expect(parsed[0]?.version).toBe('1.1.0')
+    const official = parsed.find((item) => item.id === 'ink-plugin-market-official')
+    expect(official).toMatchObject({
+      verified: true,
+      license: 'MIT',
+      engines: { inkcube: '>=0.1.21 <2.0.0', node: '>=24.9.0' },
+    })
+    // 远端 placeholder 不能当成真实校验。
+    expect(official?.checksum).toBeUndefined()
   })
 
   it('拉取索引成功、HTTP 失败与网络失败', async () => {

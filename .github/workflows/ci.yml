@@ -55,6 +55,9 @@ jobs:
       - name: Plugin & resource contract
         run: pnpm check:contract
 
+      - name: Plugin package validation
+        run: pnpm check:plugins
+
       - name: Scale benchmark
         run: pnpm check:scale
 

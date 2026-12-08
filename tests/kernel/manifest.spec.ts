@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { loadPluginManifest, parsePluginManifest, verifyEntryChecksum } from '@inkcube/kernel'
+import {
+  computePackageChecksum,
+  isPathInside,
+  loadPluginManifest,
+  parsePluginManifest,
+  verifyEntryChecksum,
+  verifyPackageChecksum,
+} from '@inkcube/kernel'
 import { manifest, tempProject, writeProjectFile } from './helpers.js'
 
 describe('plugin manifest', () => {
@@ -59,6 +68,24 @@ describe('plugin manifest', () => {
     ).toThrow(InkError)
   })
 
+  it('拒绝非法 Node 版本字符串', () => {
+    expect(() =>
+      parsePluginManifest(manifest(), { hostVersion: '0.1.0', nodeVersion: 'dev' }),
+    ).toThrow(InkError)
+  })
+
+  it('containment 开启时合法相对入口仍可解析', () => {
+    const parsed = parsePluginManifest(
+      {
+        ...manifest('ink-plugin-inside-01'),
+        entry: { host: './src/index.ts', ui: './src/ui.ts' },
+      },
+      { baseDir: '/tmp/plugin', enforceEntryContainment: true },
+    )
+    expect(parsed.entryPath).toBe('/tmp/plugin/src/index.ts')
+    expect(parsed.uiEntryPath).toBe('/tmp/plugin/src/ui.ts')
+  })
+
   it('拒绝不兼容的宿主 / Node 版本', () => {
     expect(() =>
       parsePluginManifest(manifest(), { hostVersion: '9.0.0', nodeVersion: '24.9.0' }),
@@ -113,6 +140,61 @@ permissions: {}
     expect(verifyEntryChecksum({ ...withChecksum, trust: { checksum: 'md5:abc' } }, entry)).toBe(
       false,
     )
+  })
+
+  it('提供 baseDir 时入口不能逃出插件目录', () => {
+    expect(() =>
+      parsePluginManifest(
+        { ...manifest('ink-plugin-escape-01'), entry: { host: '../evil.mjs' } },
+        { baseDir: '/tmp/plugin', enforceEntryContainment: true },
+      ),
+    ).toThrow(InkError)
+    expect(() =>
+      parsePluginManifest(
+        { ...manifest('ink-plugin-escape-02'), entry: { host: '/tmp/evil.mjs' } },
+        { baseDir: '/tmp/plugin', enforceEntryContainment: true },
+      ),
+    ).toThrow(InkError)
+  })
+
+  it('包 checksum 覆盖旁路文件，但排除 node_modules 与 plugin.yaml', () => {
+    const root = tempProject()
+    writeProjectFile(root, 'index.mjs', 'export default {}')
+    writeProjectFile(root, 'src/helper.mjs', 'export const value = 1')
+    writeProjectFile(root, 'src/node_modules/vendored/index.js', 'export const dep = 1')
+    writeProjectFile(root, 'package.json', '{"name":"demo"}')
+    writeProjectFile(root, 'plugin.yaml', 'id: ignored')
+    mkdirSync(join(root, 'node_modules/demo'), { recursive: true })
+    writeFileSync(join(root, 'node_modules/demo/index.js'), 'ignored', 'utf8')
+
+    const checksum = computePackageChecksum(root)
+    const pluginManifest = {
+      ...manifest('ink-plugin-package-01'),
+      trust: { packageChecksum: checksum },
+    }
+    expect(verifyPackageChecksum(pluginManifest, root)).toBe(true)
+
+    writeFileSync(join(root, 'src/helper.mjs'), 'export const value = 2', 'utf8')
+    expect(verifyPackageChecksum(pluginManifest, root)).toBe(false)
+
+    writeFileSync(join(root, 'src/helper.mjs'), 'export const value = 1', 'utf8')
+    writeFileSync(join(root, 'plugin.yaml'), 'id: changed', 'utf8')
+    writeFileSync(join(root, 'node_modules/demo/index.js'), 'changed', 'utf8')
+    expect(verifyPackageChecksum(pluginManifest, root)).toBe(true)
+
+    // 嵌套 node_modules 属于作者发布内容，根目录 node_modules 才是安装器注入的 SDK。
+    writeFileSync(join(root, 'src/node_modules/vendored/index.js'), 'export const dep = 2', 'utf8')
+    expect(verifyPackageChecksum(pluginManifest, root)).toBe(false)
+
+    symlinkSync('/tmp', join(root, 'link'))
+    expect(verifyPackageChecksum(pluginManifest, root)).toBe(false)
+    expect(verifyPackageChecksum({ ...pluginManifest, trust: {} }, root)).toBe(true)
+  })
+
+  it('isPathInside 拒绝目录自身与包外路径', () => {
+    expect(isPathInside('/tmp/plugin', '/tmp/plugin/src/index.ts')).toBe(true)
+    expect(isPathInside('/tmp/plugin', '/tmp/plugin')).toBe(false)
+    expect(isPathInside('/tmp/plugin', '/tmp/other/index.ts')).toBe(false)
   })
 
   it('entry.ui 相对/绝对路径与默认版本', () => {

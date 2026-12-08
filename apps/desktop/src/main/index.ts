@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { join, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   appendFileSync,
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -134,8 +136,10 @@ import { mergeModelCatalog, supportsReasoningEffort } from '@inkcube/providers'
 import { loadModelsConfig, MemoryKeychain, SecretService } from '@inkcube/kernel'
 import {
   createKernel,
+  isPathInside,
   loadPluginManifest,
   verifyEntryChecksum,
+  verifyPackageChecksum,
   type InkKernel,
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
@@ -151,6 +155,11 @@ import {
   LLM_SECRET_REF,
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
+import {
+  formatPermissionList,
+  newPluginPermissionKeys,
+  pluginPermissionKeys,
+} from './plugin-permissions'
 import { validateIpcArgs } from './ipc-validation'
 import { ProjectOperationLocks, allowsDraftSaveWhileActive } from './operation-locks'
 import type { ProjectOperationKind, ProjectOperationMeta } from './operation-locks'
@@ -601,8 +610,15 @@ function appendPluginAudit(
   detail?: string,
 ): void {
   try {
+    const path = pluginAuditPath()
+    // 生命周期日志长期运行会无限增长；超过 1MB 轮转一份，保留最近历史。
+    if (existsSync(path) && statSync(path).size > 1_000_000) {
+      // Windows 的 rename 不覆盖已存在文件，先清理旧轮转。
+      rmSync(`${path}.1`, { force: true })
+      renameSync(path, `${path}.1`)
+    }
     appendFileSync(
-      pluginAuditPath(),
+      path,
       `${JSON.stringify({ at: new Date().toISOString(), action, pluginId, detail })}\n`,
       'utf8',
     )
@@ -689,6 +705,36 @@ async function initPluginRuntime(): Promise<void> {
   if (pluginDevMode) startPluginWatcher()
 }
 
+/** 入口真实路径必须在插件目录内，防止符号链接把第三方代码带到包外。 */
+function assertPluginEntryInside(pluginDir: string, entryPath: string): void {
+  let base: string
+  let entry: string
+  try {
+    base = realpathSync(pluginDir)
+    entry = realpathSync(entryPath)
+  } catch {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口不存在或无法解析')
+  }
+  if (!isPathInside(base, entry)) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口真实路径越出插件目录')
+  }
+}
+
+function assertPluginPackageIntegrity(
+  manifest: PluginManifest,
+  pluginDir: string,
+  entryPath: string,
+  options: { allowOutsideEntry?: boolean } = {},
+): void {
+  if (!options.allowOutsideEntry) assertPluginEntryInside(pluginDir, entryPath)
+  if (!verifyEntryChecksum(manifest, entryPath)) {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
+  }
+  if (manifest.trust?.packageChecksum && !verifyPackageChecksum(manifest, pluginDir)) {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件包 checksum 校验失败')
+  }
+}
+
 async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
   if (!pluginKernel || !plugin.path) return
   try {
@@ -696,17 +742,11 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
       hostVersion: app.getVersion(),
       nodeVersion: process.versions.node,
       baseDir: plugin.path,
+      enforceEntryContainment: plugin.source === 'installed',
     })
-    const relativeEntry = relative(plugin.path, parsed.entryPath)
-    if (
-      relativeEntry.startsWith('..') ||
-      resolve(plugin.path, relativeEntry) !== parsed.entryPath
-    ) {
-      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
-    }
-    if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
-      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
-    }
+    assertPluginPackageIntegrity(parsed.manifest, plugin.path, parsed.entryPath, {
+      allowOutsideEntry: plugin.source !== 'installed',
+    })
     const info = await pluginKernel.loader.installSandboxed(
       parsed.manifest,
       parsed.entryPath,
@@ -839,74 +879,57 @@ function closePluginRuntime(): void {
   pluginRuntimeInfo.clear()
 }
 
-function loadPluginApprovals(): Record<string, string[]> {
-  try {
-    if (!existsSync(pluginApprovalsPath())) return {}
-    const value = JSON.parse(readFileSync(pluginApprovalsPath(), 'utf8')) as unknown
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, list]) => Array.isArray(list))
-        .map(([id, list]) => [id, (list as unknown[]).map(String)]),
-    )
-  } catch {
-    return {}
+function readPluginJson(path: string): unknown {
+  const read = (candidate: string): unknown => {
+    if (!existsSync(candidate)) return null
+    try {
+      return JSON.parse(readFileSync(candidate, 'utf8')) as unknown
+    } catch {
+      return null
+    }
   }
+  return read(path) ?? read(`${path}.bak`)
+}
+
+function loadPluginApprovals(): Record<string, string[]> {
+  const value = readPluginJson(pluginApprovalsPath())
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([, list]) => Array.isArray(list))
+      .map(([id, list]) => [id, (list as unknown[]).map(String)]),
+  )
 }
 
 function savePluginApprovals(approvals: Record<string, string[]>): void {
-  writeFileSync(pluginApprovalsPath(), JSON.stringify(approvals, null, 2), 'utf8')
-}
-
-function pluginPermissionKeys(permissions: Record<string, unknown> = {}): string[] {
-  const keys = new Set<string>()
-  const fsPermissions = permissions.fs as { read?: unknown; write?: unknown } | undefined
-  for (const target of Array.isArray(fsPermissions?.read) ? fsPermissions.read : []) {
-    if (typeof target === 'string') keys.add(`fs.read:${target}`)
-  }
-  for (const target of Array.isArray(fsPermissions?.write) ? fsPermissions.write : []) {
-    if (typeof target === 'string') keys.add(`fs.write:${target}`)
-  }
-  const dbPermissions = permissions.db as { read?: unknown; write?: unknown } | undefined
-  for (const target of Array.isArray(dbPermissions?.read) ? dbPermissions.read : []) {
-    if (typeof target === 'string') keys.add(`db.read:${target}`)
-  }
-  for (const target of Array.isArray(dbPermissions?.write) ? dbPermissions.write : []) {
-    if (typeof target === 'string') keys.add(`db.write:${target}`)
-  }
-  for (const target of Array.isArray(permissions.net) ? permissions.net : []) {
-    if (typeof target === 'string') keys.add(`net:${target}`)
-  }
-  for (const target of Array.isArray(permissions.secrets) ? permissions.secrets : []) {
-    if (typeof target === 'string') keys.add(`secrets:${target}`)
-  }
-  return [...keys].sort()
+  writeJsonAtomic(pluginApprovalsPath(), approvals)
 }
 
 async function authorizePluginPermissions(
   pluginId: string,
   pluginName: string,
   permissions: Record<string, unknown>,
+  publisher?: string,
 ): Promise<void> {
   const requested = pluginPermissionKeys(permissions)
   if (requested.length === 0) return
   const approvals = loadPluginApprovals()
-  const existing = new Set(approvals[pluginId] ?? [])
-  const added = requested.filter((key) => !existing.has(key))
-  for (const key of added) {
+  const existing = approvals[pluginId] ?? []
+  const added = newPluginPermissionKeys(existing, requested)
+  if (added.length > 0) {
     const allowed = await confirmAction({
       type: 'warning',
       title: '插件权限确认（G-E）',
-      message: `插件「${pluginName}」请求新权限`,
-      detail: `${key}\n\n允许后写入授权记录；未来新增权限会再次询问。`,
+      message: `插件「${pluginName}」请求 ${added.length} 项新权限`,
+      detail: `${publisher ? `发布者：${publisher}\n\n` : ''}${formatPermissionList(added)}\n\n允许后写入授权记录；未来新增权限会再次询问。`,
       buttons: ['拒绝', '允许'],
       defaultId: 1,
       cancelId: 0,
       noLink: true,
     })
     if (!allowed) {
-      appendPluginAudit('permission-denied', pluginId, key)
-      throw new InkError('INK_PERMISSION_DENIED', `用户拒绝插件权限：${key}`)
+      appendPluginAudit('permission-denied', pluginId, added.join(', '))
+      throw new InkError('INK_PERMISSION_DENIED', `用户拒绝插件权限：${added.join(', ')}`)
     }
   }
   approvals[pluginId] = [...new Set([...existing, ...requested])].sort()
@@ -914,19 +937,14 @@ async function authorizePluginPermissions(
 }
 
 function loadDisabledPlugins(): void {
-  if (!existsSync(disabledPluginsPath())) return
-  try {
-    const value = JSON.parse(readFileSync(disabledPluginsPath(), 'utf8')) as unknown
-    if (Array.isArray(value)) {
-      for (const id of value) if (typeof id === 'string') disabledPlugins.add(id)
-    }
-  } catch {
-    // 配置损坏时按全部启用处理
+  const value = readPluginJson(disabledPluginsPath())
+  if (Array.isArray(value)) {
+    for (const id of value) if (typeof id === 'string') disabledPlugins.add(id)
   }
 }
 
 function persistDisabledPlugins(): void {
-  writeFileSync(disabledPluginsPath(), JSON.stringify([...disabledPlugins].sort(), null, 2), 'utf8')
+  writeJsonAtomic(disabledPluginsPath(), [...disabledPlugins].sort())
 }
 
 function brandIconPath(): string {
@@ -1025,20 +1043,40 @@ function pluginDirectories(): string[] {
   ]
 }
 
-function pluginTrustInfo(manifest: PluginManifest, entryPath: string): PluginTrustInfo {
+function pluginTrustInfo(
+  manifest: PluginManifest,
+  pluginDir: string,
+  entryPath: string,
+): PluginTrustInfo {
   const checksum = manifest.trust?.checksum
+  const packageChecksum = manifest.trust?.packageChecksum
   const signature = manifest.trust?.signature
+  let packageVerified: boolean | undefined
+  if (packageChecksum) {
+    try {
+      packageVerified = verifyPackageChecksum(manifest, pluginDir)
+    } catch {
+      packageVerified = false
+    }
+  }
   const base = {
     ...(signature ? { signature } : {}),
     ...(checksum ? { checksum } : {}),
+    ...(packageChecksum ? { packageChecksum } : {}),
+    ...(packageVerified !== undefined ? { packageVerified } : {}),
   }
-  if (!checksum) return { ...base, status: 'unsigned' }
+  if (packageVerified === false) return { ...base, status: 'invalid' }
   if (checksum === 'sha256:dev-placeholder') return { ...base, status: 'placeholder' }
-  try {
-    return { ...base, status: verifyEntryChecksum(manifest, entryPath) ? 'verified' : 'invalid' }
-  } catch {
-    return { ...base, status: 'invalid' }
+  if (checksum) {
+    try {
+      return { ...base, status: verifyEntryChecksum(manifest, entryPath) ? 'verified' : 'invalid' }
+    } catch {
+      return { ...base, status: 'invalid' }
+    }
   }
+  // 只有包级摘要、没有入口摘要时，包摘要已经覆盖入口文件。
+  if (packageVerified === true) return { ...base, status: 'verified' }
+  return { ...base, status: 'unsigned' }
 }
 
 function listPlugins(): PluginSummary[] {
@@ -1124,6 +1162,7 @@ function buildPluginSummary(
     engines: manifest.engines,
     trust: pluginTrustInfo(
       manifest,
+      pluginPath,
       isAbsolute(manifest.entry.host) ? manifest.entry.host : join(pluginPath, manifest.entry.host),
     ),
   }
@@ -1155,6 +1194,7 @@ async function installPlugin(): Promise<PluginSummary[]> {
 async function extractPluginArchive(archive: string, destination: string): Promise<void> {
   const zip = await JSZip.loadAsync(readFileSync(archive))
   let extractedBytes = 0
+  let extractedFiles = 0
   for (const [name, entry] of Object.entries(zip.files)) {
     const normalized = name.replaceAll('\\', '/')
     if (entry.dir) continue
@@ -1165,6 +1205,10 @@ async function extractPluginArchive(archive: string, destination: string): Promi
       normalized.split('/').includes('..')
     ) {
       throw new InkError('INK_PATH_OUT_OF_SCOPE', `插件包路径越界：${name}`)
+    }
+    extractedFiles += 1
+    if (extractedFiles > 5000) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包文件数超过 5000 上限')
     }
     const target = join(destination, normalized)
     mkdirSync(join(target, '..'), { recursive: true })
@@ -1195,6 +1239,30 @@ function ensurePluginSdk(target: string): void {
   cpSync(source, destination, { recursive: true })
 }
 
+/** 只复制发布内容；不把根目录的 .git / node_modules / 符号链接带进用户插件目录。 */
+function copyPluginPackage(source: string, destination: string): void {
+  const skippedAtRoot = new Set(['node_modules', '.git', '.staging', '.backup'])
+  const walk = (from: string, to: string, isRoot: boolean): void => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      if (entry.name === '.DS_Store' || entry.name.endsWith('.tmp')) continue
+      if (isRoot && skippedAtRoot.has(entry.name)) continue
+      const sourcePath = join(from, entry.name)
+      const targetPath = join(to, entry.name)
+      if (entry.isSymbolicLink()) {
+        throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件包不允许符号链接：${entry.name}`)
+      }
+      if (entry.isDirectory()) {
+        mkdirSync(targetPath, { recursive: true })
+        walk(sourcePath, targetPath, false)
+        continue
+      }
+      if (entry.isFile()) copyFileSync(sourcePath, targetPath)
+    }
+  }
+  mkdirSync(destination, { recursive: true })
+  walk(source, destination, true)
+}
+
 async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   let source = sourceInput
   let manifestPath = join(source, 'plugin.yaml')
@@ -1210,22 +1278,17 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
     hostVersion: app.getVersion(),
     nodeVersion: process.versions.node,
     baseDir: source,
+    enforceEntryContainment: true,
   })
-  if (!verifyEntryChecksum(parsed.manifest, parsed.entryPath)) {
-    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
-  }
+  assertPluginPackageIntegrity(parsed.manifest, source, parsed.entryPath)
   const relativeEntry = relative(source, parsed.entryPath)
-  if (
-    relativeEntry.startsWith('..') ||
-    resolve(source, relativeEntry) !== resolve(parsed.entryPath)
-  ) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件入口必须位于插件目录内')
-  }
   await authorizePluginPermissions(
     parsed.manifest.id,
     parsed.manifest.name,
     (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
+    parsed.manifest.author?.name,
   )
+  const previous = listPlugins().find((plugin) => plugin.id === parsed.manifest.id)
   const targetName = `${parsed.manifest.id}@${parsed.manifest.version}`
   const target = join(installedPluginsDirectory(), targetName)
   const stagingRoot = join(installedPluginsDirectory(), '.staging')
@@ -1236,12 +1299,13 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   let backupCreated = false
   try {
     // 先复制到 staging 并再次校验，避免复制到一半失败时把已安装版本删掉。
-    cpSync(source, staging, { recursive: true })
+    copyPluginPackage(source, staging)
     ensurePluginSdk(staging)
     const stagedEntry = join(staging, relativeEntry)
-    if (!existsSync(stagedEntry) || !verifyEntryChecksum(parsed.manifest, stagedEntry)) {
-      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件复制后入口 checksum 校验失败')
+    if (!existsSync(stagedEntry)) {
+      throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件复制后入口文件缺失')
     }
+    assertPluginPackageIntegrity(parsed.manifest, staging, stagedEntry)
     if (existsSync(target)) {
       mkdirSync(dirname(backup), { recursive: true })
       renameSync(target, backup)
@@ -1267,7 +1331,13 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   // 同版本重装也必须重新装载；syncPluginRuntime 只在版本变化时自动重载。
   await pluginKernel?.loader.unload(parsed.manifest.id)
   pluginRuntimeInfo.delete(parsed.manifest.id)
-  appendPluginAudit('install', parsed.manifest.id, `v${parsed.manifest.version} → ${target}`)
+  appendPluginAudit(
+    previous ? 'update' : 'install',
+    parsed.manifest.id,
+    previous
+      ? `v${previous.version} → v${parsed.manifest.version}`
+      : `v${parsed.manifest.version} → ${target}`,
+  )
   await syncPluginRuntime()
   return listPlugins()
 }
@@ -1341,6 +1411,19 @@ async function marketEntries(): Promise<MarketPlugin[]> {
   }
 }
 
+function isSecurePluginDownload(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'https:') return true
+    // 仅本地开发允许 http；公网明文下载插件包不可接受。
+    return (
+      parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)
+    )
+  } catch {
+    return false
+  }
+}
+
 function bundledPluginPath(entry: MarketPlugin): string | undefined {
   if (!entry.localPath) return undefined
   const bases = [
@@ -1366,6 +1449,15 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   if (bundled) return installPluginAt(bundled)
   if (!entry.downloadUrl) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 缺少下载地址`)
+  }
+  if (!isSecurePluginDownload(entry.downloadUrl)) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 下载地址必须使用 HTTPS`)
+  }
+  if (!entry.checksum || !/^sha256:[0-9a-f]{64}$/u.test(entry.checksum)) {
+    throw new InkError(
+      'INK_PLUGIN_SIGNATURE_INVALID',
+      `远端插件 ${id} 缺少有效 SHA256 校验；已拒绝安装未校验包`,
+    )
   }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)

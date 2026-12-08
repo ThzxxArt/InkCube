@@ -954,6 +954,13 @@ export interface MarketPlugin {
   featured?: boolean
   downloads?: number
   publishedAt?: string
+  /** 官方验证/人工审核标记；未标记默认按社区插件展示。 */
+  verified?: boolean
+  license?: string
+  engines?: {
+    inkcube: string
+    node: string
+  }
 }
 
 export type RunEventKind =
@@ -1262,6 +1269,8 @@ export interface PluginManifest {
   trust?: {
     signature?: string
     checksum?: string
+    /** 整个插件包的确定性摘要；入口之外的文件也受约束。 */
+    packageChecksum?: string
   }
 }
 
@@ -1315,6 +1324,9 @@ export interface PluginSummary {
 export interface PluginTrustInfo {
   signature?: string
   checksum?: string
+  packageChecksum?: string
+  /** 包级 checksum 是否通过；未声明时为 undefined。 */
+  packageVerified?: boolean
   /** placeholder 表示本地开发占位校验，未做真实签名验证。 */
   status: 'verified' | 'placeholder' | 'unsigned' | 'invalid'
 }
@@ -1325,10 +1337,10 @@ export interface PluginTrustInfo {
  */
 export function compareVersions(left: string, right: string): number {
   const parse = (value: string): { parts: number[]; prerelease: string } => {
-    const normalized = value.trim().replace(/^v/u, '')
-    const dash = normalized.indexOf('-')
-    const core = dash >= 0 ? normalized.slice(0, dash) : normalized
-    const prerelease = dash >= 0 ? normalized.slice(dash + 1) : ''
+    const withoutBuild = value.trim().replace(/^v/u, '').split('+')[0] ?? ''
+    const dash = withoutBuild.indexOf('-')
+    const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild
+    const prerelease = dash >= 0 ? withoutBuild.slice(dash + 1) : ''
     const parts = core.split('.').map((part) => {
       const parsed = Number.parseInt(part, 10)
       return Number.isFinite(parsed) ? parsed : 0
@@ -1343,15 +1355,37 @@ export function compareVersions(left: string, right: string): number {
     if (diff !== 0) return diff > 0 ? 1 : -1
   }
   if (a.prerelease === b.prerelease) return 0
+  // 正式版高于任何预发布版。
   if (!a.prerelease) return 1
   if (!b.prerelease) return -1
-  return a.prerelease.localeCompare(b.prerelease, 'en')
+  const leftParts = a.prerelease.split('.')
+  const rightParts = b.prerelease.split('.')
+  const length = Math.max(leftParts.length, rightParts.length)
+  for (let index = 0; index < length; index += 1) {
+    const leftPart = leftParts[index]
+    const rightPart = rightParts[index]
+    if (leftPart === undefined) return -1
+    if (rightPart === undefined) return 1
+    const leftNumeric = /^\d+$/u.test(leftPart)
+    const rightNumeric = /^\d+$/u.test(rightPart)
+    if (leftNumeric && rightNumeric) {
+      const diff = Number(leftPart) - Number(rightPart)
+      if (diff !== 0) return diff > 0 ? 1 : -1
+      continue
+    }
+    // 数字标识符优先级低于字母标识符。
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1
+    const diff = leftPart.localeCompare(rightPart, 'en')
+    if (diff !== 0) return diff > 0 ? 1 : -1
+  }
+  return 0
 }
 
 export interface PluginLifecycleEntry {
   at: string
   action:
     | 'install'
+    | 'update'
     | 'enable'
     | 'disable'
     | 'reload'

@@ -1,0 +1,205 @@
+# 第三方插件发布与市场运营
+
+> 适用版本：InkCube `0.1.22+` ｜ 插件 API：`inkcube/v1`
+
+这份文档面向插件作者与市场运营者，覆盖“本地开发 → 校验 → 打包 → 上架 → 升级/回滚”的最小闭环。
+
+---
+
+## 1. 目录结构
+
+```text
+my-plugin/
+  plugin.yaml
+  package.json
+  src/
+    index.ts
+  assets/
+```
+
+最低要求：
+
+- `plugin.yaml` 声明 `apiVersion / id / name / version / kind / engines / entry / permissions`
+- `id` 必须是 `ink-plugin-<slug>`，全小写
+- `version` 必须是 semver
+- `entry.host` 必须位于插件目录内（**禁止绝对路径与 `../`**）
+- 不支持符号链接；安装器会拒绝包内 symlink
+
+---
+
+## 2. 包完整性：entry checksum 与 packageChecksum
+
+InkCube 有两层校验：
+
+| 字段 | 覆盖范围 | 用途 |
+| --- | --- | --- |
+| `trust.checksum` | 入口文件 | 快速校验单入口 |
+| `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules` 外的全部文件 | 防止旁路 import / 资源被替换 |
+
+生成并写回摘要（保留 YAML 注释）：
+
+```bash
+pnpm plugin:seal plugins/my-plugin
+```
+
+等价于手动写入：
+
+```yaml
+trust:
+  checksum: 'sha256:...'
+  packageChecksum: 'sha256:...'
+```
+
+只查看摘要而不改文件：
+
+```bash
+pnpm plugin:checksum plugins/my-plugin
+```
+
+本地开发可以保留 `sha256:dev-placeholder`，但**市场远端安装必须提供真实 SHA256**；缺少或 placeholder 会被拒绝。
+
+---
+
+## 3. 本地校验
+
+```bash
+pnpm plugin:validate plugins/my-plugin
+pnpm plugin:validate plugins/my-plugin --strict
+pnpm check:plugins
+```
+
+`--strict` 会要求：
+
+- `trust.packageChecksum` 已声明且匹配
+- 入口 checksum 不是 placeholder
+- `package.json` 版本与 `plugin.yaml` 一致
+
+`pnpm check:plugins` 会校验：
+
+- `plugins/` 正式内置插件
+- `examples/plugins/` 开发夹具（允许共享 `../shared` 入口）
+- `examples/market-plugins/` 市场示例
+
+---
+
+## 4. 打包
+
+```bash
+pnpm plugin:pack plugins/my-plugin
+```
+
+输出：
+
+```json
+{
+  "archive": "dist/ink-plugin-my-plugin-0.1.0.inkpkg",
+  "bytes": 12345,
+  "checksum": "sha256:...",
+  "packageChecksum": "sha256:..."
+}
+```
+
+- `archive`：可上传的 `.inkpkg`
+- `checksum`：**市场索引里的 `checksum` 应填这个值**（整个归档的 SHA256）
+- `packageChecksum`：应写入 `plugin.yaml` 的包摘要（解包后文件内容）
+
+远端安装流程会：
+
+1. 下载 `.inkpkg`
+2. 校验市场索引 `checksum`
+3. 解压（路径、文件数、解压体积限制）
+4. 校验 `entry.host` / `trust.checksum` / `trust.packageChecksum`
+5. 校验 manifest / engines
+6. 原子安装到 `id@version`
+
+---
+
+## 5. 市场索引条目
+
+```json
+{
+  "id": "ink-plugin-my-plugin",
+  "name": "我的插件",
+  "version": "0.1.0",
+  "description": "一句话说明",
+  "author": "作者名",
+  "kinds": ["tool", "gate"],
+  "permissions": { "net": ["api.example.com"] },
+  "license": "MIT",
+  "engines": { "inkcube": ">=0.1.22 <2.0.0", "node": ">=24.9.0" },
+  "verified": true,
+  "checksum": "sha256:<整个 .inkpkg 的摘要>",
+  "downloadUrl": "https://plugins.inkcube.app/packages/my-plugin-0.1.0.inkpkg",
+  "category": "写作辅助",
+  "tags": ["对话", "节奏"],
+  "homepage": "https://example.com/my-plugin",
+  "repository": "https://github.com/example/my-plugin",
+  "changelog": "0.1.0 · 首个版本",
+  "featured": false,
+  "downloads": 0,
+  "publishedAt": "2026-12-08T00:00:00.000Z"
+}
+```
+
+规则：
+
+- `version` 必须 semver；同一 id 重复时市场选择最高版本
+- `downloadUrl` 只接受 http(s)
+- 远端条目必须有真实 `checksum`；`sha256:dev-placeholder` 只允许随包内置条目
+- `verified: true` 表示官方/人工审核；未标记按“社区插件”展示
+- `engines` 会展示在插件台；实际安装仍以 manifest 校验为准
+
+---
+
+## 6. 权限与授权
+
+安装/升级时，主进程只对**新增权限**弹一次确认，列出：
+
+- `fs.read:*` / `fs.write:*`
+- `db.read:*` / `db.write:*`
+- `net:*`
+- `llm`（模型调用）
+- `ui:*`（界面插槽）
+- `secrets:*`（密钥引用）
+
+授权记录写入 `plugin-approvals.json`（原子写 + `.bak`）。插件后续新增权限会再次确认；移除权限不会自动回收历史授权。
+
+插件在沙箱中运行：
+
+- 未授权文件/网络/数据库/密钥访问会被拒绝并写审计
+- UI 只允许声明式插槽与 token，不执行第三方组件代码
+- 插件崩溃后立即回收贡献点，不自动重启，由插件台手动重载
+
+---
+
+## 7. 生命周期与审计
+
+插件台支持：
+
+- 安装、升级、重载、禁用、卸载
+- 查看生命周期日志（安装/更新/启用/禁用/重载/崩溃/权限拒绝）
+- 显示“官方验证 / 社区插件”、包校验状态、权限风险摘要、市场更新
+
+日志超过 1MB 会轮转为 `plugin-audit.jsonl.1`，避免无限增长。
+
+---
+
+## 8. 升级与回滚
+
+- 升级会原子替换 `id@version`；失败恢复旧版本
+- 同一 id 只保留当前版本目录（ADR-0005）
+- 需要回滚时，重新安装旧版本 `.inkpkg`，或在插件台从本地包安装
+- 远端升级必须通过新的 archive checksum 与包摘要；不匹配直接拒绝
+
+---
+
+## 9. 发布检查清单
+
+- [ ] `pnpm plugin:validate <dir> --strict`
+- [ ] `pnpm plugin:pack <dir>`
+- [ ] `plugin.yaml` 的 `packageChecksum` 已写入
+- [ ] 市场索引 `checksum` 使用 `.inkpkg` 的 SHA256
+- [ ] `engines.inkcube` 覆盖目标宿主版本
+- [ ] `permissions` 最小化；没有未使用的 fs/db/net/secrets
+- [ ] `author` / `license` / `homepage` / `repository` 完整
+- [ ] 在插件台完成一次真实安装、升级、禁用、卸载回归

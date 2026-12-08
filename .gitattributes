@@ -1,0 +1,16 @@
+# 文本文件统一 LF：插件包摘要按文件字节计算，换行差异会导致 Windows 校验失败。
+* text=auto eol=lf
+
+# 二进制资源不做换行转换。
+*.png binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.zip binary
+*.inkpkg binary

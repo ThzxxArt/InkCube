@@ -9,4 +9,6 @@ engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
 entry: { host: ./src/index.ts }
 permissions: {}
 config: { defaults: {} }
-trust: { checksum: 'sha256:dev-placeholder' }
+trust:
+  checksum: 'sha256:33a5de83ae5e521e2a83959603c431e723906435f29ec79a3f083c3930a33864'
+  packageChecksum: 'sha256:b465eafd91200b66eb58c0e4f47c594d52ef87db66c82b46c7c902ff9f184d61'

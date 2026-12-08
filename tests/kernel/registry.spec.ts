@@ -113,6 +113,19 @@ describe('contribution registry', () => {
     registry.disposeAll()
   })
 
+  it('旧 UI disposer 不会误删同 key 的新贡献', () => {
+    const registry = new ContributionRegistry()
+    const first = { id: 'card', title: '旧', component: {} }
+    const second = { id: 'card', title: '新', component: {} }
+    const disposeFirst = registry.registerUi('drawer.cards', first, 'ink-plugin-same')
+    disposeFirst()
+    registry.registerUi('drawer.cards', second, 'ink-plugin-same')
+    disposeFirst()
+    expect(registry.listUi('drawer.cards')).toEqual([second])
+    registry.disposeAll()
+    registry.assertEmpty()
+  })
+
   it('agent / stage 允许后加载插件覆盖并记录覆盖关系', () => {
     const registry = new ContributionRegistry()
     const agent = (title: string) => ({

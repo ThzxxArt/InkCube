@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto'
-import { InkError, PLUGIN_KINDS, type MarketPlugin, type PluginKind } from '@inkcube/contract'
+import {
+  compareVersions,
+  InkError,
+  PLUGIN_KINDS,
+  type MarketPlugin,
+  type PluginKind,
+} from '@inkcube/contract'
 
 export interface MarketFetchOptions {
   fetchImpl?: typeof fetch
@@ -13,6 +19,48 @@ function optionalString(value: unknown, max = 500): string | undefined {
   const trimmed = value.trim()
   if (!trimmed) return undefined
   return trimmed.slice(0, max)
+}
+
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
+const CHECKSUM_PATTERN = /^sha256:[0-9a-f]{64}$/u
+
+function safeHttpUrl(value: unknown): string | undefined {
+  const text = optionalString(value, 2000)
+  if (!text) return undefined
+  try {
+    const url = new URL(text)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? text : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function marketChecksum(value: unknown, source: 'bundled' | 'remote'): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const checksum = value.trim()
+  if (CHECKSUM_PATTERN.test(checksum)) return checksum
+  if (source === 'bundled' && checksum === 'sha256:dev-placeholder') return checksum
+  return undefined
+}
+
+/**
+ * 本地路径只允许相对路径。远端索引即使伪造 `localPath` 也不能把安装器
+ * 指向本机目录；`bundledPluginPath` 还会再做一次 base 越界检查。
+ */
+function safeLocalPath(value: unknown): string | undefined {
+  const text = optionalString(value, 1000)?.replaceAll('\\', '/')
+  if (!text || text.startsWith('/') || /^[a-z]:/iu.test(text)) return undefined
+  if (text.split('/').includes('..')) return undefined
+  return text
+}
+
+function marketEngines(value: unknown): { inkcube: string; node: string } | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as { inkcube?: unknown; node?: unknown }
+  if (typeof record.inkcube !== 'string' || typeof record.node !== 'string') return undefined
+  const inkcube = record.inkcube.trim()
+  const node = record.node.trim()
+  return inkcube && node ? { inkcube, node } : undefined
 }
 
 function optionalTags(value: unknown): string[] | undefined {
@@ -35,8 +83,7 @@ export function parseMarketIndex(
       ? (raw as { plugins: unknown[] }).plugins
       : null
   if (!entries) throw new InkError('INK_SCHEMA_PARSE_FAILED', '市场索引缺少 plugins 数组')
-  const seen = new Set<string>()
-  const result: MarketPlugin[] = []
+  const byId = new Map<string, MarketPlugin>()
   for (const item of entries) {
     if (!item || typeof item !== 'object') continue
     const entry = item as Record<string, unknown>
@@ -45,6 +92,7 @@ export function parseMarketIndex(
       !/^ink-plugin-[a-z0-9-]{2,40}$/u.test(entry.id) ||
       typeof entry.name !== 'string' ||
       typeof entry.version !== 'string' ||
+      !SEMVER_PATTERN.test(entry.version) ||
       typeof entry.description !== 'string' ||
       !Array.isArray(entry.kinds) ||
       entry.kinds.length === 0 ||
@@ -52,9 +100,19 @@ export function parseMarketIndex(
     ) {
       continue
     }
-    if (seen.has(entry.id)) continue
-    seen.add(entry.id)
-    result.push({
+    const downloadUrl = safeHttpUrl(entry.downloadUrl)
+    // 本地路径只属于随包内置条目；远端索引必须提供下载地址。
+    let localPath: string | undefined
+    if (source === 'bundled') {
+      const rawLocalPath = optionalString(entry.localPath, 1000)
+      if (rawLocalPath) {
+        localPath = safeLocalPath(rawLocalPath)
+        // 显式声明了非法本地路径就跳过，不能悄悄降级成别的来源。
+        if (!localPath) continue
+      }
+    }
+    if (!localPath && !downloadUrl) continue
+    const plugin: MarketPlugin = {
       id: entry.id,
       name: entry.name,
       version: entry.version,
@@ -66,23 +124,31 @@ export function parseMarketIndex(
           ? (entry.permissions as Record<string, unknown>)
           : {},
       source,
-      checksum: typeof entry.checksum === 'string' ? entry.checksum : undefined,
-      downloadUrl: typeof entry.downloadUrl === 'string' ? entry.downloadUrl : undefined,
-      localPath: typeof entry.localPath === 'string' ? entry.localPath : undefined,
+      checksum: marketChecksum(entry.checksum, source),
+      downloadUrl,
+      localPath,
       category: optionalString(entry.category, 40),
       tags: optionalTags(entry.tags),
-      homepage: optionalString(entry.homepage),
-      repository: optionalString(entry.repository),
+      homepage: safeHttpUrl(entry.homepage),
+      repository: safeHttpUrl(entry.repository),
       changelog: optionalString(entry.changelog, 5000),
       featured: entry.featured === true ? true : undefined,
+      verified: entry.verified === true ? true : undefined,
+      license: optionalString(entry.license, 100),
+      engines: marketEngines(entry.engines),
       downloads:
         typeof entry.downloads === 'number' && Number.isFinite(entry.downloads)
           ? Math.max(0, Math.floor(entry.downloads))
           : undefined,
       publishedAt: optionalString(entry.publishedAt, 40),
-    })
+    }
+    const existing = byId.get(plugin.id)
+    // 同一 id 重复时取最高 semver，而不是“先到先得”；避免索引刷新时回退旧版。
+    if (!existing || compareVersions(plugin.version, existing.version) > 0) {
+      byId.set(plugin.id, plugin)
+    }
   }
-  return result
+  return [...byId.values()]
 }
 
 export async function fetchMarketIndex(

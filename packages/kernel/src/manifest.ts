@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import semver from 'semver'
 import { z } from 'zod'
@@ -98,6 +98,11 @@ const manifestSchema = z
       .object({
         signature: z.string().min(1).optional(),
         checksum: z.string().min(1).optional(),
+        /** 对整个插件包（不含 plugin.yaml / node_modules）的确定性摘要。 */
+        packageChecksum: z
+          .string()
+          .regex(/^sha256:[0-9a-f]{64}$/u, 'packageChecksum 必须是 sha256 摘要')
+          .optional(),
       })
       .strict()
       .optional(),
@@ -108,6 +113,8 @@ export interface ManifestParseOptions {
   hostVersion?: string
   nodeVersion?: string
   baseDir?: string
+  /** 第三方安装包必须开启；内置示例允许共享 ../shared 入口。 */
+  enforceEntryContainment?: boolean
 }
 
 export interface ParsedManifest {
@@ -179,6 +186,22 @@ export function parsePluginManifest(
       ? manifest.entry.ui
       : resolve(baseDir, manifest.entry.ui)
     : undefined
+  // 第三方插件入口必须位于插件目录内；绝对路径与 ../ 不允许。
+  if (options.baseDir !== undefined && options.enforceEntryContainment === true) {
+    for (const [label, target] of [
+      ['entry.host', entryPath],
+      ['entry.ui', uiEntryPath],
+    ] as const) {
+      if (!target) continue
+      const rel = relative(resolve(baseDir), resolve(target))
+      if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        throw new InkError(
+          'INK_PLUGIN_INCOMPATIBLE',
+          `${label} 必须位于插件目录内：${manifest.entry.host}`,
+        )
+      }
+    }
+  }
 
   return { manifest, entryPath, uiEntryPath }
 }
@@ -205,4 +228,68 @@ export function verifyEntryChecksum(manifest: PluginManifest, entryPath: string)
   if (!checksum.startsWith('sha256:')) return false
   const actual = createHash('sha256').update(readFileSync(entryPath)).digest('hex')
   return checksum === `sha256:${actual}`
+}
+
+const PACKAGE_ROOT_EXCLUDED = new Set([
+  'node_modules',
+  '.git',
+  '.staging',
+  '.backup',
+  'plugin.yaml',
+])
+
+function packageFiles(directory: string, base = directory, isRoot = true): string[] {
+  const files: string[] = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    // `.DS_Store` / `*.tmp` 是编辑器或安装器临时产物，任何层级都不算发布内容。
+    if (entry.name === '.DS_Store' || entry.name.endsWith('.tmp')) continue
+    // 根目录的 node_modules 是安装器注入的 SDK；嵌套依赖仍属于作者发布内容。
+    if (isRoot && PACKAGE_ROOT_EXCLUDED.has(entry.name)) continue
+    const path = join(directory, entry.name)
+    if (entry.isSymbolicLink()) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件包不允许符号链接：${relative(base, path)}`)
+    }
+    if (entry.isDirectory()) {
+      files.push(...packageFiles(path, base, false))
+      continue
+    }
+    if (!entry.isFile()) continue
+    // 用 POSIX 分隔符，保证 Linux/macOS/Windows 计算出的包摘要一致。
+    files.push(relative(base, path).split(sep).join('/'))
+  }
+  return files.sort()
+}
+
+/**
+ * 对整个插件包做确定性摘要。
+ *
+ * 排除 `plugin.yaml`（摘要字段自身会造成递归）与 `node_modules`（安装器注入的 SDK
+ * 不属于作者发布内容），其余源码、资源、package.json 全部纳入。这样即使入口文件
+ * 校验通过，旁路 import 的兄弟文件被替换也会被发现。
+ */
+export function computePackageChecksum(pluginDir: string): string {
+  const hash = createHash('sha256')
+  for (const file of packageFiles(pluginDir)) {
+    hash.update(file)
+    hash.update('\0')
+    hash.update(readFileSync(join(pluginDir, file)))
+    hash.update('\0')
+  }
+  return `sha256:${hash.digest('hex')}`
+}
+
+export function verifyPackageChecksum(manifest: PluginManifest, pluginDir: string): boolean {
+  const expected = manifest.trust?.packageChecksum
+  if (!expected) return true
+  try {
+    return computePackageChecksum(pluginDir) === expected
+  } catch {
+    return false
+  }
+}
+
+/** 目录真实路径必须仍在插件根目录内，防止符号链接把入口带到包外。 */
+export function isPathInside(baseDir: string, target: string): boolean {
+  const rel = relative(resolve(baseDir), resolve(target))
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }

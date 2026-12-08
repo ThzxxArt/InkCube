@@ -86,6 +86,8 @@ const marketSearch = ref('')
 const sourceFilter = ref<'all' | 'builtin' | 'installed' | 'example'>('all')
 const marketCategory = ref('全部')
 const marketOnlyAvailable = ref(false)
+const appVersion = ref('')
+const updatingAll = ref(false)
 
 const sourceFilters = [
   { value: 'all', label: '全部' },
@@ -106,7 +108,9 @@ const disabledCount = computed(
 const shadowCount = computed(() =>
   plugins.value.reduce((sum, plugin) => sum + (plugin.shadowedCopies ?? 0), 0),
 )
-const updateCount = computed(() => market.value.filter((entry) => updateAvailable(entry)).length)
+const updateCount = computed(
+  () => market.value.filter((entry) => updateAvailable(entry) && !marketInstallIssue(entry)).length,
+)
 const installedPlugins = computed(() =>
   plugins.value.filter((plugin) => {
     if (sourceFilter.value !== 'all' && plugin.source !== sourceFilter.value) return false
@@ -140,6 +144,7 @@ const filteredMarket = computed(() =>
 
 async function load(): Promise<void> {
   if (typeof window !== 'undefined' && window.ink) {
+    appVersion.value = (await window.ink.app.info()).version
     plugins.value = await window.ink.plugins.list()
     runtime.value = await window.ink.plugins.runtime()
     await pluginStore.refresh(true)
@@ -195,18 +200,12 @@ async function loadMarket(): Promise<void> {
 }
 
 async function installMarket(entry: MarketPlugin): Promise<void> {
-  if (!window.ink) return
-  const updating = installed(entry.id) && updateAvailable(entry)
-  installing.value = entry.id
   try {
-    plugins.value = await window.ink.plugins.installMarket(entry.id)
-    message.success(updating ? `已更新 ${entry.name}` : `已安装 ${entry.name}`)
+    await installMarketEntry(entry)
     await load()
     notifyContributionsChanged()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    installing.value = null
   }
 }
 
@@ -233,14 +232,111 @@ function pluginHasUpdate(plugin: PluginSummary): boolean {
   return entry ? updateAvailable(entry) : false
 }
 
+function marketEntry(id: string): MarketPlugin | undefined {
+  return market.value.find((item) => item.id === id)
+}
+
+function pluginUpdateLabel(plugin: PluginSummary): string {
+  const entry = marketEntry(plugin.id)
+  return entry && updateAvailable(entry) ? `更新到 v${entry.version}` : ''
+}
+
+function marketEntryVerified(entry: MarketPlugin): boolean {
+  return entry.verified === true
+}
+
+function marketEntryIntegrity(entry: MarketPlugin): string {
+  if (entry.localPath) return '随包内置'
+  if (!entry.checksum || entry.checksum === 'sha256:dev-placeholder') return '缺少校验'
+  return 'SHA256 已声明'
+}
+
+function isSecureDownload(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'https:') return true
+    return (
+      parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)
+    )
+  } catch {
+    return false
+  }
+}
+
+function marketInstallIssue(entry: MarketPlugin): string {
+  if (!entry.localPath && !entry.downloadUrl) return '缺少安装来源'
+  if (entry.source === 'remote' && !entry.localPath) {
+    if (!entry.downloadUrl || !isSecureDownload(entry.downloadUrl)) {
+      return '远端插件必须使用 HTTPS 下载'
+    }
+    if (!entry.checksum || entry.checksum === 'sha256:dev-placeholder') {
+      return '远端插件缺少 SHA256 校验，已禁止安装'
+    }
+  }
+  return ''
+}
+
 function marketActionLabel(entry: MarketPlugin): string {
+  if (marketInstallIssue(entry)) return '不可安装'
   if (!installed(entry.id)) return '安装'
   if (updateAvailable(entry)) return `更新到 v${entry.version}`
   return '已安装'
 }
 
 function marketActionDisabled(entry: MarketPlugin): boolean {
+  if (marketInstallIssue(entry)) return true
   return installed(entry.id) && !updateAvailable(entry)
+}
+
+async function installMarketEntry(entry: MarketPlugin): Promise<void> {
+  if (!window.ink) return
+  const updating = installed(entry.id) && updateAvailable(entry)
+  installing.value = entry.id
+  try {
+    plugins.value = await window.ink.plugins.installMarket(entry.id)
+    message.success(updating ? `已更新 ${entry.name}` : `已安装 ${entry.name}`)
+  } finally {
+    installing.value = null
+  }
+}
+
+async function installUpdate(plugin: PluginSummary): Promise<void> {
+  const entry = marketEntry(plugin.id)
+  if (!entry || !updateAvailable(entry) || marketInstallIssue(entry)) return
+  try {
+    await installMarketEntry(entry)
+    await load()
+    notifyContributionsChanged()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function updateAll(): Promise<void> {
+  if (!window.ink || updatingAll.value) return
+  const targets = market.value.filter(
+    (entry) => updateAvailable(entry) && !marketInstallIssue(entry),
+  )
+  if (targets.length === 0) return
+  updatingAll.value = true
+  let updated = 0
+  const failures: string[] = []
+  try {
+    for (const entry of targets) {
+      try {
+        await installMarketEntry(entry)
+        updated += 1
+      } catch (error) {
+        failures.push(`${entry.name}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    await load()
+    notifyContributionsChanged()
+    if (failures.length === 0) message.success(`已更新 ${updated} 个插件`)
+    else message.warning(`更新 ${updated} 个；失败 ${failures.length} 个：${failures.join('；')}`)
+  } finally {
+    updatingAll.value = false
+  }
 }
 
 async function toggle(plugin: PluginSummary): Promise<void> {
@@ -335,8 +431,8 @@ interface PermissionRow {
   risk: '读取' | '写入' | '网络' | '模型' | '界面' | '密钥'
 }
 
-function permissionRows(plugin: PluginSummary): PermissionRow[] {
-  const permissions = plugin.permissions as {
+function permissionRows(input: { permissions: Record<string, unknown> }): PermissionRow[] {
+  const permissions = input.permissions as {
     fs?: { read?: unknown[]; write?: unknown[] }
     net?: unknown[]
     db?: { read?: unknown[]; write?: unknown[] }
@@ -375,6 +471,12 @@ function permissionRows(plugin: PluginSummary): PermissionRow[] {
     rows.push({ key: `secrets:${String(ref)}`, label: `密钥 ${String(ref)}`, risk: '密钥' })
   }
   return rows
+}
+
+function permissionSummary(input: { permissions: Record<string, unknown> }): string {
+  const rows = permissionRows(input)
+  if (rows.length === 0) return '无额外权限'
+  return [...new Set(rows.map((row) => row.risk))].join(' / ')
 }
 
 function pluginContributions(plugin: PluginSummary): string[] {
@@ -572,7 +674,10 @@ useDataRefresh(['plugins'], load, 120)
               {{ item.label }}
             </button>
           </div>
-          <span class="ink-muted">{{ installedPlugins.length }} / {{ plugins.length }}</span>
+          <span class="ink-muted"
+            >{{ installedPlugins.length }} / {{ plugins.length
+            }}<template v-if="appVersion"> · InkCube v{{ appVersion }}</template></span
+          >
         </div>
 
         <div v-if="installedPlugins.length" class="plugin-grid">
@@ -629,6 +734,15 @@ useDataRefresh(['plugins'], load, 120)
               <n-button size="tiny" secondary @click="openLogs(plugin)">查看日志</n-button>
               <n-button size="tiny" secondary @click="openDetail(plugin)">权限详情</n-button>
               <n-button
+                v-if="pluginHasUpdate(plugin)"
+                size="tiny"
+                type="warning"
+                secondary
+                :loading="installing === plugin.id"
+                @click="installUpdate(plugin)"
+                >{{ pluginUpdateLabel(plugin) }}</n-button
+              >
+              <n-button
                 v-if="plugin.source === 'installed'"
                 size="tiny"
                 type="error"
@@ -671,6 +785,15 @@ useDataRefresh(['plugins'], load, 120)
           <n-button size="tiny" secondary :loading="marketLoading" @click="loadMarket"
             >刷新市场</n-button
           >
+          <n-button
+            v-if="updateCount > 0"
+            size="tiny"
+            type="warning"
+            secondary
+            :loading="updatingAll"
+            @click="updateAll"
+            >更新全部（{{ updateCount }}）</n-button
+          >
         </div>
 
         <div v-if="marketLoading && !marketLoaded" class="command-empty">
@@ -711,7 +834,32 @@ useDataRefresh(['plugins'], load, 120)
               <span v-if="entry.downloads !== undefined" class="ink-chip"
                 >{{ entry.downloads }} 次安装</span
               >
+              <span v-if="entry.license" class="ink-chip">{{ entry.license }}</span>
             </div>
+            <div class="plugin-trust-row">
+              <n-tag
+                size="tiny"
+                :bordered="false"
+                :type="marketEntryVerified(entry) ? 'success' : 'default'"
+              >
+                {{ marketEntryVerified(entry) ? '官方验证' : '社区插件' }}
+              </n-tag>
+              <n-tag
+                size="tiny"
+                :bordered="false"
+                :type="marketInstallIssue(entry) ? 'error' : 'info'"
+              >
+                {{ marketEntryIntegrity(entry) }}
+              </n-tag>
+              <span v-if="entry.author" class="ink-muted">{{ entry.author }}</span>
+              <span v-if="entry.engines" class="ink-muted"
+                >需 InkCube {{ entry.engines.inkcube }} · Node {{ entry.engines.node }}</span
+              >
+            </div>
+            <p class="mono permission-line">权限：{{ permissionSummary(entry) }}</p>
+            <p v-if="marketInstallIssue(entry)" class="ink-danger">
+              {{ marketInstallIssue(entry) }}
+            </p>
             <p v-if="entry.changelog" class="plugin-changelog">{{ entry.changelog }}</p>
             <div class="plugin-actions">
               <n-button
@@ -719,6 +867,7 @@ useDataRefresh(['plugins'], load, 120)
                 :type="updateAvailable(entry) ? 'warning' : 'primary'"
                 :secondary="marketActionDisabled(entry)"
                 :disabled="marketActionDisabled(entry)"
+                :title="marketInstallIssue(entry)"
                 :loading="installing === entry.id"
                 @click="installMarket(entry)"
               >
@@ -781,6 +930,10 @@ useDataRefresh(['plugins'], load, 120)
           </p>
           <p v-if="detailPlugin.trust?.signature" class="mono ink-muted">
             {{ detailPlugin.trust.signature }}
+          </p>
+          <p v-if="detailPlugin.trust?.packageChecksum" class="mono ink-muted">
+            包摘要 {{ detailPlugin.trust.packageChecksum }} ·
+            {{ detailPlugin.trust.packageVerified ? '包校验通过' : '包校验失败/未校验' }}
           </p>
           <div v-if="permissionRows(detailPlugin).length" class="permission-list">
             <div v-for="row in permissionRows(detailPlugin)" :key="row.key" class="permission-row">

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { PLUGIN_KINDS, STYLE_PACKS } from '@inkcube/contract'
@@ -75,6 +75,121 @@ for (const dir of pluginDirs) {
         errors.push(`${label} 未知 kind: ${String(kind)}`)
       }
     }
+  }
+}
+
+const marketExampleRoot = resolve(root, 'examples/market-plugins')
+if (existsSync(marketExampleRoot)) {
+  const dirs = readdirSync(marketExampleRoot, { withFileTypes: true }).filter((entry) =>
+    entry.isDirectory(),
+  )
+  if (dirs.length !== 3) errors.push(`examples/market-plugins 应为 3 个，实际 ${dirs.length}`)
+  for (const dir of dirs) {
+    try {
+      const parsed = loadPluginManifest(resolve(marketExampleRoot, dir.name, 'plugin.yaml'), {
+        hostVersion: '0.1.0',
+        nodeVersion: process.versions.node,
+        baseDir: resolve(marketExampleRoot, dir.name),
+      })
+      const expectedId = dir.name.startsWith('ink-plugin-')
+        ? dir.name
+        : `ink-plugin-${dir.name.replace(/^ink-/u, '')}`
+      if (parsed.manifest.id !== expectedId) {
+        errors.push(`市场示例目录与 id 不一致：${dir.name} → ${parsed.manifest.id}`)
+      }
+    } catch (error) {
+      errors.push(
+        `市场示例 ${dir.name} 校验失败：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+}
+
+const registryPath = resolve(root, 'resources/plugin-registry.json')
+if (existsSync(registryPath)) {
+  try {
+    const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as {
+      schema?: unknown
+      generatedAt?: unknown
+      plugins?: unknown
+    }
+    if (registry.schema !== 'inkcube/registry@1')
+      errors.push('市场索引 schema 必须为 inkcube/registry@1')
+    if (
+      typeof registry.generatedAt !== 'string' ||
+      !Number.isFinite(Date.parse(registry.generatedAt))
+    ) {
+      errors.push('市场索引 generatedAt 不是合法时间')
+    }
+    const entries = Array.isArray(registry.plugins) ? registry.plugins : []
+    const seen = new Set<string>()
+    for (const raw of entries) {
+      if (!raw || typeof raw !== 'object') {
+        errors.push('市场索引存在非对象条目')
+        continue
+      }
+      const entry = raw as Record<string, unknown>
+      const id = typeof entry.id === 'string' ? entry.id : ''
+      if (!id || seen.has(id)) errors.push(`市场索引 id 缺失或重复：${id || 'unknown'}`)
+      seen.add(id)
+      if (typeof entry.version !== 'string' || !/^\d+\.\d+\.\d+/u.test(entry.version)) {
+        errors.push(`市场条目 ${id} version 非法`)
+      }
+      if (
+        typeof entry.checksum !== 'string' ||
+        !/^sha256:[0-9a-f]{64}$|^sha256:dev-placeholder$/u.test(entry.checksum)
+      ) {
+        errors.push(`市场条目 ${id} checksum 非法`)
+      }
+      if (typeof entry.verified !== 'boolean') errors.push(`市场条目 ${id} 缺 verified`)
+      const localPath = typeof entry.localPath === 'string' ? entry.localPath : ''
+      if (localPath) {
+        const normalizedLocalPath = localPath.replaceAll('\\', '/')
+        if (
+          normalizedLocalPath.startsWith('/') ||
+          /^[a-z]:/iu.test(normalizedLocalPath) ||
+          normalizedLocalPath.split('/').includes('..')
+        ) {
+          errors.push(`市场条目 ${id} localPath 越界`)
+          continue
+        }
+        const pluginDir = resolve(root, normalizedLocalPath)
+        try {
+          const parsed = loadPluginManifest(resolve(pluginDir, 'plugin.yaml'), {
+            hostVersion: '0.1.0',
+            nodeVersion: process.versions.node,
+            baseDir: pluginDir,
+          })
+          if (parsed.manifest.id !== id) errors.push(`市场条目 ${id} 与清单 id 不一致`)
+          if (parsed.manifest.version !== entry.version) {
+            errors.push(`市场条目 ${id} 版本与清单不一致`)
+          }
+          if (parsed.manifest.name !== entry.name) errors.push(`市场条目 ${id} 名称与清单不一致`)
+          const kinds = new Set(parsed.manifest.kind)
+          if (
+            !Array.isArray(entry.kinds) ||
+            entry.kinds.some((kind) => !kinds.has(kind as (typeof PLUGIN_KINDS)[number]))
+          ) {
+            errors.push(`市场条目 ${id} kinds 与清单不一致`)
+          }
+          if (typeof entry.license === 'string' && parsed.manifest.license !== entry.license) {
+            errors.push(`市场条目 ${id} license 与清单不一致`)
+          }
+        } catch (error) {
+          errors.push(
+            `市场条目 ${id} 清单校验失败：${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      } else if (
+        typeof entry.downloadUrl !== 'string' ||
+        !/^https?:\/\//u.test(entry.downloadUrl) ||
+        entry.checksum === 'sha256:dev-placeholder'
+      ) {
+        errors.push(`远端市场条目 ${id} 必须有 http(s) downloadUrl 与真实 checksum`)
+      }
+    }
+  } catch (error) {
+    errors.push(`市场索引无法解析：${error instanceof Error ? error.message : String(error)}`)
   }
 }
 

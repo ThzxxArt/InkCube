@@ -18,4 +18,5 @@ permissions:
 config:
   defaults: { tolerance: 2.0 }
 trust:
-  checksum: 'sha256:dev-placeholder'
+  checksum: 'sha256:6f98095cccee2d6ac163097b25f72269af1abef9066482803e483964305ab874'
+  packageChecksum: sha256:048c0e3ad67c3534b4014a681cdd771e7c7f3c45566514cce242121ebaeccc07

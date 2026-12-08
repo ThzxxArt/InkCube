@@ -67,8 +67,11 @@ export class ContributionRegistry {
     if (this.ui.has(key)) throw new Error(`UI 贡献点重复：${key}`)
     this.ui.set(key, { slot, contribution, pluginId })
     const disposer = (): void => {
-      this.ui.delete(key)
       this.forgetDisposer(disposer)
+      const current = this.ui.get(key)
+      // 旧闭包可能在同 key 重新注册后才被调用；只删除自己那一份。
+      if (current?.contribution !== contribution || current.pluginId !== pluginId) return
+      this.ui.delete(key)
     }
     this.disposers.push(disposer)
     return disposer

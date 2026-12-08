@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-610%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.86%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.21-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-620%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.83%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.22-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.21**：代码审计与真实 DeepSeek 回归——P3/P5 前置门控在 P4 前短路，初稿超字数最多两轮定向修复；章卡重复标题自动清理；R-P/R-L 叙事机检改为章卡短语/节拍覆盖匹配，并允许 P4 用带理由的 `machineOverrides` 复核误报（格式/连续性/合规硬规则不可覆盖）；LLM 设置与能力快照原子保存 + `.bak`；过期评审分不再污染质量台；P8 定稿在调用摘要模型前先跑 P3/P5/P4 前置门控。真实 `deepseek-flash` 已跑通流式 P0–P9 归档。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.22**：第三方插件生态运营——入口/包级 checksum 双层校验，拒绝 symlink、入口越界与无 SHA256 的远端正文明文安装；市场索引校验 semver/URL/checksum/engines，同 id 取最高版本；官方验证/社区标记、权限风险摘要、批量更新；安装/升级只对新增权限弹一次确认（LLM 预算提升也算新权限），授权与禁用状态原子保存；插件审计日志 1MB 轮转；新增 `plugin:validate / checksum / seal / pack / check:plugins` 开发者发布工具与发布文档。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -263,15 +263,17 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | UI 插槽 | **16 个**：标题栏、状态栏、侧栏、主舞台、抽屉、底槽、设置、书架角标、稿件右栏、质量列、轨迹详情、编辑器、主题令牌等 |
 | 正式内置插件 | **10 个**：连续性审计、网文门控包、8 个风格包（冷硬悬疑 / 热血玄幻 / 甜宠言情 / 古风雅致 / 都市现实 / 硬科幻 / 武侠古典 / 轻喜日常）；随应用打包并默认加载 |
 | 示例插件 | **20 个开发示例 + 3 个市场示例**，覆盖 provider / tool / agent / gate / stage / ui / theme / exporter；只在仓库测试/演示目录，不随应用打包、不被应用运行时扫描 |
-| 权限模型 | G-E 逐项授权；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计 |
-| 生态运营 | 健康摘要、市场搜索/分类/更新、semver 版本校验、权限中文解释、贡献点清单与一键重载 |
+| 权限模型 | G-E 新增权限一次性确认；`net` / `fs` 最小权限；装卸 3 轮零残留；生命周期审计（1MB 轮转） |
+| 生态运营 | 健康摘要、市场搜索/分类/更新/批量更新、semver 版本校验、官方验证/社区标记、权限风险摘要、贡献点清单与一键重载 |
+| 包完整性 | 入口 checksum + 包级 `packageChecksum`（覆盖旁路 import），拒绝 symlink / 入口越界 / 远端无 SHA256；原子安装 + 失败恢复 |
+| 开发者工具 | `pnpm plugin:validate` / `plugin:checksum` / `plugin:pack` / `check:plugins`；发布清单见 [docs/plugin-publishing.md](./docs/plugin-publishing.md) |
 | 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
 | 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
-插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
+插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
 ---
 
@@ -318,7 +320,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（610 个 / 75 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（620 个 / 76 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -326,7 +328,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
 | `pnpm check:docs` | 校验四册文档计数与交叉引用 |
 | `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
-| `pnpm check:contract` | 插件清单 / 资源契约 |
+| `pnpm check:contract` | 插件清单 / 市场索引 / 资源契约 |
+| `pnpm check:plugins` | 正式插件 / 开发示例 / 市场示例包校验 |
+| `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / `.inkpkg` 打包 |
 | `pnpm check:scale` | 600 章夹具性能基准 |
 | `pnpm cli --help` | Headless CLI：lint / count / schema / export / import / report / bundle / restore / submission |
 
@@ -382,13 +386,23 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **610 个测试 / 75 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.86%** / 分支 **89.48%** / 函数 **97.50%** / 行 **97.08%** |
+| Vitest | **620 个测试 / 76 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.83%** / 分支 **89.53%** / 函数 **97.52%** / 行 **97.09%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.22 第三方插件生态运营（2026-12-08）：**
+
+- **包完整性**：入口 `trust.checksum` + 包级 `trust.packageChecksum`，覆盖旁路 import；安装/装载前双层校验。
+- **安装边界**：入口必须位于插件目录内；拒绝绝对路径、`../`、symlink；复制时排除根目录 `.git`/`node_modules`。
+- **远端可信安装**：远端市场条目必须有真实 SHA256 与 HTTPS 下载地址；placeholder 只能随包内置；解压限制 50MB/200MB/5000 文件。
+- **市场运营**：semver/URL/checksum/engines 校验，同 id 取最高版本；官方验证/社区标记、许可证、兼容范围、权限风险摘要；一键批量更新与已安装卡直接更新。
+- **权限运营**：安装/升级只对新增权限弹一次确认；LLM 预算提升视为新权限；授权/禁用状态原子写 + `.bak`；审计日志 1MB 轮转。
+- **开发者工具**：`pnpm plugin:validate / plugin:checksum / plugin:seal / plugin:pack / check:plugins`；CI 增加 `check:plugins`；发布文档 `docs/plugin-publishing.md`。
+- **测试**：620 个 Vitest / 76 文件；68 个 Chromium E2E；真实 Electron 4 个；覆盖率 95.83% / 89.53% / 97.52% / 97.09%。
 
 **v0.1.21 代码审计与真实 DeepSeek 回归（2026-12-08）：**
 
@@ -636,7 +650,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.21** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.22** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

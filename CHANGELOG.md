@@ -6,6 +6,40 @@
 
 （暂无）
 
+## [0.1.22] - 2026-12-08
+
+### Added
+
+- **包级完整性校验**：`plugin.yaml` 支持 `trust.packageChecksum`，覆盖入口之外的源码/资源/package.json；入口 checksum + 包摘要双层校验。
+- **开发者发布工具**：新增 `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:pack` / `check:plugins`；`seal` 保留 YAML 注释写回摘要；`pack` 输出 `.inkpkg` 与市场索引所需 SHA256。
+- **市场生态字段**：`MarketPlugin` 支持 `verified`、`license`、`engines`；插件台显示官方验证/社区、许可证、宿主兼容范围、权限风险摘要与包校验状态。
+- **批量更新**：插件市场支持“更新全部”，已安装卡可直接更新到市场版本。
+- **发布文档**：新增 `docs/plugin-publishing.md`，覆盖清单、权限、包摘要、打包、市场索引、升级与检查清单。
+
+### Fixed
+
+- **入口越界**：过去入口允许绝对路径/`../`；现在安装器要求入口位于插件目录内，并以 realpath 防 symlink 逃逸。
+- **旁路代码未校验**：只校验入口文件时，兄弟模块被替换不会被发现；包级 checksum 现在覆盖全部发布文件（仅排除根目录 `plugin.yaml` / `node_modules`，嵌套依赖仍纳入）。
+- **远端未校验安装**：远端条目缺少 checksum 或仍为 placeholder 时仍可下载；现在必须提供真实 SHA256，且下载地址必须是 HTTPS（仅本地开发允许 http）。
+- **市场索引漂移**：`check:contract` 现在校验市场索引与本地清单的 id/version/name/kinds/license 一致，拒绝重复 id、非法 semver/checksum、越界 localPath、远端无真实 checksum。
+- **版本比较错误**：`compareVersions` 修正预发布标识：数字按数值比较、数字低于字母、build metadata 忽略；避免 `alpha.10` 被误判低于 `alpha.2`。
+- **权限确认碎片化**：过去每个新权限弹一次窗；现在一次列出全部新增权限与风险；LLM 每章调用预算提升会重新确认。
+- **插件状态非原子**：`plugin-approvals.json` / `plugins.json` 改为原子写 + `.bak`，损坏不再丢授权或误启用全部插件。
+- **审计日志无限增长**：`plugin-audit.jsonl` 超过 1MB 自动轮转到 `.1`。
+- **安装复制污染**：安装时不再把根目录 `.git` / `node_modules` 或任意 symlink 复制进用户插件目录。
+- **zip 包资源上限**：解压新增 5000 文件上限，避免大量小文件耗尽磁盘/句柄。
+- **UI 旧 disposer 误删**：同一 UI key 重新注册后，旧 disposer 不会再删除新贡献。
+- **跨平台换行**：新增 `.gitattributes` 强制文本 LF，避免 Windows 检出改变插件文件字节导致包摘要误判。
+
+### Tests
+
+- 新增入口越界、symlink、包 checksum、包摘要排除规则、isPathInside 测试。
+- 新增市场 semver/URL/checksum/engines/官方验证字段与最高版本去重测试。
+- 新增权限归一化、一次性新增权限 diff、LLM 预算提升测试。
+- 新增 UI disposer 重新注册测试、版本比较预发布/build metadata 测试。
+- 新增 `check:plugins` 覆盖 10 个正式插件 + 20 个开发示例 + 3 个市场示例；10 个正式插件与 3 个市场示例已 seal 包摘要。
+- 测试基线：**620 个 Vitest / 76 文件**；覆盖率语句 95.83% / 分支 89.53% / 函数 97.52% / 行 97.09%；Chromium E2E 68 个；真实 Electron 4 个。
+
 ## [0.1.21] - 2026-12-08
 
 ### Fixed

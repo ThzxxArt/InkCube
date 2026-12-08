@@ -56,6 +56,7 @@
 ## 相关入口
 
 - 仓库首页：[../README.md](../README.md)
+- 第三方插件发布与市场运营：[plugin-publishing.md](./plugin-publishing.md)
 - Provider 真实接口实测：[provider-compatibility.md](./provider-compatibility.md)
 - 贡献指南：[../CONTRIBUTING.md](../CONTRIBUTING.md)
 - 安全策略：[../SECURITY.md](../SECURITY.md)

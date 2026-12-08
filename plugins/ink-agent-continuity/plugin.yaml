@@ -22,4 +22,5 @@ config:
     maxTokensPerChapter: 256000
     temperature: 0.2
 trust:
-  checksum: 'sha256:dev-placeholder'
+  checksum: 'sha256:ae8d6f05f42ff695304f0809955b08f42c0122f5c448ae50948d5821fb694c65'
+  packageChecksum: sha256:cf2f46e48dc0898d50077cf78e1ff8b9ebcc3da575ac3a9a891db9f577f2bd1c
