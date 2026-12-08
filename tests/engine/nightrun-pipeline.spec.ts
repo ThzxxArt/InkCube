@@ -690,6 +690,7 @@ describe('night chapter pipeline', () => {
       expect(draftPrompt).toContain('场景数不足 2')
       expect(draftPrompt).toContain('### current_text')
       expect(draftPrompt).toContain('雾把码头吃掉了')
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 0, auto: 1, total: 1 })
     } finally {
       service.closeAll()
     }

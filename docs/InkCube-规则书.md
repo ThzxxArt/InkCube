@@ -81,7 +81,7 @@
 | P2 | 章卡计划 | 模型 `outliner` | `plans/chNNN.chapter.yaml` | PG-01, PG-05, PG-13 | 5–8 节拍，每节拍有 goal/obstacle/turn，章末钩子已声明 |
 | P3 | 初稿 | 模型 `drafter` | `chapters/chapter-NNN.md` | PG-01, PG-03, PG-04, PG-14 | 字数在区间、排版合规、风格偏差在容忍内 |
 | **P4** | 评审（主链） | 模型 `reviewer` | `reviews/chNNN.review.yaml` | PG-01, PG-07, PG-09 | 总分 ≥ minScore 且 A 组 ≥ 60，证据完整 |
-| P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11 | 无 blocker、无回归、轮次 ≤ 3；完成后回 P4 |
+| P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11 | 无 blocker、无回归；人工修订不设硬轮次上限，自动修订按设置；完成后回 P4 |
 | **P6** | 一致性校验（主链） | 引擎机检 + 模型语义 5 项 | `checks/chNNN.check.yaml` | PG-01, PG-06, PG-10, PG-15 | 机检 blocker 为 0，语义 5 项通过 |
 | **P7** | 状态同步（主链） | 引擎事务 | `ledger_*` 表 + `state/*.yaml` | PG-12 | 账本 delta 与正文一致，事务 readback 通过 |
 | **P8** | 终审（主链） | 引擎事务 | `reviews/chNNN.final.yaml`（含**摘要卡与 handoff 定稿**） | PG-12, PG-13 | 三端一致、交付契约齐全（摘要卡 10 字段 + handoff 非空） |
@@ -117,7 +117,7 @@ done → P3（重开，需 G-D 且原因必填）
 | P2 | 1 | 4,000 | 失败可再试 1 次 |
 | P3 | 2 | 16,000 | 分段续写时每段计入 |
 | P4 | 1（含 ≤3 子代理） | 8,000 | 子代理共享预算 |
-| P5 | 3（= 修订轮次） | 12,000 | 每轮一条 patch |
+| P5 | 人工按需 / 自动 0–5 | 12,000 | 人工不设硬上限；每轮一条 patch |
 | P6 | 1 | 4,000 | 机检不计 token |
 
 ---
@@ -303,10 +303,11 @@ digest: 'sha256:...'
 
 #### PG-08 修订回归控制
 
-- **管什么**：① `rounds ≤ maxReviseRounds`（默认 3）；② 本轮 `total ≥ 上轮 total − 5`（不许越改越差）；③ 本轮**不得**新增 blocker（新增即 blocking）；④ 被修订段落必须与原 issue 锚点相交（防止"改别处应付"）。
+- **管什么**：① 本轮 `total ≥ 上轮 total − 5`（不许越改越差）；② 本轮**不得**新增 blocker（新增即 blocking）；③ 被修订段落必须与原 issue 锚点相交（防止"改别处应付"）。
+- **轮次策略**：人工 P5 修订**不设硬轮次上限**，轮数只用于显示与审计；自动修订由设置页 `autoReviseRounds`（0–5）控制尝试次数。`INK_STAGE_REVISE_LIMIT` 仅保留给历史数据/旧日志识别。
 - **判定**：`machine`。
-- **不通过示例**：第 2 轮把 blocker 从 2 降到 0，但总分从 126 掉到 108。
-- **错误码**：`INK_STAGE_REVISE_LIMIT`、`INK_SCORE_REGRESSION`。
+- **不通过示例**：第 8 轮把 blocker 从 2 降到 0，但总分从 126 掉到 108。
+- **错误码**：`INK_SCORE_REGRESSION`、`INK_GATE_BLOCKED`。
 
 #### PG-09 评审证据完备
 
@@ -801,7 +802,7 @@ interface Exemption {
 | SCHEMA | `INK_SCHEMA_DIGEST_MISMATCH` | digest 自校验失败 | 否 | 重新生成 |
 | SCHEMA | `INK_SCHEMA_TOO_NEW` | DB `schema_version` 高于代码 | 否 | 升级应用 |
 | STAGE | `INK_STAGE_ILLEGAL_TRANSITION` | 非法状态迁移 | 否 | 查看阶段轨 |
-| STAGE | `INK_STAGE_REVISE_LIMIT` | 修订超 3 轮 | 否 | 人工接管/回滚 |
+| STAGE | `INK_STAGE_REVISE_LIMIT` | 历史错误码：旧版自动/人工修订轮次超限 | 否 | 人工接管/回滚 |
 | PIPE | `INK_PIPE_ALREADY_RUNNING` | 同项目并发提交 | 是（等待） | 等待或取消 |
 | GATE | `INK_GATE_BLOCKED` | 门控 blocking | 是（修订后） | 一键"按建议修" |
 | GATE | `INK_GATE_EXEMPTION_DENIED` | 对不可豁免码申请豁免 | 否 | 改正文 |

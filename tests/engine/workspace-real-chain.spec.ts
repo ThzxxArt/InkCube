@@ -189,6 +189,9 @@ describe('workspace real project chain', () => {
       expect(service.incrementRevisionRound(root, 1)).toBe(1)
       expect(service.incrementRevisionRound(root, 1)).toBe(2)
       expect(service.revisionRounds(root, 1)).toBe(2)
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 2, auto: 0, total: 2 })
+      expect(service.incrementAutoRevisionRound(root, 1)).toBe(1)
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 2, auto: 1, total: 3 })
 
       await service.archive(root, 1, '雾', text(), 130)
       expect(service.compareWithArchive(root, 1).changedCharacters).toBe(0)

@@ -271,7 +271,7 @@ const nextStep = computed(() => {
     case 'P5':
       return {
         title: '处理修订建议',
-        description: '逐段接受或拒绝；修订最多 3 轮，之后必须人工接管。',
+        description: '逐段接受或拒绝；人工修订不设硬上限，自动修订轮数按设置执行。',
         actionLabel: '打开修订',
         to: `/p/${projectId.value}/manuscript/${chapter}`,
       }

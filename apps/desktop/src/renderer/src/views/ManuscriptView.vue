@@ -7,6 +7,7 @@ import type {
   ChapterIssue,
   ChapterPlanInput,
   ChapterRevisionDetail,
+  ChapterRevisionStats,
   ChapterRevisionSummary,
   ModelActivity as ModelActivityEvent,
   WorldEntity,
@@ -163,7 +164,7 @@ const showExempt = ref(false)
 const exemptTarget = ref<ChapterIssue | null>(null)
 const exemptReason = ref('')
 const exempting = ref(false)
-const reviseRounds = ref(0)
+const revisionStats = ref<ChapterRevisionStats>({ manual: 0, auto: 0, total: 0 })
 const saveState = ref<'saved' | 'saving' | 'error'>('saved')
 const saveError = ref('')
 const editorRef = ref<{ scrollToQuote(quote: string): boolean } | null>(null)
@@ -261,7 +262,7 @@ let firstDirtyAt = 0
 async function refreshAncillary(): Promise<void> {
   if (!window.ink || !projectId.value) return
   const busy = sync.isBusy(projectId.value)
-  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRounds, nextOutline] =
+  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextRevisionStats, nextOutline] =
     await Promise.all([
       // outline.plan 是写通道：同一本书的夜航/生成期间会被项目写锁拒绝。
       // 运行中保留当前章卡，等阶段结束后的 dataChanged 再刷新。
@@ -271,14 +272,14 @@ async function refreshAncillary(): Promise<void> {
       window.ink.chapter.issues(projectId.value, chapterNo.value),
       window.ink.chapter.compare(projectId.value, chapterNo.value),
       window.ink.worldbook.involved(projectId.value, chapterNo.value),
-      window.ink.chapter.reviseRounds(projectId.value, chapterNo.value),
+      window.ink.chapter.revisionStats(projectId.value, chapterNo.value),
       window.ink.outline.list(projectId.value),
     ])
   plan.value = nextPlan
   issues.value = nextIssues
   comparison.value = nextComparison
   involved.value = nextInvolved
-  reviseRounds.value = nextRounds
+  revisionStats.value = nextRevisionStats
   chapterRows.value = (nextOutline ?? []).map((row) => ({
     chapterNo: row.chapterNo,
     title: row.title,
@@ -1006,7 +1007,7 @@ onBeforeUnmount(() => {
           {{
             comparison?.hasArchivedVersion ? `${comparison.changedCharacters} 字符` : '无归档版本'
           }}
-          · 修订 {{ reviseRounds }}/3 轮
+          · 人工修订 {{ revisionStats.manual }} 轮 · 自动修订 {{ revisionStats.auto }} 轮
         </p>
       </div>
       <div class="page-actions">

@@ -142,9 +142,6 @@ export class ChapterStageService {
   ): Promise<ReviseReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
-    if (this.workspace.revisionRounds(root, chapterNo) >= 3) {
-      throw new InkError('INK_STAGE_REVISE_LIMIT', '本章修订已满 3 轮，请人工接管或回滚')
-    }
     const review = this.workspace.readReview(root, chapterNo)
     if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
     if (
@@ -210,9 +207,6 @@ export class ChapterStageService {
 
   applyRevision(root: string, chapterNo: number, text: string): ChapterSnapshot {
     if (!text.trim()) throw new InkError('INK_GATE_BLOCKED', '修订建议不能为空')
-    if (this.workspace.revisionRounds(root, chapterNo) >= 3) {
-      throw new InkError('INK_STAGE_REVISE_LIMIT', '本章修订已满 3 轮，请人工接管或回滚')
-    }
     // 逐段接受后正文可能一字未改；这种情况不能消耗一轮修订，也不能
     // 把阶段从 P3/P4 推到 P5，否则后续评审会误以为发生过修订。
     const current = this.workspace.readChapter(root, chapterNo)

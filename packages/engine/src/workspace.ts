@@ -113,6 +113,12 @@ export interface ProjectSettings {
   budgetCents: number
 }
 
+export interface RevisionRoundStats {
+  manual: number
+  auto: number
+  total: number
+}
+
 export interface AgentProfile {
   id: string
   title: string
@@ -1182,22 +1188,59 @@ export class WorkspaceService {
     this.writeRevisionNote(root, chapterNo, `拒绝 P5 建议：${reason.trim()}`, handle.id)
   }
 
-  revisionRounds(rootPathInput: string, chapterNo: number): number {
+  revisionRoundStats(rootPathInput: string, chapterNo: number): RevisionRoundStats {
     const { root } = this.handleFor(rootPathInput)
     const raw = readYamlObject(join(root, 'state', `revise-${padded(chapterNo)}.json`))
-    return typeof raw?.rounds === 'number' && Number.isFinite(raw.rounds) ? raw.rounds : 0
+    const numberValue = (value: unknown): number =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0
+    // 旧文件只有 rounds，按人工修订读取；新文件显式区分 manualRounds / autoRounds。
+    const manual = numberValue(raw?.manualRounds ?? raw?.rounds)
+    const auto = numberValue(raw?.autoRounds)
+    return { manual, auto, total: manual + auto }
+  }
+
+  /** 人工 P5 修订轮数；保留旧方法名给既有调用点，不做硬上限。 */
+  revisionRounds(rootPathInput: string, chapterNo: number): number {
+    return this.revisionRoundStats(rootPathInput, chapterNo).manual
   }
 
   incrementRevisionRound(rootPathInput: string, chapterNo: number): number {
+    return this.incrementManualRevisionRound(rootPathInput, chapterNo)
+  }
+
+  incrementManualRevisionRound(rootPathInput: string, chapterNo: number): number {
+    const stats = this.revisionRoundStats(rootPathInput, chapterNo)
+    const manual = stats.manual + 1
+    this.writeRevisionRoundStats(rootPathInput, chapterNo, manual, stats.auto)
+    return manual
+  }
+
+  /** 自动修订尝试计数；与人工 P5 轮数分开，供稿件台区分显示。 */
+  incrementAutoRevisionRound(rootPathInput: string, chapterNo: number): number {
+    const stats = this.revisionRoundStats(rootPathInput, chapterNo)
+    const auto = stats.auto + 1
+    this.writeRevisionRoundStats(rootPathInput, chapterNo, stats.manual, auto)
+    return auto
+  }
+
+  private writeRevisionRoundStats(
+    rootPathInput: string,
+    chapterNo: number,
+    manual: number,
+    auto: number,
+  ): number {
     const { root } = this.handleFor(rootPathInput)
-    const rounds = this.revisionRounds(root, chapterNo) + 1
     this.writeYaml(root, 'state', `revise-${padded(chapterNo)}.json`, {
-      schema: 'inkcube/revise-rounds@1',
+      schema: 'inkcube/revise-rounds@2',
       chapterNo,
-      rounds,
+      // 兼容旧读取方：rounds 仍表示人工修订轮数。
+      rounds: manual,
+      manualRounds: manual,
+      autoRounds: auto,
+      totalRounds: manual + auto,
       updatedAt: new Date().toISOString(),
     })
-    return rounds
+    return manual + auto
   }
 
   snapshotRevision(
@@ -1752,7 +1795,6 @@ export class WorkspaceService {
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       previousScore,
       rounds,
-      maxReviseRounds: 3,
       stylePack: project.stylePack,
       styleStrict: readYamlObject(join(root, 'state', 'style-gate.yaml'))?.strict === true,
       styleTargets: this.styleTargets(project.stylePack),

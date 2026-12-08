@@ -281,6 +281,7 @@ const projectChapterSecond = new Set<string>([
   IPC_CHANNELS.chapterIssues,
   IPC_CHANNELS.chapterExemptions,
   IPC_CHANNELS.chapterReviseRounds,
+  IPC_CHANNELS.chapterRevisionStats,
   IPC_CHANNELS.chapterCheck,
   IPC_CHANNELS.qualityDetail,
   IPC_CHANNELS.outlinePlan,

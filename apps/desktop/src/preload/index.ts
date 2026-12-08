@@ -83,6 +83,8 @@ const api: InkBridge = {
     exempt: (projectId, input) => ipcRenderer.invoke(IPC_CHANNELS.chapterExempt, projectId, input),
     reviseRounds: (projectId, chapterNo) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterReviseRounds, projectId, chapterNo),
+    revisionStats: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterRevisionStats, projectId, chapterNo),
     snapshot: (projectId, chapterNo, revisionId, name) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterSnapshot, projectId, chapterNo, revisionId, name),
     check: (projectId, chapterNo) =>

@@ -238,6 +238,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
         const exemptions = await ink.chapter.exemptions(id, 1)
         await ink.chapter.rejectSuggestion(id, 1, '系统测试拒绝建议原因')
         const reviseRounds = await ink.chapter.reviseRounds(id, 1)
+        const revisionStats = await ink.chapter.revisionStats(id, 1)
         await ink.outline.savePlan(id, 1, {
           title: '系统测试章',
           pov: '沈砚',
@@ -342,6 +343,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
           exempt,
           exemptions,
           reviseRounds,
+          revisionStats,
           plan,
           outline,
           entity,
@@ -398,6 +400,9 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     expect(chain.exempt.code).toBe('R-F-06')
     expect(chain.exemptions.some((item) => item.code === 'R-F-06')).toBe(true)
     expect(chain.reviseRounds).toBeGreaterThanOrEqual(0)
+    expect(chain.revisionStats.manual).toBeGreaterThanOrEqual(0)
+    expect(chain.revisionStats.auto).toBeGreaterThanOrEqual(0)
+    expect(chain.revisionStats.total).toBe(chain.revisionStats.manual + chain.revisionStats.auto)
     expect(chain.plan?.title).toBe('系统测试章')
     expect(chain.outline.some((row) => row.chapterNo === 1)).toBe(true)
     expect(chain.entity.name).toBe('系统测试角色')

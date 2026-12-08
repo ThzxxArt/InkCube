@@ -322,6 +322,8 @@ export class NightChapterPipeline {
       'agent:drafter',
       input.attempt > 1 ? 'revise' : 'draft',
     )
+    // 自动修订与人工 P5 分开计数，稿件台才能显示“自动几轮 / 人工几轮”。
+    if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
     const subjectHash = createHash('sha256').update(draft).digest('hex')
     this.workspace.markStage(root, chapterNo, 'P3')
     mark(input.attempt > 1 ? 'P5' : 'P3', 'passed', `${countChars(draft)} 字`)
@@ -768,7 +770,6 @@ export class NightChapterPipeline {
           chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
         previousScore,
         rounds: input.attempt - 1,
-        maxReviseRounds: 3,
         stylePack: project.stylePack,
         styleTargets: this.workspace.styleTargets(project.stylePack),
         minScore: settings.minScore,

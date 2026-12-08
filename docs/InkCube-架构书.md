@@ -238,7 +238,7 @@ export class LedgerService extends Service {
   name: 'ink-pipeline'
   config:
     stages: [P0, P1, P2, P3, P4, P5, P6, P7, P8, P9]
-    maxReviseRounds: 3
+    autoReviseRounds: 3       # 自动修订 0–5；人工 P5 不设硬上限
 
 - id: gatepack-webnovel
   name: 'ink-gatepack-webnovel'
@@ -621,7 +621,7 @@ loop:
 
 ### 8.4 轮次与幂等
 
-- `maxReviseRounds = 3`（可配）；超出必须 `rollback`。
+- 人工 P5 修订**不设硬轮次上限**；自动修订由 `autoReviseRounds`（0–5）控制尝试次数，超限停止自动重试并保留草稿。PG-08 只保留分数回归与新增 blocker 检查。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。
 - 任务书 digest：`sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`；提交时校验，不匹配 → `INK_BRIEF_STALE`。
 

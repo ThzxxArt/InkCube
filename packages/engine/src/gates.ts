@@ -399,12 +399,8 @@ function gate07(context: GateContext): GateFinding[] {
 function gate08(context: GateContext): GateFinding[] {
   if (!applies(context, ['P5'])) return []
   const findings: GateFinding[] = []
-  const rounds = context.rounds ?? 0
-  const max = context.maxReviseRounds ?? 3
-  if (rounds > max)
-    findings.push(
-      finding('PG-08', 'INK_STAGE_REVISE_LIMIT', 'blocking', `修订 ${rounds} 轮 > ${max}`),
-    )
+  // 人工修订不设硬轮次上限；自动修订由 NightRun 的 maxReviseRounds 控制尝试次数。
+  // PG-08 只保留质量回归与新增 blocker 检查，避免“轮数到了但正文更差”被放过。
   const review = context.review
   if (review?.scores && context.previousScore !== undefined) {
     const score = computeScore(context.chapterNo, review.scores)

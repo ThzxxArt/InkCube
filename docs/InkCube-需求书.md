@@ -160,7 +160,7 @@
 | FR-PIPE-04 | 归档**必须**走七步事务（staging→validate→backup→pending→rename→readback→committed）；任一步失败**必须**回滚到 `pending` 前状态；每 N 章（默认 10）归档后**必须**停在 **G-C** 等待人工"一键通过"或"抽查"（设置中可关闭 G-C） | M | 架构书 §8.3、设计书 §6.4 |
 | FR-PIPE-05 | 应用启动**必须**扫描 journal：`pending` 无 `committed` 者分类 `complete`/`untouched`/`partial`；`partial` **必须**用备份回滚并标 `needsHumanReview` | M | §8.3 |
 | FR-PIPE-06 | 预算耗尽**必须**立即挂起并保存可续跑断点，**不得**降级质量继续生成 | M | §7.3 |
-| FR-PIPE-07 | 单章修订轮次**必须** ≤ 3（`maxReviseRounds` 可配），超限强制 `rollback` 并记录原因 | M | §8.4 |
+| FR-PIPE-07 | 人工 P5 修订**不设硬轮次上限**，轮数只用于显示/审计；自动修订轮次由 `autoReviseRounds`（0–5）控制，超限停止自动重试并保留草稿；P5 必须保留分数回归与新增 blocker 检查 | M | §8.4 |
 | FR-PIPE-08 | 已归档章**必须**只读；要修改必须先"重开"（回 P3）并走 **G-D**（原因必填，写 journal） | M | §7.3 设计书 |
 | FR-PIPE-09 | 任务书提交时**必须**校验 digest（`briefTemplate + rulepackVersion + stylePack + projectSeed`），不匹配返回 `INK_BRIEF_STALE` 并禁止提交 | M | §8.4 |
 | FR-PIPE-10 | 引擎**应当**支持 headless 模式（无 UI）跑完整 P0–P9，供 CI 与批量脚本使用 | S | §16 |

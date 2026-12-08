@@ -2227,7 +2227,7 @@ async function generateChapter(
     )
     let costCents = outcome.costCents
     let attempt = 1
-    // 与夜航一致：自动修订最多 3 轮。每轮都会带上上一轮评审与 P6 语义失败项。
+    // 自动修订轮数由应用设置 0–5 控制；每轮都会带上上一轮评审与 P6 语义失败项。
     while (request.autoRevise && !outcome.archived && attempt < 1 + appSettings.autoReviseRounds) {
       attempt += 1
       currentAttempt = attempt
@@ -3264,6 +3264,9 @@ function registerIpc(): void {
   )
   handle(IPC_CHANNELS.chapterReviseRounds, (_event, projectId: string, chapterNo: number) =>
     workspace.revisionRounds(rootFor(projectId), chapterNo),
+  )
+  handle(IPC_CHANNELS.chapterRevisionStats, (_event, projectId: string, chapterNo: number) =>
+    workspace.revisionRoundStats(rootFor(projectId), chapterNo),
   )
   handle(
     IPC_CHANNELS.chapterSnapshot,

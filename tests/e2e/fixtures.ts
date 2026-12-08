@@ -867,6 +867,7 @@ export const test = base.extend({
             createdAt: now,
           }),
           reviseRounds: async () => 1,
+          revisionStats: async () => ({ manual: 1, auto: 0, total: 1 }),
           rejectSuggestion: async () => undefined,
           snapshot: async (_projectId: string, no: number, _revisionId: string, name: string) => ({
             name: `ch00${no}-${name}.md`,

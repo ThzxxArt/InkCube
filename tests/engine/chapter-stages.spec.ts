@@ -335,15 +335,23 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
-  it('修订轮次上限、空章修订与空章机检均拒绝', async () => {
+  it('人工修订超过 3 轮仍可继续，空章修订与空章机检仍拒绝', async () => {
     const { service, root, project } = setup()
     try {
       const stages = new ChapterStageService(service)
-      service.incrementRevisionRound(root, 1)
-      service.incrementRevisionRound(root, 1)
-      service.incrementRevisionRound(root, 1)
-      await expect(stages.suggest(root, project, 1, fakeModel())).rejects.toThrow(InkError)
-      expect(() => stages.applyRevision(root, 1, DRAFT)).toThrow(InkError)
+      for (let round = 0; round < 5; round += 1) service.incrementRevisionRound(root, 1)
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 5, auto: 0, total: 5 })
+      const suggestion = await stages.suggest(
+        root,
+        project,
+        1,
+        fakeModel({ revise: `${DRAFT}\n\n第六轮修订新增段。` }),
+      )
+      const applied = stages.applyRevision(root, 1, suggestion.text)
+      expect(applied.text).toContain('第六轮修订新增段')
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 6, auto: 0, total: 6 })
+      service.incrementAutoRevisionRound(root, 1)
+      expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 6, auto: 1, total: 7 })
       service.saveDraft(root, 2, '')
       expect(() => stages.check(root, 2)).toThrow(InkError)
     } finally {

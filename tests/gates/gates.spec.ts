@@ -224,8 +224,8 @@ const fixtures: Fixture[] = [
   }),
 
   fixture('PG-08', '通过', 'pass'),
-  fixture('PG-08', '修订轮次超限', 'blocking', (c) => {
-    c.rounds = 4
+  fixture('PG-08', '人工修订超过 3 轮仍可通过', 'pass', (c) => {
+    c.rounds = 8
   }),
   fixture('PG-08', '分数倒退', 'blocking', (c) => {
     c.previousScore = 200

@@ -311,6 +311,7 @@ test('稿件台草稿保存、章节导航与专注模式', async ({ page }) => 
 
   await page.goto('/#/p/demo-wugang/manuscript/4')
   await page.waitForSelector('.ink-editor-content')
+  await expect(page.locator('.page-header')).toContainText('人工修订 1 轮 · 自动修订 0 轮')
   const unique = '守卫测试：这一句在切换章节前必须保存。'
   await page.locator('.ink-editor-content').click()
   await page.keyboard.insertText(unique)

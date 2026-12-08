@@ -389,6 +389,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         const issues = await ink.chapter.issues(projectId, 4)
         const compare = await ink.chapter.compare(projectId, 3)
         const reviseRounds = await ink.chapter.reviseRounds(projectId, 4)
+        const revisionStats = await ink.chapter.revisionStats(projectId, 4)
         const ledger = await ink.worldbook.ledger(projectId)
         const blueprint = await ink.blueprint.detail(projectId)
         const blueprintSaved = await ink.blueprint.save(projectId, {
@@ -475,6 +476,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
           issues,
           compare,
           reviseRounds,
+          revisionStats,
           ledger,
           blueprint,
           blueprintSaved,
@@ -551,6 +553,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(chain.issues.length).toBeGreaterThanOrEqual(0)
     expect(chain.compare.hasArchivedVersion).toBe(true)
     expect(chain.reviseRounds).toBe(0)
+    expect(chain.revisionStats).toEqual({ manual: 0, auto: 0, total: 0 })
     expect(chain.ledger.foreshadows[0]!.code).toBe('FS-001')
     expect(chain.ledger.timeline.length).toBeGreaterThan(0)
     expect(chain.quality[0]!.groupA).toBeGreaterThan(0)

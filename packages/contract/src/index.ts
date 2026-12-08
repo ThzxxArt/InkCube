@@ -309,6 +309,13 @@ export interface ChapterRevisionDetail extends ChapterRevisionSummary {
   content: string
 }
 
+/** 人工 P5 修订与自动修订分别计数；人工修订不设硬上限。 */
+export interface ChapterRevisionStats {
+  manual: number
+  auto: number
+  total: number
+}
+
 export interface ChapterIssue {
   code: string
   severity: GateSeverity
@@ -1588,6 +1595,7 @@ export const IPC_CHANNELS = {
   chapterExempt: 'ink:chapter:exempt',
   chapterExemptions: 'ink:chapter:exemptions',
   chapterReviseRounds: 'ink:chapter:revise-rounds',
+  chapterRevisionStats: 'ink:chapter:revision-stats',
   chapterSnapshot: 'ink:chapter:snapshot',
   chapterCheck: 'ink:chapter:check',
   chapterSyncLedger: 'ink:chapter:sync-ledger',
@@ -1756,6 +1764,7 @@ export interface InkBridge {
     exemptions(projectId: string, chapterNo: number): Promise<GateExemption[]>
     exempt(projectId: string, input: GateExemptionInput): Promise<GateExemption>
     reviseRounds(projectId: string, chapterNo: number): Promise<number>
+    revisionStats(projectId: string, chapterNo: number): Promise<ChapterRevisionStats>
     snapshot(
       projectId: string,
       chapterNo: number,
