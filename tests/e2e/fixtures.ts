@@ -228,6 +228,270 @@ export const test = base.extend({
           downloads: 64,
         },
       ]
+      const traceRuns = [
+        {
+          id: 'run-000001',
+          projectId: 'demo-wugang',
+          agentId: 'drafter',
+          chapterNo: 4,
+          stage: 'P3',
+          model: 'deepseek-flash',
+          status: 'ok',
+          startedAt: '2026-12-03T09:00:00+08:00',
+          endedAt: '2026-12-03T09:00:08+08:00',
+          durationMs: 8420,
+          traceId: 'trace-1',
+          tokensIn: 1240,
+          tokensOut: 860,
+          cacheHitTokens: 320,
+          costCents: 3,
+        },
+        {
+          id: 'run-000002',
+          projectId: 'demo-wugang',
+          agentId: 'reviewer',
+          chapterNo: 4,
+          stage: 'P4',
+          model: 'deepseek-v4-pro',
+          status: 'failed',
+          startedAt: '2026-12-03T09:01:00+08:00',
+          endedAt: '2026-12-03T09:01:01+08:00',
+          durationMs: 1320,
+          traceId: 'trace-2',
+          tokensIn: 980,
+          tokensOut: 120,
+          cacheHitTokens: 0,
+          costCents: 4,
+        },
+      ]
+      const traceEvents: Record<string, Array<Record<string, unknown>>> = {
+        'run-000001': [
+          {
+            seq: 1,
+            runId: 'run-000001',
+            traceId: 'trace-1',
+            at: '2026-12-03T09:00:00+08:00',
+            kind: 'system',
+            payload: {
+              content:
+                '你是 InkCube 的执笔。只输出章节 Markdown 正文；不要解释过程；不要输出 YAML 或 JSON。',
+            },
+          },
+          {
+            seq: 2,
+            runId: 'run-000001',
+            traceId: 'trace-1',
+            at: '2026-12-03T09:00:00+08:00',
+            kind: 'user',
+            payload: {
+              content:
+                '### brief\n为《雾港档案》写第 4 章。\n\n### chapter_plan\n```json\n{"title":"雾里的第七码头","goal":"找到账本"}\n```\n\n### prev_summary\n{"主线推进":"沈砚拿到线索"}\n\n### ledger\n{"entities":3}\n\n### chapter_text\n旧稿片段：雾把码头吃掉了。',
+            },
+          },
+          {
+            seq: 3,
+            runId: 'run-000001',
+            traceId: 'trace-1',
+            at: '2026-12-03T09:00:00+08:00',
+            kind: 'inject',
+            payload: {
+              kind: 'request',
+              model: 'deepseek-flash',
+              temperature: 1.4,
+              maxOutputTokens: 2600,
+              stream: true,
+              thinking: { mode: 'auto', effort: 'default' },
+              purpose: 'draft',
+              requestHash: 'b7c9e2a4f18d6c305e8a7b2d4f6a9c1e3b5d7f9a2c4e6b8d0f1a3c5e7b9d2f4a',
+              context_meta: {
+                version: 2,
+                budget: { total: 64_000, used: 4820, reservedOut: 2600 },
+                included: [
+                  { block: 'brief', kind: 'brief', tokens: 42, source: 'briefs/P3.yaml' },
+                  {
+                    block: 'chapter_plan',
+                    kind: 'chapter_plan',
+                    tokens: 286,
+                    source: 'plans/ch004.chapter.yaml',
+                  },
+                  {
+                    block: 'prev_summary',
+                    kind: 'prev_summary',
+                    tokens: 118,
+                    source: 'summaries/ch003.summary.json',
+                  },
+                  {
+                    block: 'ledger',
+                    kind: 'ledger',
+                    tokens: 720,
+                    source: 'ledger/state.yaml',
+                    overBudget: true,
+                  },
+                ],
+                dropped: [
+                  {
+                    block: 'chapter_text',
+                    kind: 'chapter_text',
+                    tokens: 2170,
+                    reason: 'over_budget',
+                    where: 'chapters/chapter-004.md',
+                  },
+                ],
+                truncated: [
+                  {
+                    block: 'prev_summary',
+                    fieldsDropped: ['情绪曲线', '风险'],
+                    reason: 'over_budget',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            seq: 4,
+            runId: 'run-000001',
+            traceId: 'trace-1',
+            at: '2026-12-03T09:00:08+08:00',
+            kind: 'assistant',
+            payload: {
+              content:
+                '# 第4章 雾里的第七码头\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n沈砚把账本塞进怀里，听见身后有人喊他。',
+              reasoning: '先确认上一章的钩子是账本名字，再让沈砚在码头与阿棠汇合。',
+              finishReason: 'stop',
+              usage: {
+                promptTokens: 1240,
+                completionTokens: 860,
+                totalTokens: 2100,
+                reasoningTokens: 400,
+                cachedTokens: 320,
+              },
+            },
+          },
+          {
+            seq: 5,
+            runId: 'run-000001',
+            traceId: 'trace-1',
+            at: '2026-12-03T09:00:08+08:00',
+            kind: 'gate',
+            payload: { gate: 'PG-07', pass: true, score: 118 },
+          },
+        ],
+        'run-000002': [
+          {
+            seq: 6,
+            runId: 'run-000002',
+            traceId: 'trace-2',
+            at: '2026-12-03T09:01:00+08:00',
+            kind: 'system',
+            payload: { content: '你是 InkCube 的评审官。返回 15 维评分 JSON。' },
+          },
+          {
+            seq: 7,
+            runId: 'run-000002',
+            traceId: 'trace-2',
+            at: '2026-12-03T09:01:00+08:00',
+            kind: 'user',
+            payload: { content: '请评审第 4 章：雾把码头吃掉了。' },
+          },
+          {
+            seq: 8,
+            runId: 'run-000002',
+            traceId: 'trace-2',
+            at: '2026-12-03T09:01:00+08:00',
+            kind: 'inject',
+            payload: {
+              kind: 'request',
+              model: 'deepseek-v4-pro',
+              temperature: 0.2,
+              maxOutputTokens: 1200,
+              stream: false,
+              purpose: 'review',
+              requestHash: 'c8d0f2a4b6e8c0d2f4a6b8e0c2d4f6a8b0c2e4d6f8a0b2c4d6e8f0a2b4c6d8e0',
+              context_meta: {
+                version: 2,
+                budget: { total: 64_000, used: 1320, reservedOut: 1200 },
+                included: [{ block: 'chapter_text', kind: 'chapter_text', tokens: 1320 }],
+                dropped: [],
+                truncated: [],
+              },
+            },
+          },
+          {
+            seq: 9,
+            runId: 'run-000002',
+            traceId: 'trace-2',
+            at: '2026-12-03T09:01:01+08:00',
+            kind: 'error',
+            payload: { message: '上游模型返回 429：请求过于频繁', code: 'INK_LLM_UNAVAILABLE' },
+          },
+        ],
+      }
+      const traceDetail = (runId: string) => {
+        const run = traceRuns.find((entry) => entry.id === runId)
+        if (!run) throw new Error(`run 不存在：${runId}`)
+        const events = traceEvents[runId] ?? []
+        const inject = events.filter((event) => event.kind === 'inject').at(-1)
+        const payload = (inject?.payload ?? {}) as Record<string, unknown>
+        const messages = events
+          .filter((event) => ['system', 'user', 'assistant', 'tool'].includes(String(event.kind)))
+          .map((event) => {
+            const content = String((event.payload as { content?: unknown }).content ?? '')
+            return {
+              role: event.kind,
+              content,
+              chars: content.length,
+              estimatedTokens: Math.ceil(content.length / 2),
+            }
+          })
+        const assistant = events.filter((event) => event.kind === 'assistant').at(-1)
+        const error = events.filter((event) => event.kind === 'error').at(-1)
+        const assistantPayload = (assistant?.payload ?? {}) as Record<string, unknown>
+        const errorPayload = (error?.payload ?? {}) as Record<string, unknown>
+        const text = String(assistantPayload.content ?? '')
+        const reasoning = String(assistantPayload.reasoning ?? '')
+        return {
+          run,
+          request: inject
+            ? {
+                messages,
+                model: payload.model,
+                temperature: payload.temperature,
+                maxOutputTokens: payload.maxOutputTokens,
+                stream: payload.stream,
+                thinking: payload.thinking,
+                purpose: payload.purpose,
+                contextMeta: payload.context_meta,
+                requestHash: payload.requestHash,
+                inputChars: messages.reduce((sum, message) => sum + message.chars, 0),
+                estimatedTokens: messages.reduce(
+                  (sum, message) => sum + message.estimatedTokens,
+                  0,
+                ),
+              }
+            : null,
+          response:
+            assistant || error
+              ? {
+                  text,
+                  reasoning,
+                  finishReason: assistantPayload.finishReason,
+                  responseHash: 'd1e3f5a7c9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3',
+                  usage: assistantPayload.usage,
+                  ...(errorPayload.message
+                    ? {
+                        error: {
+                          message: errorPayload.message,
+                          code: errorPayload.code,
+                        },
+                      }
+                    : {}),
+                  outputChars: text.length,
+                  reasoningChars: reasoning.length,
+                }
+              : null,
+          events,
+        }
+      }
       ;(globalThis as unknown as { ink: unknown }).ink = {
         app: {
           info: async () => ({
@@ -887,54 +1151,9 @@ export const test = base.extend({
           }),
         },
         trace: {
-          runs: async () => [
-            {
-              id: 'run-000001',
-              agentId: 'drafter',
-              stage: 'P3',
-              model: 'deepseek-flash',
-              status: 'ok',
-              startedAt: now,
-              endedAt: now,
-              traceId: 'trace-1',
-            },
-            {
-              id: 'run-000002',
-              agentId: 'reviewer',
-              stage: 'P4',
-              model: 'deepseek-v4-pro',
-              status: 'ok',
-              startedAt: now,
-              endedAt: now,
-              traceId: 'trace-2',
-            },
-          ],
-          events: async () => [
-            {
-              seq: 1,
-              runId: 'run-000001',
-              traceId: 'trace-1',
-              at: now,
-              kind: 'system',
-              payload: { content: '载入项目上下文' },
-            },
-            {
-              seq: 2,
-              runId: 'run-000001',
-              traceId: 'trace-1',
-              at: now,
-              kind: 'assistant',
-              payload: { content: '生成第 4 章初稿' },
-            },
-            {
-              seq: 3,
-              runId: 'run-000001',
-              traceId: 'trace-1',
-              at: now,
-              kind: 'gate',
-              payload: { gate: 'PG-07', pass: false },
-            },
-          ],
+          runs: async () => traceRuns,
+          events: async (_projectId: string, runId: string) => traceEvents[runId] ?? [],
+          detail: async (_projectId: string, runId: string) => traceDetail(runId),
           replay: async () => 'run-replay',
           fork: async () => 'run-fork',
           report: async () => '# Run 报告\n',

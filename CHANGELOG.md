@@ -6,6 +6,39 @@
 
 （暂无）
 
+## [0.1.15] - 2026-12-08
+
+### Added
+
+- **轨迹模型调用检查器**：请求 / 响应 / 上下文 / 事件流 / 原始 JSON 五页签；完整 system/user 消息、模型参数、purpose、推理、usage、错误、requestHash、responseHash。
+- **Run 聚合**：`TraceRunSummary` 增加 projectId、durationMs、tokensIn/Out、cacheHit、cost；列表与顶部聚合展示耗时、token、成本与成功/失败。
+- **trace.detail 契约**：`TraceRunDetail` 一次返回 run 摘要、请求快照、响应快照和事件流。
+- **筛选与类型**：状态、模型/全部/引擎、Agent、章节、关键词；Run 标记模型 / 门控 / 归档，默认优先模型调用。
+- **上下文可视化**：context_meta.v2 预算条、included/dropped/truncated、源文件回源。
+- **复制与报告**：请求/响应/事件/run JSON 可复制；Markdown 报告包含完整输入、输出、usage 与错误。
+
+### Changed
+
+- **记录增强**：模型调用写入 purpose、finishReason、usage（reasoning/cached）与 cache hit tokens；中止调用标记 `aborted` + `INK_RUN_CANCELLED`。
+- **默认选中**：轨迹台优先选中模型 run，不再默认落在最新的 P9 事务 run。
+- **示例轨迹**：内置示例项目与 Electron seed 补上 context_meta、usage、推理与 finishReason。
+
+### Fixed
+
+- 轨迹台看不到模型真实输入/输出、只能手工拼事件 JSON 的问题。
+- run 列表缺少 token、成本、耗时与运行类型的问题。
+- 历史 run 没有请求时详情空白、默认页签错误的问题。
+- 错误 run 没有可读错误摘要的问题。
+- 中止 run 与普通失败混淆的问题。
+
+### Tests
+
+- 新增 `TraceService.detail` 请求/响应/usage/context/hash 测试。
+- 新增 E2E：轨迹请求/响应/上下文/事件/原始 JSON、状态与关键词筛选。
+- 真实 Electron trace 页面新增请求、响应、context_meta 断言。
+- 真实 `deepseek-flash` P3 轨迹核对：1968 输入 / 5599 输出 token、5812 字推理、9 个上下文块。
+- 测试基线：**555 个 Vitest / 70 文件**；**64 个 Chromium E2E**（51 交互 + 13 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率语句 95.89% / 分支 89.25% / 函数 97.40% / 行 97.00%。
+
 ## [0.1.14] - 2026-12-08
 
 ### Added
@@ -510,7 +543,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.15
 [0.1.14]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.14
 [0.1.13]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.13
 [0.1.12]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.12

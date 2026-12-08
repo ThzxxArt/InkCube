@@ -557,6 +557,7 @@ export interface ReviewDetail {
 
 export interface TraceRunSummary {
   id: string
+  projectId: string | null
   agentId: string
   chapterNo: number | null
   stage: string | null
@@ -564,7 +565,12 @@ export interface TraceRunSummary {
   status: string
   startedAt: string
   endedAt: string | null
+  durationMs: number | null
   traceId: string
+  tokensIn: number
+  tokensOut: number
+  cacheHitTokens: number
+  costCents: number
 }
 
 export interface ArchiveReceipt {
@@ -908,6 +914,53 @@ export interface RunEvent {
   at: string
   kind: RunEventKind
   payload: unknown
+}
+
+export interface TraceMessageSnapshot {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string
+  chars: number
+  estimatedTokens: number
+}
+
+export interface TraceRequestSnapshot {
+  messages: TraceMessageSnapshot[]
+  model?: string
+  temperature?: number
+  maxOutputTokens?: number
+  stream?: boolean
+  thinking?: unknown
+  purpose?: string
+  contextMeta?: unknown
+  requestHash?: string
+  inputChars: number
+  estimatedTokens: number
+}
+
+export interface TraceUsageSnapshot {
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+  reasoningTokens?: number
+  cachedTokens?: number
+}
+
+export interface TraceResponseSnapshot {
+  text: string
+  reasoning: string
+  finishReason?: string
+  responseHash?: string
+  usage?: TraceUsageSnapshot
+  error?: { message: string; code?: string; details?: unknown }
+  outputChars: number
+  reasoningChars: number
+}
+
+export interface TraceRunDetail {
+  run: TraceRunSummary
+  request: TraceRequestSnapshot | null
+  response: TraceResponseSnapshot | null
+  events: RunEvent[]
 }
 
 export interface AppInfo {
@@ -1561,6 +1614,7 @@ export const IPC_CHANNELS = {
   worldbookLedger: 'ink:worldbook:ledger',
   traceRuns: 'ink:trace:runs',
   traceEvents: 'ink:trace:events',
+  traceDetail: 'ink:trace:detail',
   traceReplay: 'ink:trace:replay',
   traceFork: 'ink:trace:fork',
   traceReport: 'ink:trace:report',
@@ -1751,6 +1805,7 @@ export interface InkBridge {
   trace: {
     runs(projectId: string): Promise<TraceRunSummary[]>
     events(projectId: string, runId: string): Promise<RunEvent[]>
+    detail(projectId: string, runId: string): Promise<TraceRunDetail>
     replay(projectId: string, runId: string, model?: string): Promise<string>
     fork(projectId: string, runId: string, atSeq: number, model?: string): Promise<string>
     report(projectId: string, runId: string): Promise<string>

@@ -216,6 +216,59 @@ test('重载后夜航任务在本项目内恢复并可中止', async ({ page }) 
     .toContain('nightrun:demo-wugang')
 })
 
+test('轨迹台展示模型请求、响应、用量与上下文装配', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/trace')
+  await page.waitForSelector('.trace-run-card')
+  const firstRun = page.locator('.trace-run-card', { hasText: 'run-000001' })
+  await expect(firstRun).toContainText('deepseek-flash')
+  await expect(firstRun).toContainText('↓1,240')
+  await expect(firstRun).toContainText('¥0.03')
+  await expect(page.locator('.trace-metrics-grid')).toContainText('¥0.03')
+  await expect(page.locator('.trace-param-grid')).toContainText('draft')
+  await expect(page.locator('.trace-message.system')).toContainText('你是 InkCube 的执笔')
+  await expect(page.locator('.trace-message.user')).toContainText('雾里的第七码头')
+
+  await page.getByRole('button', { name: '响应' }).click()
+  await expect(page.locator('.trace-response-view')).toContainText('第4章 雾里的第七码头')
+  await expect(page.locator('.trace-usage-grid')).toContainText('1,240')
+  await expect(page.locator('.trace-reasoning')).toContainText('推理内容')
+
+  await page.getByRole('button', { name: '上下文' }).click()
+  await expect(page.locator('.trace-context-row', { hasText: 'ledger' })).toContainText(
+    '超预算保留',
+  )
+  await expect(page.locator('.trace-context-row', { hasText: 'chapter_text' })).toContainText(
+    'over_budget',
+  )
+
+  await page.getByRole('button', { name: '事件流' }).click()
+  await page.locator('.event-row').first().click()
+  await expect(page.locator('.trace-event-payload')).toContainText('你是 InkCube 的执笔')
+
+  await page.getByRole('button', { name: '原始 JSON' }).click()
+  await expect(page.locator('.trace-raw-grid')).toContainText('requestHash')
+
+  const failedRun = page.locator('.trace-run-card', { hasText: 'run-000002' })
+  await failedRun.click()
+  await page.getByRole('button', { name: '响应' }).click()
+  await expect(page.locator('.trace-error-box')).toContainText('429')
+  await expect(page.locator('.trace-error-box')).toContainText('INK_LLM_UNAVAILABLE')
+})
+
+test('轨迹台按状态与关键词筛选 run', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/trace')
+  await page.waitForSelector('.trace-run-card')
+  await expect(page.locator('.trace-run-card')).toHaveCount(2)
+  await page.locator('.trace-toolbar input').fill('reviewer')
+  await expect(page.locator('.trace-run-card')).toHaveCount(1)
+  await expect(page.locator('.trace-run-card')).toContainText('run-000002')
+  await page.locator('.trace-toolbar input').fill('')
+  await page.locator('.trace-toolbar .n-select').first().click()
+  await page.locator('.n-base-select-option', { hasText: '失败' }).click()
+  await expect(page.locator('.trace-run-card')).toHaveCount(1)
+  await expect(page.locator('.trace-run-card')).toContainText('run-000002')
+})
+
 test('命令面板搜索并跳转到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.app-shell')

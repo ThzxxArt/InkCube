@@ -115,7 +115,7 @@
 
 ## 3. 功能需求
 
-> 每条 FR 给：需求描述（必须/应当）、优先级、追溯（架构章节、规则书条目）。验收标准（AC）为 **GWT 用例**，挂在**关键 FR 段末**（当前共 **11 条**，覆盖 8 个域），其余 FR 由追溯矩阵（§9）与门控夹具（规则书 §18.1）保证可验收。
+> 每条 FR 给：需求描述（必须/应当）、优先级、追溯（架构章节、规则书条目）。验收标准（AC）为 **GWT 用例**，挂在**关键 FR 段末**（当前共 **14 条**，覆盖 9 个域），其余 FR 由追溯矩阵（§9）与门控夹具（规则书 §18.1）保证可验收。
 > **全局约束**：所有写操作走 `ctx.pipeline` 单一写入口；所有写必须幂等（`idemKey`）；所有判定必须可在 headless 下复现。详见《架构书》§6.3、§8。
 
 ### 3.1 项目管理（PRJ）
@@ -231,10 +231,12 @@
 | --- | --- | --- | --- |
 | FR-TR-01 | 系统**必须**把每次运行追加写 `run` + `run_event`（append-only，**不得** UPDATE/DELETE） | M | §9.2 |
 | FR-TR-02 | 轨迹**必须**能展示单次 run 的完整时间线：system/user/assistant/reasoning/tool/inject/gate/tx/error | M | §7.6 |
-| FR-TR-03 | 详情面板**必须**显示完整请求 payload（含裁剪前后 token、`context_meta`）、响应、工具参数、门控快照 | M | §13.2 |
+| FR-TR-03 | 详情面板**必须**显示完整请求 payload（消息、模型/purpose、temperature、maxOutputTokens、stream、裁剪前后 token、`context_meta`）、响应（文本/推理/错误）、usage、成本、耗时、工具参数、门控快照 | M | §13.2 |
 | FR-TR-04 | **必须**支持"回放"（同模型重跑）与"分叉"（换模型重跑，产出新 runId，不改历史） | M | §13.2 |
 | FR-TR-05 | **必须**支持导出诊断包（脱敏：去掉密钥与绝对路径，保留 hash），供 issue 提交 | M | §13.3 |
 | FR-TR-06 | 不变量测试**必须**存在：由 `run_event` 重建的请求 `==` 原始请求（字段级） | M | §13.1 |
+
+**AC-TR-01**：Given 一次完成的模型调用 run，When 打开轨迹台，Then 可见模型、purpose、temperature、maxOutputTokens、stream、完整 system/user 消息、assistant 文本/推理、usage token、成本、耗时、requestHash 与 context_meta；可切换事件流与原始 JSON。
 
 ### 3.9 插件体系（PLG）
 

@@ -249,9 +249,34 @@ try {
     model: 'deepseek-flash',
     temperature: 1.1,
     maxOutputTokens: 12000,
+    purpose: 'draft',
+    context_meta: {
+      version: 2,
+      budget: { total: 64_000, used: 1680, reservedOut: 12_000 },
+      included: [
+        { block: 'brief', kind: 'brief', tokens: 42 },
+        { block: 'chapter_plan', kind: 'chapter_plan', tokens: 286 },
+        { block: 'prev_summary', kind: 'prev_summary', tokens: 118 },
+      ],
+      dropped: [
+        {
+          block: 'chapter_text',
+          kind: 'chapter_text',
+          tokens: 1234,
+          reason: 'over_budget',
+          where: 'chapters/chapter-004.md',
+        },
+      ],
+      truncated: [],
+    },
   })
-  trace.append(run.id, 'assistant', { content: '第 4 章初稿已生成。' })
-  trace.finishRun(run.id, 'ok')
+  trace.append(run.id, 'assistant', {
+    content: '第 4 章初稿已生成。',
+    reasoning: '先接住上一章钩子，再让主角进入码头。',
+    finishReason: 'stop',
+    usage: { promptTokens: 420, completionTokens: 260, totalTokens: 680 },
+  })
+  trace.finishRun(run.id, 'ok', { tokensIn: 420, tokensOut: 260, costCents: 1 })
 
   const fixedAt = '2026-12-03T09:00:00.000Z'
   const fixedMs = Date.parse(fixedAt)

@@ -261,8 +261,14 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await page.locator('.submission-modal').getByRole('button', { name: '关闭' }).click()
 
     await go(`/p/${meta.projectId}/trace`)
-    await expect(page.locator('.run-row').first()).toBeVisible()
+    await expect(page.locator('.trace-run-card').first()).toBeVisible()
+    await expect(page.locator('.trace-param-grid')).toContainText('deepseek-flash')
+    await expect(page.locator('.trace-message.system')).toContainText('执笔')
     await screenshot('07-trace')
+    await page.getByRole('button', { name: '响应' }).click()
+    await expect(page.locator('.trace-response-view')).toContainText('第 4 章初稿已生成')
+    await page.getByRole('button', { name: '上下文' }).click()
+    await expect(page.locator('.trace-context-budget')).toContainText('上下文装配')
 
     await go('/plugins')
     await expect(page.locator('.plugin-runtime')).toContainText('插件运行时')

@@ -266,11 +266,16 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 
 ### 7.6 轨迹台 Trace（可观测性）
 
-- 左：run 列表（时间、触发者、章、耗时、token、花费、结果）。
-- 中：事件流（`user` / `system` / `assistant` / `tool` / `inject` / `gate` / `tx` 七类着色）。
-- 右：详情（完整请求 payload、响应、工具参数、门控求值快照）。
-- 操作：**回放**（同一事件流重放，模型可选"同模型/换模型"）、**分叉**（从任一事件点开新分支试验）、**导出 run 报告**。
-- 诚实性约束：轨迹必须能重建每一次模型请求（不变量见架构书 §13）。
+- 顶部：模型调用聚合（成功/失败/运行中、输入/输出/缓存 token、合计成本）；按状态、类型（模型调用/全部 run/引擎审计）、Agent、章节筛选与关键词搜索。
+- 左：run 列表（时间、模型、Agent/阶段/章、耗时、输入/输出 token、成本、状态、模型/门控/归档标记）；默认优先选中模型调用，而不是较新的 P9 事务 run。
+- 右：模型调用详情，固定展示耗时、输入/输出 token、缓存、成本、输入/输出字符；五个页签：
+  - **请求**：模型、purpose、temperature、maxOutputTokens、stream、上下文估算、requestHash、完整 system/user 消息；可复制请求 JSON。
+  - **响应**：assistant 文本、推理内容、finishReason、usage、错误与 responseHash；可复制响应 JSON。
+  - **上下文**：`context_meta.v2` 预算、已用、预留输出；included / dropped / truncated 块与回源入口。
+  - **事件流**：system/user/assistant/reasoning/tool/inject/gate/tx/error 全量事件，点击查看并复制 payload。
+  - **原始 JSON**：请求、响应、run 元数据三块完整 JSON。
+- 操作：**回放**（同一事件流重放，模型可选"同模型/换模型"）、**分叉**（从任一事件点开新分支试验）、**导出 run 报告**、**校验不变量**。
+- 诚实性约束：轨迹必须能重建每一次模型请求（不变量见架构书 §13）；页面不得只显示摘要而隐藏真实请求/响应。
 
 ### 7.7 插件台 Plugins
 

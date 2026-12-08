@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-552%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.82%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.14-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-555%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.89%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.15-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.14**：流水线运行任务可恢复——主进程 `runtime.snapshot` 暴露后台章节/阶段/蓝图/夜航，窗口重载后顶栏、书架、项目切换器与夜航面板自动恢复；切换器可直接中止任意项目任务。单章任务只锁本章，其他章节仍可保存草稿。真实 `deepseek-flash` 已完成单章归档、双项目并行归档与取消恢复。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.15**：轨迹台重做为模型调用检查器——完整请求消息、模型参数、上下文装配、响应与推理、usage/token、成本、耗时、错误与 requestHash/responseHash 全部可见；支持筛选、复制、事件流与原始 JSON。模型调用不再是黑箱。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -143,7 +143,7 @@
   <tr>
     <td width="50%">
       <img src="./docs/assets/screenshots/trace.webp" alt="轨迹台" width="100%" /><br />
-      <sub><b>轨迹台</b> · run 列表、事件流、回放/分叉与不变量校验</sub>
+      <sub><b>轨迹台</b> · 模型调用请求/响应、上下文装配、用量与成本、事件流与回放</sub>
     </td>
     <td width="50%">
       <img src="./docs/assets/screenshots/plugins.webp" alt="插件台" width="100%" /><br />
@@ -268,6 +268,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 内置插件工作台 | 网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
 | 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
+| 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
 | 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
 
 插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验。
@@ -317,9 +318,9 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（552 个 / 70 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（555 个 / 70 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（62 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（64 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -381,13 +382,22 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **552 个测试 / 70 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.82%** / 分支 **89.05%** / 函数 **97.37%** / 行 **96.96%** |
-| Chromium E2E | **62 个**（49 交互 + 13 视觉基线） |
+| Vitest | **555 个测试 / 70 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.89%** / 分支 **89.25%** / 函数 **97.40%** / 行 **97.00%** |
+| Chromium E2E | **64 个**（51 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.15 轨迹台模型调用检查器（2026-12-08）：**
+
+- **模型调用不再黑箱**：请求页签展示完整 system/user 消息、模型、purpose、temperature、maxOutputTokens、stream、requestHash；响应页签展示文本、推理、finishReason、usage、错误与 responseHash。
+- **上下文可视化**：context_meta.v2 预算条、included/dropped/truncated、回源入口；事件流与原始 JSON 均可查看和复制。
+- **Run 聚合与筛选**：耗时、输入/输出/缓存 token、成本、状态；按模型/引擎、状态、Agent、章节与关键词筛选，默认优先模型调用。
+- **数据契约**：新增 `trace.detail` 与 `TraceRunDetail`；run 摘要补齐 projectId、durationMs、tokens、cacheHit、cost。
+- **记录增强**：purpose、finishReason、usage、cache hit 与 aborted 状态写入轨迹；导出报告包含完整输入/输出。
+- **测试**：555 个 Vitest / 70 文件；64 个 Chromium E2E；真实 Electron 4 个（22 张页面基线）；覆盖率 95.89% / 89.25% / 97.40% / 97.00%。
 
 **v0.1.14 流水线运行任务恢复（2026-12-08）：**
 
@@ -539,7 +549,7 @@ inkcube/
 
 | 文档 | 回答什么问题 |
 | --- | --- |
-| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 41 NFR / 13 AC） |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 41 NFR / 14 AC） |
 | [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / “墨与光”视觉系统） |
 | [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
 | [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码 |
@@ -562,7 +572,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.14** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.15** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

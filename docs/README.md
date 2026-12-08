@@ -44,7 +44,7 @@
 | 归档事务 | 七步：staging → validate → backup → pending → rename → readback → committed |
 | UI 插槽 | 16 个（规则书 §12.4 为唯一权威） |
 | 智能体 | 8 角色 |
-| 需求规模 | 100 FR（M 88 / S 12）、41 NFR、7 DR、13 AC、14 ADR |
+| 需求规模 | 100 FR（M 88 / S 12）、41 NFR、7 DR、14 AC、16 ADR |
 
 ## 治理
 

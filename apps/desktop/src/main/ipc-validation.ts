@@ -476,6 +476,7 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         ])
         return
       case IPC_CHANNELS.traceEvents:
+      case IPC_CHANNELS.traceDetail:
       case IPC_CHANNELS.traceReport:
       case IPC_CHANNELS.traceVerify:
         exact(channel, args, [projectId, z.string().min(1).max(200)])

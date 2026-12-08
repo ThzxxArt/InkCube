@@ -1,17 +1,23 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { RunEvent, TraceRunSummary } from '@inkcube/contract'
+import type { RunEvent, TraceRunDetail, TraceRunSummary } from '@inkcube/contract'
 
 export const useTraceStore = defineStore('trace', () => {
   const runs = ref<TraceRunSummary[]>([])
   const events = ref<RunEvent[]>([])
+  const detail = ref<TraceRunDetail | null>(null)
   const selectedRun = ref<string | null>(null)
   const loading = ref(false)
+  const detailLoading = ref(false)
   const error = ref<string | null>(null)
   const loadedProjectId = ref<string | null>(null)
 
   let loadToken = 0
   let selectToken = 0
+
+  function isModelRun(run: TraceRunSummary): boolean {
+    return run.model !== 'machine' && run.model !== 'transaction'
+  }
 
   async function load(projectId: string): Promise<void> {
     const token = ++loadToken
@@ -21,6 +27,7 @@ export const useTraceStore = defineStore('trace', () => {
       loadedProjectId.value = projectId
       runs.value = []
       events.value = []
+      detail.value = null
       selectedRun.value = null
     }
     try {
@@ -28,13 +35,16 @@ export const useTraceStore = defineStore('trace', () => {
       const nextRuns = await window.ink.trace.runs(projectId)
       if (token !== loadToken || loadedProjectId.value !== projectId) return
       runs.value = nextRuns
-      selectedRun.value = nextRuns[0]?.id ?? null
+      const preferred =
+        nextRuns.find((run) => run.id === selectedRun.value) ??
+        nextRuns.find(isModelRun) ??
+        nextRuns[0]
+      selectedRun.value = preferred?.id ?? null
       if (selectedRun.value) {
-        const nextEvents = await window.ink.trace.events(projectId, selectedRun.value)
-        if (token !== loadToken || loadedProjectId.value !== projectId) return
-        events.value = nextEvents
+        await select(projectId, selectedRun.value)
       } else {
         events.value = []
+        detail.value = null
       }
     } catch (cause) {
       if (token === loadToken) error.value = cause instanceof Error ? cause.message : String(cause)
@@ -46,14 +56,21 @@ export const useTraceStore = defineStore('trace', () => {
   async function select(projectId: string, runId: string): Promise<void> {
     const token = ++selectToken
     selectedRun.value = runId
-    if (!window.ink) return
+    detailLoading.value = true
     try {
-      const nextEvents = await window.ink.trace.events(projectId, runId)
+      if (!window.ink) return
+      const next = await window.ink.trace.detail(projectId, runId)
       if (token !== selectToken || loadedProjectId.value !== projectId) return
-      events.value = nextEvents
+      detail.value = next
+      events.value = next.events
     } catch (cause) {
-      if (token === selectToken)
+      if (token === selectToken) {
         error.value = cause instanceof Error ? cause.message : String(cause)
+        detail.value = null
+        events.value = []
+      }
+    } finally {
+      if (token === selectToken) detailLoading.value = false
     }
   }
 
@@ -81,8 +98,10 @@ export const useTraceStore = defineStore('trace', () => {
     selectToken += 1
     runs.value = []
     events.value = []
+    detail.value = null
     selectedRun.value = null
     loading.value = false
+    detailLoading.value = false
     error.value = null
     loadedProjectId.value = null
   }
@@ -90,8 +109,10 @@ export const useTraceStore = defineStore('trace', () => {
   return {
     runs,
     events,
+    detail,
     selectedRun,
     loading,
+    detailLoading,
     error,
     loadedProjectId,
     load,

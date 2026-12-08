@@ -1883,6 +1883,7 @@ function createNightModel(
           context_meta: contextMeta,
           stream: settings.stream,
           thinking: settings.thinking,
+          purpose: prompt.purpose,
         })
       }
       try {
@@ -1914,10 +1915,23 @@ function createNightModel(
           workspace.traceAppend(trace!.projectId, run.id, 'assistant', {
             content: response.text,
             ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+            ...(response.finishReason ? { finishReason: response.finishReason } : {}),
+            usage: {
+              promptTokens: input,
+              completionTokens: output,
+              totalTokens: input + output,
+              ...(response.usage?.reasoningTokens !== undefined
+                ? { reasoningTokens: response.usage.reasoningTokens }
+                : {}),
+              ...(response.usage?.cachedTokens !== undefined
+                ? { cachedTokens: response.usage.cachedTokens }
+                : {}),
+            },
           })
           workspace.traceFinish(trace!.projectId, run.id, 'ok', {
             tokensIn: input,
             tokensOut: output,
+            cacheHitTokens: cached,
             costCents,
           })
           workspace.recordCost(trace!.projectId, {
@@ -1925,6 +1939,7 @@ function createNightModel(
             model,
             tokensIn: input,
             tokensOut: output,
+            cacheHitTokens: cached,
             costCents,
           })
           // 长任务里每完成一次模型调用就刷新成本与轨迹，用户不必等整章结束。
@@ -1939,13 +1954,15 @@ function createNightModel(
         }
       } catch (error) {
         if (run) {
+          const aborted = controller?.signal.aborted === true
           workspace.traceAppend(trace!.projectId, run.id, 'error', {
             message: error instanceof Error ? error.message : String(error),
+            ...(aborted ? { code: 'INK_RUN_CANCELLED' } : {}),
             ...(error instanceof InkError
               ? { code: error.code, details: error.details ?? null }
               : {}),
           })
-          workspace.traceFinish(trace!.projectId, run.id, 'failed')
+          workspace.traceFinish(trace!.projectId, run.id, aborted ? 'aborted' : 'failed')
         }
         throw error
       } finally {
@@ -2367,6 +2384,7 @@ async function replayTraceRun(
     maxOutputTokens: maxTokens,
     ...(replay.stream !== undefined ? { stream: replay.stream } : {}),
     ...(replay.thinking !== undefined ? { thinking: replay.thinking } : {}),
+    ...(replay.purpose ? { purpose: replay.purpose } : {}),
   })
   const controller = new AbortController()
   activeAbortControllers.set(run.id, controller)
@@ -2401,10 +2419,23 @@ async function replayTraceRun(
     workspace.traceAppend(root, run.id, 'assistant', {
       content: response.text,
       ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+      ...(response.finishReason ? { finishReason: response.finishReason } : {}),
+      usage: {
+        promptTokens: input,
+        completionTokens: output,
+        totalTokens: input + output,
+        ...(response.usage?.reasoningTokens !== undefined
+          ? { reasoningTokens: response.usage.reasoningTokens }
+          : {}),
+        ...(response.usage?.cachedTokens !== undefined
+          ? { cachedTokens: response.usage.cachedTokens }
+          : {}),
+      },
     })
     workspace.traceFinish(root, run.id, 'ok', {
       tokensIn: input,
       tokensOut: output,
+      cacheHitTokens: cached,
       costCents,
     })
     workspace.recordCost(root, {
@@ -2412,14 +2443,17 @@ async function replayTraceRun(
       model,
       tokensIn: input,
       tokensOut: output,
+      cacheHitTokens: cached,
       costCents,
     })
     return run.id
   } catch (error) {
+    const aborted = controller.signal.aborted
     workspace.traceAppend(root, run.id, 'error', {
       message: error instanceof Error ? error.message : String(error),
+      ...(aborted ? { code: 'INK_RUN_CANCELLED' } : {}),
     })
-    workspace.traceFinish(root, run.id, 'failed')
+    workspace.traceFinish(root, run.id, aborted ? 'aborted' : 'failed')
     throw error
   } finally {
     activeAbortControllers.delete(run.id)
@@ -3297,6 +3331,9 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.traceRuns, (_event, projectId: string) => workspace.runs(rootFor(projectId)))
   handle(IPC_CHANNELS.traceEvents, (_event, projectId: string, runId: string) =>
     workspace.events(rootFor(projectId), runId),
+  )
+  handle(IPC_CHANNELS.traceDetail, (_event, projectId: string, runId: string) =>
+    workspace.traceDetail(rootFor(projectId), runId),
   )
   handle(IPC_CHANNELS.traceReplay, (_event, projectId: string, runId: string, model?: string) =>
     replayTraceRun(projectId, runId, undefined, model),

@@ -46,6 +46,7 @@ import type {
   RecoveryStatus,
   ReviewDetail,
   RunEvent,
+  TraceRunDetail,
   Stage,
   StylePackId,
   StyleProfile,
@@ -561,11 +562,24 @@ export class WorkspaceService {
       model: 'deepseek-flash',
       temperature: 0.9,
       maxOutputTokens: 1800,
+      purpose: 'plan',
+      context_meta: {
+        version: 2,
+        budget: { total: 64_000, used: 860, reservedOut: 1800 },
+        included: [
+          { block: 'brief', kind: 'brief', tokens: 42 },
+          { block: 'prev_summary', kind: 'prev_summary', tokens: 118 },
+        ],
+        dropped: [],
+        truncated: [],
+      },
     })
     trace.append(run.id, 'assistant', {
       content: JSON.stringify(samplePlan(4)),
+      finishReason: 'stop',
+      usage: { promptTokens: 420, completionTokens: 260, totalTokens: 680 },
     })
-    trace.finishRun(run.id, 'ok')
+    trace.finishRun(run.id, 'ok', { tokensIn: 420, tokensOut: 260, costCents: 1 })
     this.markStage(root, 4, 'P2')
     return this.projects.summary(root)
   }
@@ -2970,6 +2984,11 @@ export class WorkspaceService {
     return new TraceService(handle.database).events(runId)
   }
 
+  traceDetail(rootPathInput: string, runId: string): TraceRunDetail {
+    const { handle } = this.handleFor(rootPathInput)
+    return new TraceService(handle.database).detail(runId)
+  }
+
   eventsSince(rootPathInput: string, since: number, limit = 500): TraceEvent[] {
     const { handle } = this.handleFor(rootPathInput)
     const rows = handle.database.db
@@ -3129,6 +3148,7 @@ export class WorkspaceService {
       context_meta?: unknown
       stream?: boolean
       thinking?: unknown
+      purpose?: string
     },
   ): void {
     const { handle } = this.handleFor(rootPathInput)
@@ -3189,6 +3209,7 @@ export class WorkspaceService {
     maxOutputTokens?: number
     stream?: boolean
     thinking?: unknown
+    purpose?: string
   } {
     const { handle } = this.handleFor(rootPathInput)
     const trace = new TraceService(handle.database)
@@ -3222,6 +3243,7 @@ export class WorkspaceService {
           maxOutputTokens?: number
           stream?: boolean
           thinking?: unknown
+          purpose?: string
         }
       | undefined
     return {
@@ -3232,6 +3254,7 @@ export class WorkspaceService {
       maxOutputTokens: meta?.maxOutputTokens,
       stream: meta?.stream,
       thinking: meta?.thinking,
+      ...(meta?.purpose ? { purpose: meta.purpose } : {}),
     }
   }
 

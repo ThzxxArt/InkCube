@@ -959,6 +959,7 @@ type Scope =
 - **回放**：重建 messages → 可选 `modelOverride` → 执行 → 新 run 关联 `parent_run_id`。用于"换模型/换提示词"的 A/B。
 - **分叉**：从第 N 个事件截断，注入不同上下文，形成分支树；分支在轨迹台以缩进树展示。
 - **成本归因**：`run` 聚合到章、卷、书、日四层；质量台显示"每 1000 字成本"。
+- **详情契约**：`trace.detail` 返回 `run` 聚合（耗时、token、缓存、成本）、`request`（完整消息、模型/purpose、temperature、maxOutputTokens、stream、context_meta、requestHash）、`response`（文本、推理、finishReason、usage、错误、responseHash）与原始 `events`。轨迹台不得只展示摘要而隐藏真实请求/响应。
 
 ### 13.3 日志与诊断包
 

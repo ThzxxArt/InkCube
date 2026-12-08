@@ -122,6 +122,7 @@ const api: InkBridge = {
   trace: {
     runs: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.traceRuns, projectId),
     events: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceEvents, projectId, runId),
+    detail: (projectId, runId) => ipcRenderer.invoke(IPC_CHANNELS.traceDetail, projectId, runId),
     replay: (projectId, runId, model) =>
       ipcRenderer.invoke(IPC_CHANNELS.traceReplay, projectId, runId, model),
     fork: (projectId, runId, atSeq, model) =>

@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { InkError, type RunEventKind } from '@inkcube/contract'
+import {
+  InkError,
+  type RunEventKind,
+  type TraceMessageSnapshot,
+  type TraceRequestSnapshot,
+  type TraceResponseSnapshot,
+  type TraceRunDetail,
+} from '@inkcube/contract'
 import type { InkDatabase } from '@inkcube/store'
+import { estimateTokens } from './context.js'
 
 export interface TraceRunInput {
   projectId?: string | null
@@ -21,7 +29,12 @@ export interface TraceRun {
   status: string
   startedAt: string
   endedAt: string | null
+  durationMs: number | null
   traceId: string
+  tokensIn: number
+  tokensOut: number
+  cacheHitTokens: number
+  costCents: number
 }
 
 export interface TraceEvent {
@@ -46,6 +59,7 @@ export interface RequestSnapshot {
   context_meta?: unknown
   stream?: boolean
   thinking?: unknown
+  purpose?: string
 }
 
 export class TraceService {
@@ -80,7 +94,12 @@ export class TraceService {
       status: 'running',
       startedAt,
       endedAt: null,
+      durationMs: null,
       traceId,
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheHitTokens: 0,
+      costCents: 0,
     }
   }
 
@@ -149,6 +168,7 @@ export class TraceService {
       context_meta: request.context_meta,
       stream: request.stream,
       thinking: request.thinking,
+      ...(request.purpose ? { purpose: request.purpose } : {}),
       requestHash: hash(JSON.stringify(request)),
     })
   }
@@ -176,19 +196,7 @@ export class TraceService {
 
   getRun(runId: string): TraceRun | undefined {
     const row = this.database.db.prepare('SELECT * FROM run WHERE id = ?').get(runId) as
-      | {
-          id: string
-          project_id: string | null
-          chapter_no: number | null
-          agent_id: string
-          stage: string | null
-          model: string
-          status: string
-          started_at: string
-          ended_at: string | null
-          trace_id: string
-        }
-      | undefined
+      RunRow | undefined
     return row ? rowToRun(row) : undefined
   }
 
@@ -199,18 +207,7 @@ export class TraceService {
             .prepare('SELECT * FROM run WHERE project_id = ? ORDER BY started_at DESC')
             .all(projectId)
         : this.database.db.prepare('SELECT * FROM run ORDER BY started_at DESC').all()
-    ) as Array<{
-      id: string
-      project_id: string | null
-      chapter_no: number | null
-      agent_id: string
-      stage: string | null
-      model: string
-      status: string
-      started_at: string
-      ended_at: string | null
-      trace_id: string
-    }>
+    ) as RunRow[]
     return rows.map(rowToRun)
   }
 
@@ -246,6 +243,7 @@ export class TraceService {
           context_meta?: unknown
           stream?: boolean
           thinking?: unknown
+          purpose?: string
         }
       | undefined
     return {
@@ -256,13 +254,26 @@ export class TraceService {
       ...(meta?.context_meta !== undefined ? { context_meta: meta.context_meta } : {}),
       ...(meta?.stream !== undefined ? { stream: meta.stream } : {}),
       ...(meta?.thinking !== undefined ? { thinking: meta.thinking } : {}),
+      ...(meta?.purpose ? { purpose: meta.purpose } : {}),
     }
   }
 
-  report(runId: string): string {
+  detail(runId: string): TraceRunDetail {
     const run = this.getRun(runId)
     if (!run) throw new InkError('INK_PROJECT_NOT_FOUND', `run 不存在：${runId}`)
-    const events = this.events(runId)
+    const events = this.eventsFor(runId)
+    const requestIndex = events.findLastIndex(
+      (event) =>
+        event.kind === 'inject' && (event.payload as { kind?: string })?.kind === 'request',
+    )
+    const request = requestIndex >= 0 ? requestDetail(events.slice(0, requestIndex + 1)) : null
+    const response = responseDetail(events)
+    return { run, request, response, events }
+  }
+
+  report(runId: string): string {
+    const detail = this.detail(runId)
+    const { run, request, response, events } = detail
     const lines = [
       `# InkCube Run 报告`,
       '',
@@ -270,17 +281,95 @@ export class TraceService {
       `- traceId：${run.traceId}`,
       `- agent：${run.agentId}`,
       `- stage：${run.stage ?? '—'}`,
+      `- chapter：${run.chapterNo ?? '—'}`,
       `- model：${run.model}`,
       `- status：${run.status}`,
       `- startedAt：${run.startedAt}`,
       `- endedAt：${run.endedAt ?? '—'}`,
+      `- durationMs：${run.durationMs ?? '—'}`,
+      `- tokensIn：${run.tokensIn}`,
+      `- tokensOut：${run.tokensOut}`,
+      `- cacheHitTokens：${run.cacheHitTokens}`,
+      `- costCents：${run.costCents}`,
       `- events：${events.length}`,
       '',
-      '## 事件流',
-      '',
-      '| seq | at | kind | payload |',
-      '| --- | --- | --- | --- |',
     ]
+    if (request) {
+      lines.push(
+        '## 模型调用',
+        '',
+        `- purpose：${request.purpose ?? '—'}`,
+        `- model：${request.model ?? run.model}`,
+        `- temperature：${request.temperature ?? '—'}`,
+        `- maxOutputTokens：${request.maxOutputTokens ?? '—'}`,
+        `- stream：${request.stream === undefined ? '—' : String(request.stream)}`,
+        `- inputChars：${request.inputChars}`,
+        `- estimatedTokens：${request.estimatedTokens}`,
+        `- requestHash：${request.requestHash ?? '—'}`,
+        '',
+        '### 输入消息',
+        '',
+      )
+      for (const message of request.messages) {
+        lines.push(
+          `#### ${message.role}`,
+          '',
+          '~~~text',
+          message.content,
+          '~~~',
+          '',
+          `- chars：${message.chars} · estimatedTokens：${message.estimatedTokens}`,
+          '',
+        )
+      }
+      const meta = asRecord(request.contextMeta)
+      if (meta) {
+        const included = Array.isArray(meta.included) ? meta.included.length : 0
+        const dropped = Array.isArray(meta.dropped) ? meta.dropped.length : 0
+        const truncated = Array.isArray(meta.truncated) ? meta.truncated.length : 0
+        lines.push(
+          '### 上下文装配',
+          '',
+          `- included：${included}`,
+          `- dropped：${dropped}`,
+          `- truncated：${truncated}`,
+          '',
+        )
+      }
+    }
+    if (response) {
+      lines.push(
+        '### 输出',
+        '',
+        '~~~text',
+        response.text || '（空）',
+        '~~~',
+        '',
+        `- finishReason：${response.finishReason ?? '—'}`,
+        `- outputChars：${response.outputChars}`,
+        `- responseHash：${response.responseHash ?? '—'}`,
+      )
+      const usage = response.usage
+      if (usage) {
+        lines.push(
+          `- usage：prompt ${usage.promptTokens ?? '—'} / completion ${usage.completionTokens ?? '—'} / reasoning ${usage.reasoningTokens ?? '—'} / cached ${usage.cachedTokens ?? '—'}`,
+        )
+      }
+      if (response.reasoning) {
+        lines.push('', '#### 推理内容', '', '~~~text', response.reasoning, '~~~')
+      }
+      if (response.error) {
+        lines.push(
+          '',
+          '### 错误',
+          '',
+          `- message：${response.error.message}`,
+          `- code：${response.error.code ?? '—'}`,
+        )
+      }
+      lines.push('')
+    }
+    lines.push('## 事件流', '', '| seq | at | kind | payload |', '| --- | --- | --- | --- |')
     for (const event of events) {
       const payload = JSON.stringify(event.payload).replaceAll('|', '\\|').slice(0, 600)
       lines.push(`| ${event.seq} | ${event.at} | ${event.kind} | ${payload} |`)
@@ -375,11 +464,122 @@ export class TraceService {
   }
 }
 
+function requestDetail(events: TraceEvent[]): TraceRequestSnapshot {
+  const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
+  const payload = asRecord(requestEvent?.payload)
+  const messages: TraceMessageSnapshot[] = []
+  for (const event of events) {
+    if (
+      event.kind !== 'system' &&
+      event.kind !== 'user' &&
+      event.kind !== 'assistant' &&
+      event.kind !== 'tool'
+    ) {
+      continue
+    }
+    const content = asString(asRecord(event.payload)?.content)
+    if (!content) continue
+    messages.push({
+      role: event.kind,
+      content,
+      chars: content.length,
+      estimatedTokens: estimateTokens(content),
+    })
+  }
+  return {
+    messages,
+    ...(asString(payload?.model) ? { model: asString(payload?.model) } : {}),
+    ...(asNumber(payload?.temperature) !== undefined
+      ? { temperature: asNumber(payload?.temperature) }
+      : {}),
+    ...(asNumber(payload?.maxOutputTokens) !== undefined
+      ? { maxOutputTokens: asNumber(payload?.maxOutputTokens) }
+      : {}),
+    ...(typeof payload?.stream === 'boolean' ? { stream: payload.stream } : {}),
+    ...(payload?.thinking !== undefined ? { thinking: payload.thinking } : {}),
+    ...(asString(payload?.purpose) ? { purpose: asString(payload?.purpose) } : {}),
+    ...(payload?.context_meta !== undefined ? { contextMeta: payload.context_meta } : {}),
+    ...(asString(payload?.requestHash) ? { requestHash: asString(payload?.requestHash) } : {}),
+    inputChars: messages.reduce((sum, message) => sum + message.chars, 0),
+    estimatedTokens: messages.reduce((sum, message) => sum + message.estimatedTokens, 0),
+  }
+}
+
+function responseDetail(events: TraceEvent[]): TraceResponseSnapshot | null {
+  const assistant = events.filter((event) => event.kind === 'assistant').at(-1)
+  const error = events.filter((event) => event.kind === 'error').at(-1)
+  if (!assistant && !error) return null
+  const payload = asRecord(assistant?.payload)
+  const errorPayload = asRecord(error?.payload)
+  const text = asString(payload?.content)
+  const reasoning = asString(payload?.reasoning)
+  const finishReason = asString(payload?.finishReason)
+  const usage = usageDetail(payload?.usage)
+  return {
+    text,
+    reasoning,
+    ...(finishReason ? { finishReason } : {}),
+    responseHash: hash(JSON.stringify({ text, reasoning, finishReason })),
+    ...(usage ? { usage } : {}),
+    ...(errorPayload
+      ? {
+          error: {
+            message: asString(errorPayload.message) || '模型调用失败',
+            ...(asString(errorPayload.code) ? { code: asString(errorPayload.code) } : {}),
+            ...(errorPayload.details !== undefined ? { details: errorPayload.details } : {}),
+          },
+        }
+      : {}),
+    outputChars: text.length,
+    reasoningChars: reasoning.length,
+  }
+}
+
+function usageDetail(value: unknown): TraceResponseSnapshot['usage'] | undefined {
+  const usage = asRecord(value)
+  if (!usage) return undefined
+  const promptTokens = asNumber(usage.promptTokens)
+  const completionTokens = asNumber(usage.completionTokens)
+  const totalTokens = asNumber(usage.totalTokens)
+  const reasoningTokens = asNumber(usage.reasoningTokens)
+  const cachedTokens = asNumber(usage.cachedTokens)
+  if (
+    promptTokens === undefined &&
+    completionTokens === undefined &&
+    totalTokens === undefined &&
+    reasoningTokens === undefined &&
+    cachedTokens === undefined
+  ) {
+    return undefined
+  }
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
 function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function rowToRun(row: {
+interface RunRow {
   id: string
   project_id: string | null
   chapter_no: number | null
@@ -389,8 +589,16 @@ function rowToRun(row: {
   status: string
   started_at: string
   ended_at: string | null
+  tokens_in: number | null
+  tokens_out: number | null
+  cache_hit_tokens: number | null
+  cost_cents: number | null
   trace_id: string
-}): TraceRun {
+}
+
+function rowToRun(row: RunRow): TraceRun {
+  const started = Date.parse(row.started_at)
+  const ended = row.ended_at ? Date.parse(row.ended_at) : null
   return {
     id: row.id,
     projectId: row.project_id,
@@ -401,6 +609,14 @@ function rowToRun(row: {
     status: row.status,
     startedAt: row.started_at,
     endedAt: row.ended_at,
+    durationMs:
+      ended !== null && Number.isFinite(started) && Number.isFinite(ended)
+        ? Math.max(0, ended - started)
+        : null,
     traceId: row.trace_id,
+    tokensIn: row.tokens_in ?? 0,
+    tokensOut: row.tokens_out ?? 0,
+    cacheHitTokens: row.cache_hit_tokens ?? 0,
+    costCents: row.cost_cents ?? 0,
   }
 }
