@@ -51,6 +51,14 @@ function testRoots(): string[] {
   if (!raw) return []
   return raw
     .split(delimiter)
-    .map((item) => resolve(item.trim()))
+    .map((item) => {
+      const root = resolve(item.trim())
+      try {
+        // macOS 的 /var 是 /private/var 的符号链接；不 realpath 会把合法文件判成根外。
+        return realpathSync(root)
+      } catch {
+        return root
+      }
+    })
     .filter(Boolean)
 }

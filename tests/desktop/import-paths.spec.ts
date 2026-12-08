@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -20,6 +20,17 @@ describe('import path allowlist', () => {
     expect(allowlist.allow(picked)).toBe(picked)
     expect(allowlist.assertAllowed(picked)).toBe(picked)
     expect(() => allowlist.assertAllowed(other)).toThrow(InkError)
+  })
+
+  it.skipIf(process.platform === 'win32')('测试根目录是符号链接时按真实路径判断', () => {
+    const realRoot = tempProject()
+    const linkRoot = join(tempProject(), 'linked-root')
+    symlinkSync(realRoot, linkRoot)
+    const inside = join(realRoot, 'inside.txt')
+    writeFileSync(inside, 'inside', 'utf8')
+    process.env['INKCUBE_IMPORT_ROOTS'] = linkRoot
+    const allowlist = new ImportPathAllowlist()
+    expect(allowlist.assertAllowed(inside)).toBe(inside)
   })
 
   it('测试根目录内的路径允许预览，根外仍然拒绝', () => {
