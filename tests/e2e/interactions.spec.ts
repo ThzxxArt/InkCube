@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { InkBridge } from '@inkcube/contract'
 import { expect, test } from './fixtures'
 
 const STYLE_ACCENTS: Record<string, string> = {
@@ -267,6 +268,100 @@ test('轨迹台按状态与关键词筛选 run', async ({ page }) => {
   await page.locator('.n-base-select-option', { hasText: '失败' }).click()
   await expect(page.locator('.trace-run-card')).toHaveCount(1)
   await expect(page.locator('.trace-run-card')).toContainText('run-000002')
+})
+
+test('指挥台显示后台运行任务并可跟随章节', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 6,
+      stage: 'P7',
+      status: 'running',
+      message: '同步八类账本',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+  })
+  const live = page.locator('.command-live')
+  await expect(live).toContainText('第 6 章')
+  await expect(live).toContainText('P7')
+  await expect(live).toContainText('同步八类账本')
+  await live.getByRole('button', { name: '跟随到第 6 章' }).click()
+  await expect(page).toHaveURL(/\/manuscript\/6/)
+})
+
+test('指挥台评分图显示门槛并可跳到章节', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.score-chart')
+  await expect(page.locator('.score-threshold')).toContainText('门槛 120')
+  await expect(page.locator('.score-bar')).toHaveCount(4)
+  await page.locator('.score-bar').first().click()
+  await expect(page).toHaveURL(/\/manuscript\/1/)
+})
+
+test('稿件台草稿保存、章节导航与专注模式', async ({ page }) => {
+  // 关闭自动保存，确保“切章前落盘”由导航逻辑触发，而不是 800ms 防抖抢先保存。
+  await page.goto('/#/settings')
+  const autoSaveRow = page.locator('.switch-row', { hasText: '正文自动保存' })
+  await autoSaveRow.getByRole('switch').click()
+  await expect(autoSaveRow.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  const unique = '守卫测试：这一句在切换章节前必须保存。'
+  await page.locator('.ink-editor-content').click()
+  await page.keyboard.insertText(unique)
+  await expect(page.locator('.editor-footer')).toContainText('未保存')
+  await expect(page.locator('.manuscript-save-tag')).toContainText('未保存')
+  await expect(page.locator('.word-target')).toContainText('目标 2600–3400')
+  await expect(page.locator('.word-target')).toContainText('低于目标')
+
+  await page.getByRole('button', { name: '下一章' }).click()
+  await expect(page).toHaveURL(/\/manuscript\/5/)
+  await expect(page.locator('.manuscript-save-tag')).toContainText('已保存')
+  const savedBeforeSwitch = await page.evaluate(async () => {
+    const ink = (globalThis as unknown as { ink: InkBridge }).ink
+    return (await ink.chapter.read('demo-wugang', 4)).text
+  })
+  expect(savedBeforeSwitch).toContain(unique)
+
+  await page.getByRole('button', { name: '上一章' }).click()
+  await expect(page).toHaveURL(/\/manuscript\/4/)
+  await page.locator('.ink-editor-content').click()
+  const second = 'Ctrl+S 测试：这一句必须立即保存。'
+  await page.keyboard.insertText(second)
+  await expect(page.locator('.editor-footer')).toContainText('未保存')
+  await page.keyboard.press('Control+S')
+  await expect(page.locator('.editor-footer')).toContainText('已保存')
+  const savedByShortcut = await page.evaluate(async () => {
+    const ink = (globalThis as unknown as { ink: InkBridge }).ink
+    return (await ink.chapter.read('demo-wugang', 4)).text
+  })
+  expect(savedByShortcut).toContain(second)
+
+  await page.getByRole('button', { name: '专注写作' }).click()
+  await expect(page.locator('.manuscript-page')).toHaveClass(/manuscript-focus/)
+  await expect(page.locator('.manuscript-left')).toBeHidden()
+  await page.getByRole('button', { name: '退出专注' }).click()
+  await expect(page.locator('.manuscript-left')).toBeVisible()
+})
+
+test('归档后单章流水线自动切到下一章', async ({ page }) => {
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as { __setPipelineStage?: (value: string) => void }
+    state.__setPipelineStage?.('P9')
+    location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.pipeline-board')
+  await expect(page.locator('.pipeline-board')).toContainText('阶段 P9')
+  await page.getByRole('button', { name: '通过 G-C' }).click()
+  await page.getByRole('button', { name: '归档并结束' }).click()
+  await expect(page.locator('.pipeline-board .n-input-number input')).toHaveValue('5')
+  await expect(page.locator('.pipeline-board')).toContainText('已切换到第 5 章')
 })
 
 test('命令面板搜索并跳转到章节', async ({ page }) => {

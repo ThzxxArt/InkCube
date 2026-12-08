@@ -112,6 +112,10 @@ export const test = base.extend({
       let pipelineStage = 'P4'
       let checkpointPending = true
       let blueprintPending = false
+      ;(window as unknown as { __setPipelineStage?: (value: string) => void }).__setPipelineStage =
+        (value: string) => {
+          pipelineStage = value
+        }
       const stylePluginDefs = [
         {
           id: 'cold-suspense',
@@ -691,10 +695,13 @@ export const test = base.extend({
         },
         chapter: {
           read: async (projectId: string, no: number) => chapter(projectId, no),
-          saveDraft: async (projectId: string, no: number, text: string) => ({
-            ...chapter(projectId, no),
-            text,
-          }),
+          saveDraft: async (projectId: string, no: number, text: string) => {
+            chapterTexts.set(`${projectId}:${no}`, text)
+            return {
+              ...chapter(projectId, no),
+              text,
+            }
+          },
           generate: async (_projectId: string, no: number) => ({
             chapterNo: no,
             score: 128,

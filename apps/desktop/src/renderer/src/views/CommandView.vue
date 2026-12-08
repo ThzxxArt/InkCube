@@ -8,6 +8,7 @@ import type {
   ForeshadowLedgerRow,
   ModelActivity,
   QualityRow,
+  RuntimeOperation,
 } from '@inkcube/contract'
 import GateStrip from '@/components/GateStrip.vue'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
@@ -17,17 +18,20 @@ import PipelineBoard from '@/components/PipelineBoard.vue'
 import PluginSlot from '@/components/PluginSlot.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
+import { useRuntimeStore } from '@/stores/runtime'
 import { useSyncStore } from '@/stores/sync'
 import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
 const store = useProjectStore()
+const runtimeStore = useRuntimeStore()
 const sync = useSyncStore()
 const pluginStore = usePluginStore()
 const router = useRouter()
 const route = useRoute()
 const widgets = computed(() => pluginStore.forSlot('command.widget'))
 const nightOpen = ref(false)
+const cancellingOperation = ref(false)
 const blueprintLoading = ref(false)
 const blueprintProgress = ref('')
 const blueprintResult = ref('')
@@ -73,6 +77,77 @@ const averageRecent = computed(() => {
   )
 })
 const totalWords = computed(() => store.detail?.totalWords ?? 0)
+const minScore = computed(() => store.detail?.minScore ?? 120)
+const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
+const runningEvent = computed(
+  () =>
+    Object.values(sync.pipelineByChapter)
+      .filter((event) => event.projectId === projectId.value && event.status === 'running')
+      .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))[0] ?? null,
+)
+const commandOperation = computed<RuntimeOperation | null>(() => {
+  if (activeOperation.value) return activeOperation.value
+  const event = runningEvent.value
+  if (!event) return null
+  const blueprint = event.operation === 'blueprint'
+  return {
+    key: blueprint
+      ? `blueprint:${projectId.value}`
+      : event.operation === 'nightrun'
+        ? `nightrun:${projectId.value}`
+        : `chapter:${projectId.value}:${event.chapterNo}`,
+    projectId: projectId.value,
+    kind: blueprint ? 'blueprint' : event.operation === 'nightrun' ? 'nightrun' : 'chapter',
+    label: blueprint ? '蓝图生成' : event.operation === 'nightrun' ? '夜航' : '章节生成',
+    ...(event.chapterNo ? { chapterNo: event.chapterNo } : {}),
+    startedAt: event.at,
+  }
+})
+const operationProgress = computed(() => {
+  const operation = commandOperation.value
+  if (!operation || operation.chapterNo === undefined) return null
+  return sync.progressFor(projectId.value, operation.chapterNo)
+})
+const commandOperationLabel = computed(() => {
+  const operation = commandOperation.value
+  if (!operation) return ''
+  const chapter = operation.chapterNo ? ` · 第 ${operation.chapterNo} 章` : ''
+  const progress = operationProgress.value
+  return `${operation.label}${chapter}${
+    progress?.stage ? ` · ${progress.stage}` : ''
+  }${progress?.message ? ` · ${progress.message}` : ' · 后台运行'}`
+})
+const canFollowOperation = computed(
+  () =>
+    commandOperation.value?.kind === 'chapter' ||
+    (commandOperation.value?.kind === 'stage' && commandOperation.value.chapterNo !== undefined),
+)
+
+async function cancelOperation(): Promise<void> {
+  const operation = commandOperation.value
+  if (!operation || cancellingOperation.value) return
+  cancellingOperation.value = true
+  try {
+    await runtimeStore.cancel(operation.key)
+    message.info('已请求中止：当前阶段完成后停下；再点一次可强制中止')
+    await runtimeStore.refresh(true)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    cancellingOperation.value = false
+  }
+}
+
+function followOperation(): void {
+  const operation = commandOperation.value
+  if (!operation?.chapterNo) return
+  void router.push(`/p/${projectId.value}/manuscript/${operation.chapterNo}`)
+}
+
+function openChapter(chapterNo: number): void {
+  if (!projectId.value) return
+  void router.push(`/p/${projectId.value}/manuscript/${chapterNo}`)
+}
 
 async function loadData(): Promise<void> {
   if (!window.ink || !projectId.value) return
@@ -112,6 +187,11 @@ async function generateBlueprint(): Promise<void> {
 
 async function regenerateBlueprint(): Promise<void> {
   await runBlueprintGeneration(true)
+}
+
+async function generateOrRegenerate(): Promise<void> {
+  if (blueprintGate.value?.exists) await regenerateBlueprint()
+  else await generateBlueprint()
 }
 
 async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
@@ -171,6 +251,7 @@ async function openBlueprint(): Promise<void> {
 }
 
 async function saveAndRegenerate(): Promise<void> {
+  if (operationBusy.value) return
   await saveBlueprint()
   if (blueprintError.value) return
   await regenerateBlueprint()
@@ -178,7 +259,7 @@ async function saveAndRegenerate(): Promise<void> {
 }
 
 async function saveBlueprint(): Promise<void> {
-  if (!window.ink || !projectId.value || blueprintSaving.value) return
+  if (!window.ink || !projectId.value || blueprintSaving.value || operationBusy.value) return
   blueprintSaving.value = true
   blueprintError.value = ''
   try {
@@ -256,15 +337,58 @@ watch(
         <n-button v-if="blueprintGate?.exists" secondary @click="openBlueprint"
           >查看/编辑蓝图</n-button
         >
-        <n-button secondary :loading="blueprintLoading" @click="generateBlueprint"
-          >生成蓝图</n-button
+        <n-button
+          secondary
+          :loading="blueprintLoading"
+          :disabled="operationBusy"
+          @click="generateOrRegenerate"
+          >{{ blueprintGate?.exists ? '重生成蓝图' : '生成蓝图' }}</n-button
         >
-        <n-button v-if="blueprintLoading" type="warning" secondary @click="cancelBlueprint"
+        <n-button
+          v-if="blueprintLoading"
+          type="warning"
+          secondary
+          data-allow-busy
+          @click="cancelBlueprint"
           >中止蓝图</n-button
         >
         <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>
     </header>
+
+    <section v-if="commandOperation" class="panel command-live">
+      <div class="command-live-main">
+        <span
+          class="pipeline-live-dot"
+          :class="{ running: operationProgress?.status === 'running' }"
+        />
+        <div>
+          <strong>{{ commandOperationLabel }}</strong>
+          <span class="ink-muted">
+            {{ commandOperation.startedAt.slice(11, 19) }} 开始 · 项目写锁已持有，其他章节仍可查看
+          </span>
+        </div>
+      </div>
+      <div class="page-actions">
+        <n-button
+          v-if="canFollowOperation"
+          size="small"
+          secondary
+          data-allow-busy
+          @click="followOperation"
+          >跟随到第 {{ commandOperation.chapterNo }} 章</n-button
+        >
+        <n-button
+          size="small"
+          type="warning"
+          secondary
+          data-allow-busy
+          :loading="cancellingOperation"
+          @click="cancelOperation"
+          >中止任务</n-button
+        >
+      </div>
+    </section>
 
     <section v-if="blueprintGate?.pending" class="panel checkpoint-banner gb-banner">
       <div>
@@ -272,11 +396,19 @@ watch(
         <span class="ink-muted">蓝图已生成；接受前 P1 世界规则与 P2 章卡门控不可提交。</span>
       </div>
       <div class="page-actions">
-        <n-button secondary @click="openBlueprint">就地编辑</n-button>
-        <n-button secondary :loading="blueprintLoading" @click="regenerateBlueprint"
+        <n-button secondary :disabled="operationBusy" @click="openBlueprint">就地编辑</n-button>
+        <n-button
+          secondary
+          :loading="blueprintLoading"
+          :disabled="operationBusy"
+          @click="regenerateBlueprint"
           >保留修改重生成</n-button
         >
-        <n-button type="primary" :loading="confirmingBlueprint" @click="acceptBlueprint"
+        <n-button
+          type="primary"
+          :loading="confirmingBlueprint"
+          :disabled="operationBusy"
+          @click="acceptBlueprint"
           >接受蓝图</n-button
         >
       </div>
@@ -323,21 +455,49 @@ watch(
       <section class="panel">
         <div class="panel-head">
           <h2>最近 10 章评分</h2>
-          <span class="ink-muted">均分 {{ averageRecent ?? '—' }}</span>
+          <div class="page-actions">
+            <span class="ink-muted">均分 {{ averageRecent ?? '—' }}</span>
+            <n-button size="tiny" text @click="router.push(`/p/${projectId}/quality`)"
+              >质量台</n-button
+            >
+          </div>
         </div>
         <div
           v-if="recentScores.length"
-          class="bar-chart"
+          class="score-chart"
           role="img"
           aria-label="最近 10 章评分柱状图"
         >
-          <div
-            v-for="item in recentScores"
-            :key="item.chapterNo"
-            class="bar"
-            :style="{ height: `${(item.score / maxScore) * 100}%` }"
-            :title="`第 ${item.chapterNo} 章：${item.score}`"
-          />
+          <div class="score-plot">
+            <div
+              class="score-threshold"
+              :style="{ bottom: `${(minScore / maxScore) * 100}%` }"
+              :title="`评分门槛 ${minScore}`"
+            >
+              <span>门槛 {{ minScore }}</span>
+            </div>
+            <button
+              v-for="item in recentScores"
+              :key="item.chapterNo"
+              type="button"
+              class="score-bar"
+              :style="{ height: `${(item.score / maxScore) * 100}%` }"
+              :title="`第 ${item.chapterNo} 章：${item.score} 分 · ${item.words} 字`"
+              @click="openChapter(item.chapterNo)"
+            >
+              <span>{{ item.score }}</span>
+            </button>
+          </div>
+          <div class="score-axis">
+            <button
+              v-for="item in recentScores"
+              :key="item.chapterNo"
+              type="button"
+              @click="openChapter(item.chapterNo)"
+            >
+              {{ item.chapterNo }}
+            </button>
+          </div>
         </div>
         <div v-else class="empty-panel">尚无已评分章节；完成 P4 评审后出现柱状图。</div>
       </section>
@@ -399,10 +559,15 @@ watch(
         <n-button
           secondary
           :loading="blueprintLoading || blueprintSaving"
+          :disabled="operationBusy"
           @click="saveAndRegenerate"
           >保存并保留修改重生成</n-button
         >
-        <n-button type="primary" :loading="blueprintSaving" @click="saveBlueprint"
+        <n-button
+          type="primary"
+          :loading="blueprintSaving"
+          :disabled="operationBusy"
+          @click="saveBlueprint"
           >保存蓝图</n-button
         >
       </div>

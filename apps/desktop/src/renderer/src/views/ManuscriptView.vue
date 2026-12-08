@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
   ChapterArchiveComparison,
@@ -30,10 +30,12 @@ import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
+import { useUiStore } from '@/stores/ui'
 
 const message = useMessage()
 const route = useRoute()
 const router = useRouter()
+const ui = useUiStore()
 const projectStore = useProjectStore()
 const runtimeStore = useRuntimeStore()
 const chapterStore = useChapterStore()
@@ -46,12 +48,28 @@ const chapterNo = computed(() => Number(route.params.chapterNo ?? 1))
 const text = ref('')
 const plan = ref<ChapterPlanInput | null>(null)
 const chapterRows = ref<Array<{ chapterNo: number; title: string; status: string }>>([])
-const chapterOptions = computed(() =>
-  chapterRows.value.map((row) => ({
-    label: `第${row.chapterNo}章 ${row.title}${row.status === 'done' ? ' · 已归档' : ''}`,
-    value: row.chapterNo,
-  })),
-)
+const chapterOptions = computed(() => {
+  const map = new Map<number, { label: string; value: number }>()
+  for (const row of chapterRows.value) {
+    map.set(row.chapterNo, {
+      label: `第${row.chapterNo}章 ${row.title}${row.status === 'done' ? ' · 已归档' : ''}`,
+      value: row.chapterNo,
+    })
+  }
+  if (!map.has(chapterNo.value)) {
+    map.set(chapterNo.value, {
+      label: `第${chapterNo.value}章 当前章${
+        chapterStore.current?.status === 'done' ? ' · 已归档' : ''
+      }`,
+      value: chapterNo.value,
+    })
+  }
+  const next = Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1)
+  if (next <= (projectStore.activeProject?.totalChapters ?? next) && !map.has(next)) {
+    map.set(next, { label: `第${next}章 下一章`, value: next })
+  }
+  return [...map.values()].sort((left, right) => left.value - right.value)
+})
 const issues = ref<ChapterIssue[]>([])
 const comparison = ref<ChapterArchiveComparison | null>(null)
 const involved = ref<WorldEntity[]>([])
@@ -173,6 +191,69 @@ const hook = computed(() => plan.value?.hook ?? '')
 const canEdit = computed(
   () => !isDone.value && !generating.value && !pipelineRunning.value && !projectOperationBusy.value,
 )
+const dirty = computed(() => text.value !== (chapterStore.current?.text ?? ''))
+const targetProgress = computed(() => {
+  const max = Math.max(1, targetMax.value)
+  return Math.min(100, Math.round((chars.value / max) * 100))
+})
+const targetMinPercent = computed(() =>
+  Math.min(100, Math.round((targetMin.value / Math.max(1, targetMax.value)) * 100)),
+)
+const targetState = computed(() => {
+  if (chars.value === 0) return 'idle'
+  if (chars.value < targetMin.value) return 'under'
+  if (chars.value > targetMax.value) return 'over'
+  return 'ok'
+})
+const targetMessage = computed(() => {
+  if (chars.value < targetMin.value) return `低于目标 ${targetMin.value - chars.value} 字`
+  if (chars.value > targetMax.value) return `超出目标 ${chars.value - targetMax.value} 字`
+  return '在目标区间内'
+})
+const focusMode = ref(false)
+let drawerBeforeFocus: boolean | null = null
+const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
+const operationNotice = computed(() => {
+  const operation = activeOperation.value
+  if (!operation) {
+    if (generating.value) return '流程运行中：AI 正在生成本章；正文暂时只读。'
+    if (pipelineRunning.value) {
+      const progress = currentStageProgress.value
+      return `流程运行中：第 ${chapterNo.value} 章 ${progress?.stage ?? ''}${
+        progress?.message ? ` · ${progress.message}` : ''
+      }；正文暂时只读。`
+    }
+    if (stageBusy.value) return `流程运行中：${stageMessage.value || '阶段任务'}；正文暂时只读。`
+    return ''
+  }
+  if (operation.kind === 'nightrun') return '夜航正在后台运行；本书正文暂时只读。'
+  if (operation.kind === 'blueprint') return '蓝图正在生成；本书正文暂时只读。'
+  if (operation.chapterNo === chapterNo.value) {
+    return `流程运行中：第 ${operation.chapterNo} 章正在${operation.label}；本章正文暂时只读。`
+  }
+  if (operation.chapterNo) {
+    return `第 ${operation.chapterNo} 章正在${operation.label}；本章仍可编辑与保存。`
+  }
+  return `${operation.label}正在运行；本书正文暂时只读。`
+})
+const remoteNotice = computed(() => {
+  const event = remotePipeline.value
+  if (event) {
+    return `第 ${event.chapterNo} 章正在生成 · ${event.stage}${event.message ? ` · ${event.message}` : ''}`
+  }
+  return operationNotice.value
+})
+const remoteFollowChapter = computed(() => {
+  if (remotePipeline.value) return remotePipeline.value.chapterNo
+  const operation = activeOperation.value
+  return operation?.chapterNo && operation.chapterNo !== chapterNo.value
+    ? operation.chapterNo
+    : null
+})
+const previousChapter = computed(() => Math.max(1, chapterNo.value - 1))
+const nextChapter = computed(() =>
+  Math.min(projectStore.activeProject?.totalChapters ?? chapterNo.value, chapterNo.value + 1),
+)
 let autosave: ReturnType<typeof setTimeout> | undefined
 let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0
@@ -206,8 +287,15 @@ async function refreshAncillary(): Promise<void> {
   await loadRevisions()
 }
 
-function goChapter(target: number): void {
+async function goChapter(target: number): Promise<void> {
   if (!projectId.value || target === chapterNo.value) return
+  if (dirty.value && canEdit.value) {
+    const saved = await save()
+    if (!saved) {
+      message.error('保存失败，已取消章节切换；请重试或先复制正文')
+      return
+    }
+  }
   void router.push(`/p/${projectId.value}/manuscript/${target}`)
 }
 
@@ -224,9 +312,13 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   const saved = await chapterStore.save(targetProject, saveChapterNo, text.value)
   if (saved && projectId.value === targetProject) {
     saveState.value = 'saved'
-    await loadRevisions(saveChapterNo)
-    if (window.ink) {
-      comparison.value = await window.ink.chapter.compare(targetProject, saveChapterNo)
+    try {
+      await loadRevisions(saveChapterNo)
+      if (window.ink) {
+        comparison.value = await window.ink.chapter.compare(targetProject, saveChapterNo)
+      }
+    } catch {
+      // 草稿已经落盘；版本列表/diff 读取失败不应该把保存误报为失败。
     }
   } else if (!saved) {
     saveState.value = 'error'
@@ -234,8 +326,34 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   }
 }
 
-async function save(): Promise<void> {
+async function save(): Promise<boolean> {
   await saveChapter(chapterNo.value)
+  return saveState.value !== 'error'
+}
+
+async function saveWithFeedback(): Promise<void> {
+  if (isDone.value) {
+    message.info('已归档章只读；请先重开')
+    return
+  }
+  if (!canEdit.value) {
+    message.warning('当前章节正在运行或只读；请等待完成后再保存')
+    return
+  }
+  const saved = await save()
+  if (saved) message.success('草稿已保存')
+  else message.error(saveError.value || '保存失败')
+}
+
+function toggleFocusMode(): void {
+  focusMode.value = !focusMode.value
+  if (focusMode.value) {
+    drawerBeforeFocus = ui.drawerOpen
+    ui.drawerOpen = false
+  } else if (drawerBeforeFocus !== null) {
+    ui.drawerOpen = drawerBeforeFocus
+    drawerBeforeFocus = null
+  }
 }
 
 async function saveIfDirty(): Promise<boolean> {
@@ -401,7 +519,14 @@ function openExempt(issue: ChapterIssue): void {
 }
 
 async function confirmExempt(): Promise<void> {
-  if (!window.ink || !projectId.value || !exemptTarget.value || exempting.value) return
+  if (
+    !window.ink ||
+    !projectId.value ||
+    !exemptTarget.value ||
+    exempting.value ||
+    operationBusy.value
+  )
+    return
   if (exemptReason.value.trim().length < 10) {
     message.warning('豁免理由至少 10 个字')
     return
@@ -433,7 +558,14 @@ function openSnapshot(): void {
 }
 
 async function saveSnapshot(): Promise<void> {
-  if (!window.ink || !projectId.value || !selectedRevision.value || snapshotBusy.value) return
+  if (
+    !window.ink ||
+    !projectId.value ||
+    !selectedRevision.value ||
+    snapshotBusy.value ||
+    operationBusy.value
+  )
+    return
   snapshotBusy.value = true
   try {
     const file = await window.ink.chapter.snapshot(
@@ -452,7 +584,7 @@ async function saveSnapshot(): Promise<void> {
 }
 
 async function acceptSuggestion(): Promise<void> {
-  if (!projectId.value || !window.ink || suggestionApplying.value) return
+  if (!projectId.value || !window.ink || suggestionApplying.value || operationBusy.value) return
   if (acceptedChanges.value === 0) {
     message.warning('至少接受一个修改段落，或全部拒绝')
     return
@@ -484,7 +616,7 @@ function rejectSuggestion(): void {
 }
 
 async function confirmReject(): Promise<void> {
-  if (!window.ink || !projectId.value || rejecting.value) return
+  if (!window.ink || !projectId.value || rejecting.value || operationBusy.value) return
   if (rejectReason.value.trim().length < 5) {
     message.warning('拒绝理由至少 5 个字')
     return
@@ -634,7 +766,7 @@ async function cancelGeneration(): Promise<void> {
 }
 
 async function confirmReopen(): Promise<void> {
-  if (!window.ink || !projectId.value || reopening.value) return
+  if (!window.ink || !projectId.value || reopening.value || operationBusy.value) return
   if (reopenReason.value.trim().length < 5) {
     message.warning('重开原因至少 5 个字')
     return
@@ -667,8 +799,21 @@ function focusGateQuery(): void {
   if (target) locateIssue(target)
 }
 
+/** review=1 只是“进入后立即评审一次”的一次性触发器，消费后从 URL 移除，避免刷新重复调用。 */
+function consumeReviewQuery(): void {
+  if (route.query.review !== '1') return
+  const query = { ...route.query }
+  delete query.review
+  void router.replace({ query })
+}
+
 function onShortcut(event: KeyboardEvent): void {
   if (!(event.ctrlKey || event.metaKey)) return
+  if (event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    void saveWithFeedback()
+    return
+  }
   if (event.key === 'Enter') {
     event.preventDefault()
     void submit()
@@ -727,7 +872,10 @@ onMounted(async () => {
   ready.value = true
   await nextTick()
   focusGateQuery()
-  if (route.query.review === '1' && !isDone.value) void review()
+  if (route.query.review === '1' && !isDone.value) {
+    void review()
+    consumeReviewQuery()
+  }
 })
 
 watch(
@@ -801,7 +949,10 @@ watch(
 watch(
   () => route.query.review,
   (value) => {
-    if (value === '1' && ready.value && !isDone.value) void review()
+    if (value === '1' && ready.value && !isDone.value) {
+      void review()
+      consumeReviewQuery()
+    }
   },
 )
 
@@ -815,6 +966,20 @@ watch(text, () => {
   }
   if (autosave) clearTimeout(autosave)
   autosave = setTimeout(flushAutosave, 800)
+})
+
+onBeforeRouteLeave(async () => {
+  if (!ready.value || !projectId.value || !dirty.value) return true
+  if (!canEdit.value) {
+    message.warning('正文还有未保存修改，且当前项目正在运行；请等待完成或先复制正文')
+    return false
+  }
+  const saved = await save()
+  if (!saved) {
+    message.error('保存失败，已阻止离开当前章；请重试或先复制正文')
+    return false
+  }
+  return true
 })
 
 onBeforeUnmount(() => {
@@ -831,7 +996,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="page manuscript-page">
+  <section class="page manuscript-page" :class="{ 'manuscript-focus': focusMode }">
     <header class="page-header">
       <div>
         <p class="eyebrow">Manuscript · 第 {{ chapterNo }} 章</p>
@@ -845,6 +1010,13 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="page-actions">
+        <n-button
+          size="small"
+          secondary
+          :disabled="chapterNo <= 1"
+          @click="goChapter(previousChapter)"
+          >上一章</n-button
+        >
         <n-select
           :value="chapterNo"
           :options="chapterOptions"
@@ -854,8 +1026,23 @@ onBeforeUnmount(() => {
           placeholder="选择章节"
           @update:value="goChapter"
         />
-        <n-tag :bordered="false" type="warning"
+        <n-button
+          size="small"
+          secondary
+          :disabled="chapterNo >= (projectStore.activeProject?.totalChapters ?? chapterNo)"
+          @click="goChapter(nextChapter)"
+          >下一章</n-button
+        >
+        <n-tag :bordered="false" :type="targetState === 'ok' ? 'success' : 'warning'"
           >{{ chars }} 字 / {{ targetMin }}–{{ targetMax }}</n-tag
+        >
+        <n-tag
+          class="manuscript-save-tag"
+          :bordered="false"
+          :type="isDone ? 'default' : dirty ? 'warning' : 'success'"
+          >{{
+            isDone ? '已归档' : saveState === 'saving' ? '保存中' : dirty ? '未保存' : '已保存'
+          }}</n-tag
         >
         <n-select
           v-model:value="selectedRevision"
@@ -865,14 +1052,19 @@ onBeforeUnmount(() => {
           placeholder="版本"
         />
         <n-button secondary :loading="revisionBusy" @click="openRevision">查看版本</n-button>
-        <n-button secondary @click="openSnapshot">另存快照</n-button>
+        <n-button secondary :disabled="operationBusy" @click="openSnapshot">另存快照</n-button>
+        <n-button secondary @click="toggleFocusMode">{{
+          focusMode ? '退出专注' : '专注写作'
+        }}</n-button>
         <n-button secondary @click="showDiff = !showDiff">{{
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
         <n-button v-if="isDone" type="warning" secondary @click="showReopen = true"
           >重开（P3）</n-button
         >
-        <n-button v-else :loading="saveState === 'saving'" @click="save">保存草稿</n-button>
+        <n-button v-else :loading="saveState === 'saving'" :disabled="!canEdit" @click="save"
+          >保存草稿</n-button
+        >
         <n-button
           v-if="!isDone"
           :disabled="operationBusy"
@@ -894,17 +1086,28 @@ onBeforeUnmount(() => {
         >
       </div>
     </header>
-    <div v-if="remotePipeline" class="remote-stage-banner">
-      <span class="remote-stage-dot" />
-      <span
-        >第 {{ remotePipeline.chapterNo }} 章正在生成 · {{ remotePipeline.stage }}
-        {{ remotePipeline.message ?? '' }}</span
-      >
+
+    <div class="word-target" :class="`is-${targetState}`">
+      <div class="word-target-meta">
+        <strong>{{ chars }} 字</strong>
+        <span>目标 {{ targetMin }}–{{ targetMax }} 字</span>
+        <span class="word-target-state">{{ targetMessage }}</span>
+      </div>
+      <div class="word-target-bar">
+        <i :style="{ width: `${targetProgress}%` }" />
+        <b :style="{ left: `${targetMinPercent}%` }" />
+      </div>
+    </div>
+
+    <div v-if="remoteNotice" class="remote-stage-banner">
+      <span class="remote-stage-dot" :class="{ idle: !remotePipeline }" />
+      <span>{{ remoteNotice }}</span>
       <n-button
+        v-if="remoteFollowChapter && remoteFollowChapter !== chapterNo"
         size="tiny"
         secondary
-        @click="router.push(`/p/${projectId}/manuscript/${remotePipeline.chapterNo}`)"
-        >跟随</n-button
+        @click="goChapter(remoteFollowChapter)"
+        >跟随第 {{ remoteFollowChapter }} 章</n-button
       >
     </div>
     <ModelActivity
@@ -923,9 +1126,6 @@ onBeforeUnmount(() => {
     />
     <p v-else-if="generationProgress" class="panel-note generation-progress">
       {{ generationProgress }}
-    </p>
-    <p v-if="operationBusy" class="panel-note">
-      流程运行中：正文暂时只读，完成或中止后才能提交其他阶段。
     </p>
     <div class="stage-toolbar panel">
       <n-button
@@ -1020,7 +1220,7 @@ onBeforeUnmount(() => {
           @blur="flushAutosave"
         />
         <div class="editor-footer">
-          <span>引擎口径 {{ chars }} 字</span>
+          <span>引擎口径 {{ chars }} 字 · {{ targetMessage }}</span>
           <span :class="{ 'ink-danger': saveState === 'error' }" class="ink-muted">
             {{
               isDone
@@ -1029,8 +1229,13 @@ onBeforeUnmount(() => {
                   ? '保存中…'
                   : saveState === 'error'
                     ? `保存失败：${saveError}`
-                    : '已保存'
+                    : dirty
+                      ? settingsStore.appSettings.autoSave
+                        ? '未保存 · 自动保存中'
+                        : '未保存'
+                      : '已保存'
             }}
+            · Ctrl+S
           </span>
         </div>
       </div>
@@ -1126,7 +1331,13 @@ onBeforeUnmount(() => {
       <p class="panel-note">快照写入 `snapshots/`，不参与门控，也不会覆盖当前草稿。</p>
       <div class="page-actions wrap">
         <n-button @click="showSnapshot = false">取消</n-button>
-        <n-button type="primary" :loading="snapshotBusy" @click="saveSnapshot">保存快照</n-button>
+        <n-button
+          type="primary"
+          :loading="snapshotBusy"
+          :disabled="operationBusy"
+          @click="saveSnapshot"
+          >保存快照</n-button
+        >
       </div>
     </n-modal>
 
@@ -1159,11 +1370,11 @@ onBeforeUnmount(() => {
         </article>
       </div>
       <div class="page-actions wrap">
-        <n-button @click="rejectSuggestion">全部拒绝</n-button>
+        <n-button :disabled="operationBusy" @click="rejectSuggestion">全部拒绝</n-button>
         <n-button
           type="primary"
           :loading="suggestionApplying"
-          :disabled="acceptedChanges === 0"
+          :disabled="acceptedChanges === 0 || operationBusy"
           @click="acceptSuggestion"
           >接受所选（{{ acceptedChanges }} 段）</n-button
         >
@@ -1211,7 +1422,13 @@ onBeforeUnmount(() => {
       </label>
       <div class="page-actions wrap">
         <n-button @click="showReopen = false">取消</n-button>
-        <n-button type="warning" :loading="reopening" @click="confirmReopen">确认重开</n-button>
+        <n-button
+          type="warning"
+          :loading="reopening"
+          :disabled="operationBusy"
+          @click="confirmReopen"
+          >确认重开</n-button
+        >
       </div>
     </n-modal>
 
@@ -1229,7 +1446,9 @@ onBeforeUnmount(() => {
       </label>
       <div class="page-actions wrap">
         <n-button @click="showReject = false">取消</n-button>
-        <n-button type="error" :loading="rejecting" @click="confirmReject">确认拒绝</n-button>
+        <n-button type="error" :loading="rejecting" :disabled="operationBusy" @click="confirmReject"
+          >确认拒绝</n-button
+        >
       </div>
     </n-modal>
 
@@ -1253,7 +1472,13 @@ onBeforeUnmount(() => {
       </label>
       <div class="page-actions wrap">
         <n-button @click="showExempt = false">取消</n-button>
-        <n-button type="warning" :loading="exempting" @click="confirmExempt">记录豁免</n-button>
+        <n-button
+          type="warning"
+          :loading="exempting"
+          :disabled="operationBusy"
+          @click="confirmExempt"
+          >记录豁免</n-button
+        >
       </div>
     </n-modal>
   </section>

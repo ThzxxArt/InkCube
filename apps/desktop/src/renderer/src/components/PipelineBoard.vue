@@ -44,6 +44,20 @@ const liveProgress = computed(() =>
 )
 const liveStage = computed(() => liveProgress.value?.stage ?? stage.value)
 const operationBusy = computed(() => sync.isBusy(props.projectId))
+const projectRunning = computed(
+  () =>
+    Object.values(sync.pipelineByChapter)
+      .filter((event) => event.projectId === props.projectId && event.status === 'running')
+      .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))[0] ?? null,
+)
+const remoteLive = computed(() =>
+  projectRunning.value && projectRunning.value.chapterNo !== chapterNo.value
+    ? projectRunning.value
+    : null,
+)
+const actionsDisabled = computed(
+  () => Boolean(busy.value) || Boolean(checkpoint.value?.pending) || operationBusy.value,
+)
 const liveStatuses = computed(() => expandStageStatuses(liveProgress.value))
 const liveStatusLabel = computed(() => {
   const status = liveProgress.value?.status
@@ -167,9 +181,15 @@ async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'
       await load()
       return
     } else {
+      const archivedChapter = chapterNo.value
       const result = await window.ink.chapter.finalize(props.projectId, chapterNo.value, {})
       gateStore.applyReport(result.report)
-      note.value = `P8 定稿并归档 · ${result.receipt.committedAt}`
+      await advanceAfterArchive()
+      note.value = `第 ${archivedChapter} 章 P8 定稿并归档 · ${result.receipt.committedAt}${
+        chapterNo.value !== archivedChapter ? ` · 已切换到第 ${chapterNo.value} 章` : ''
+      }`
+      message.success(note.value)
+      return
     }
     message.success(note.value)
     await load()
@@ -240,14 +260,39 @@ async function archive(): Promise<void> {
   busy.value = true
   try {
     const receipt = await window.ink.pipeline.archive(props.projectId, chapterNo.value)
-    await load()
-    note.value = `归档 committed · ${receipt.committedAt}`
+    const archivedChapter = chapterNo.value
+    await advanceAfterArchive()
+    note.value = `第 ${archivedChapter} 章归档 committed · ${receipt.committedAt}${
+      chapterNo.value !== archivedChapter ? ` · 已切换到第 ${chapterNo.value} 章` : ''
+    }`
     message.success('本章已归档')
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     busy.value = false
   }
+}
+
+/** 归档后自动切到下一章；全书完成时停在当前章并提示。 */
+async function advanceAfterArchive(): Promise<void> {
+  const next = Math.min(props.totalChapters, chapterNo.value + 1)
+  if (next <= chapterNo.value) {
+    await load()
+    note.value = `目标章数 ${props.totalChapters} 章已全部归档`
+    return
+  }
+  chapterNo.value = next
+  await load()
+  note.value = `已归档第 ${next - 1} 章，切换到第 ${next} 章`
+}
+
+function followRemote(): void {
+  if (remoteLive.value) chapterNo.value = remoteLive.value.chapterNo
+}
+
+function nextChapter(): void {
+  if (chapterNo.value >= props.totalChapters) return
+  chapterNo.value += 1
 }
 
 watch(
@@ -260,6 +305,8 @@ watch(
 )
 watch(chapterNo, () => {
   report.value = null
+  note.value = ''
+  reason.value = ''
   void load()
 })
 watch(
@@ -291,6 +338,15 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
       <strong>{{ liveProgress.stage }}</strong>
       <span>{{ liveStatusLabel }}</span>
       <span v-if="liveProgress.message" class="ink-muted">{{ liveProgress.message }}</span>
+    </div>
+
+    <div v-if="remoteLive" class="pipeline-remote">
+      <span class="pipeline-live-dot running" />
+      <span
+        >第 {{ remoteLive.chapterNo }} 章正在 {{ remoteLive.stage }} · 当前查看第
+        {{ chapterNo }} 章</span
+      >
+      <n-button size="tiny" secondary @click="followRemote">跟随运行章</n-button>
     </div>
 
     <div v-if="checkpoint?.pending" class="checkpoint-banner">
@@ -327,7 +383,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="generateWorldPlan"
         >生成 P1 世界规则</n-button
       >
@@ -335,7 +391,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         v-if="stage === 'idle'"
         type="primary"
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="transitionTo('P0')"
         >开始 P0</n-button
       >
@@ -344,7 +400,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="runStageAction('review')"
         >运行 P4 评审</n-button
       >
@@ -353,7 +409,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="runStageAction('check')"
         >运行 P6 机检</n-button
       >
@@ -362,7 +418,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="runStageAction('ledger')"
         >同步 P7 账本</n-button
       >
@@ -371,7 +427,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="runStageAction('finalize')"
         >定稿 P8 并归档</n-button
       >
@@ -379,7 +435,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         v-if="canSubmit"
         type="primary"
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="submitCurrent"
         >提交 {{ stage }} 门控</n-button
       >
@@ -387,7 +443,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         v-if="stage === 'P9'"
         type="primary"
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="archive"
         >归档并结束</n-button
       >
@@ -397,9 +453,17 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
         size="small"
         secondary
         :loading="busy"
-        :disabled="checkpoint?.pending"
+        :disabled="actionsDisabled"
         @click="transitionTo(target)"
         >转到 {{ target }}</n-button
+      >
+      <n-button
+        v-if="stage === 'done' && chapterNo < totalChapters"
+        size="small"
+        secondary
+        :disabled="actionsDisabled"
+        @click="nextChapter"
+        >下一章</n-button
       >
       <n-button size="small" text @click="router.push(`/p/${projectId}/manuscript/${chapterNo}`)"
         >打开稿件台</n-button

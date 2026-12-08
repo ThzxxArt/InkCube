@@ -7,7 +7,7 @@
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-555%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.89%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.15-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.16-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.15**：轨迹台重做为模型调用检查器——完整请求消息、模型参数、上下文装配、响应与推理、usage/token、成本、耗时、错误与 requestHash/responseHash 全部可见；支持筛选、复制、事件流与原始 JSON。模型调用不再是黑箱。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.16**：指挥台与稿件台体验修复——后台任务可跟随/中止，评分图带门槛与跳章，切章前强制落盘，新增字数目标条、上一章/下一章与专注写作；归档后流水线自动进入下一章。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -320,7 +320,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
 | `pnpm test` | Vitest 单测 / 集成测试（555 个 / 70 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（64 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
@@ -384,11 +384,21 @@ inkcube/
 | --- | --- |
 | Vitest | **555 个测试 / 70 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.89%** / 分支 **89.25%** / 函数 **97.40%** / 行 **97.00%** |
-| Chromium E2E | **64 个**（51 交互 + 13 视觉基线） |
+| Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.16 指挥台与稿件台体验修复（2026-12-08）：**
+
+- **指挥台后台运行条**：显示章节 / 阶段 / 蓝图 / 夜航任务与消息，可直接跟随运行章或中止；没有运行快照时回退流水线事件。
+- **评分图增强**：门槛线、章号与分数标签、点击跳章、质量台入口；蓝图按存在状态显示生成 / 重生成。
+- **稿件台切章保护**：上一章/下一章与章节下拉切换前先落盘，失败则取消；离开路由同样保护；`Ctrl+S` 立即保存。
+- **写作辅助**：字数目标条与完成状态、未保存标记、章卡缺失时的当前章/下一章兜底、专注写作隐藏左右栏并收起抽屉。
+- **流水线续写**：归档或 P8 定稿后自动进入下一章，运行章可跟随，运行中统一禁用阶段写操作。
+- **缺陷修复**：切章丢稿、运行中可编辑导致保存失败、指挥台看不到真实任务、归档后停在旧章、刷新重复评审。
+- **测试**：555 个 Vitest / 70 文件；68 个 Chromium E2E（55 交互 + 13 视觉）；真实 Electron 4 个（22 张页面基线）；覆盖率 95.89% / 89.25% / 97.40% / 97.00%。
 
 **v0.1.15 轨迹台模型调用检查器（2026-12-08）：**
 
@@ -572,7 +582,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.15** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.16** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 
