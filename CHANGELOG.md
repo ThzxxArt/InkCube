@@ -6,6 +6,27 @@
 
 （暂无）
 
+## [0.1.24] - 2026-12-09
+
+### Added
+
+- **夜航异常成本对账**：`NightRunOptions.costForChapter` 接收按章实际累计成本；`WorkspaceService.chapterCostCents` 汇总该章全部 `run`（含失败/截断调用）。成功章取流水结果与实测成本较大者；异常章按调用前基线差值结算已花成本，并写入 `NightRunReport` 与 `CostService.spentCents`。
+- **bundle 全量文件快照**：`createProjectBundle` 一次性捕获所有发布文件 buffer；`ProjectBundleManifest` 新增 `files[]`（path/hash/size）与 `databaseHash`；zip 阶段只使用捕获的 buffer。
+- **恢复逐文件校验**：`restoreProjectBundle` 校验每个文件、SQLite 快照的 SHA256 与大小，拒绝篡改、缺失与未登记新增文件；旧包没有 `files/databaseHash` 时保持兼容。
+
+### Fixed
+
+- **夜航异常章成本记 0**：异常/取消章节不再固定 `settle(0)`；已发生的模型调用成本会进入夜航日报、章节记录与内存预算。
+- **bundle 非章节文件二次读盘**：打包时不再在 zip 阶段重新读取 outline/ledger/state 等文件；快照与 DB 章节 hash 在同一批 buffer 上校验。
+- **bundle 静默丢文件/覆盖**：项目根目录已有 `manifest.json` 时拒绝打包，避免与包清单冲突；恢复时未登记文件直接报错。
+- **旧包兼容**：没有 `files/databaseHash` 的历史 `.inkproject` 仍可按原格式恢复。
+
+### Tests
+
+- 新增夜航异常/成功实测成本结算、按章成本汇总、bundle manifest 文件清单、DB/文件篡改、未登记文件、旧包兼容、根 manifest 冲突等回归。
+- 测试基线：**665 个 Vitest / 80 文件**；覆盖率语句 95.36% / 分支 89.24% / 函数 97.36% / 行 96.67%；Chromium E2E 68 个；真实 Electron 4 个 + 1 个真实模型跳过。
+- 真实 `deepseek-flash`：114.5 分归档，P0–P9 全绿；另一次输出因 23:17 位置冲突被 P6 SEM-03 正确阻断。
+
 ## [0.1.23] - 2026-12-09
 
 ### Added

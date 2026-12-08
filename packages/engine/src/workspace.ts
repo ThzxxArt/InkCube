@@ -3677,6 +3677,17 @@ export class WorkspaceService {
       )
   }
 
+  /** 某章已记录的真实成本（含失败/截断调用）；用于夜航异常结算。 */
+  chapterCostCents(rootPathInput: string, chapterNo: number): number {
+    const { handle } = this.handleFor(rootPathInput)
+    const row = handle.database.db
+      .prepare(
+        'SELECT COALESCE(SUM(cost_cents), 0) AS total FROM run WHERE project_id = ? AND chapter_no = ?',
+      )
+      .get(handle.id, chapterNo) as { total: number }
+    return Number(row.total) || 0
+  }
+
   costSummary(rootPathInput: string): CostSummary {
     const { root, handle } = this.handleFor(rootPathInput)
     const settings = this.projectSettings(root)

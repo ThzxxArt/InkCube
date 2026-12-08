@@ -3407,6 +3407,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         maxReviseRounds: request.maxReviseRounds ?? appSettings.autoReviseRounds,
         onError: request.onError,
         shouldPause: () => workspace.checkpointStatus(root).pending,
+        costForChapter: (chapterNo) => workspace.chapterCostCents(root, chapterNo),
       },
       async (chapterNo, attempt) => {
         activity.setChapter(chapterNo)

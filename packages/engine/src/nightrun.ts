@@ -12,6 +12,8 @@ export interface NightRunOptions {
   maxReviseRounds?: number
   onError: 'pause' | 'skip'
   shouldPause?: () => boolean
+  /** 返回该章当前累计实际成本（分）；异常章用它结算已花掉的真金白银。 */
+  costForChapter?: (chapterNo: number) => number
 }
 
 export interface NightRunChapterResult {
@@ -63,6 +65,19 @@ function sameBlocking(left?: string[], right?: string[]): boolean {
   return a.length > 0 && a.length === b.length && a.every((code, index) => code === b[index])
 }
 
+function safeChapterCost(
+  costForChapter: ((chapterNo: number) => number) | undefined,
+  chapterNo: number,
+): number | undefined {
+  if (!costForChapter) return undefined
+  try {
+    const value = costForChapter(chapterNo)
+    return Number.isFinite(value) && value >= 0 ? value : 0
+  } catch {
+    return 0
+  }
+}
+
 export class NightRunService {
   constructor(private readonly cost: CostService) {}
 
@@ -81,6 +96,7 @@ export class NightRunService {
 
     for (let offset = 0; offset < options.chapters; offset += 1) {
       const chapterNo = (options.startChapter ?? 1) + offset
+      const baselineCost = safeChapterCost(options.costForChapter, chapterNo) ?? 0
       let reservation: string
       try {
         reservation = this.cost.reserve(estimate, { agentId: 'nightrun' })
@@ -116,8 +132,13 @@ export class NightRunService {
             }
           }
         }
-        this.cost.settle(reservation, result.costCents, { agentId: 'nightrun' })
-        report.costCents += result.costCents
+        const measured = safeChapterCost(options.costForChapter, chapterNo)
+        const actualCost =
+          measured === undefined
+            ? result.costCents
+            : Math.max(result.costCents, measured - baselineCost)
+        this.cost.settle(reservation, actualCost, { agentId: 'nightrun' })
+        report.costCents += actualCost
         const scorePassed = result.scorePassed ?? result.score >= options.minScore
         const passed = result.gatePass !== false && result.score >= options.minScore
         const record = {
@@ -125,7 +146,7 @@ export class NightRunService {
           score: result.score,
           words: result.words,
           rejected: result.rejected,
-          costCents: result.costCents,
+          costCents: actualCost,
           scorePassed,
           scoreAvailable: result.scoreAvailable ?? true,
           blockingCodes: result.blockingCodes ?? [],
@@ -155,7 +176,11 @@ export class NightRunService {
           break
         }
       } catch (error) {
-        this.cost.settle(reservation, 0, { agentId: 'nightrun' })
+        // 异常章的模型调用已经真实发生；用整章累计成本差值结算，不能固定记 0。
+        const measured = safeChapterCost(options.costForChapter, chapterNo)
+        const actualCost = measured === undefined ? 0 : Math.max(0, measured - baselineCost)
+        this.cost.settle(reservation, actualCost, { agentId: 'nightrun' })
+        report.costCents += actualCost
         report.error = error instanceof Error ? error.message : String(error)
         if (options.onError === 'pause') {
           report.paused = true
@@ -164,7 +189,7 @@ export class NightRunService {
             score: 0,
             words: 0,
             rejected: 0,
-            costCents: 0,
+            costCents: actualCost,
             status: 'paused',
           })
           break
@@ -175,7 +200,7 @@ export class NightRunService {
           score: 0,
           words: 0,
           rejected: 0,
-          costCents: 0,
+          costCents: actualCost,
           status: 'skipped',
         })
       }

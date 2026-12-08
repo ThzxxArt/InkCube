@@ -127,6 +127,44 @@ describe('night run', () => {
     }
   })
 
+  it('异常章节按实际累计成本结算，而不是固定 0', async () => {
+    const { night, cost, close } = setup()
+    try {
+      let spent = 0
+      const report = await night.run(
+        { ...options, chapters: 1, onError: 'skip', costForChapter: () => spent },
+        async () => {
+          spent = 7
+          throw new Error('boom')
+        },
+      )
+      expect(report.costCents).toBe(7)
+      expect(report.records[0]?.costCents).toBe(7)
+      expect(cost.usage().spentCents).toBe(7)
+    } finally {
+      close()
+    }
+  })
+
+  it('成功章节取流水结果与实测成本的较大者', async () => {
+    const { night, cost, close } = setup()
+    try {
+      let spent = 0
+      const report = await night.run(
+        { ...options, chapters: 1, costForChapter: () => spent },
+        async () => {
+          spent = 9
+          return { score: 130, words: 100, rejected: 0, costCents: 5 }
+        },
+      )
+      expect(report.costCents).toBe(9)
+      expect(report.records[0]?.costCents).toBe(9)
+      expect(cost.usage().spentCents).toBe(9)
+    } finally {
+      close()
+    }
+  })
+
   it('外部暂停条件在章节完成后生效', async () => {
     const { night, close } = setup()
     try {

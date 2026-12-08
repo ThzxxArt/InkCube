@@ -490,6 +490,37 @@ scores:
     }
   })
 
+  it('按章汇总真实成本，失败调用也计入', () => {
+    const { service, root } = workspace()
+    try {
+      const project = service.create(input(root))
+      const failed = service.traceStart(root, {
+        projectId: project.id,
+        chapterNo: 1,
+        agentId: 'drafter',
+        stage: 'P3',
+        model: 'fake',
+      })
+      service.traceFinish(root, failed.id, 'failed', {
+        tokensIn: 10,
+        tokensOut: 20,
+        costCents: 3,
+      })
+      const ok = service.traceStart(root, {
+        projectId: project.id,
+        chapterNo: 1,
+        agentId: 'reviewer',
+        stage: 'P4',
+        model: 'fake',
+      })
+      service.traceFinish(root, ok.id, 'ok', { tokensIn: 5, tokensOut: 10, costCents: 4 })
+      expect(service.chapterCostCents(root, 1)).toBe(7)
+      expect(service.chapterCostCents(root, 2)).toBe(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('数据库维护执行完整性与外键校验并压缩', () => {
     const { service, root } = workspace()
     try {

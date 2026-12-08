@@ -32,9 +32,15 @@ describe('project bundle', () => {
   it('打包文件 + DB 快照 + manifest，并原子还原', async () => {
     const { base, root, service } = setup()
     try {
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      writeFileSync(join(root, 'outline/extra.yaml'), 'schema: test\n', 'utf8')
       const bundle = join(base, 'book.inkproject')
       const manifest = await createProjectBundle(root, bundle)
       expect(manifest.format).toBe('inkcube/inkproject@1')
+      expect(manifest.databaseHash).toMatch(/^[0-9a-f]{64}$/)
+      expect(manifest.files?.some((file) => file.path === 'chapters/chapter-001.md')).toBe(true)
+      expect(manifest.files?.some((file) => file.path === 'outline/extra.yaml')).toBe(true)
+      expect(manifest.files?.some((file) => file.path === 'journal.jsonl')).toBe(false)
       const zip = await JSZip.loadAsync(readFileSync(bundle))
       expect(zip.file('manifest.json')).not.toBeNull()
       expect(zip.file('inkcube.db')).not.toBeNull()
@@ -55,6 +61,7 @@ describe('project bundle', () => {
       expect(service.rootFor(summary.id)).toBe(resolve(restoredRoot))
       expect(service.readChapter(restoredRoot, 1).text).toContain('打包正文')
       expect(service.readChapter(root, 1).text).toContain('打包正文')
+      expect(readFileSync(join(restoredRoot, 'outline/extra.yaml'), 'utf8')).toContain('schema')
 
       const database = openDatabase({ path: join(restoredRoot, 'inkcube.db') })
       try {
@@ -79,6 +86,75 @@ describe('project bundle', () => {
       expect(existsSync(restoredRoot)).toBe(false)
       expect(service.list().map((item) => item.id)).toEqual([originalId])
       expect(service.readChapter(root, 1).text).toContain('打包正文')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('全量快照：篡改文件/数据库/新增未登记文件都拒绝', async () => {
+    const { base, root, service } = setup()
+    try {
+      const bundle = join(base, 'book.inkproject')
+      await createProjectBundle(root, bundle)
+      const tampered = async (name: string, mutate: (zip: JSZip) => void): Promise<string> => {
+        const zip = await JSZip.loadAsync(readFileSync(bundle))
+        mutate(zip)
+        const path = join(base, name)
+        writeFileSync(path, await zip.generateAsync({ type: 'nodebuffer' }))
+        return path
+      }
+      const badChapter = await tampered('bad-chapter.inkproject', (zip) => {
+        zip.file('chapters/chapter-001.md', '# 第1章 雾\n\n被改。')
+      })
+      await expect(restoreProjectBundle(badChapter, join(base, 'bad-chapter-out'))).rejects.toThrow(
+        InkError,
+      )
+
+      const badDatabase = await tampered('bad-db.inkproject', (zip) => {
+        zip.file('inkcube.db', Buffer.from('bad'))
+      })
+      await expect(restoreProjectBundle(badDatabase, join(base, 'bad-db-out'))).rejects.toThrow(
+        InkError,
+      )
+
+      const extra = await tampered('extra-file.inkproject', (zip) => {
+        zip.file('extra.txt', 'x')
+      })
+      await expect(restoreProjectBundle(extra, join(base, 'extra-out'))).rejects.toThrow(InkError)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('旧包没有 files/databaseHash 时仍可恢复', async () => {
+    const { base, root, service } = setup()
+    try {
+      const bundle = join(base, 'book.inkproject')
+      await createProjectBundle(root, bundle)
+      const zip = await JSZip.loadAsync(readFileSync(bundle))
+      const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as Record<
+        string,
+        unknown
+      >
+      delete manifest.files
+      delete manifest.databaseHash
+      zip.file('manifest.json', JSON.stringify(manifest))
+      const old = join(base, 'old.inkproject')
+      writeFileSync(old, await zip.generateAsync({ type: 'nodebuffer' }))
+      const restored = await restoreProjectBundle(old, join(base, 'old-out'))
+      expect(restored.title).toBe('打包样书')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('项目根目录已有 manifest.json 时拒绝打包，避免覆盖', async () => {
+    const { base, root, service } = setup()
+    try {
+      writeFileSync(join(root, 'manifest.json'), '{}')
+      await expect(createProjectBundle(root, join(base, 'conflict.inkproject'))).rejects.toThrow(
+        InkError,
+      )
     } finally {
       service.closeAll()
     }

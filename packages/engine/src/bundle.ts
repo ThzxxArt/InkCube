@@ -16,14 +16,24 @@ import type { ProjectSummary } from '@inkcube/contract'
 import { openDatabase } from '@inkcube/store'
 import { ProjectService } from './project.js'
 
+export interface ProjectBundleFile {
+  path: string
+  hash: string
+  size: number
+}
+
 export interface ProjectBundleManifest {
   format: 'inkcube/inkproject@1'
   createdAt: string
   project: Omit<ProjectSummary, 'rootPath'>
+  /** 整包文件快照；老包没有该字段时跳过逐文件校验。 */
+  files?: ProjectBundleFile[]
+  /** 包内 SQLite 快照的 SHA256。 */
+  databaseHash?: string
 }
 
 // journal/backups 属于源项目的恢复状态；带进包后 old projectId 会在恢复项目里触发外键错误。
-const EXCLUDED = new Set(['backups', '.staging', 'journal.jsonl'])
+const EXCLUDED = new Set(['backups', '.staging', 'journal.jsonl', '.DS_Store'])
 
 /**
  * 整项目打包：文件 + SQLite 一致性快照 + manifest。
@@ -39,15 +49,17 @@ export async function createProjectBundle(
   const snapshot = join(root, '.staging', `bundle-${randomUUID()}.db`)
   mkdirSync(dirname(snapshot), { recursive: true })
   try {
+    // 先一次性捕获所有发布文件，后续只使用这份 buffer，避免 zip 阶段再读到新内容。
+    const files = captureFiles(root)
     const database = openDatabase({ path: databasePath })
     try {
       await database.db.backup(snapshot)
     } finally {
       database.close()
     }
+    const databaseBuffer = readFileSync(snapshot)
 
     // 快照 DB 与文件必须同一版本：逐章校验 content_hash，并锁定同一次读到的 buffer。
-    const chapterBuffers = new Map<string, Buffer>()
     const snapshotDb = openDatabase({ path: snapshot })
     try {
       const rows = snapshotDb.db
@@ -56,21 +68,19 @@ export async function createProjectBundle(
       for (const row of rows) {
         if (!row.content_hash) continue
         const file = `chapters/chapter-${String(row.no).padStart(3, '0')}.md`
-        let buffer: Buffer
-        try {
-          buffer = readFileSync(join(root, file))
-        } catch (error) {
-          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文文件缺失：${file}`, error)
+        const buffer = files.get(file)
+        if (!buffer) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文文件缺失：${file}`)
         }
         if (sha256(buffer) !== row.content_hash) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文与数据库快照不一致：${file}`)
         }
-        chapterBuffers.set(file, buffer)
       }
     } finally {
       snapshotDb.close()
     }
 
+    const entries = [...files.entries()].sort(([left], [right]) => left.localeCompare(right))
     const zip = new JSZip()
     const manifest: ProjectBundleManifest = {
       format: 'inkcube/inkproject@1',
@@ -86,12 +96,16 @@ export async function createProjectBundle(
         averageScore: summary.averageScore,
         updatedAt: summary.updatedAt,
       },
+      databaseHash: sha256(databaseBuffer),
+      files: entries.map(([path, buffer]) => ({
+        path,
+        hash: sha256(buffer),
+        size: buffer.byteLength,
+      })),
     }
     zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
-    zip.file('inkcube.db', readFileSync(snapshot))
-    for (const file of walk(root)) {
-      zip.file(file, chapterBuffers.get(file) ?? readFileSync(join(root, file)))
-    }
+    zip.file('inkcube.db', databaseBuffer)
+    for (const [path, buffer] of entries) zip.file(path, buffer)
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
     const target = resolve(outputPath)
     mkdirSync(dirname(target), { recursive: true })
@@ -159,6 +173,50 @@ export async function restoreProjectBundle(
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, await entry.async('nodebuffer'))
     }
+
+    // 新包逐文件校验；老包没有 files/databaseHash 时保持兼容。
+    if (Array.isArray(manifest.files) && !manifest.databaseHash) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', 'manifest.files 存在但缺少 databaseHash')
+    }
+    const expectedFiles = new Set<string>()
+    if (Array.isArray(manifest.files)) {
+      for (const file of manifest.files) {
+        if (!file || typeof file.path !== 'string' || typeof file.hash !== 'string') {
+          throw new InkError('INK_SCHEMA_PARSE_FAILED', 'manifest.files 条目非法')
+        }
+        const safe = normalizeEntry(file.path)
+        const path = join(staging, safe)
+        if (!existsSync(path)) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件缺失：${safe}`)
+        }
+        const buffer = readFileSync(path)
+        if (sha256(buffer) !== file.hash) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件 hash 不一致：${safe}`)
+        }
+        if (typeof file.size === 'number' && buffer.byteLength !== file.size) {
+          throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件大小不一致：${safe}`)
+        }
+        expectedFiles.add(safe)
+      }
+    }
+    if (manifest.databaseHash) {
+      const databasePath = join(staging, 'inkcube.db')
+      const actual = existsSync(databasePath) ? sha256(readFileSync(databasePath)) : 'missing'
+      if (actual !== manifest.databaseHash) {
+        throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '包内数据库 hash 不一致')
+      }
+    }
+    if (Array.isArray(manifest.files)) {
+      for (const [name, entry] of Object.entries(zip.files)) {
+        if (entry.dir || name === 'manifest.json') continue
+        const safe = normalizeEntry(name)
+        if (safe === 'inkcube.db') continue
+        if (!expectedFiles.has(safe)) {
+          throw new InkError('INK_SCHEMA_FIELD_MISSING', `包内存在未登记文件：${safe}`)
+        }
+      }
+    }
+
     const database = (() => {
       try {
         return openDatabase({ path: join(staging, 'inkcube.db') })
@@ -231,22 +289,36 @@ function reassignRestoredProject(
   }
 }
 
-function walk(root: string): string[] {
-  const result: string[] = []
-  const visit = (directory: string): void => {
+function captureFiles(root: string): Map<string, Buffer> {
+  const files = new Map<string, Buffer>()
+  const visit = (directory: string, isRoot: boolean): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
       if (EXCLUDED.has(entry.name)) continue
+      if (entry.name.endsWith('.tmp')) continue
       if (entry.name === 'inkcube.db' || entry.name.startsWith('inkcube.db-')) continue
+      if (isRoot && entry.name === 'manifest.json') {
+        throw new InkError(
+          'INK_PROJECT_INVALID_FIELD',
+          '项目根目录的 manifest.json 与包清单冲突，请先改名',
+        )
+      }
       const full = join(directory, entry.name)
       if (entry.isDirectory()) {
-        visit(full)
-      } else if (entry.isFile()) {
-        result.push(relative(root, full).split(sep).join('/'))
+        visit(full, false)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const path = relative(root, full).split(sep).join('/')
+      try {
+        files.set(path, readFileSync(full))
+      } catch (error) {
+        throw new InkError('INK_SCHEMA_PARSE_FAILED', `打包时无法读取文件：${path}`, error)
       }
     }
   }
-  visit(root)
-  return result
+  visit(root, true)
+  return files
 }
 
 function sha256(value: Buffer): string {
