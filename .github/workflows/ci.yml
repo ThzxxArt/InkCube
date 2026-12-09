@@ -379,22 +379,15 @@ jobs:
       - name: Rebuild native modules for Electron
         run: pnpm rebuild:electron
 
-      - name: Build DMG and ZIP
-        run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg zip --publish never
-
-      - name: Verify macOS update metadata
-        run: test -s apps/desktop/release/latest-mac.yml
+      - name: Build DMG
+        run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg --publish never
 
       - name: Upload macOS installer
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: macos-installers-${{ matrix.runner }}
-          path: |
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
-            apps/desktop/release/latest-mac.yml
-            apps/desktop/release/*.blockmap
+          path: apps/desktop/release/*.dmg
           if-no-files-found: ignore
 
       - name: Mount DMG, install, launch and remove app

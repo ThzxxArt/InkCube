@@ -1041,7 +1041,7 @@ type Scope =
 
 ## 15. 打包、发布与更新
 
-- `electron-builder`：NSIS（Win）、DMG + ZIP（mac，当前 CI 为 ad-hoc 签名）、AppImage + deb（Linux）。
+- `electron-builder`：NSIS（Win）、DMG（mac，当前 CI 为 ad-hoc 签名）、AppImage + deb（Linux）。
 - 发布：CI 在 `v*` tag 构建安装包并创建 GitHub Release，附 `SHA256SUMS.txt`、`latest*.yml` 与 blockmap；Windows NSIS 与 Linux AppImage 已接入自动更新，macOS 因签名/双架构元数据暂缓（见 `docs/deviations.md` #8）。
 - 自动更新：`electron-updater` 在应用启动 15s 后检查 GitHub Releases；发现新版本弹原生对话框，用户确认后下载，下载完成再次询问是否重启。托盘菜单与设置页“检查更新”可手动触发；开发态、冒烟/自动化环境与 `INKCUBE_DISABLE_AUTO_UPDATE=1` 跳过。
 - 窗口关闭：主窗口关闭默认隐藏到系统托盘，应用与后台任务继续运行；托盘菜单“退出 InkCube”或 `app.quit()` 才真正结束进程。托盘不可用的环境退回普通关闭。

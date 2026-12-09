@@ -41,9 +41,7 @@ win:
   target: nsis
 mac:
   icon: build/icon.icns
-  target:
-    - dmg
-    - zip
+  target: dmg
   category: public.app-category.productivity
 linux:
   icon: build/icon.png
