@@ -1289,6 +1289,10 @@ export interface PluginManifest {
   }
   trust?: {
     signature?: string
+    /** ed25519 SPKI DER 的 base64；与 signature 成对出现。 */
+    publicKey?: string
+    /** 发布者密钥指纹；缺省由 publicKey 计算。 */
+    keyId?: string
     checksum?: string
     /** 整个插件包的确定性摘要；入口之外的文件也受约束。 */
     packageChecksum?: string
@@ -1346,6 +1350,10 @@ export interface PluginTrustInfo {
   signature?: string
   checksum?: string
   packageChecksum?: string
+  /** 发布者密钥指纹（仅签名插件）。 */
+  keyId?: string
+  /** 当前 plugin.yaml 的字节摘要。 */
+  manifestDigest?: string
   /** 包级 checksum 是否通过；未声明时为 undefined。 */
   packageVerified?: boolean
   /** placeholder 表示本地开发占位校验，未做真实签名验证。 */
@@ -1413,6 +1421,9 @@ export interface PluginLifecycleEntry {
     | 'load-failed'
     | 'uninstall'
     | 'permission-denied'
+    | 'manifest-adopted'
+    | 'manifest-changed'
+    | 'manifest-key-changed'
     | 'crash'
   pluginId: string
   detail?: string

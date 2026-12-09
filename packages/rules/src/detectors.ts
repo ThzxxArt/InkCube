@@ -1,5 +1,6 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
+import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface LedgerEntitySnapshot {
   name: string
@@ -53,6 +54,8 @@ export interface DetectionContext {
   ledger?: LedgerSnapshot
   prevChapterText?: string
   rounds?: number
+  /** 已加载的规则包运行时；缺省时按 platform 使用全局配置根。 */
+  rulepack?: RulepackRuntime
 }
 
 export interface DetectionFinding {
@@ -104,6 +107,10 @@ const CONNECTORS = ['然后', '接着', '于是']
 const SENSITIVE = ['政治', '色情', '赌博', '毒品', '自杀']
 const PLATFORM_WORDS = ['政治', '色情', '赌博', '毒品']
 const BRANDS = ['苹果', '华为', '可口可乐', '耐克', '特斯拉']
+
+function runtimeFor(context: DetectionContext): RulepackRuntime | null {
+  return context.rulepack ?? activeRulepack(context.platform)
+}
 const REAL_PLACES = ['北京', '上海', '纽约', '东京']
 const TYPOS = ['的地得', '在再', '做作', '象像']
 
@@ -337,10 +344,13 @@ function balancedBrackets(text: string): boolean {
   return stack.length === 0
 }
 
-function detectLanguage(text: string, _context: DetectionContext): DetectionFinding[] {
+function detectLanguage(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const words = sentences(text)
-  if (AI_PHRASES.some((phrase) => text.includes(phrase))) out.push(finding('R-L-01', 'AI 自述语'))
+  const runtime = runtimeFor(context)
+  const aiPhrases = runtime?.words.aiPhrases.length ? runtime.words.aiPhrases : AI_PHRASES
+  const cliche = runtime?.words.cliche.length ? runtime.words.cliche : CLICHE
+  if (aiPhrases.some((phrase) => text.includes(phrase))) out.push(finding('R-L-01', 'AI 自述语'))
   if (SUMMARY_PHRASES.some((phrase) => text.slice(-200).includes(phrase))) {
     out.push(finding('R-L-02', '总结式收尾'))
   }
@@ -354,14 +364,15 @@ function detectLanguage(text: string, _context: DetectionContext): DetectionFind
   if (['亲自一个人', '第一次初次', '互相彼此'].some((phrase) => text.includes(phrase))) {
     out.push(finding('R-L-06', '同义反复'))
   }
-  if (CLICHE.reduce((sum, phrase) => sum + occurrences(text, phrase), 0) > 2) {
+  if (cliche.reduce((sum, phrase) => sum + occurrences(text, phrase), 0) > 2) {
     out.push(finding('R-L-07', '陈词滥调过度'))
   }
   const starts = words.slice(0, 5).map((sentence) => sentence.slice(0, 1))
   if (starts.length === 5 && starts.every((start) => start === starts[0])) {
     out.push(finding('R-L-08', '句式单一'))
   }
-  const longParagraph = paragraphs(text).find((paragraph) => countChars(paragraph) > 260)
+  const paragraphMax = context.paragraphMax ?? runtime?.thresholds.paragraphMax ?? 260
+  const longParagraph = paragraphs(text).find((paragraph) => countChars(paragraph) > paragraphMax)
   if (longParagraph) out.push(finding('R-L-09', '段落过长', longParagraph.slice(0, 20)))
   if (sixShortParagraphs(text)) out.push(finding('R-L-10', '段落过短刷屏'))
   if (povSwitches(text)) out.push(finding('R-L-11', '视角跳变'))
@@ -745,9 +756,11 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   return out
 }
 
-function detectCompliance(text: string, _context: DetectionContext): DetectionFinding[] {
+function detectCompliance(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
-  if (PLATFORM_WORDS.some((word) => text.includes(word))) out.push(finding('R-X-01', '平台禁词'))
+  const runtime = runtimeFor(context)
+  const platformWords = runtime?.words.platform.length ? runtime.words.platform : PLATFORM_WORDS
+  if (platformWords.some((word) => text.includes(word))) out.push(finding('R-X-01', '平台禁词'))
   if (SENSITIVE.some((word) => text.includes(word))) out.push(finding('R-X-02', '敏感内容'))
   if (BRANDS.some((word) => text.includes(word))) out.push(finding('R-X-03', '侵权风险'))
   if (/(QQ|微信|二维码)[:：]?\s*\d{5,}/u.test(text)) out.push(finding('R-X-04', '联系方式/广告'))
@@ -816,10 +829,16 @@ const DETECTORS = [
 export function detectAll(text: string, context: DetectionContext = {}): DetectionFinding[] {
   const all = DETECTORS.flatMap((detector) => detector(text, context))
   const seen = new Set<string>()
-  return all.filter((item) => {
-    const key = `${item.code}:${item.message}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
+  const runtime = runtimeFor(context)
+  return all
+    .filter((item) => {
+      const key = `${item.code}:${item.message}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .map((item) => {
+      const severity = runtime?.codes[item.code]?.severity
+      return severity && severity !== item.severity ? { ...item, severity } : item
+    })
 }

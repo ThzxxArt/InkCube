@@ -68,7 +68,12 @@ import {
   SCORE_DIMENSIONS,
   STAGE_INDEX,
 } from '@inkcube/domain'
-import { detectAll, RULE_CODE_MAP, type LedgerSnapshot } from '@inkcube/rules'
+import {
+  configureRulepackRoot,
+  detectAll,
+  RULE_CODE_MAP,
+  type LedgerSnapshot,
+} from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
 import { CostService, type CostBudgets } from './cost.js'
@@ -198,6 +203,7 @@ export class WorkspaceService {
   ) {
     this.resourcesDir = options.resourcesDir ?? resolve('resources')
     this.pluginGates = options.pluginGates
+    configureRulepackRoot(join(this.resourcesDir, 'rulepacks'))
     mkdirSync(dirname(shelfPath), { recursive: true })
   }
 

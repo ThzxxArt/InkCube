@@ -35,7 +35,24 @@ InkCube 有两层校验：
 | --- | --- | --- |
 | `trust.checksum` | 入口文件 | 快速校验单入口；`sha256:dev-placeholder` 视为未校验 |
 | `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 | 防止旁路 import / 资源被替换 |
-| `trust.signature` | 清单声明 | **0.1.29 仅展示，不验签**；市场来源仍需人工审核 |
+| `trust.signature` + `trust.publicKey` | 去掉 `trust` 后的清单稳定 JSON | 可选 ed25519 签名；启动时验签并钉住 keyId |
+| `trust.keyId` | 公钥指纹 | 可选；必须等于 `ed25519:sha256:<SPKI DER 指纹>` |
+
+已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名 keyId；启动时摘要、权限 key 或 keyId 任一变化都会拒绝装载并要求重新安装。签名仍未强制（`docs/deviations.md` #9）。
+
+签名示例（生成密钥后，对 `manifestSignaturePayload(manifest)` 的 UTF-8 字节签名）：
+
+```bash
+# INKCUBE_PLUGIN_SIGNING_KEY 可以是 PEM 文件路径，或 ed25519 PKCS8 DER 的 base64
+INKCUBE_PLUGIN_SIGNING_KEY=./signing-key.pem pnpm plugin:sign plugins/my-plugin
+```
+
+```yaml
+trust:
+  signature: 'ed25519:<base64 signature>'
+  publicKey: 'ed25519:<base64 SPKI DER>'
+  keyId: 'ed25519:sha256:<DER sha256>'
+```
 
 生成并写回摘要（保留 YAML 注释）：
 

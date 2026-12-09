@@ -29,7 +29,7 @@
 
 - 渲染进程 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信；生产构建注入 CSP（`script-src 'self' file:`、`connect-src 'self'`、`object-src 'none'`），开发态不注入以保留 HMR。
 - 运行日志写入 `<userData>/logs/inkcube.log`，JSON Lines、2MB × 3 轮转；诊断包附带最近 500 行日志，打包前抹去 userData/项目绝对路径、API Key 与 Bearer 令牌。
-- 插件通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 访问资源；`fs` 仅白名单 glob，`$plugin/**` 只匹配当前插件目录、`$project/**` 只匹配项目根，权限 scope 冻结；`net` 必须显式声明域名、禁止自动重定向，默认 15s 超时 / 单次响应 4MB 上限。子进程 → 宿主 IPC 消息经 schema 校验，贡献点数量受限，非法工具结果归一化为 `INK_PLUGIN_CRASHED`。桌面 `$project` 当前解析为 `userData` 而非当前书目录；子进程未启用 OS 级权限隔离，原生 `node:fs` / `fetch` 仍可绕过上下文代理；只应安装可信插件。
+- 插件通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 访问资源；`fs` 仅白名单 glob，`$plugin/**` 只匹配当前插件目录、`$project/**` 只匹配项目根，权限 scope 冻结；`net` 必须显式声明域名、禁止自动重定向，默认 15s 超时 / 单次响应 4MB 上限。子进程 → 宿主 IPC 消息经 schema 校验，贡献点数量受限，非法工具结果归一化为 `INK_PLUGIN_CRASHED`。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId；支持可选 ed25519 清单签名，但未强制。桌面 `$project` 当前解析为 `userData` 而非当前书目录；子进程未启用 OS 级权限隔离，原生 `node:fs` / `fetch` 仍可绕过上下文代理；只应安装可信插件。
 - API Key 优先存系统钥匙串；safeStorage 不可用时回退进程内存、不落盘。支持环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
 - 外部素材（导入文本、插件资料、网页结果）标记为 `untrusted`，不得改变系统指令、门控阈值或预算。
 - 零遥测；除用户配置的模型端点、可关闭的插件市场索引与 GitHub Releases 版本更新检查外，不发起外部请求。

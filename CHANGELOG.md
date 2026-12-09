@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.33] - 2026-12-09
+
+### Added
+
+- **规则包 YAML 运行时**：新增 `loadRulepackRuntime()`，把 `zh-base` + `platform-*.ext` 的词表、阈值与 `codes` severity 覆盖接入 `detectAll` / `lintText`；`WorkspaceService` 启动时配置资源根，按项目 platform 懒加载。
+- **插件清单字节摘要**：安装成功记录 `plugin.yaml` 的 sha256；启动对比摘要，变化即拒绝装载并写 `plugin-audit.jsonl`。
+- **插件清单 ed25519 签名链**：支持 `trust.publicKey` / `trust.signature` / `trust.keyId`；验签失败、公钥指纹不一致或签名密钥变更都会拒绝。新增 `pnpm plugin:sign`（PEM 或 PKCS8 DER base64 私钥），`plugin:validate` 会验签。
+- **外部素材 untrusted**：`ContextBlock.trust='untrusted'`、`untrustedBlock()` 边界包装、`context_meta` 记录 trust；Agent 工具结果同样标记。
+
+### Fixed
+
+- **规则包词表未生效**：平台禁词、AI 套话、陈词滥调与段落阈值不再只使用硬编码常量。
+- **插件清单可静默改权限/代码**：权限 key、清单摘要与签名 keyId 三层复核，旧安装首次启动自动 adopted 并审计。
+
+### Tests
+
+- 测试基线：**716 个 Vitest / 84 文件**；覆盖率语句 95.51% / 分支 89.59% / 函数 97.31% / 行 96.76%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：规则包运行时/非法词表/扩展冲突、仓库内置 fanqie 词表、ed25519 验签与篡改、清单摘要、untrusted 上下文与工具结果边界。
+
 ## [0.1.32] - 2026-12-09
 
 ### Added
@@ -1000,7 +1019,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.32...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.33...HEAD
+[0.1.33]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.33
 [0.1.32]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.32
 [0.1.31]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.31
 [0.1.30]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.30

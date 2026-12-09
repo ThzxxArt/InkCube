@@ -2,6 +2,7 @@ import { DEFAULT_MIN_SCORE, RULEPACK_VERSION } from '@inkcube/contract'
 import type { GateFinding, GateReport, GateSeverity, RuleCodeGroup } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, countChars, countParagraphs } from '@inkcube/domain'
 import type { RuleConsumer } from './guidance.js'
+import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface RuleCodeDefinition {
   code: string
@@ -476,6 +477,7 @@ export function codesByGroup(group: RuleCodeGroup): RuleCodeDefinition[] {
 
 export * from './detectors.js'
 export * from './guidance.js'
+export * from './rulepack-runtime.js'
 
 export interface RulepackIntegrity {
   dimensions: number
@@ -527,6 +529,8 @@ export interface LintOptions {
   wordsMin?: number
   wordsMax?: number
   minScore?: number
+  /** 已加载的规则包运行时；缺省时使用全局配置根。 */
+  rulepack?: RulepackRuntime
 }
 
 export interface LintFinding {
@@ -572,7 +576,9 @@ function checkBrackets(text: string): boolean {
 /** 确定性的基础 lint；语义类检查由模型/引擎在后续阶段补足。 */
 export function lintText(text: string, options: LintOptions = {}): LintFinding[] {
   const findings: LintFinding[] = []
-  const paragraphMax = options.paragraphMax ?? 260
+  const runtime = options.rulepack ?? activeRulepack()
+  const paragraphMax = options.paragraphMax ?? runtime?.thresholds.paragraphMax ?? 260
+  const aiPhrases = runtime?.words.aiPhrases.length ? runtime.words.aiPhrases : AI_PHRASES
   const firstLine =
     text
       .split('\n')
@@ -600,7 +606,7 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
   if (!checkBrackets(text)) findings.push(finding('R-F-10', '括号不配对或中英括号混用'))
   if (ZERO_WIDTH.test(text)) findings.push(finding('R-F-12', '含零宽字符或不可见控制符'))
 
-  for (const phrase of AI_PHRASES) {
+  for (const phrase of aiPhrases) {
     if (text.includes(phrase)) {
       findings.push(finding('R-L-01', `出现 AI 自述/套话：${phrase}`, phrase))
       break

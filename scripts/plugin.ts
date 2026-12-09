@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import JSZip from 'jszip'
@@ -6,7 +6,9 @@ import { parseDocument } from 'yaml'
 import {
   computePackageChecksum,
   loadPluginManifest,
+  manifestSignaturePayload,
   verifyEntryChecksum,
+  verifyManifestSignature,
   verifyPackageChecksum,
 } from '../packages/kernel/src/index.js'
 
@@ -84,6 +86,10 @@ function validate(
     version = parsed.manifest.version
     entryChecksum = parsed.manifest.trust?.checksum
     packageChecksumDeclared = parsed.manifest.trust?.packageChecksum
+    const signature = verifyManifestSignature(parsed.manifest)
+    if (signature.status === 'invalid') {
+      errors.push(`清单签名校验失败：${signature.error ?? '未知原因'}`)
+    }
     if (!existsSync(parsed.entryPath)) {
       errors.push(`入口不存在：${relative(directory, parsed.entryPath)}`)
     } else {
@@ -226,6 +232,54 @@ function seal(directoryInput: string): void {
   )
 }
 
+function signManifest(directoryInput: string): void {
+  const directory = resolve(directoryInput)
+  const keySource = process.env['INKCUBE_PLUGIN_SIGNING_KEY']?.trim()
+  if (!keySource) {
+    throw new Error(
+      '缺少 INKCUBE_PLUGIN_SIGNING_KEY；请提供 ed25519 PKCS8 DER 的 base64 或 PEM 文件路径',
+    )
+  }
+  const manifestPath = join(directory, 'plugin.yaml')
+  const parsed = loadPluginManifest(manifestPath, {
+    hostVersion: hostVersion(),
+    nodeVersion: process.versions.node,
+    baseDir: directory,
+    enforceEntryContainment: true,
+  })
+  const key = existsSync(keySource)
+    ? createPrivateKey(readFileSync(keySource, 'utf8'))
+    : createPrivateKey({
+        key: Buffer.from(keySource, 'base64'),
+        format: 'der',
+        type: 'pkcs8',
+      })
+  const publicDer = createPublicKey(key).export({ type: 'spki', format: 'der' })
+  const keyId = `ed25519:sha256:${createHash('sha256').update(publicDer).digest('hex')}`
+  const signature = cryptoSign(
+    null,
+    Buffer.from(manifestSignaturePayload(parsed.manifest), 'utf8'),
+    key,
+  )
+  const document = parseDocument(readFileSync(manifestPath, 'utf8'))
+  document.setIn(['trust', 'signature'], `ed25519:${signature.toString('base64')}`)
+  document.setIn(['trust', 'publicKey'], `ed25519:${publicDer.toString('base64')}`)
+  document.setIn(['trust', 'keyId'], keyId)
+  writeFileSync(manifestPath, document.toString(), 'utf8')
+  console.log(
+    JSON.stringify(
+      {
+        status: 'signed',
+        directory,
+        keyId,
+        signatureBytes: signature.length,
+      },
+      null,
+      2,
+    ),
+  )
+}
+
 function checkAll(strict: boolean): void {
   const groups: Array<[string, string]> = []
   for (const [label, directory] of [
@@ -300,12 +354,16 @@ switch (command) {
     if (!target) throw new Error('用法：plugin.ts seal <目录>')
     seal(target)
     break
+  case 'sign':
+    if (!target) throw new Error('用法：plugin.ts sign <目录>（设置 INKCUBE_PLUGIN_SIGNING_KEY）')
+    signManifest(target)
+    break
   case 'check-all':
     checkAll(strict)
     break
   default:
     console.error(
-      '用法：plugin.ts <validate|checksum|seal|pack|check-all> <目录> [输出] [--strict]',
+      '用法：plugin.ts <validate|checksum|seal|sign|pack|check-all> <目录> [输出] [--strict]',
     )
     process.exitCode = 1
 }

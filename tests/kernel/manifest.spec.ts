@@ -1,14 +1,17 @@
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import {
+  computeManifestDigest,
   computePackageChecksum,
   isPathInside,
   loadPluginManifest,
+  manifestSignaturePayload,
   parsePluginManifest,
   verifyEntryChecksum,
+  verifyManifestSignature,
   verifyPackageChecksum,
 } from '@inkcube/kernel'
 import { manifest, tempProject, writeProjectFile } from './helpers.js'
@@ -119,6 +122,45 @@ permissions: {}
 
   it('缺失清单文件返回可行动错误', () => {
     expect(() => loadPluginManifest('/nonexistent/plugin.yaml')).toThrow(InkError)
+  })
+
+  it('清单字节摘要与 ed25519 签名可验证，篡改后失效', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+    const publicKeyText = `ed25519:${publicKey
+      .export({ type: 'spki', format: 'der' })
+      .toString('base64')}`
+    const base = parsePluginManifest({
+      ...manifest('ink-plugin-signed-01'),
+      trust: { publicKey: publicKeyText },
+    }).manifest
+    const signature = sign(null, Buffer.from(manifestSignaturePayload(base), 'utf8'), privateKey)
+    const signed = {
+      ...base,
+      trust: {
+        ...base.trust,
+        signature: `ed25519:${signature.toString('base64')}`,
+      },
+    }
+    expect(verifyManifestSignature(signed)).toMatchObject({
+      status: 'verified',
+      keyId: expect.stringMatching(/^ed25519:sha256:/),
+    })
+    expect(verifyManifestSignature({ ...signed, name: '被篡改' })).toMatchObject({
+      status: 'invalid',
+    })
+    expect(verifyManifestSignature({ ...base, trust: { signature: 'ed25519:bad' } })).toMatchObject(
+      { status: 'invalid' },
+    )
+    expect(computeManifestDigest('abc')).toMatch(/^sha256:[0-9a-f]{64}$/)
+    const root = tempProject()
+    const yaml = JSON.stringify(manifest('ink-plugin-digest-01'))
+    writeProjectFile(root, 'plugin.yaml', yaml)
+    const loaded = loadPluginManifest(join(root, 'plugin.yaml'), {
+      hostVersion: '0.1.0',
+      nodeVersion: '24.9.0',
+      baseDir: root,
+    })
+    expect(loaded.manifestDigest).toBe(computeManifestDigest(yaml))
   })
 
   it('校验入口 checksum（dev placeholder 放行）', () => {

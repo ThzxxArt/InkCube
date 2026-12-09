@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentRuntime, createAgentRuntime } from '@inkcube/agent'
-import type { AgentDefinition, AgentModel } from '@inkcube/agent'
+import type { AgentDefinition, AgentMessage, AgentModel } from '@inkcube/agent'
 
 const agent: AgentDefinition = {
   id: 'drafter',
@@ -96,6 +96,38 @@ describe('agent runtime', () => {
     expect(result.text).toBe('done')
     expect(result.toolCalls).toBe(2)
     expect(result.steps).toBe(2)
+  })
+
+  it('工具结果回灌时标记为 untrusted 外部素材', async () => {
+    let seen: AgentMessage[] = []
+    let calls = 0
+    const fake: AgentModel = {
+      async complete(request) {
+        seen = request.messages
+        calls += 1
+        if (calls === 1) {
+          return { text: '', toolCalls: [{ id: '1', name: 'echo', args: { value: 'x' } }] }
+        }
+        return { text: 'done' }
+      },
+    }
+    await new AgentRuntime(fake).run({ ...agent, allowedTools: ['echo'] }, [], {
+      tools: {
+        echo: {
+          name: 'echo',
+          title: 'Echo',
+          description: 'echo',
+          scopes: [],
+          async handler() {
+            return { ok: true, value: '外部结果' }
+          },
+        },
+      },
+    })
+    const toolMessage = seen.find((message) => message.role === 'tool')
+    expect(toolMessage?.content).toContain('【不可信外部素材')
+    expect(toolMessage?.content).toContain('外部结果')
+    expect(toolMessage?.content).toContain('【不可信外部素材结束】')
   })
 
   it('工具参数校验失败与未授权工具回灌错误', async () => {

@@ -151,7 +151,9 @@ import {
   createKernel,
   isPathInside,
   loadPluginManifest,
+  computeManifestDigest,
   verifyEntryChecksum,
+  verifyManifestSignature,
   verifyPackageChecksum,
   type InkKernel,
 } from '@inkcube/kernel'
@@ -708,6 +710,10 @@ function pluginApprovalsPath(): string {
   return join(app.getPath('userData'), 'plugin-approvals.json')
 }
 
+function pluginManifestsPath(): string {
+  return join(app.getPath('userData'), 'plugin-manifests.json')
+}
+
 function appendPluginAudit(
   action: PluginLifecycleEntry['action'],
   pluginId: string,
@@ -831,6 +837,13 @@ function assertPluginPackageIntegrity(
   options: { allowOutsideEntry?: boolean } = {},
 ): void {
   if (!options.allowOutsideEntry) assertPluginEntryInside(pluginDir, entryPath)
+  const signature = verifyManifestSignature(manifest)
+  if (signature.status === 'invalid') {
+    throw new InkError(
+      'INK_PLUGIN_SIGNATURE_INVALID',
+      `插件清单签名校验失败：${signature.error ?? '未知原因'}`,
+    )
+  }
   if (!verifyEntryChecksum(manifest, entryPath)) {
     throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件入口 checksum 校验失败')
   }
@@ -856,6 +869,7 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
         parsed.manifest.id,
         (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
       )
+      assertInstalledPluginManifest(parsed.manifest, parsed.manifestDigest)
     }
     const info = await pluginKernel.loader.installSandboxed(
       parsed.manifest,
@@ -1065,6 +1079,81 @@ function assertInstalledPluginPermissions(
     'INK_PERMISSION_DENIED',
     `插件权限清单已变更，请重新安装并确认：${missing.join(', ')}`,
   )
+}
+
+interface PluginManifestApproval {
+  digest: string
+  version: string
+  keyId?: string
+  approvedAt: string
+}
+
+function loadPluginManifests(): Record<string, PluginManifestApproval> {
+  const value = readPluginJson(pluginManifestsPath())
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: Record<string, PluginManifestApproval> = {}
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Partial<PluginManifestApproval>
+    if (typeof record.digest !== 'string' || !record.digest.startsWith('sha256:')) continue
+    result[id] = {
+      digest: record.digest,
+      version: typeof record.version === 'string' ? record.version : '',
+      ...(typeof record.keyId === 'string' ? { keyId: record.keyId } : {}),
+      approvedAt: typeof record.approvedAt === 'string' ? record.approvedAt : '',
+    }
+  }
+  return result
+}
+
+function savePluginManifests(records: Record<string, PluginManifestApproval>): void {
+  writeJsonAtomic(pluginManifestsPath(), records)
+}
+
+function recordPluginManifest(manifest: PluginManifest, digest: string | undefined): void {
+  if (!digest) return
+  const records = loadPluginManifests()
+  const signature = verifyManifestSignature(manifest)
+  records[manifest.id] = {
+    digest,
+    version: manifest.version,
+    ...(signature.keyId ? { keyId: signature.keyId } : {}),
+    approvedAt: new Date().toISOString(),
+  }
+  savePluginManifests(records)
+}
+
+/**
+ * 启动时复核清单字节摘要与发布者密钥指纹。
+ *
+ * 旧版本安装的插件可能还没有 manifest 记录：首次升级到 0.1.33 时采用当前
+ * 清单并写入审计，之后任何字节级改动都会拒绝启动；新安装会在安装成功时
+ * 记录摘要与 keyId。
+ */
+function assertInstalledPluginManifest(manifest: PluginManifest, digest: string | undefined): void {
+  if (!digest) {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '无法读取插件清单摘要')
+  }
+  const records = loadPluginManifests()
+  const current = records[manifest.id]
+  const signature = verifyManifestSignature(manifest)
+  if (!current) {
+    recordPluginManifest(manifest, digest)
+    appendPluginAudit('manifest-adopted', manifest.id, digest)
+    return
+  }
+  if (current.digest !== digest) {
+    appendPluginAudit('manifest-changed', manifest.id, `${current.digest} → ${digest}`)
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件清单字节摘要已变更，请重新安装并确认')
+  }
+  if (current.keyId && current.keyId !== signature.keyId) {
+    appendPluginAudit(
+      'manifest-key-changed',
+      manifest.id,
+      `${current.keyId} → ${signature.keyId ?? 'unsigned'}`,
+    )
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件清单签名密钥已变更，请重新安装并确认')
+  }
 }
 
 function loadDisabledPlugins(): void {
@@ -1429,6 +1518,13 @@ function pluginTrustInfo(
   const checksum = manifest.trust?.checksum
   const packageChecksum = manifest.trust?.packageChecksum
   const signature = manifest.trust?.signature
+  const signatureCheck = verifyManifestSignature(manifest)
+  let manifestDigest: string | undefined
+  try {
+    manifestDigest = computeManifestDigest(readFileSync(join(pluginDir, 'plugin.yaml')))
+  } catch {
+    manifestDigest = undefined
+  }
   let packageVerified: boolean | undefined
   if (packageChecksum) {
     try {
@@ -1439,10 +1535,14 @@ function pluginTrustInfo(
   }
   const base = {
     ...(signature ? { signature } : {}),
+    ...(signatureCheck.keyId ? { keyId: signatureCheck.keyId } : {}),
+    ...(manifestDigest ? { manifestDigest } : {}),
     ...(checksum ? { checksum } : {}),
     ...(packageChecksum ? { packageChecksum } : {}),
     ...(packageVerified !== undefined ? { packageVerified } : {}),
   }
+  if (signatureCheck.status === 'invalid') return { ...base, status: 'invalid' }
+  if (signatureCheck.status === 'verified') return { ...base, status: 'verified' }
   if (packageVerified === false) return { ...base, status: 'invalid' }
   if (checksum === 'sha256:dev-placeholder') return { ...base, status: 'placeholder' }
   if (checksum) {
@@ -1710,6 +1810,7 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   }
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
+  recordPluginManifest(parsed.manifest, parsed.manifestDigest)
   // 同版本重装也必须重新装载；syncPluginRuntime 只在版本变化时自动重载。
   appendPluginAudit(
     previous ? 'update' : 'install',
@@ -1761,6 +1862,9 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
   const approvals = loadPluginApprovals()
   delete approvals[pluginId]
   savePluginApprovals(approvals)
+  const manifests = loadPluginManifests()
+  delete manifests[pluginId]
+  savePluginManifests(manifests)
   appendPluginAudit('uninstall', pluginId, `删除 ${directories.length} 个版本目录`)
   await syncPluginRuntime()
   return listPlugins()

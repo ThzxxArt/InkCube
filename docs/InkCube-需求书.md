@@ -172,7 +172,7 @@
 
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
-| FR-GATE-01 | 系统**必须**实现 15 条核心门控 PG-01…PG-15，语义、severity 与判定来源严格按《规则书》§4，**不得**在代码中另行解释 | M | 规则书 §4 |
+| FR-GATE-01 | 系统**必须**实现 15 条核心门控 PG-01…PG-15，语义、severity 与判定来源严格按《规则书》§4，**不得**在代码中另行解释；规则包词表/阈值/严重度覆盖**必须**在运行时生效 | M | 规则书 §4、§9 |
 | FR-GATE-02 | 门控求值**必须**为纯函数式（输入：产物 + 规则包版本 + 阈值；输出：`GateReport`），同输入必同输出，覆盖率 ≥ 90% | M | §6.4、A2 |
 | FR-GATE-03 | 一次求值**必须**收集**全部**失败项（不在首个错误处短路），并按 `blocking`/`advisory` 分组返回 | M | D5 原则 |
 | FR-GATE-04 | 门控结果**必须**落 `gate_result` 表（含 `rulepack_version`），并提供"求值快照"供轨迹台查看 | M | §9.2 |
@@ -246,7 +246,7 @@
 | FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化 | M | §5.2 |
 | FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED` | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
-| FR-PLG-05 | 插件安装**必须**校验 `checksum` 与包摘要；签名校验为规范目标（当前未实现，见 `docs/deviations.md` #7）；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
+| FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；可选 ed25519 清单签名**必须**验签并钉住 keyId；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
 | FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀；runtime dispose 超时/失败时按 `pluginId` 兜底清理注册表 | M | §5.3 |
 | FR-PLG-08 | 插件台**必须**显示：来源、版本、权限摘要、状态、最近错误、"谁覆盖了谁"（同名 agent/stage 覆盖关系） | M | §7.7 |
@@ -343,7 +343,7 @@
 | NFR-SEC-02 | 所有 IPC 参数在主进程入口用 zod 校验，非法 `INK_IPC_INVALID` | §11.1 |
 | NFR-SEC-03 | 插件经 `ctx` 默认无网络、无任意 fs；`fs` 仅白名单 glob（当前 `$project` 解析为 userData，见 deviations #7）；`net` 默认 15s 超时与单次 4MB 响应上限 | §12.2 |
 | NFR-SEC-04 | 密钥不落明文：不进日志、不进轨迹 payload、不进导出包 | §12.3 |
-| NFR-SEC-05 | 提示注入防护：外部素材（导入文本、插件提供的资料）标记为 `untrusted`，不得改变系统指令与门控阈值 | 规则书 §16 |
+| NFR-SEC-05 | 提示注入防护：外部素材（导入文本、插件资料、工具结果）标记为 `untrusted` 并加边界标记，不得改变系统指令与门控阈值 | 规则书 §16 |
 | NFR-DATA-01 | 数据可迁移：`.inkproject` 含 `schema_version`，跨版本升级必须提供迁移路径 | §9.3 |
 | NFR-DATA-02 | 降级写禁止：`schema_version` 高于代码 → `INK_SCHEMA_TOO_NEW` 拒绝启动 | §9.3 |
 | NFR-DATA-03 | 备份：每日 `VACUUM INTO`，保留 7 份；项目级保留 5 份（可配） | §9.3 |
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.32 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.33 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

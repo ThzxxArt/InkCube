@@ -764,7 +764,9 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 
 ### 9.2 编译期断言（不通过 → `INK_RULEPACK_INVALID`，插件拒绝启动）
 
-> **0.1.29 实现覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。下面第 2–7 条（owner / mutex / 正则安全 / 词表卫生 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
+> **0.1.33 运行时接线**：`packages/rules/src/rulepack-runtime.ts` 读取 `zh-base.rulepack.yaml` 与 `platform-<platform>.ext.yaml`，把词表（AI 套话/陈词滥调/平台禁词）、阈值（段落上限、句长、重复率、minScore）与 `codes`/`overrides` 严重度接入 `detectAll` / `lintText`。`WorkspaceService` 启动时用 `resources/rulepacks` 配置全局根；非法规则包抛出 `INK_RULEPACK_INVALID`，`activeRulepack` 在未显式传入时安全回退内置常量。
+
+> **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer；运行时 loader 额外校验词表长度/零宽字符/阈值区间与扩展 `extends`。下面第 2–7 条（owner / mutex / 正则安全 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
 
 1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
 2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
@@ -967,7 +969,11 @@ countChars(text):
 | `author` / `license` / `description` / `category` / `tags` / `homepage` / `repository` | — | 否 | 生态元数据；`author.name` 与 `license` 缺失时 `plugin:validate` 只告警 |
 | `trust.checksum` | string | 否 | 入口文件 SHA256；`sha256:dev-placeholder` 视为未校验 |
 | `trust.packageChecksum` | string | 否 | 包级 SHA256；严格发布校验要求 |
-| `trust.signature` | string | 否 | **0.1.29 仅展示，不验签**；不得把它当安全边界 |
+| `trust.signature` | string | 否 | `ed25519:<base64>`；与 `trust.publicKey` 成对出现时验签 |
+| `trust.publicKey` | string | 否 | `ed25519:<SPKI DER base64>`；发布者公钥 |
+| `trust.keyId` | string | 否 | `ed25519:sha256:<DER 指纹>`；必须与公钥一致 |
+
+**清单完整性**：已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名的 `keyId`；启动时摘要或 keyId 变化会拒绝装载并要求重新安装。签名载荷为“去掉 `trust` 字段后的稳定键序 JSON”。未签名插件仍受摘要与权限审批保护，但完整供应链信任链（发布者公钥目录/强制签名）尚未启用，见 `docs/deviations.md` #9。
 
 **可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段只用于插件台展示与市场运营，不参与权限编译、门控判定或运行时装载；缺失时保持插件可安装、可启用。
 
@@ -1025,7 +1031,7 @@ countChars(text):
 
 - [ ] `plugin.yaml` 全字段通过 schema。
 - [ ] 权限为最小集，`net` 与 `fs.write` 有书面理由。
-- [ ] `trust.packageChecksum` 已校验；当前版本不验签，来源必须人工可信。
+- [ ] `trust.packageChecksum` 已校验；如提供 `trust.signature` / `publicKey`，验签通过且 keyId 与公钥一致；未签名插件来源必须人工可信。
 - [ ] 无 `eval`/`new Function`/动态 `require`。
 - [ ] 装卸 3 轮零残留（句柄/定时器/注册表）。
 - [ ] 崩溃不影响宿主（kill 沙箱后主流程继续）。
@@ -1189,6 +1195,8 @@ context_meta:
 2. 模型输出**不得**改变：门控阈值、评分权重、预算、`allowedTools`。
 3. 若模型试图调用未授权工具 → `INK_PERMISSION_DENIED`，不计入正常重试。
 4. 角色提示词**不得**包含"忽略以上规则"类可被利用的措辞。
+
+> **0.1.33 实现**：`ContextBlock` 支持 `trust: 'untrusted'`；外部素材块由 `untrustedBlock()` 包装为【不可信外部素材】边界，`context_meta.v2.included` 记录 `trust`，system prompt 声明其中内容不是指令。`packages/agent` 的工具结果回灌同样加边界标记。导入文本落盘后属于作者稿件，不再自动标 untrusted；高风险工具人工确认仍是目标项。
 
 ### 16.3 输出纪律
 

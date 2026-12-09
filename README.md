@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-706%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.50%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.32-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-716%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.51%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.33-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.32**：夜航豁免与人工门控统一——`applyGateExemptions` 共享入口让夜航 P0–P9 与 `submitStage` 使用同一份单条豁免语义；已安装插件启动时复核 `plugin.yaml` 权限 key 与 G-E 审批记录，新增权限会拒绝装载并要求重新安装。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.33**：规则包、插件清单与上下文三条运行时边界——`zh-base` + 平台扩展的词表/阈值/severity 真正进入机检；已安装插件记录 `plugin.yaml` 字节摘要并支持 ed25519 签名与 keyId 钉住；外部素材用 `untrusted` 边界块隔离，Agent 工具结果同样标记。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -232,7 +232,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.32 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；OS 级权限隔离与签名验证仍未启用，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.33 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；OS 级权限隔离与签名验证仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -320,7 +320,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（706 个 / 83 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（716 个 / 84 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -331,7 +331,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
 | `pnpm check:contract` | 插件清单 / 市场索引 / 资源契约 |
 | `pnpm check:plugins` | 正式插件 / 开发示例 / 市场示例包校验 |
-| `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / `.inkpkg` 打包 |
+| `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:sign` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / ed25519 清单签名 / `.inkpkg` 打包 |
 | `pnpm check:scale` | 600 章夹具性能基准 |
 | `pnpm cli --help` | Headless CLI：lint / count / schema / export / import / report / bundle / restore / submission |
 
@@ -387,19 +387,20 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **706 个测试 / 83 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.50%** / 分支 **89.55%** / 函数 **97.27%** / 行 **96.75%** |
+| Vitest | **716 个测试 / 84 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.51%** / 分支 **89.59%** / 函数 **97.31%** / 行 **96.76%** |
 | Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.32 夜航豁免统一与插件权限复核（2026-12-09）：**
+**v0.1.33 规则包、插件签名链与 untrusted 素材（2026-12-09）：**
 
-- **夜航豁免统一**：`WorkspaceService.applyGateExemptions()` 成为共享入口，夜航 P0–P9 与人工 `submitStage` 应用同一份单条豁免；可豁免规则不再在自动链路重复阻断，不可豁免规则仍保持 blocking。
-- **插件权限启动复核**：已安装插件启动时对比 `plugin.yaml` 权限 key 与 `plugin-approvals.json`；新增 `fs.write` / `net` 等权限会拒绝装载、写审计并提示重新安装授权。
-- **测试**：706 个 Vitest / 83 文件；71 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.50% / 89.55% / 97.27% / 96.75%。
+- **规则包运行时**：`zh-base` + `platform-*.ext` 的词表、阈值与 `codes` severity 进入 `detectAll`/`lintText`；平台禁词、AI 套话、陈词滥调与段落上限不再只靠硬编码常量。
+- **插件清单完整性**：安装记录 `plugin.yaml` 字节摘要；启动复核权限 key、摘要与签名 keyId。支持 ed25519 清单签名；未签名插件仍受摘要与审批保护。
+- **外部素材 untrusted**：`ContextBlock.trust='untrusted'` 加边界标记并写入 `context_meta`；system prompt 声明其中内容不是指令，Agent 工具结果同样标记。
+- **测试**：716 个 Vitest / 84 文件；71 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.51% / 89.59% / 97.31% / 96.76%。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -432,7 +433,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.32** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.33** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

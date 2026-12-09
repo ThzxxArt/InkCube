@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -97,6 +97,10 @@ const manifestSchema = z
     trust: z
       .object({
         signature: z.string().min(1).optional(),
+        /** ed25519 SPKI DER 的 base64；与 signature 成对出现。 */
+        publicKey: z.string().min(1).optional(),
+        /** 发布者密钥指纹；缺省时由 publicKey 计算。 */
+        keyId: z.string().min(1).optional(),
         checksum: z.string().min(1).optional(),
         /** 对整个插件包（不含 plugin.yaml / node_modules）的确定性摘要。 */
         packageChecksum: z
@@ -121,6 +125,8 @@ export interface ParsedManifest {
   manifest: PluginManifest
   entryPath: string
   uiEntryPath?: string
+  /** 原始 plugin.yaml 字节的 sha256；loadPluginManifest 才会填充。 */
+  manifestDigest?: string
 }
 
 function normalizePermissions(permissions: PluginPermissions): PluginPermissions {
@@ -210,16 +216,92 @@ export function loadPluginManifest(
   manifestPath: string,
   options: ManifestParseOptions = {},
 ): ParsedManifest {
-  let source: string
+  let bytes: Buffer
   try {
-    source = readFileSync(manifestPath, 'utf8')
+    bytes = readFileSync(manifestPath)
   } catch (error) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取插件清单：${manifestPath}`, error)
   }
-  return parsePluginManifest(parseYaml(source), {
+  const parsed = parsePluginManifest(parseYaml(bytes.toString('utf8')), {
     ...options,
     baseDir: options.baseDir ?? resolve(manifestPath, '..'),
   })
+  return { ...parsed, manifestDigest: computeManifestDigest(bytes) }
+}
+
+/** 对 plugin.yaml 原始字节做 sha256；安装审批与启动复核使用同一摘要。 */
+export function computeManifestDigest(source: string | Buffer): string {
+  return `sha256:${createHash('sha256').update(source).digest('hex')}`
+}
+
+/**
+ * 清单签名载荷：去掉 trust 字段后做稳定键序 JSON。
+ * 签名覆盖权限、入口、版本等全部可执行契约，但不覆盖签名自身。
+ */
+export function manifestSignaturePayload(manifest: PluginManifest): string {
+  const unsigned = { ...(manifest as unknown as Record<string, unknown>) }
+  delete unsigned.trust
+  return stableJson(unsigned)
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(',')}]`
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+      .join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+export interface ManifestSignatureResult {
+  status: 'unsigned' | 'verified' | 'invalid'
+  keyId?: string
+  error?: string
+}
+
+/**
+ * 验证插件清单的 ed25519 签名。
+ *
+ * `trust.publicKey` 是 SPKI DER 的 base64，`trust.signature` 是签名的 base64；
+ * keyId = `ed25519:sha256:<DER 指纹>`。没有签名的本地/内置插件按 unsigned 处理，
+ * 由安装审批记录中的清单摘要提供完整性。
+ */
+export function verifyManifestSignature(manifest: PluginManifest): ManifestSignatureResult {
+  const signatureText = manifest.trust?.signature
+  if (!signatureText) return { status: 'unsigned' }
+  const publicKeyText = manifest.trust?.publicKey
+  if (!publicKeyText) {
+    return { status: 'invalid', error: '声明了 signature 但缺少 publicKey' }
+  }
+  if (!signatureText.startsWith('ed25519:') || !publicKeyText.startsWith('ed25519:')) {
+    return { status: 'invalid', error: '仅支持 ed25519:<base64> 格式' }
+  }
+  try {
+    const der = Buffer.from(publicKeyText.slice('ed25519:'.length), 'base64')
+    const key = createPublicKey({ key: der, format: 'der', type: 'spki' })
+    const keyId = `ed25519:sha256:${createHash('sha256').update(der).digest('hex')}`
+    if (manifest.trust?.keyId && manifest.trust.keyId !== keyId) {
+      return { status: 'invalid', keyId, error: 'trust.keyId 与 publicKey 指纹不一致' }
+    }
+    const signature = Buffer.from(signatureText.slice('ed25519:'.length), 'base64')
+    const valid = verifySignature(
+      null,
+      Buffer.from(manifestSignaturePayload(manifest), 'utf8'),
+      key,
+      signature,
+    )
+    return valid
+      ? { status: 'verified', keyId }
+      : { status: 'invalid', keyId, error: '插件清单签名校验失败' }
+  } catch (error) {
+    return {
+      status: 'invalid',
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
 }
 
 export function verifyEntryChecksum(manifest: PluginManifest, entryPath: string): boolean {
