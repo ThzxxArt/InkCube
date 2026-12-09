@@ -156,7 +156,7 @@
 | --- | --- | --- | --- |
 | FR-PIPE-01 | 引擎**必须**实现 10 个阶段 P0–P9，阶段名与产物严格按《架构书》§8.1 表 | M | §8.1 |
 | FR-PIPE-02 | 状态迁移**必须**只允许《架构书》§8.2 列出的边；非法迁移返回 `INK_STAGE_ILLEGAL_TRANSITION` 且状态不变 | M | §8.2 |
-| FR-PIPE-03 | 每次提交**必须**携带 `idemKey`，重复提交返回首次结果并标 `idempotent: true`（去重表保留 10 分钟） | M | §8.4、§11.1 |
+| FR-PIPE-03 | 每次提交**必须**携带 `idemKey`，重复提交返回首次结果并标 `idempotent: true`（去重表保留 10 分钟）；caller **必须**绑定 `projectId + stage + chapterNo + subjectHash`，同一 key 跨章/跨阶段复用时更新 caller | M | §8.4、§11.1 |
 | FR-PIPE-04 | 归档**必须**走七步事务（staging→validate→backup→pending→rename→readback→committed）；任一步失败**必须**回滚到 `pending` 前状态；每 N 章（默认 10）归档后**必须**停在 **G-C** 等待人工"一键通过"或"抽查"（设置中可关闭 G-C） | M | 架构书 §8.3、设计书 §6.4 |
 | FR-PIPE-05 | 应用启动**必须**扫描 journal：`pending` 无 `committed` 者分类 `complete`/`untouched`/`partial`；`partial` **必须**用备份回滚并标 `needsHumanReview` | M | §8.3 |
 | FR-PIPE-06 | 预算耗尽**必须**立即挂起并保存可续跑断点，**不得**降级质量继续生成 | M | §7.3 |
@@ -244,11 +244,11 @@
 | --- | --- | --- | --- |
 | FR-PLG-01 | 系统**必须**支持 8 类贡献点插件：`provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui/exporter/theme`；`plugin.yaml` 的 `kind` 枚举为 10 个独立取值（`ui`/`exporter`/`theme` 分列，合并计为 1 类） | M | 架构书 §5.1、规则书 §12.1 |
 | FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化 | M | §5.2 |
-| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续） | M | §5.3 |
+| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED` | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
 | FR-PLG-05 | 插件安装**必须**校验 `checksum` 与包摘要；签名校验为规范目标（当前未实现，见 `docs/deviations.md` #7）；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
-| FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀 | M | §5.3 |
+| FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀；runtime dispose 超时/失败时按 `pluginId` 兜底清理注册表 | M | §5.3 |
 | FR-PLG-08 | 插件台**必须**显示：来源、版本、权限摘要、状态、最近错误、"谁覆盖了谁"（同名 agent/stage 覆盖关系） | M | §7.7 |
 | FR-PLG-09 | 系统**必须**提供"开发模式"：本地目录直接装载（`--unsafe-dev`）、HMR、控制台日志回传 | S | §5.3 |
 | FR-PLG-10 | 系统**应当**支持从市场安装（`plugins.inkcube.app` 索引，可换镜像），并支持离线 tarball 安装 | S | §5.4 |
@@ -341,7 +341,7 @@
 | --- | --- | --- |
 | NFR-SEC-01 | 渲染进程必须 `contextIsolation:true`、`sandbox:true`、`nodeIntegration:false`，preload 只暴露 `window.ink` | 架构书 §11.1 |
 | NFR-SEC-02 | 所有 IPC 参数在主进程入口用 zod 校验，非法 `INK_IPC_INVALID` | §11.1 |
-| NFR-SEC-03 | 插件经 `ctx` 默认无网络、无任意 fs；`fs` 仅白名单 glob（当前 `$project` 解析为 userData，见 deviations #7） | §12.2 |
+| NFR-SEC-03 | 插件经 `ctx` 默认无网络、无任意 fs；`fs` 仅白名单 glob（当前 `$project` 解析为 userData，见 deviations #7）；`net` 默认 15s 超时与单次 4MB 响应上限 | §12.2 |
 | NFR-SEC-04 | 密钥不落明文：不进日志、不进轨迹 payload、不进导出包 | §12.3 |
 | NFR-SEC-05 | 提示注入防护：外部素材（导入文本、插件提供的资料）标记为 `untrusted`，不得改变系统指令与门控阈值 | 规则书 §16 |
 | NFR-DATA-01 | 数据可迁移：`.inkproject` 含 `schema_version`，跨版本升级必须提供迁移路径 | §9.3 |
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.27 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.28 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

@@ -123,6 +123,11 @@ export class SandboxContext implements PluginContext {
   }
 
   registerUi(slot: UiSlot, contribution: UiContribution): void {
+    // 与宿主内插件保持一致：UI 贡献点必须由 ui/theme 插件声明，
+    // 防止只有 tool kind 的插件绕过清单意图注入界面。
+    if (!this.manifest.kind.includes('ui') && !this.manifest.kind.includes('theme')) {
+      throw new Error('插件清单 kind 未声明 ui/theme，拒绝注册 UI 插槽')
+    }
     this.assertUiSlot(slot)
     const metadata: UiMetadata = {
       slot,

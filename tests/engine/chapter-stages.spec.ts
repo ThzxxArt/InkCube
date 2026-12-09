@@ -317,6 +317,46 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('外部改写正文后，P4/P7 阶段拒绝使用旧索引 hash', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.markStage(root, 1, 'P6')
+      const chapter = service.readChapter(root, 1)
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        subjectHash: chapter.contentHash,
+        machine: { total: 0, hits: [] },
+        semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+          id,
+          pass: true,
+        })),
+        verdict: 'pass',
+      })
+      service.applyLedgerDelta(root, 1, [], chapter.contentHash ?? undefined)
+      writeFileSync(
+        join(root, 'chapters/chapter-001.md'),
+        `${chapter.text}\n\n外部编辑器改写。`,
+        'utf8',
+      )
+      let calls = 0
+      const stages = new ChapterStageService(service)
+      const model: StageModel = {
+        async complete() {
+          calls += 1
+          return { text: '{"delta":[]}', costCents: 0 }
+        },
+      }
+      await expect(
+        stages.syncLedger(root, project, service.projectSettings(root), 1, model),
+      ).rejects.toThrow('索引 hash')
+      await expect(stages.review(root, project, 1, model)).rejects.toThrow('索引 hash')
+      expect(calls).toBe(0)
+      expect(service.ledgerSnapshot(root).entities).toHaveLength(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P7 账本 delta 绑定正文 hash，旧 delta 不能通过 P7', () => {
     const { service, root } = setup()
     try {

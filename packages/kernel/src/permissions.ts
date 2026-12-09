@@ -250,6 +250,50 @@ export class NetGuard {
   }
 }
 
+/**
+ * 读取插件网络响应，并在流式读取阶段限制字节数。
+ *
+ * 不能只依赖 `Content-Length`：服务端可以省略它或伪造小值。这里在
+ * 每次 chunk 到达时累计，超过上限立即 cancel，避免大响应把主进程内存打满。
+ */
+export async function readResponseText(
+  response: Response,
+  maxBytes = DEFAULT_MAX_FETCH_BYTES,
+): Promise<string> {
+  const limit =
+    Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_MAX_FETCH_BYTES
+  const declared = Number(response.headers?.get?.('content-length') ?? 0)
+  if (Number.isFinite(declared) && declared > limit) {
+    throw new InkError('INK_PERMISSION_DENIED', `响应体超过 ${limit} 字节上限`)
+  }
+  if (!response.body) {
+    const text = await response.text()
+    if (Buffer.byteLength(text, 'utf8') > limit) {
+      throw new InkError('INK_PERMISSION_DENIED', `响应体超过 ${limit} 字节上限`)
+    }
+    return text
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined)
+        throw new InkError('INK_PERMISSION_DENIED', `响应体超过 ${limit} 字节上限`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8')
+}
+
 export class DbGuard {
   constructor(private readonly permissions: PermissionSet) {}
 
@@ -274,7 +318,14 @@ export interface PermissionBrokerOptions {
   audit?: AuditSink
   secrets?: SecretStore
   fetchImpl?: typeof fetch
+  /** 单次插件网络响应最大字节数；默认 4MB。 */
+  maxFetchBytes?: number
+  /** 单次插件网络请求超时；默认 15s。 */
+  fetchTimeoutMs?: number
 }
+
+const DEFAULT_MAX_FETCH_BYTES = 4 * 1024 * 1024
+const DEFAULT_FETCH_TIMEOUT_MS = 15_000
 
 export class PermissionBroker {
   readonly permissions: PermissionSet
@@ -284,6 +335,8 @@ export class PermissionBroker {
   private readonly audit: AuditSink
   private readonly secrets: SecretStore
   private readonly fetchImpl: typeof fetch
+  private readonly maxFetchBytes: number
+  private readonly fetchTimeoutMs: number
 
   constructor(private readonly options: PermissionBrokerOptions) {
     this.permissions = new PermissionSet(options.manifest.permissions)
@@ -293,6 +346,8 @@ export class PermissionBroker {
     this.audit = options.audit ?? new MemoryAuditSink()
     this.secrets = options.secrets ?? new InMemorySecretStore()
     this.fetchImpl = options.fetchImpl ?? fetch
+    this.maxFetchBytes = options.maxFetchBytes ?? DEFAULT_MAX_FETCH_BYTES
+    this.fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
   }
 
   readFile(path: string): string {
@@ -315,9 +370,21 @@ export class PermissionBroker {
   async fetchText(url: string): Promise<string> {
     return this.trackAsync('net', url, async () => {
       this.netGuard.assertUrl(url)
-      const response = await this.fetchImpl(url)
-      if (!response.ok) throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
-      return response.text()
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs)
+      timer.unref?.()
+      try {
+        const response = await this.fetchImpl(url, { signal: controller.signal })
+        if (!response.ok) throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
+        return await readResponseText(response, this.maxFetchBytes)
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new InkError('INK_LLM_UNAVAILABLE', `请求超时：${url}`, error)
+        }
+        throw error
+      } finally {
+        clearTimeout(timer)
+      }
     })
   }
 

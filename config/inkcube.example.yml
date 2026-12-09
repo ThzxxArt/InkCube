@@ -1,5 +1,5 @@
 # InkCube 组合根（示例）
-# 由 packages/kernel/src/config.ts 解析；桌面 0.1.27 启动尚未加载。
+# 由 packages/kernel/src/config.ts 解析；桌面 0.1.28 启动尚未加载。
 # 实际位置：<userData>/config/inkcube.yml（以设置页“打开数据目录”为准）。
 - id: kernel-loader
   name: '@deepseek-ai/cordis-plugin-loader'

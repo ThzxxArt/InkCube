@@ -1,6 +1,6 @@
 # InkCube 文档导航
 
-> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-09** ｜ 状态：规范基线与 0.1.27 实现对齐
+> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-09** ｜ 状态：规范基线与 0.1.28 实现对齐
 
 ## 先读哪一本
 
@@ -56,6 +56,7 @@
 ## 相关入口
 
 - 与实现不一致的行为：[deviations.md](./deviations.md)
+- 版本发布说明：[release/](./release/)
 - 仓库首页：[../README.md](../README.md)
 - 第三方插件发布与市场运营：[plugin-publishing.md](./plugin-publishing.md)
 - Provider 真实接口实测：[provider-compatibility.md](./provider-compatibility.md)

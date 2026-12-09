@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SandboxContext } from '@inkcube/kernel'
+import { SandboxContext, normalizeSandboxToolResult } from '@inkcube/kernel'
 import type { SandboxToParent } from '@inkcube/kernel'
 import { manifest } from './helpers.js'
 
@@ -14,7 +14,7 @@ function makeContext(): { context: SandboxContext; sent: SandboxToParent[] } {
         secrets: ['keychain://demo'],
         ui: { slots: ['drawer.cards'] },
       },
-      ['tool', 'agent', 'gate', 'stage'],
+      ['tool', 'agent', 'gate', 'stage', 'ui'],
     ),
     [
       'fs:read:$project/**',
@@ -149,14 +149,28 @@ describe('sandbox context', () => {
     expect(context.toolHandlers.size).toBe(0)
   })
 
-  it('未授权的 UI 插槽拒绝注册', () => {
+  it('未授权的 UI 插槽与未声明 ui kind 都拒绝注册', () => {
     const { context } = makeContext()
     expect(() =>
       context.registerUi('quality.column', { id: 'q', title: 'Q', component: {} }),
     ).toThrow('未获授权')
-    const noUiContext = new SandboxContext(manifest('ink-plugin-no-ui-01'), [], {}, () => undefined)
+    const noKindContext = new SandboxContext(
+      manifest('ink-plugin-no-ui-01', { ui: { slots: ['drawer.cards'] } }, ['tool']),
+      ['ui:inject:drawer.cards'],
+      {},
+      () => undefined,
+    )
     expect(() =>
-      noUiContext.registerUi('drawer.cards', { id: 'q', title: 'Q', component: {} }),
+      noKindContext.registerUi('drawer.cards', { id: 'q', title: 'Q', component: {} }),
+    ).toThrow('kind 未声明 ui/theme')
+    const noSlotContext = new SandboxContext(
+      manifest('ink-plugin-no-ui-02', {}, ['ui']),
+      [],
+      {},
+      () => undefined,
+    )
+    expect(() =>
+      noSlotContext.registerUi('drawer.cards', { id: 'q', title: 'Q', component: {} }),
     ).toThrow('未获授权')
   })
 
@@ -180,6 +194,24 @@ describe('sandbox context', () => {
     const pending = disposeContext.fs.readFile('$project/b.txt')
     disposeContext.dispose()
     await expect(pending).rejects.toThrow('插件已卸载')
+  })
+
+  it('工具结果协议归一化拒绝非法返回', () => {
+    expect(normalizeSandboxToolResult(null)).toMatchObject({
+      ok: false,
+      error: { code: 'INK_PLUGIN_CRASHED' },
+    })
+    expect(normalizeSandboxToolResult({ ok: false })).toMatchObject({
+      ok: false,
+      error: { code: 'INK_PLUGIN_CRASHED' },
+    })
+    expect(
+      normalizeSandboxToolResult({
+        ok: false,
+        error: { code: 'INK_DEMO', message: 'demo', hint: 'hint' },
+      }),
+    ).toEqual({ ok: false, error: { code: 'INK_DEMO', message: 'demo', hint: 'hint' } })
+    expect(normalizeSandboxToolResult({ ok: true, value: 1 })).toEqual({ ok: true, value: 1 })
   })
 
   it('清单 kind 未声明的贡献点拒绝注册', () => {

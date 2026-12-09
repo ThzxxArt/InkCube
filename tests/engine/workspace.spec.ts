@@ -1009,6 +1009,18 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
     }
   })
 
+  it('transitionStage(idle) 同步 chapter.status', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n放弃的初稿。')
+      expect(service.transitionStage(root, 1, 'idle', '放弃本章').stage).toBe('idle')
+      expect(service.readChapter(root, 1).status).toBe('idle')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('正文保存后旧阶段与旧评分必须失效并回到 P3', () => {
     const { service, root } = workspace()
     try {
@@ -1326,6 +1338,13 @@ ${[
         .get('idem-p4') as { caller: string } | undefined
       expect(cached?.caller).toContain('pipeline.submit:')
       expect(cached?.caller).toContain(service.detail(root).id)
+      // 同一个 idemKey 被另一章复用时，caller 必须更新为新章；否则后续
+      // 同章重放会被误判为 stale。
+      service.submitStage(root, 2, 'P4', text, 'idem-p4')
+      const refreshed = handle?.database.db
+        .prepare('SELECT caller FROM idem_key WHERE key = ?')
+        .get('idem-p4') as { caller: string } | undefined
+      expect(refreshed?.caller).toContain(':P4:2:')
     } finally {
       service.closeAll()
     }

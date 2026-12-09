@@ -1,6 +1,6 @@
 # 第三方插件发布与市场运营
 
-> 适用版本：InkCube `0.1.27` ｜ 插件 API：`inkcube/v1`
+> 适用版本：InkCube `0.1.28` ｜ 插件 API：`inkcube/v1`
 
 这份文档面向插件作者与市场运营者，覆盖“本地开发 → 校验 → 打包 → 上架 → 升级/回滚”的最小闭环。
 
@@ -35,7 +35,7 @@ InkCube 有两层校验：
 | --- | --- | --- |
 | `trust.checksum` | 入口文件 | 快速校验单入口；`sha256:dev-placeholder` 视为未校验 |
 | `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 | 防止旁路 import / 资源被替换 |
-| `trust.signature` | 清单声明 | **0.1.27 仅展示，不验签**；市场来源仍需人工审核 |
+| `trust.signature` | 清单声明 | **0.1.28 仅展示，不验签**；市场来源仍需人工审核 |
 
 生成并写回摘要（保留 YAML 注释）：
 
@@ -169,9 +169,12 @@ pnpm plugin:pack plugins/my-plugin
 插件在独立 Node 子进程中运行：
 
 - 通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的未授权访问会被拒绝并写审计；`db` / `llm` 权限仍是清单预留，尚无运行时 API
+- 子进程 → 宿主消息必须通过 zod schema；工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500 是单插件贡献点上限；只有 `ui/theme` 插件能注册 UI 插槽
+- 工具 `handler` 必须返回合法 `ToolResult`；非法结构统一归一化为 `INK_PLUGIN_CRASHED`
+- `ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限；流式读取超过上限会立即取消
 - 子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；请只安装可信插件
 - UI 只允许声明式插槽与 token，不执行第三方组件代码
-- 插件崩溃后立即回收贡献点，不自动重启，由插件台手动重载
+- 插件崩溃 / `fatal` / 非法 IPC 会立即回收贡献点并终止子进程，不自动重启，由插件台手动重载；卸载超时会按 `pluginId` 兜底清理注册表
 
 ---
 

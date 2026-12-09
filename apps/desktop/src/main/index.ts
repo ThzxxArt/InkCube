@@ -1345,8 +1345,8 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   let source = sourceInput
   let manifestPath = join(source, 'plugin.yaml')
   if (!existsSync(manifestPath)) {
-    const directory = readdirSync(source, { withFileTypes: true }).find((entry) =>
-      entry.isDirectory(),
+    const directory = readdirSync(source, { withFileTypes: true }).find(
+      (entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== '__MACOSX',
     )
     if (!directory) throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包缺少 plugin.yaml')
     source = join(source, directory.name)
@@ -1398,6 +1398,10 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
     rmSync(staging, { recursive: true, force: true })
     throw error
   }
+  // 先卸载正在运行的旧版本，再清理旧版本目录；Windows 不允许删除被进程占用的
+  // 插件文件，先删目录会让升级失败并留下半套状态。
+  await pluginKernel?.loader.unload(parsed.manifest.id)
+  pluginRuntimeInfo.delete(parsed.manifest.id)
   // 只保留刚安装的版本，避免 id@旧版本 目录残留导致下次启动选错版本。
   for (const entry of readdirSync(installedPluginsDirectory(), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
@@ -1407,8 +1411,6 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
   // 同版本重装也必须重新装载；syncPluginRuntime 只在版本变化时自动重载。
-  await pluginKernel?.loader.unload(parsed.manifest.id)
-  pluginRuntimeInfo.delete(parsed.manifest.id)
   appendPluginAudit(
     previous ? 'update' : 'install',
     parsed.manifest.id,

@@ -321,6 +321,12 @@ describe('workspace real project chain', () => {
       const review = service.readReview(root, 1)
       expect(review?.modelScores).toBeTruthy()
       expect(review?.machine).toBeTruthy()
+      // 正文变化后旧机检证据必须失效，否则质量台会拿上一版分数冒充当前分。
+      service.saveDraft(root, 1, `${text()}\n\n正文已变化。`)
+      const after = handle?.database.db
+        .prepare('SELECT count(*) AS count FROM machine_score')
+        .get() as { count: number }
+      expect(after.count).toBe(0)
     } finally {
       service.closeAll()
     }

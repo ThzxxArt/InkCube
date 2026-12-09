@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-670%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.45%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.27-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-682%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.33%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.28-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.27**：安装态打包回归与真实 3 章中断夜航——CI 在 Linux AppImage/deb、macOS DMG、Windows NSIS 安装后真实创建项目、导出 `.inkproject`、用 unzipper 流式恢复并校验正文；真实 `deepseek-flash` 连续跑 3 章并在第 3 章初稿中断，前两章不重跑、续跑只补第 3 章；README 测试基线收敛为最新版本。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.28**：插件沙箱与流水线加固——沙箱 IPC 全量 schema 校验、贡献点上限、`kind` 双重校验、工具结果归一化与子进程失败收敛；流水线新增磁盘正文 hash 校验，外部改写不再能带着旧评审写账本，正文变化同步清理机检证据，幂等键 caller 与 `idle` 状态投影修正。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -232,7 +232,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.27 尚未启用 OS 级权限隔离与签名验证，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.28 已加入 IPC schema 校验、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；OS 级权限隔离与签名验证仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -320,7 +320,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（670 个 / 80 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（682 个 / 80 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（68 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -386,21 +386,22 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **670 个测试 / 80 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.45%** / 分支 **89.35%** / 函数 **97.37%** / 行 **96.76%** |
+| Vitest | **682 个测试 / 80 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.33%** / 分支 **89.51%** / 函数 **97.25%** / 行 **96.60%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.27 安装态打包回归与真实 3 章中断夜航（2026-12-09）：**
+**v0.1.28 插件沙箱与流水线加固（2026-12-09）：**
 
-- **安装态 bundle/restore**：新增 `INKCUBE_SMOKE_BUNDLE` 主进程冒烟钩子；CI 在 AppImage / deb / DMG / NSIS 安装后真实创建项目、导出 `.inkproject`、用 unzipper 流式恢复并校验正文与 manifest；本地 `electron-builder --dir` 打包态已通过。
-- **真实 3 章中断夜航**：`deepseek-flash` 跑 3 章，第 3 章初稿时取消；前两章 114 / 108.5 分 done，第 3 章 paused 且已花 3 分被结算；再次启动 `nextChapterNo=3`，第 3 章 116 分 done，前两章正文完全不变，项目总成本 101 分。
-- **真实 3 章连续夜航**：v0.1.26 回归 121.5 / 109 / 115.5 分、107 分、56 runs。
-- **README 基线收敛**：测试与质量只保留最新版本；正式发行版描述更新为 v0.1.27。
-- **测试**：670 个 Vitest / 80 文件；68 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.45% / 89.35% / 97.37% / 96.76%。
+- **沙箱 IPC 硬化**：子进程消息全量 schema 校验；工具/Agent/门控/阶段/UI 贡献点设置数量上限；`kind` 在 SandboxContext 与宿主各校验一次，只有 `ui/theme` 插件能注册 UI 插槽；非法工具结果统一归一化为 `INK_PLUGIN_CRASHED`。
+- **失败收敛**：`fatal` / 子进程 `error` / 非法消息都会立即标记 failed、回收贡献点、拒绝挂起调用并终止子进程；卸载时按 `pluginId` 兜底清理注册表，`dispose` 超时不再留下可调用的工具。
+- **网络边界**：`ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限，流式读取阶段即拒绝超限响应。
+- **流水线完整性**：P4/P5/P6/P7/P8 读取正文前校验磁盘 hash 与索引一致；外部改写正文会直接失败，不会把旧评审结论写进账本。正文变化同时清理 `machine_score`，摘要/交接绑定真实正文 hash。
+- **状态修正**：`idem_key` 冲突时更新 caller；`transitionStage(idle)` 同步 `chapter.status`；P6 检查绑定实际正文 hash 而不是可能过期的 DB 投影。
+- **测试**：682 个 Vitest / 80 文件；68 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.33% / 89.51% / 97.25% / 96.60%。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -433,7 +434,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.27** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.28** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

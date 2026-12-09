@@ -152,6 +152,31 @@ describe('contribution registry', () => {
     registry.assertEmpty()
   })
 
+  it('disposePlugin 只回收指定插件并保留覆盖回退', () => {
+    const registry = new ContributionRegistry()
+    const agent = (title: string) => ({
+      id: 'continuity',
+      title,
+      modelRole: 'continuity',
+      allowedTools: [],
+      temperature: 0.2,
+      maxOutputTokens: 100,
+      budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 100 },
+    })
+    registry.registerAgent(agent('旧审计'), 'ink-plugin-old')
+    registry.registerAgent(agent('新审计'), 'ink-plugin-new')
+    registry.registerUi('drawer.cards', { id: 'new-card', title: 'New' }, 'ink-plugin-new')
+    expect(registry.disposerCount()).toBe(3)
+    registry.disposePlugin('ink-plugin-new')
+    expect(registry.getAgent('continuity')?.title).toBe('旧审计')
+    expect(registry.listUi('drawer.cards')).toHaveLength(0)
+    expect(registry.disposerCount()).toBe(1)
+    registry.disposePlugin('ink-plugin-missing')
+    expect(registry.disposerCount()).toBe(1)
+    registry.disposeAll()
+    registry.assertEmpty()
+  })
+
   it('覆盖者卸载后回退到仍存活的前一个贡献点', () => {
     const registry = new ContributionRegistry()
     const agent = (title: string) => ({

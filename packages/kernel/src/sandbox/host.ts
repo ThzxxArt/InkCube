@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url'
 import { InkError } from '@inkcube/contract'
 import type { PluginManifest, PluginRuntimeInfo } from '@inkcube/contract'
 import type { Logger } from 'pino'
-import type { SandboxContributions, SandboxToChild, SandboxToParent } from './protocol.js'
+import {
+  normalizeSandboxToolResult,
+  parseSandboxToParent,
+  type SandboxContributions,
+  type SandboxToChild,
+} from './protocol.js'
 import type { ContributionRegistry } from '../registry.js'
 import type { AuditSink, SecretStore } from '../permissions.js'
 import { PermissionBroker } from '../permissions.js'
@@ -65,23 +70,45 @@ export class SandboxRuntime {
     }
     this.child.on('message', (raw: unknown) => this.handleMessage(raw))
     this.child.on('exit', (code) => this.handleExit(code))
+    // spawn 失败、IPC 通道损坏等错误必须落到插件状态，不能冒泡成主进程
+    // uncaughtException。
+    this.child.on('error', (error) => {
+      this.fail(`插件沙箱进程错误：${error.message}`)
+    })
   }
 
   private readonly logger: Logger
 
   private handleExit(code: number | null): void {
     if (this.disposed) return
-    if (this.info.status !== 'failed') {
-      this.info.error = `插件沙箱退出：${code ?? 'unknown'}`
-    }
+    this.fail(`插件沙箱退出：${code ?? 'unknown'}`)
+  }
+
+  /**
+   * 统一的失败收敛：标记状态、回收贡献点、拒绝所有挂起调用，并终止子进程。
+   *
+   * `fatal` 消息只代表插件主动报告失败，不代表子进程会自行退出；插件可能在
+   * 失败前留下 interval / socket / 原生句柄。宿主必须 kill，否则会留下僵尸
+   * 子进程，尤其在 `ready` 之前失败时没有任何 runtime 句柄可供后续清理。
+   */
+  private fail(reason: string): void {
+    if (this.disposed) return
+    if (this.info.status !== 'failed') this.info.error = reason
     this.info.status = 'failed'
     this.cleanupContributions()
     for (const pending of this.pendingInvokes.values()) {
       clearTimeout(pending.timer)
-      pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已崩溃：${this.info.id}`))
+      pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已失败：${this.info.id}`))
     }
     this.pendingInvokes.clear()
     this.notifyStatus()
+    if (this.child.exitCode === null) {
+      try {
+        this.child.kill()
+      } catch {
+        // 子进程可能刚退出；失败收敛不因 kill 失败而中断。
+      }
+    }
   }
 
   private notifyStatus(): void {
@@ -178,7 +205,14 @@ export class SandboxRuntime {
       }, timeoutMs)
 
       const onMessage = (raw: unknown): void => {
-        const message = raw as SandboxToParent
+        const message = parseSandboxToParent(raw)
+        if (!message) {
+          clearTimeout(timer)
+          this.child.off('message', onMessage)
+          this.child.off('exit', onExit)
+          reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱发送了非法消息：${this.info.id}`))
+          return
+        }
         if (message.type === 'ready') {
           clearTimeout(timer)
           this.child.off('message', onMessage)
@@ -203,7 +237,7 @@ export class SandboxRuntime {
 
       this.child.on('message', onMessage)
       this.child.on('exit', onExit)
-      this.send({
+      const sent = this.send({
         type: 'init',
         manifest: this.manifest,
         entryPath: this.entryPath,
@@ -211,20 +245,33 @@ export class SandboxRuntime {
         projectRoot: this.projectRoot,
         scopes: [...this.broker.permissions.scopes],
       })
+      if (!sent) {
+        clearTimeout(timer)
+        this.child.off('message', onMessage)
+        this.child.off('exit', onExit)
+        try {
+          this.child.kill()
+        } catch {
+          // 子进程可能已经退出。
+        }
+        reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱 IPC 不可用：${this.info.id}`))
+      }
     })
   }
 
   private config: unknown
 
-  private send(message: SandboxToChild): void {
-    if (!this.child.connected) return
+  private send(message: SandboxToChild): boolean {
+    if (!this.child.connected) return false
     try {
       this.child.send(message)
+      return true
     } catch (error) {
       this.logger.warn(
         { plugin: this.info.id, error: error instanceof Error ? error.message : String(error) },
         '沙箱消息发送失败',
       )
+      return false
     }
   }
 
@@ -235,6 +282,7 @@ export class SandboxRuntime {
     if (this.info.status !== 'active' || !this.child.connected) {
       throw new InkError('INK_PLUGIN_CRASHED', `插件沙箱在注册贡献点前已退出：${this.info.id}`)
     }
+    this.assertContributionKinds(contributions)
     for (const tool of contributions.tools) {
       const disposer = options.registry.registerTool(
         {
@@ -281,8 +329,45 @@ export class SandboxRuntime {
     }
   }
 
+  /**
+   * 宿主侧再次校验 kind，防止插件绕过 SandboxContext 直接构造 ready 消息。
+   * 这层不是重复劳动：子进程代码可以完全绕过 SDK 自己 `process.send`。
+   */
+  private assertContributionKinds(contributions: SandboxContributions): void {
+    const kinds = new Set(this.manifest.kind)
+    const checks: Array<[number, string, string]> = [
+      [contributions.tools.length, 'tool', '工具'],
+      [contributions.agents.length, 'agent', 'Agent'],
+      [contributions.gates.length, 'gate', '门控'],
+      [contributions.stages.length, 'stage', '阶段'],
+    ]
+    for (const [count, kind, label] of checks) {
+      if (count > 0 && !kinds.has(kind as (typeof this.manifest.kind)[number])) {
+        throw new InkError(
+          'INK_PLUGIN_INCOMPATIBLE',
+          `插件清单 kind 未声明 ${kind}，拒绝注册${label}贡献点`,
+        )
+      }
+    }
+    if (
+      contributions.ui.length > 0 &&
+      !kinds.has('ui' as (typeof this.manifest.kind)[number]) &&
+      !kinds.has('theme' as (typeof this.manifest.kind)[number])
+    ) {
+      throw new InkError(
+        'INK_PLUGIN_INCOMPATIBLE',
+        '插件清单 kind 未声明 ui/theme，拒绝注册 UI 插槽',
+      )
+    }
+  }
+
   private handleMessage(raw: unknown): void {
-    const message = raw as SandboxToParent
+    const message = parseSandboxToParent(raw)
+    if (!message) {
+      this.logger.warn({ plugin: this.info.id }, '插件沙箱发送了非法 IPC 消息')
+      this.fail(`插件沙箱发送了非法 IPC 消息：${this.info.id}`)
+      return
+    }
     switch (message.type) {
       case 'ready':
         break
@@ -291,7 +376,7 @@ export class SandboxRuntime {
         if (pending) {
           clearTimeout(pending.timer)
           this.pendingInvokes.delete(message.id)
-          pending.resolve(message.result as ToolResult)
+          pending.resolve(normalizeSandboxToolResult(message.result))
         }
         break
       }
@@ -299,32 +384,37 @@ export class SandboxRuntime {
         void this.handlePermission(message.id, message.method, message.args)
         break
       }
-      case 'log':
-        this.logger.info({ plugin: this.info.id, ...(message.fields as object) }, message.message)
+      case 'log': {
+        const fields =
+          message.fields && typeof message.fields === 'object' && !Array.isArray(message.fields)
+            ? (message.fields as Record<string, unknown>)
+            : {}
+        // plugin 字段最后写入，避免插件伪造归属。
+        this.logger.info({ ...fields, plugin: this.info.id }, message.message)
         break
+      }
       case 'fatal':
-        this.info.status = 'failed'
-        this.info.error = message.message
-        this.cleanupContributions()
-        for (const pending of this.pendingInvokes.values()) {
-          clearTimeout(pending.timer)
-          pending.reject(new InkError('INK_PLUGIN_CRASHED', `插件已失败：${this.info.id}`))
-        }
-        this.pendingInvokes.clear()
-        this.notifyStatus()
+        this.fail(message.message)
         break
     }
   }
 
   private async handlePermission(id: string, method: string, args: unknown[]): Promise<void> {
     try {
+      const requiredString = (index: number): string => {
+        const value = args[index]
+        if (typeof value !== 'string') {
+          throw new InkError('INK_PERMISSION_DENIED', `权限请求参数非法：${method}`)
+        }
+        return value
+      }
       let value: unknown
-      if (method === 'readFile') value = this.broker.readFile(String(args[0]))
+      if (method === 'readFile') value = this.broker.readFile(requiredString(0))
       else if (method === 'writeFile') {
-        this.broker.writeFile(String(args[0]), String(args[1]))
+        this.broker.writeFile(requiredString(0), requiredString(1))
         value = true
-      } else if (method === 'fetchText') value = await this.broker.fetchText(String(args[0]))
-      else if (method === 'getSecret') value = this.broker.getSecret(String(args[0]))
+      } else if (method === 'fetchText') value = await this.broker.fetchText(requiredString(0))
+      else if (method === 'getSecret') value = this.broker.getSecret(requiredString(0))
       else throw new InkError('INK_PERMISSION_DENIED', `未知权限请求：${method}`)
       this.send({ type: 'permission-result', id, ok: true, value })
     } catch (error) {
@@ -348,7 +438,11 @@ export class SandboxRuntime {
         reject(new InkError('INK_PLUGIN_CRASHED', `插件工具调用超时：${name}`))
       }, this.invokeTimeoutMs)
       this.pendingInvokes.set(id, { resolve, reject, timer })
-      this.send({ type: 'invoke', id, tool: name, args, ctx })
+      if (!this.send({ type: 'invoke', id, tool: name, args, ctx })) {
+        clearTimeout(timer)
+        this.pendingInvokes.delete(id)
+        reject(new InkError('INK_PLUGIN_CRASHED', `插件 IPC 已断开：${this.info.id}`))
+      }
     })
   }
 

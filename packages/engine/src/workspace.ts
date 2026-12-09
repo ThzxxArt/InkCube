@@ -816,6 +816,27 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * 校验磁盘正文与 DB 索引 hash 一致，并返回磁盘正文的真实 hash。
+   *
+   * `readChapter()` 的 `contentHash` 来自 DB；如果用户在外部编辑器直接改了
+   * `chapters/*.md`，DB 仍是旧 hash。后续 P5/P6/P7 若只比较 DB hash，会把
+   * “旧评审/旧检查”误判为仍然匹配。所有会读取正文并写派生产物的阶段都先
+   * 调用这里，尽早失败，避免把 stale 结论写进账本或 final。
+   */
+  verifyChapterHash(rootPathInput: string, chapterNo: number): string {
+    const chapter = this.readChapter(rootPathInput, chapterNo)
+    const actual = sha256(chapter.text)
+    if (chapter.contentHash && chapter.contentHash !== actual) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        '正文文件与索引 hash 不一致；请先在稿件台保存正文并重新评审',
+        { indexed: chapter.contentHash, actual },
+      )
+    }
+    return actual
+  }
+
   saveDraft(
     rootPathInput: string,
     chapterNo: number,
@@ -867,6 +888,10 @@ export class WorkspaceService {
         // 旧阻断，质量台也会把已修复的问题算在头上。审计仍保留在 trace。
         handle.database.db
           .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+        // machine_score 是当前正文的机检证据；正文变化后旧证据必须一起失效。
+        handle.database.db
+          .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
           .run(handle.id, chapterNo)
         handle.database.db
           .prepare(
@@ -1070,6 +1095,9 @@ export class WorkspaceService {
         // 与 saveDraft 保持一致：旧正文的 gate_result 不能继续出现在批注区。
         handle.database.db
           .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+        handle.database.db
+          .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
           .run(handle.id, chapterNo)
         this.writeRevisionNote(root, chapterNo, reason || '恢复历史版本', handle.id)
       })
@@ -1650,11 +1678,9 @@ export class WorkspaceService {
              stage = excluded.stage, updated_at = excluded.updated_at`,
         )
         .run(handle.id, chapterNo, to, now)
-      if (to !== 'idle') {
-        handle.database.db
-          .prepare('UPDATE chapter SET status = ? WHERE project_id = ? AND no = ?')
-          .run(to, handle.id, chapterNo)
-      }
+      handle.database.db
+        .prepare('UPDATE chapter SET status = ? WHERE project_id = ? AND no = ?')
+        .run(to, handle.id, chapterNo)
     })
     this.appendJournalNote(root, handle.id, 'stage.transition', reason?.trim() ?? '', {
       chapterNo,
@@ -1845,6 +1871,11 @@ export class WorkspaceService {
     const mergedReview: Record<string, unknown> | null = reviewRaw
       ? {
           ...reviewRaw,
+          // 只补齐缺失的绑定；已有 subjectHash 即使 stale 也必须保留，
+          // 让 PG-01/PG-12 能看见真实的快照不一致。
+          ...(typeof reviewRaw.subjectHash === 'string' && reviewRaw.subjectHash
+            ? {}
+            : { subjectHash }),
           modelScores: reviewRaw.modelScores ?? reviewRaw.scores,
           scores: mergeMachineScores(reviewRaw.scores, machine.dimensions),
           machine: { dimensions: machine.dimensions, hits: machine.hits },
@@ -2040,7 +2071,8 @@ export class WorkspaceService {
           .prepare(
             `INSERT INTO idem_key (key, caller, result_json, created_at)
              VALUES (?, ?, ?, ?)
-             ON CONFLICT(key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at`,
+             ON CONFLICT(key) DO UPDATE SET
+               caller = excluded.caller, result_json = excluded.result_json, created_at = excluded.created_at`,
           )
           .run(
             idemKey,
@@ -4070,16 +4102,17 @@ export class WorkspaceService {
   assertP6Passed(rootPathInput: string, chapterNo: number): void {
     const { root } = this.handleFor(rootPathInput)
     const chapter = this.readChapter(root, chapterNo)
+    const subjectHash = sha256(chapter.text)
     const check = this.readCheck(root, chapterNo)
     if (!check) {
       throw new InkError('INK_PROOF_MISSING', '缺少 P6 检查产物；请先运行 P6 一致性校验')
     }
     const checkHash = typeof check.subjectHash === 'string' ? check.subjectHash : ''
-    if (!checkHash || checkHash !== chapter.contentHash) {
+    if (!checkHash || checkHash !== subjectHash) {
       throw new InkError(
         'INK_SCHEMA_DIGEST_MISMATCH',
         'P6 检查快照与当前正文不一致；请先重新运行 P6',
-        { checkHash, subjectHash: chapter.contentHash },
+        { checkHash, subjectHash },
       )
     }
     if (check.verdict !== 'pass') {
@@ -4757,7 +4790,7 @@ export class WorkspaceService {
     handoff: Record<string, unknown>,
   ): { summaryPath: string; handoffPath: string } {
     const { root } = this.handleFor(rootPathInput)
-    const subjectHash = this.readChapter(root, chapterNo).contentHash ?? ''
+    const subjectHash = this.verifyChapterHash(root, chapterNo)
     const bound = subjectHash ? { subjectHash } : {}
     // 摘要/交接没有正文时可对比的 hash 字段；写入时绑定，正文改动后 PG-01 能发现陈旧。
     return {

@@ -146,14 +146,14 @@ export class ChapterStageService {
     model: StageModel,
   ): Promise<ReviseReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
     const review = this.workspace.readReview(root, chapterNo)
     if (!review) throw new InkError('INK_PROOF_MISSING', '缺少评审，无法定向修订')
     if (
       typeof review.subjectHash === 'string' &&
       review.subjectHash &&
-      chapter.contentHash &&
-      review.subjectHash !== chapter.contentHash
+      review.subjectHash !== subjectHash
     ) {
       throw new InkError('INK_PROOF_QUOTE_NOT_FOUND', '评审快照与当前正文不一致，请先重新评审')
     }
@@ -163,7 +163,7 @@ export class ChapterStageService {
     const semanticIssues =
       check &&
       typeof check.subjectHash === 'string' &&
-      check.subjectHash === chapter.contentHash &&
+      check.subjectHash === subjectHash &&
       Array.isArray(check.semantic)
         ? check.semantic
             .filter(
@@ -231,6 +231,7 @@ export class ChapterStageService {
   check(root: string, chapterNo: number): GateReport {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做一致性校验')
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     this.assertCanEnterP6(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
@@ -253,7 +254,7 @@ export class ChapterStageService {
     // P6 的 check 产物由机检生成；若正文未变，保留已跑过的 5 项语义结果。
     const existing = this.workspace.readCheck(root, chapterNo)
     const existingSemantic =
-      existing?.subjectHash === chapter.contentHash && Array.isArray(existing.semantic)
+      existing?.subjectHash === subjectHash && Array.isArray(existing.semantic)
         ? existing.semantic
         : []
     const semanticFailed = existingSemantic.some(
@@ -262,7 +263,7 @@ export class ChapterStageService {
     this.workspace.saveCheck(root, chapterNo, {
       schema: 'inkcube/check@1',
       chapter: chapterNo,
-      subjectHash: chapter.contentHash ?? '',
+      subjectHash,
       machine: {
         total: machine.findings.length,
         hits: machine.findings.map((finding) => ({
@@ -291,6 +292,7 @@ export class ChapterStageService {
   ): Promise<ReviewStageReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法评审')
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
@@ -337,7 +339,7 @@ export class ChapterStageService {
     this.workspace.saveReview(root, chapterNo, {
       schema: 'inkcube/review@1',
       chapter: chapterNo,
-      subjectHash: chapter.contentHash ?? '',
+      subjectHash,
       modelScores: review.scores,
       scores,
       total,
@@ -395,6 +397,7 @@ export class ChapterStageService {
   ): Promise<SemanticCheckReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法语义校验')
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     this.assertCanEnterP6(root, chapterNo)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
@@ -448,7 +451,7 @@ export class ChapterStageService {
     this.workspace.saveCheck(root, chapterNo, {
       schema: 'inkcube/check@1',
       chapter: chapterNo,
-      subjectHash: chapter.contentHash ?? '',
+      subjectHash,
       // 语义检查不能覆盖掉 P6 机检结果；否则 PG-15 会误以为本章没有机检命中。
       machine: {
         total: machine.findings.length,
@@ -477,7 +480,7 @@ export class ChapterStageService {
   }
 
   private assertCanEnterP6(root: string, chapterNo: number): void {
-    const chapter = this.workspace.readChapter(root, chapterNo)
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     const review = this.workspace.reviewDetail(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
     if (
@@ -496,11 +499,11 @@ export class ChapterStageService {
     // check/semanticCheck 会拿旧评审结论给新正文放行，直到 P7 才失败。
     const reviewRaw = this.workspace.readReview(root, chapterNo)
     const reviewHash = typeof reviewRaw?.subjectHash === 'string' ? reviewRaw.subjectHash : ''
-    if (reviewHash && chapter.contentHash && reviewHash !== chapter.contentHash) {
+    if (reviewHash && reviewHash !== subjectHash) {
       throw new InkError(
         'INK_SCHEMA_DIGEST_MISMATCH',
         '正文在 P4 评审后已变化；请先重新评审 P4，再进入 P6',
-        { reviewHash, subjectHash: chapter.contentHash },
+        { reviewHash, subjectHash },
       )
     }
   }
@@ -513,6 +516,7 @@ export class ChapterStageService {
   ): Promise<FinalizeReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法定稿')
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     const stage = this.workspace.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P7' && stage !== 'P8') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P8 定稿前必须先完成 P7 账本同步')
@@ -522,8 +526,7 @@ export class ChapterStageService {
       rawReview &&
       typeof rawReview.subjectHash === 'string' &&
       rawReview.subjectHash &&
-      chapter.contentHash &&
-      rawReview.subjectHash !== chapter.contentHash
+      rawReview.subjectHash !== subjectHash
     ) {
       throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '评审对象与当前正文不一致，请重新评审')
     }
@@ -582,7 +585,7 @@ export class ChapterStageService {
     this.workspace.saveFinal(root, chapterNo, {
       schema: 'inkcube/final@1',
       chapter: chapterNo,
-      subjectHash: chapter.contentHash ?? '',
+      subjectHash,
       score: this.workspace.reviewDetail(root, chapterNo)?.total ?? 0,
       summary: parsed.summary,
       summary_card: parsed.summary,
@@ -611,6 +614,7 @@ export class ChapterStageService {
   ): Promise<LedgerSyncReport> {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法同步账本')
+    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     const stage = this.workspace.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P6' && stage !== 'P7') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
@@ -637,12 +641,7 @@ export class ChapterStageService {
       budget: { textChars: chapter.text.length, entityCount: (ledger.entities ?? []).length },
     })
     const delta = parseDelta(response.text)
-    const applied = this.workspace.applyLedgerDelta(
-      root,
-      chapterNo,
-      delta,
-      chapter.contentHash ?? undefined,
-    )
+    const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta, subjectHash)
     const report = this.workspace.submitStage(root, chapterNo, 'P7')
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P7')
     return { ...applied, report, costCents: response.costCents }

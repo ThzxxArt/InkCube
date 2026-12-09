@@ -150,6 +150,8 @@ export class PluginLoader {
         loaded.error = error instanceof Error ? error.message : String(error)
       }
     }
+    // 运行时 dispose 可能超时/失败；贡献点不能跟着插件一起留在注册表里。
+    this.registry.disposePlugin(id)
     this.plugins.delete(id)
   }
 

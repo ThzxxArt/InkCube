@@ -164,7 +164,7 @@ describe('sandbox plugin host', () => {
           net: ['api.deepseek.com'],
           ui: { slots: ['drawer.cards'] },
         },
-        ['tool', 'agent', 'gate', 'stage'],
+        ['tool', 'agent', 'gate', 'stage', 'ui'],
       ),
       entry,
     )
@@ -417,6 +417,175 @@ describe('sandbox plugin host', () => {
     const runtime = internals.plugins.get('ink-plugin-sandbox-09')?.runtime
     await runtime?.dispose(10)
     await loader.unload('ink-plugin-sandbox-09')
+    loader.assertNoResidue()
+  })
+
+  it('非法 IPC 消息不会击穿宿主，插件立即 failed', async () => {
+    const root = tempProject()
+    const entry = join(root, 'invalid-message.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) {
+        ctx.registerTool({ name: 'sandbox.invalid-message', title: 'Invalid', description: 'invalid', scopes: [], async handler() { return { ok: true } } })
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-invalid-message'), entry)
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<string, { runtime?: { handleMessage(message: unknown): void } }>
+      }
+    ).plugins.get('ink-plugin-sandbox-invalid-message')?.runtime
+    expect(() => runtime?.handleMessage(null)).not.toThrow()
+    expect(loader.get('ink-plugin-sandbox-invalid-message')?.status).toBe('failed')
+    expect(loader.getRegistry().getTool('sandbox.invalid-message')).toBeUndefined()
+    await loader.unload('ink-plugin-sandbox-invalid-message')
+    loader.assertNoResidue()
+  })
+
+  it('非法工具结果被归一化为 INK_PLUGIN_CRASHED', async () => {
+    const root = tempProject()
+    const entry = join(root, 'invalid-result.ts')
+    writeFileSync(
+      entry,
+      `export default { apply(ctx) {
+        ctx.registerTool({ name: 'sandbox.invalid-result', title: 'Invalid', description: 'invalid', scopes: [], async handler() { return new Promise(() => {}) } })
+      } }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-invalid-result'), entry)
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<string, { runtime?: { handleMessage(message: unknown): void } }>
+      }
+    ).plugins.get('ink-plugin-sandbox-invalid-result')?.runtime
+    const pending = loader
+      .getRegistry()
+      .getTool('sandbox.invalid-result')
+      ?.handler({}, { projectId: 'p', traceId: 't' })
+    runtime?.handleMessage({ type: 'invoked', id: '1', result: { ok: false } })
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'INK_PLUGIN_CRASHED' },
+    })
+    await loader.unload('ink-plugin-sandbox-invalid-result')
+    loader.assertNoResidue()
+  })
+
+  it('宿主拒绝绕过 SDK 直接发送未声明 kind 的贡献点', async () => {
+    const root = tempProject()
+    const entry = join(root, 'kind-bypass.ts')
+    writeFileSync(entry, 'export default { apply() {} }', 'utf8')
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-kind-bypass', {}, ['gate']), entry)
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<
+          string,
+          { runtime?: { registerContributions(contributions: unknown, options: unknown): void } }
+        >
+      }
+    ).plugins.get('ink-plugin-sandbox-kind-bypass')?.runtime
+    expect(() =>
+      runtime?.registerContributions(
+        {
+          tools: [
+            {
+              name: 'bypass.tool',
+              title: 'Bypass',
+              description: 'bypass',
+              scopes: [],
+            },
+          ],
+          agents: [],
+          gates: [],
+          stages: [],
+          ui: [],
+        },
+        {},
+      ),
+    ).toThrow('kind 未声明 tool')
+    expect(() =>
+      runtime?.registerContributions(
+        {
+          tools: [],
+          agents: [],
+          gates: [],
+          stages: [],
+          ui: [{ slot: 'drawer.cards', id: 'bypass-ui', title: 'Bypass' }],
+        },
+        {},
+      ),
+    ).toThrow('kind 未声明 ui/theme')
+    await loader.unload('ink-plugin-sandbox-kind-bypass')
+    loader.assertNoResidue()
+  })
+
+  it('宿主 RPC 的未知消息/未知调用/非法参数都安全收敛', async () => {
+    const root = tempProject()
+    const entry = join(root, 'rpc-branches.ts')
+    writeFileSync(entry, 'export default { apply() {} }', 'utf8')
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-rpc-branches'), entry)
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<
+          string,
+          {
+            runtime?: {
+              handleMessage(message: unknown): void
+              handlePermission(id: string, method: string, args: unknown[]): Promise<void>
+              send(message: unknown): boolean
+              dispose(timeout?: number): Promise<void>
+            }
+          }
+        >
+      }
+    ).plugins.get('ink-plugin-sandbox-rpc-branches')?.runtime
+    expect(() =>
+      runtime?.handleMessage({ type: 'invoked', id: 'missing', result: { ok: true } }),
+    ).not.toThrow()
+    expect(() =>
+      runtime?.handleMessage({ type: 'log', level: 'info', message: 'no-fields' }),
+    ).not.toThrow()
+    await runtime?.handlePermission('p1', 'readFile', [123])
+    await runtime?.handlePermission('p2', 'writeFile', ['$project/x', 123])
+    await runtime?.dispose()
+    expect(() => runtime?.handleMessage(null)).not.toThrow()
+    expect(runtime?.send({ type: 'dispose' })).toBe(false)
+    await loader.unload('ink-plugin-sandbox-rpc-branches')
+    loader.assertNoResidue()
+  })
+
+  it('宿主拒绝未授权 UI 插槽的直连 ready 消息', async () => {
+    const root = tempProject()
+    const entry = join(root, 'ui-host.ts')
+    writeFileSync(entry, 'export default { apply() {} }', 'utf8')
+    const loader = sandboxLoader(root)
+    await loader.installSandboxed(manifest('ink-plugin-sandbox-ui-host', {}, ['ui']), entry)
+    const runtime = (
+      loader as unknown as {
+        plugins: Map<
+          string,
+          { runtime?: { registerContributions(contributions: unknown, options: unknown): void } }
+        >
+      }
+    ).plugins.get('ink-plugin-sandbox-ui-host')?.runtime
+    expect(() =>
+      runtime?.registerContributions(
+        {
+          tools: [],
+          agents: [],
+          gates: [],
+          stages: [],
+          ui: [{ slot: 'drawer.cards', id: 'bypass-ui', title: 'Bypass' }],
+        },
+        {},
+      ),
+    ).toThrow('未获授权')
+    await loader.unload('ink-plugin-sandbox-ui-host')
     loader.assertNoResidue()
   })
 

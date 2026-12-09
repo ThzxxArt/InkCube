@@ -76,6 +76,25 @@ describe('plugin lifecycle', () => {
     loader.assertNoResidue()
   })
 
+  it('runtime dispose 失败时仍按 pluginId 回收贡献点', async () => {
+    const loader = makeLoader(tempProject())
+    const id = 'ink-plugin-dispose-fallback'
+    const info = await loader.install(manifest(id), toolPlugin('fallback.tool'))
+    expect(info.status).toBe('active')
+    const loaded = (
+      loader as unknown as {
+        plugins: Map<string, { runtime?: { dispose(): Promise<void> } }>
+      }
+    ).plugins.get(id)
+    if (!loaded?.runtime) throw new Error('runtime missing')
+    loaded.runtime.dispose = async () => {
+      throw new Error('dispose timeout')
+    }
+    await loader.unload(id)
+    expect(loader.getRegistry().getTool('fallback.tool')).toBeUndefined()
+    loader.assertNoResidue()
+  })
+
   it('未声明 ui kind 的插件不能注入 UI 插槽', async () => {
     const loader = makeLoader(tempProject())
     const info = await loader.install(

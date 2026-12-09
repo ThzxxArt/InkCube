@@ -2,13 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.1.28] - 2026-12-09
 
-### Docs
+### Added
 
-- **全量源码/配置对齐**：按 0.1.27 源码修正文档中的进程拓扑（主进程 Engine + `child_process.fork` 插件沙箱，无独立 Agent Host）、配置路径（`app.getPath('userData')`）、备份/回收路径、插件权限与签名验证边界、规则包断言覆盖范围、错误码总数（44）、迁移表/索引（26/5）与依赖版本矩阵。
-- **规范口径修正**：补充 `P5→P3` / `P5→P6` / 任意→前一阶段迁移；修正 PG-09/PG-13/PG-14/PG-15 的当前实现口径；明确人工 P5 无硬轮次上限、夜航面板默认 3 章。
-- **文档可信度**：新增 `docs/deviations.md` #5–#7，记录 Agent Host、YAML 组合根、插件 OS 级隔离/签名与按书作用域的当前差距。
+- **沙箱 IPC 协议校验**：`packages/kernel/src/sandbox/protocol.ts` 对子进程 `ready / invoked / permission / log / fatal` 消息做 zod schema 校验；工具、Agent、门控、阶段、UI 贡献点设置数量上限；非法消息立即按插件失败处理，不再可能以 `process.send(null)` 击穿主进程。
+- **插件贡献点双重校验**：`SandboxContext` 与宿主侧都要求 `kind` 声明匹配；只有 `ui/theme` 插件可注册 UI 插槽，只有 `tool/agent/gate/stage` 可注册对应贡献点。
+- **工具结果归一化**：沙箱返回的任意对象先过 `ToolResult` schema；非法返回统一为 `INK_PLUGIN_CRASHED`，不再把未知结构透传给 Agent/UI。
+- **子进程失败收敛**：`fatal`、子进程 `error`、非法 IPC 都会标记 failed、回收贡献点、拒绝挂起调用并终止子进程；`dispose` 超时或 runtime 卸载失败时按 `pluginId` 兜底清理注册表。
+- **网络边界**：`ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限；流式读取阶段即拒绝超限响应，不能只靠 `Content-Length`。
+- **正文 hash 完整性守卫**：新增 `WorkspaceService.verifyChapterHash()`；P4 评审、P5 修订、P6 检查、P7 账本同步、P8 定稿读取正文前校验磁盘 hash 与索引一致，外部改写正文会直接失败，不会把旧评审结论写进账本。
+- **机检证据失效**：`saveDraft` / `restoreRevision` 在正文变化时同步删除 `machine_score`；摘要/交接绑定真实正文 hash。
+- **文档对齐**：README、四册、配置说明、发布说明与 `docs/deviations.md` 同步 0.1.28 实现；进程拓扑、配置路径、插件权限边界、规则包断言覆盖范围、错误码总数（44）、迁移表/索引（26/5）与依赖版本矩阵继续与源码一致。
+
+### Fixed
+
+- **沙箱启动失败泄漏子进程**：`ready` 前收到 `fatal` 或 IPC 不可用时，宿主会主动 kill 子进程，不再留下带 interval/socket 的僵尸进程。
+- **`idem_key` caller 不更新**：同一幂等键被不同章节/阶段复用时，冲突更新现在同步写入 `caller`，后续同章重放不会被误判为 stale。
+- **`transitionStage(idle)` 投影不一致**：`pipeline_state` 进入 idle 时同步把 `chapter.status` 写成 idle，质量台与书架不再显示旧阶段。
+- **P6 检查绑定过期 DB hash**：`assertP6Passed` 改为比较实际正文 hash，索引投影过期时也会正确阻断。
+- **插件安装 Windows 文件占用**：升级安装先卸载旧运行时再删除旧版本目录，避免 Windows 上删除失败留下半套状态。
+- **插件包自动识别**：解压后根目录自动探测跳过 `__MACOSX` 与隐藏目录。
+
+### Tests
+
+- 测试基线：**682 个 Vitest / 80 文件**；覆盖率语句 95.33% / 分支 89.51% / 函数 97.25% / 行 96.60%；Chromium E2E 68 个；真实 Electron 4 个 + 3 个真实模型 opt-in（无 key 跳过）。
+- 新增沙箱非法 IPC、非法工具结果、`kind` 直连绕过、未授权 UI 直连、RPC 异常参数、网络超时/响应上限、`disposePlugin`、外部改写正文阻断、`idem_key` caller 更新、`machine_score` 清理与 idle 投影回归。
 
 ## [0.1.27] - 2026-12-09
 

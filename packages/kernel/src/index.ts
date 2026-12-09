@@ -16,7 +16,7 @@ export * from './runtime.js'
 export * from './loader.js'
 export * from './sandbox/host.js'
 export * from './sandbox/context.js'
-export type * from './sandbox/protocol.js'
+export * from './sandbox/protocol.js'
 
 export { Context } from '@deepseek-ai/cordis'
 export type { PluginContext } from '@inkcube/sdk'

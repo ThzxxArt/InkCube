@@ -30,6 +30,11 @@ interface OverrideSlot<T> {
   history: string[]
 }
 
+interface RegisteredDisposer {
+  pluginId: string
+  dispose: () => void
+}
+
 /**
  * 贡献点注册表。
  *
@@ -44,7 +49,7 @@ export class ContributionRegistry {
   private readonly gates = new Map<string, RegistrySlot<GateDefinitionLike>>()
   private readonly stages = new Map<string, OverrideSlot<StageDefinitionLike>>()
   readonly ui = new Map<string, { slot: UiSlot; contribution: UiContribution; pluginId: string }>()
-  private readonly disposers: Array<() => void> = []
+  private readonly disposers: RegisteredDisposer[] = []
 
   registerTool(tool: ToolDefinition, pluginId = 'unknown'): () => void {
     return this.registerUnique(this.tools, tool.name, tool, pluginId, `tool ${tool.name}`)
@@ -73,7 +78,7 @@ export class ContributionRegistry {
       if (current?.contribution !== contribution || current.pluginId !== pluginId) return
       this.ui.delete(key)
     }
-    this.disposers.push(disposer)
+    this.disposers.push({ pluginId, dispose: disposer })
     return disposer
   }
 
@@ -176,8 +181,21 @@ export class ContributionRegistry {
     }
   }
 
+  /**
+   * 只回收某个插件的贡献点。
+   *
+   * 插件卸载超时或子进程崩溃时，`runtime.dispose()` 可能无法跑完；调用方
+   * 必须能按 pluginId 兜底清理，避免插件已从列表消失但工具/门控仍可被调用。
+   */
+  disposePlugin(pluginId: string): void {
+    for (const entry of [...this.disposers].reverse()) {
+      if (entry.pluginId !== pluginId) continue
+      entry.dispose()
+    }
+  }
+
   disposeAll(): void {
-    for (const disposer of [...this.disposers].reverse()) disposer()
+    for (const entry of [...this.disposers].reverse()) entry.dispose()
     this.disposers.length = 0
     this.tools.clear()
     this.agents.clear()
@@ -201,12 +219,12 @@ export class ContributionRegistry {
       if (current?.value !== value || current.pluginId !== pluginId) return
       map.delete(key)
     }
-    this.disposers.push(disposer)
+    this.disposers.push({ pluginId, dispose: disposer })
     return disposer
   }
 
   private forgetDisposer(disposer: () => void): void {
-    const index = this.disposers.indexOf(disposer)
+    const index = this.disposers.findIndex((entry) => entry.dispose === disposer)
     if (index >= 0) this.disposers.splice(index, 1)
   }
 
@@ -231,7 +249,7 @@ export class ContributionRegistry {
       current.entries.splice(index, 1)
       if (current.entries.length === 0) map.delete(key)
     }
-    this.disposers.push(disposer)
+    this.disposers.push({ pluginId, dispose: disposer })
     return disposer
   }
 }

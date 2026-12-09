@@ -10,6 +10,7 @@ import {
   PathGuard,
   PermissionBroker,
   PermissionSet,
+  readResponseText,
 } from '@inkcube/kernel'
 import type { PluginManifest, PluginPermissions } from '@inkcube/contract'
 import { manifest, tempProject } from './helpers.js'
@@ -163,6 +164,36 @@ describe('permissions', () => {
     await expect(broker.fetchText('https://api.deepseek.com')).rejects.toThrow(InkError)
     await expect(broker.fetchText('https://evil.com')).rejects.toThrow(InkError)
     expect(audit.entries.map((entry) => entry.result)).toEqual(['error', 'denied'])
+  })
+
+  it('网络响应体按流式字节上限拒绝，空响应体可正常读取', async () => {
+    await expect(readResponseText(new Response('x'.repeat(100)), 10)).rejects.toThrow('上限')
+    await expect(
+      readResponseText(new Response('ok', { headers: { 'content-length': '100' } }), 10),
+    ).rejects.toThrow('上限')
+    expect(await readResponseText(new Response(null, { status: 204 }), 10)).toBe('')
+    expect(await readResponseText(new Response('ok'), 0)).toBe('ok')
+  })
+
+  it('PermissionBroker 网络超时与响应体上限', async () => {
+    const timeoutBroker = new PermissionBroker({
+      manifest: manifest('ink-plugin-net-timeout', { net: ['api.deepseek.com'] }),
+      projectRoot: tempProject(),
+      fetchTimeoutMs: 10,
+      fetchImpl: ((_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })) as typeof fetch,
+    })
+    await expect(timeoutBroker.fetchText('https://api.deepseek.com')).rejects.toThrow('超时')
+
+    const oversizedBroker = new PermissionBroker({
+      manifest: manifest('ink-plugin-net-size', { net: ['api.deepseek.com'] }),
+      projectRoot: tempProject(),
+      maxFetchBytes: 10,
+      fetchImpl: (async () => new Response('x'.repeat(100))) as typeof fetch,
+    })
+    await expect(oversizedBroker.fetchText('https://api.deepseek.com')).rejects.toThrow('上限')
   })
 
   it('未授权密钥被拒绝', () => {
