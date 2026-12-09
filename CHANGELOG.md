@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.29] - 2026-12-09
+
+### Added
+
+- **底部栏可读性**：P0–P9 阶段标签从 9px 提升到 11px、状态条从 3px 提升到 4px；PG-01–PG-15 门控胶囊从 8px 提升到 10px，同步放大内边距、间距与字重；阶段节点补充 `title` / `aria-current`，悬停可看完整阶段名。
+- **系统托盘常驻**：主窗口关闭默认隐藏到托盘，后台生成/夜航继续运行；托盘菜单提供“显示主窗口 / 检查更新 / 退出 InkCube”，双击托盘恢复；第二实例与 `activate` 都会唤回现有窗口。
+- **GitHub Releases 自动更新**：`electron-updater` 接入 `electron-builder` 的 GitHub publish 配置；启动 15s 后自动检查，发现版本弹原生下载提示，下载完成再询问“立即重启 / 退出时安装”；托盘菜单与设置页“检查更新”可手动触发。Windows NSIS 与 Linux AppImage 启用，macOS / deb 暂走手动下载（`docs/deviations.md` #8）。
+- **发布元数据**：CI 上传/发布 `latest*.yml` 与 blockmap，macOS 增加 ZIP target；`SHA256SUMS.txt` 继续覆盖全部安装包。
+- **亮色主题可读性**：亮色 `text-2 / text-3 / accent / ok / warn / danger` 全部在 `bg-0` / `bg-2` 上达到 ≥ 4.5:1；补齐 `--ink-muted` / `--ink-text` / `--ink-serif` 等语义别名，ModelActivity 与 ScoreRadar 改用主题令牌，不再写死暗色。
+
+### Fixed
+
+- **托盘不可用回退**：`Tray` 创建失败时退回普通关闭，避免窗口隐藏后无法唤回。
+- **亮色硬编码**：模型活动卡、评分雷达、书架进度条改用 `--ink-ok` / `--ink-accent` 等令牌，修复亮色下低对比与暗色残留。
+- **更新安装安全**：仍有生成/夜航任务时只允许“退出时安装”，避免中途重启破坏事务。
+
+### Tests
+
+- 测试基线：**687 个 Vitest / 81 文件**；覆盖率语句 95.33% / 分支 89.51% / 函数 97.25% / 行 96.60%；Chromium E2E **70 个**（55 交互 + 15 视觉基线）；真实 Electron 4 个 + 3 个真实模型 opt-in（无 key 跳过）。
+- 新增：更新支持矩阵、`app.checkUpdate` IPC 校验、亮色令牌对比度、底部字号可读性、亮色书架视觉基线；Electron 全页面/工作流快照已更新。
+
 ## [0.1.28] - 2026-12-09
 
 ### Added

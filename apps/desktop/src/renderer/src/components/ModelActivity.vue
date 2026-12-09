@@ -115,11 +115,15 @@ const state = computed(() => {
   display: grid;
   gap: 8px;
   padding: 12px 14px 10px;
-  border: 1px solid var(--ink-line, rgba(148, 163, 184, 0.24));
+  border: 1px solid var(--ink-line);
   border-radius: 10px;
   background:
-    radial-gradient(120% 140% at 0% 0%, rgba(95, 184, 163, 0.1), transparent 58%),
-    var(--ink-panel, rgba(17, 24, 39, 0.6));
+    radial-gradient(
+      120% 140% at 0% 0%,
+      color-mix(in srgb, var(--ink-ok) 10%, transparent),
+      transparent 58%
+    ),
+    color-mix(in srgb, var(--ink-bg-2) 72%, transparent);
   overflow: hidden;
 }
 
@@ -143,7 +147,7 @@ const state = computed(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #5fb8a3;
+  background: var(--ink-ok);
   opacity: 0.7;
 }
 
@@ -152,11 +156,11 @@ const state = computed(() => {
 }
 
 .is-done .model-activity-pulse i {
-  background: #4fae7a;
+  background: var(--ink-ok);
 }
 
 .is-error .model-activity-pulse i {
-  background: #c25b5b;
+  background: var(--ink-danger);
 }
 
 .model-activity-title {
@@ -170,7 +174,7 @@ const state = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-muted, rgba(148, 163, 184, 0.86));
+  color: var(--ink-text-2);
   font-size: 12px;
 }
 
@@ -179,14 +183,14 @@ const state = computed(() => {
   flex: none;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--ink-muted, rgba(148, 163, 184, 0.86));
+  color: var(--ink-text-2);
 }
 
 .model-activity-rail {
   position: relative;
   height: 2px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.16);
+  background: var(--ink-line);
   overflow: hidden;
 }
 
@@ -195,7 +199,7 @@ const state = computed(() => {
   inset: 0 auto 0 0;
   width: 38%;
   border-radius: inherit;
-  background: linear-gradient(90deg, transparent, #5fb8a3, transparent);
+  background: linear-gradient(90deg, transparent, var(--ink-ok), transparent);
   opacity: 0;
 }
 
@@ -213,10 +217,10 @@ const state = computed(() => {
 .model-activity-stage-node {
   flex: 1;
   padding-top: 2px;
-  border-top: 2px solid rgba(148, 163, 184, 0.16);
-  color: var(--ink-muted, rgba(148, 163, 184, 0.72));
-  font-family: var(--ink-font-mono, monospace);
-  font-size: 9px;
+  border-top: 2px solid var(--ink-line);
+  color: var(--ink-text-3);
+  font-family: var(--ink-font-mono);
+  font-size: 10px;
   text-align: center;
   transition:
     color 0.2s ease,
@@ -224,24 +228,24 @@ const state = computed(() => {
 }
 
 .model-activity-stage-node.passed {
-  border-color: color-mix(in srgb, #5fb8a3 70%, transparent);
-  color: #5fb8a3;
+  border-color: color-mix(in srgb, var(--ink-ok) 70%, transparent);
+  color: var(--ink-ok);
 }
 
 .model-activity-stage-node.running {
-  border-color: #5fb8a3;
-  color: #5fb8a3;
+  border-color: var(--ink-ok);
+  color: var(--ink-ok);
   animation: model-activity-fade 1.4s ease-in-out infinite;
 }
 
 .model-activity-stage-node.failed {
-  border-color: #c25b5b;
-  color: #c25b5b;
+  border-color: var(--ink-danger);
+  color: var(--ink-danger);
 }
 
 .model-activity-stage-node.cancelled {
-  border-color: #d9a23b;
-  color: #d9a23b;
+  border-color: var(--ink-warn);
+  color: var(--ink-warn);
 }
 
 .model-activity-meta {
@@ -249,11 +253,11 @@ const state = computed(() => {
   flex-wrap: wrap;
   gap: 4px 16px;
   font-size: 12px;
-  color: var(--ink-muted, rgba(148, 163, 184, 0.86));
+  color: var(--ink-text-2);
 }
 
 .model-activity-meta b {
-  color: var(--ink-text, #e5e7eb);
+  color: var(--ink-text-1);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -272,9 +276,9 @@ const state = computed(() => {
   max-height: 76px;
   overflow: hidden;
   border-radius: 7px;
-  background: rgba(2, 6, 23, 0.32);
-  color: var(--ink-text, #dbe4ea);
-  font-family: var(--ink-serif, Georgia, 'Noto Serif SC', serif);
+  background: color-mix(in srgb, var(--ink-bg-2) 82%, transparent);
+  color: var(--ink-text-1);
+  font-family: var(--ink-font-serif);
   font-size: 12px;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -283,24 +287,24 @@ const state = computed(() => {
 }
 
 .model-activity-caret {
-  color: #5fb8a3;
+  color: var(--ink-ok);
   font-style: normal;
   animation: model-activity-blink 1s steps(2, start) infinite;
 }
 
 @keyframes model-activity-breathe {
   0% {
-    box-shadow: 0 0 0 0 rgba(95, 184, 163, 0.55);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ink-ok) 55%, transparent);
     opacity: 0.6;
     transform: scale(0.85);
   }
   55% {
-    box-shadow: 0 0 0 7px rgba(95, 184, 163, 0);
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--ink-ok) 0%, transparent);
     opacity: 1;
     transform: scale(1.12);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(95, 184, 163, 0);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ink-ok) 0%, transparent);
     opacity: 0.6;
     transform: scale(0.85);
   }

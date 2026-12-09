@@ -9,6 +9,7 @@ import type {
   ProjectDetail,
   ProjectMeta,
   ThemeMode,
+  UpdateCheckResult,
 } from '@inkcube/contract'
 import ModelSettingsPanel from '@/components/ModelSettingsPanel.vue'
 import PluginSlot from '@/components/PluginSlot.vue'
@@ -27,6 +28,8 @@ const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
 const maintenance = ref<DataMaintenanceResult | null>(null)
 const maintaining = ref(false)
+const checkingUpdate = ref(false)
+const updateStatus = ref<UpdateCheckResult | null>(null)
 const modelPanel = ref<{ load: () => Promise<void>; save: () => Promise<boolean> } | null>(null)
 const modelSummary = ref({ provider: 'deepseek', drafter: 'deepseek-flash' })
 const projectMeta = ref<ProjectMeta | null>(null)
@@ -242,6 +245,26 @@ async function diagnostic(): Promise<void> {
     if (path) message.success(`诊断包：${path}`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function checkUpdate(): Promise<void> {
+  if (!window.ink || checkingUpdate.value) return
+  checkingUpdate.value = true
+  try {
+    const result = await window.ink.app.checkUpdate()
+    updateStatus.value = result
+    if (result.status === 'available') {
+      message.success(`发现 InkCube ${result.version ?? ''}；已弹出下载提示`)
+    } else if (result.status === 'not-available') {
+      message.success('当前已是最新版本')
+    } else {
+      message.warning(result.message ?? '当前环境不支持自动更新')
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    checkingUpdate.value = false
   }
 }
 
@@ -589,6 +612,10 @@ watch(
                 {{ maintenance.durationMs }}ms
               </p>
               <p class="panel-note">项目即目录；删除进入 backups/deleted-*/，不直接销毁。</p>
+              <p class="panel-note">
+                关闭主窗口会隐藏到系统托盘，应用继续在后台运行；需要完全退出请使用托盘菜单“退出
+                InkCube”。
+              </p>
             </section>
 
             <section class="panel">
@@ -650,6 +677,20 @@ watch(
               <p class="panel-note">
                 诊断包脱敏：去掉密钥与绝对路径，保留 hash 与最近事件元数据，不含正文。
               </p>
+              <div class="page-actions wrap">
+                <n-button secondary :loading="checkingUpdate" @click="checkUpdate"
+                  >检查更新</n-button
+                >
+                <span v-if="updateStatus" class="ink-muted">
+                  {{
+                    updateStatus.status === 'available'
+                      ? `可更新到 ${updateStatus.version}`
+                      : updateStatus.status === 'not-available'
+                        ? '已是最新版本'
+                        : (updateStatus.message ?? updateStatus.status)
+                  }}
+                </span>
+              </div>
             </section>
           </div>
         </section>

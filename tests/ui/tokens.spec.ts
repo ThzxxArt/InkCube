@@ -30,12 +30,26 @@ describe('design tokens', () => {
     expect(Object.keys(darkTokens)).toHaveLength(13)
     expect(Object.keys(lightTokens)).toHaveLength(13)
     expect(darkTokens.accent).toBe('#C8A15A')
-    expect(lightTokens.accent).toBe('#9A6B2F')
+    expect(lightTokens.accent).toBe('#8A5C22')
   })
 
   it('正文对比度达到 AAA（≥ 7:1）', () => {
     expect(contrast(darkTokens.text1, darkTokens.bg0)).toBeGreaterThanOrEqual(7)
     expect(contrast(lightTokens.text1, lightTokens.bg0)).toBeGreaterThanOrEqual(7)
+  })
+
+  it('亮色次级文字与状态色达到 AA（≥ 4.5:1）', () => {
+    for (const token of [
+      lightTokens.text2,
+      lightTokens.text3,
+      lightTokens.accent,
+      lightTokens.ok,
+      lightTokens.warn,
+      lightTokens.danger,
+    ]) {
+      expect(contrast(token, lightTokens.bg0)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(token, lightTokens.bg2)).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('间距 / 圆角 / 动效 / Naive 主题映射', () => {

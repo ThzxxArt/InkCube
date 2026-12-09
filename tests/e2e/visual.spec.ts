@@ -73,6 +73,34 @@ test('视觉基线 · 项目切换器', async ({ page }) => {
   })
 })
 
+test('视觉基线 · 亮色书架', async ({ page }) => {
+  await page.goto('/#/')
+  await page.waitForSelector('.app-shell')
+  await page.getByRole('button', { name: '亮色' }).click()
+  await page.waitForSelector('html[data-theme="light"]')
+  await stabilize(page)
+  await assertNoHorizontalOverflow(page)
+  await expect(page).toHaveScreenshot('shelf-light.png', {
+    fullPage: false,
+    animations: 'disabled',
+  })
+})
+
+test('底部阶段与门控标签保持可读字号', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await stabilize(page)
+  const stageSize = await page
+    .locator('.stage-label')
+    .first()
+    .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+  const gateSize = await page
+    .locator('.gate-pill')
+    .first()
+    .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+  expect(stageSize).toBeGreaterThanOrEqual(11)
+  expect(gateSize).toBeGreaterThanOrEqual(10)
+})
+
 test('主舞台可交互：书架进入项目', async ({ page }) => {
   await page.goto('/#/')
   await page.waitForSelector('.project-card')

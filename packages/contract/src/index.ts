@@ -1032,6 +1032,17 @@ export interface AppInfo {
   logLevel: string
 }
 
+export type UpdateCheckStatus = 'available' | 'not-available' | 'unsupported' | 'error'
+
+export interface UpdateCheckResult {
+  status: UpdateCheckStatus
+  currentVersion: string
+  /** 有新版本时的目标版本。 */
+  version?: string
+  /** unsupported / error 时给用户的可读原因。 */
+  message?: string
+}
+
 /* ------------------------------------------------------------------ */
 /* 导入 / 导出 / 投稿包                                                */
 /* ------------------------------------------------------------------ */
@@ -1642,6 +1653,7 @@ export class InkError extends Error {
 
 export const IPC_CHANNELS = {
   appInfo: 'ink:app:info',
+  appCheckUpdate: 'ink:app:check-update',
   runtimeSnapshot: 'ink:runtime:snapshot',
   projectList: 'ink:project:list',
   projectCreate: 'ink:project:create',
@@ -1765,6 +1777,7 @@ export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 export interface InkBridge {
   app: {
     info(): Promise<AppInfo>
+    checkUpdate(): Promise<UpdateCheckResult>
   }
   runtime: {
     snapshot(): Promise<RuntimeSnapshot>

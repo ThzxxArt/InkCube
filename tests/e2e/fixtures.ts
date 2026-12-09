@@ -519,6 +519,7 @@ export const test = base.extend({
             node: '24.9.0',
             platform: 'linux',
           }),
+          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.0' }),
         },
         runtime: {
           snapshot: async () => {

@@ -16,6 +16,12 @@
   --ink-font-ui: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --ink-font-serif: 'Source Han Serif SC', 'Noto Serif SC', serif;
   --ink-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* 兼容旧组件里的短别名，统一映射到语义令牌。 */
+  --ink-text: var(--ink-text-1);
+  --ink-muted: var(--ink-text-2);
+  --ink-serif: var(--ink-font-serif);
+  --ink-mono: var(--ink-font-mono);
+  --ink-ui: var(--ink-font-ui);
   --ink-radius-card: 10px;
   --ink-radius-button: 8px;
   --ink-motion-hover: 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -26,14 +32,14 @@
   --ink-bg-0: #fbfaf7;
   --ink-bg-1: #ffffff;
   --ink-bg-2: #f2f0ea;
-  --ink-line: #e4e0d6;
+  --ink-line: #d8d3c7;
   --ink-text-1: #1b1a17;
-  --ink-text-2: #5c5a52;
-  --ink-text-3: #8c8a80;
-  --ink-accent: #9a6b2f;
-  --ink-accent-2: #2f6be0;
-  --ink-ok: #2f8c5b;
-  --ink-warn: #a9761c;
-  --ink-danger: #b23b3b;
-  --ink-quote: #5a45b8;
+  --ink-text-2: #4d4b44;
+  --ink-text-3: #6b6960;
+  --ink-accent: #8a5c22;
+  --ink-accent-2: #2357c4;
+  --ink-ok: #257a4e;
+  --ink-warn: #8a5f12;
+  --ink-danger: #a33131;
+  --ink-quote: #4e3aa0;
 }

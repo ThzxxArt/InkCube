@@ -656,6 +656,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.settingsSave:
         exact(channel, args, [appSettings])
         return
+      case IPC_CHANNELS.appCheckUpdate:
+        exact(channel, args, [])
+        return
       default:
         throw new InkError('INK_IPC_FORBIDDEN_CHANNEL', `未登记 IPC 通道：${channel}`)
     }

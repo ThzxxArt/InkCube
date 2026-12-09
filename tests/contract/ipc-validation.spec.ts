@@ -25,6 +25,8 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineBrief, [projectId, 'P4'])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.pipelineArchive, [projectId, 4])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.styleProfile, ['cold-suspense'])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, ['extra'])).toThrow(InkError)
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.pluginsReload, ['ink-plugin-gatepack-webnovel']),
     ).not.toThrow()

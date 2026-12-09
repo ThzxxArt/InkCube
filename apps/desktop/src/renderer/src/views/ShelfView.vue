@@ -575,7 +575,7 @@ onMounted(() => {
                 Math.round((project.archivedChapters / Math.max(1, project.totalChapters)) * 100)
               "
               :show-indicator="false"
-              color="#C8A15A"
+              color="var(--ink-accent)"
             />
             <div class="project-meta">
               <span

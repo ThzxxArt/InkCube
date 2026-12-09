@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-09（0.1.28 锁文件复核） |
+| 版本核对日 | 2026-12-09（0.1.29 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.28 锁文件）
+## 2. 技术选型与版本矩阵（0.1.29 锁文件）
 
-> 下表只列 **0.1.28 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.29 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -51,7 +51,7 @@
 | 构建 | `electron-vite` | **6.0.0** | main/preload/renderer 三端统一 Vite 构建 |
 | 构建 | `vite` | **8.4.0** | 渲染层 HMR 与打包 |
 | 打包 | `electron-builder` | **26.18.0** | 三平台产物、NSIS / DMG / AppImage + deb |
-| 更新 | `electron-updater` | **6.8.11** | 依赖已安装，自动更新器当前尚未接线（见 §15） |
+| 更新 | `electron-updater` | **6.8.11** | GitHub Releases 自动更新已接线；Windows NSIS / Linux AppImage 支持，macOS 暂缓（见 §15、`docs/deviations.md` #8） |
 | 壳工具 | `@electron-toolkit/preload` / `utils` | **3.0.2** / **4.0.0** | preload 桥与平台判断 |
 | 视图 | `vue` | **3.5.46** | Composition API + `<script setup>` |
 | 路由 | `vue-router` | **5.5.3** | 固定路由与插件视图深链 |
@@ -95,12 +95,12 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.28 实现）
+## 3. 进程与运行时拓扑（0.1.29 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │ Electron Main Process（Node 24，requestSingleInstanceLock）                       │
-│  · 生命周期 / 窗口 / 快捷键 / 单实例聚焦                                          │
+│  · 生命周期 / 窗口 / 快捷键 / 单实例聚焦 / 托盘常驻 / 自动更新            │
 │  · 密钥库（safeStorage → OS keychain；不可用时内存回退）                          │
 │  · WorkspaceService / PipelineEngine / Gates / Ledger / Cost / Trace             │
 │  · SQLite 连接（better-sqlite3，单写者，WAL）                                      │
@@ -116,7 +116,7 @@
 └───────────────────────────────────────────────┘  └────────────────────────────────┘
 ```
 
-> **与早期设计的差异**：0.1.28 没有独立 Agent Host `utilityProcess`，Engine 与 Cordis 宿主都在主进程；第三方/内置插件统一由 `child_process.fork` 装载。插件崩溃可隔离，但主进程崩溃会终止应用。该差异已登记在 `docs/deviations.md`。
+> **与早期设计的差异**：0.1.29 没有独立 Agent Host `utilityProcess`，Engine 与 Cordis 宿主都在主进程；第三方/内置插件统一由 `child_process.fork` 装载。插件崩溃可隔离，但主进程崩溃会终止应用。该差异已登记在 `docs/deviations.md`。
 
 ### 3.1 为什么当前采用「主进程 Engine + 子进程插件」
 
@@ -138,7 +138,7 @@
 
 **背压**：模型流式文本按事件批量推送；任务进度事件只保留结构化阶段状态；渲染层用 5s/20s 兜底轮询，不依赖消息零丢失。原生 `MessagePort`/Agent Host 通道属于规划项，当前未使用。
 
-**0.1.28 沙箱加固**：`sandbox/protocol.ts` 对子进程消息做全量 schema 校验，工具/Agent/门控/阶段/UI 贡献点分别限制 200/100/200/100/500 条；`SandboxContext` 与宿主都要求 `kind` 声明匹配，UI 插槽只接受 `ui/theme` 插件；工具返回值先归一化为 `ToolResult`。`fatal`、子进程 `error`、非法 IPC 会立即回收贡献点、拒绝挂起调用并 kill 子进程；`PluginLoader.unload()` 在 dispose 超时后按 `pluginId` 兜底清理注册表。`ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限。
+**0.1.29 沙箱加固**：`sandbox/protocol.ts` 对子进程消息做全量 schema 校验，工具/Agent/门控/阶段/UI 贡献点分别限制 200/100/200/100/500 条；`SandboxContext` 与宿主都要求 `kind` 声明匹配，UI 插槽只接受 `ui/theme` 插件；工具返回值先归一化为 `ToolResult`。`fatal`、子进程 `error`、非法 IPC 会立即回收贡献点、拒绝挂起调用并 kill 子进程；`PluginLoader.unload()` 在 dispose 超时后按 `pluginId` 兜底清理注册表。`ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限。
 
 ---
 
@@ -186,7 +186,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.28 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.29 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -278,7 +278,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.28 实现边界**：SDK 的 `PluginContext` 只提供 `fs` / `net` / `secrets` / `effect` / `log` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
+> **0.1.29 实现边界**：SDK 的 `PluginContext` 只提供 `fs` / `net` / `secrets` / `effect` / `log` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -319,7 +319,7 @@ trust:
   checksum: 'sha256:...'
 ```
 
-> 示例里的 `$project` 在 0.1.28 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
+> 示例里的 `$project` 在 0.1.29 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
 
 ### 5.3 生命周期与故障策略
 
@@ -332,7 +332,7 @@ trust:
 | reload | 手动重载 / 开发模式文件监听 | 局部重载；连续 3 次失败降级为"禁用并告警" |
 | unload | 发送 `dispose`，逆序执行 disposer；runtime 超时/失败时按 `pluginId` 兜底清理注册表 | 超时 5s 强杀子进程并清理插件行与 UI 贡献点 |
 
-**当前监护边界**：0.1.28 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
+**当前监护边界**：0.1.29 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
 
 ### 5.4 插件市场（Registry）
 
@@ -340,7 +340,7 @@ trust:
 - 索引条目：id、版本、兼容范围、权限摘要、下载量、归档 checksum、README 摘要；签名公钥指纹尚未进入索引 schema。
 - 安装 = 下载 `.inkpkg`（ZIP 容器）→ 校验市场索引归档 SHA256 → 解包到 `<userData>/plugins/<id>@<version>` → 写入安装目录并触发生效。
 - 离线：支持 `.inkpkg` 本地包导入；开发模式支持 `--unsafe-dev` / 设置页开发者模式（当前未提供 `inkcube plugin link` CLI 子命令）。
-- 0.1.28 会校验入口 checksum 与可选 `packageChecksum`；`trust.signature` 只展示、未做密码学验证，远端安装目前也没有强制签名包。
+- 0.1.29 会校验入口 checksum 与可选 `packageChecksum`；`trust.signature` 只展示、未做密码学验证，远端安装目前也没有强制签名包。
 
 ---
 
@@ -420,7 +420,7 @@ interface PipelineService {
 }
 ```
 
-**唯一写入口的实现映射**：桌面 0.1.28 由 `WorkspaceService` 承担 `ctx.pipeline` 的写路径（`saveDraft` / `archive` / `applyLedgerDelta` / `transitionStage` 等），主进程 IPC 只调用该服务；插件侧没有直接写 `chapters/`、`ledger_*` 的 API，`fs.write` 权限编译会拒绝能匹配这些路径的 glob（ADR-0007）。`ctx.store` / `ctx.pipeline` 是面向未来 Agent Host 的服务名，当前 Cordis 宿主尚未把全部 Engine 服务注册成 `ctx.*`。
+**唯一写入口的实现映射**：桌面 0.1.29 由 `WorkspaceService` 承担 `ctx.pipeline` 的写路径（`saveDraft` / `archive` / `applyLedgerDelta` / `transitionStage` 等），主进程 IPC 只调用该服务；插件侧没有直接写 `chapters/`、`ledger_*` 的 API，`fs.write` 权限编译会拒绝能匹配这些路径的 glob（ADR-0007）。`ctx.store` / `ctx.pipeline` 是面向未来 Agent Host 的服务名，当前 Cordis 宿主尚未把全部 Engine 服务注册成 `ctx.*`。
 
 **桌面主进程写锁**：IPC 边界按 `projectId` 维护项目级操作锁；同一项目的生成、人工阶段、蓝图与夜航互斥，不同项目可并行。插件安装、导出全部等全局写操作仍要求无运行任务。每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核；详见 ADR-0013。
 
@@ -554,7 +554,7 @@ loop:
 ```
 
 - **并发**：桌面以 `ProjectOperationLocks` 按 `projectId` 互斥章节/阶段/蓝图/夜航；不同项目可并行。跨项目并行上限与 `min(4, cores/2)` 仍是目标，当前没有全局并发队列。
-- **子代理**：`packages/agent` 的 `AgentRuntime.dispatch()` 已实现并单测；桌面 0.1.28 的流水线按阶段直接调用模型，**尚未**走 AgentRuntime 的 tool-call/子代理循环。
+- **子代理**：`packages/agent` 的 `AgentRuntime.dispatch()` 已实现并单测；桌面 0.1.29 的流水线按阶段直接调用模型，**尚未**走 AgentRuntime 的 tool-call/子代理循环。
 - **前缀稳定**：同一章内多次调用复用 system+书级前缀的 hash，命中率写入 `cost_ledger.cacheHitTokens`。
 
 ### 7.3 失败与重试矩阵
@@ -875,7 +875,7 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 >
 > **迁移拆分**：实际 DDL 在 `migrations/0001_init.sql` 与 `0002_project_meta.sql` 两个文件中；`project.meta_json` 由 0002 追加。全局 schema 版本由 SQLite `PRAGMA user_version` 表示（当前 **2**）；`project.schema_version` 是单项目数据版本（新建项目写 1），两者不要混用。
 >
-> **保留表**：`plugin`、`plugin_audit`、`plugin_state`、`ui_registry`、`model_capability` 在 0.1.28 只建表，尚未被运行时写入。插件启停/授权走 `<userData>/plugins.json` / `plugin-approvals.json`，生命周期审计走 `plugin-audit.jsonl`，UI 贡献点走内存 `ContributionRegistry`，模型能力快照走 `model-capabilities.json`。
+> **保留表**：`plugin`、`plugin_audit`、`plugin_state`、`ui_registry`、`model_capability` 在 0.1.29 只建表，尚未被运行时写入。插件启停/授权走 `<userData>/plugins.json` / `plugin-approvals.json`，生命周期审计走 `plugin-audit.jsonl`，UI 贡献点走内存 `ContributionRegistry`，模型能力快照走 `model-capabilities.json`。
 
 > **journal 双载体**：`journal.jsonl` 是崩溃恢复的 fsync 顺序日志（append-only 事务真相）；`journal` 表是其事务审计投影（查询/报表用，可从文件重建）。启动恢复以文件为准；恢复完成后与表对账，不一致时以文件为准并追加 `error` 审计事件。
 
@@ -903,7 +903,7 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 | `styles/*.yaml` | 风格包（文风指标目标值） | `schemas/style.json` | 项目一次性选择 |
 | `pipelines/*.yaml` / `gates/*.yaml` | 阶段/门控编排 | 规划中 | 当前未实现，P0–P9 与 PG-01…15 固定在代码中 |
 
-**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.28 实现只覆盖计数类断言**：15 维 / 150 分、67 码、29 blocking / 38 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。以下 owner / mutex / 正则 / 词表卫生仍属规范目标：
+**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.29 实现只覆盖计数类断言**：15 维 / 150 分、67 码、29 blocking / 38 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。以下 owner / mutex / 正则 / 词表卫生仍属规范目标：
 
 1. 15 维权重合计 == 150；
 2. 每个规则码只有一个 owner；
@@ -978,8 +978,8 @@ type Scope =
 
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
-- **0.1.28 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 只展示、未做密码学验证。
-- **0.1.28 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
+- **0.1.29 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 只展示、未做密码学验证。
+- **0.1.29 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。
 
@@ -1013,7 +1013,7 @@ type Scope =
 
 ### 13.3 日志与诊断包
 
-- pino → **stdout**（`packages/kernel/src/index.ts` 只创建默认 destination；0.1.28 未配置文件轮转）。桌面日志级别由 `settings.json` 的 `logLevel` 控制（`debug` / `info` / `warn` / `error`）。
+- pino → **stdout**（`packages/kernel/src/index.ts` 只创建默认 destination；0.1.29 未配置文件轮转）。桌面日志级别由 `settings.json` 的 `logLevel` 控制（`debug` / `info` / `warn` / `error`）。
 - 诊断包 `inkcube-diagnostic-<ts>.zip`：`diagnostic.json`（版本、插件清单、系统信息、DB `PRAGMA integrity_check`、表行数、最近 500 条事件元数据）与说明文件。**不含正文/密钥/绝对路径**；当前没有配置 dump 与“附加失败章节”勾选，正文片段需用户另行提供。
 
 ---
@@ -1041,8 +1041,10 @@ type Scope =
 
 ## 15. 打包、发布与更新
 
-- `electron-builder`：NSIS（Win）、DMG（mac，当前 CI 为 ad-hoc 签名）、AppImage + deb（Linux）。
-- 发布：CI 在 `v*` tag 构建安装包并创建 GitHub Release，附 `SHA256SUMS.txt`；**0.1.28 尚未接线自动更新通道**，`electron-updater` 仅是已安装依赖。
+- `electron-builder`：NSIS（Win）、DMG + ZIP（mac，当前 CI 为 ad-hoc 签名）、AppImage + deb（Linux）。
+- 发布：CI 在 `v*` tag 构建安装包并创建 GitHub Release，附 `SHA256SUMS.txt`、`latest*.yml` 与 blockmap；Windows NSIS 与 Linux AppImage 已接入自动更新，macOS 因签名/双架构元数据暂缓（见 `docs/deviations.md` #8）。
+- 自动更新：`electron-updater` 在应用启动 15s 后检查 GitHub Releases；发现新版本弹原生对话框，用户确认后下载，下载完成再次询问是否重启。托盘菜单与设置页“检查更新”可手动触发；开发态、冒烟/自动化环境与 `INKCUBE_DISABLE_AUTO_UPDATE=1` 跳过。
+- 窗口关闭：主窗口关闭默认隐藏到系统托盘，应用与后台任务继续运行；托盘菜单“退出 InkCube”或 `app.quit()` 才真正结束进程。托盘不可用的环境退回普通关闭。
 - 主进程单实例锁 + 版本迁移守卫：打开项目库时按 `PRAGMA user_version` 执行迁移；迁移失败关闭句柄并报错，schema 过新时拒绝打开（`INK_SCHEMA_TOO_NEW`）。迁移 forward-only，回退依赖备份/`.inkproject`。
 - 内置插件通过 `extraResources` 将 `plugins/` 复制到安装包 `resources/plugins`，运行时由 `pluginDirectories()` 扫描；安装态用户插件在 `<userData>/plugins`。
 - 崩溃：当前未接入 `crashReporter` 上传；错误写入 stderr / 冒烟日志，诊断包由用户手动生成。

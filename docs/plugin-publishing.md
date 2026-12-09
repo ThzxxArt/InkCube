@@ -1,6 +1,6 @@
 # 第三方插件发布与市场运营
 
-> 适用版本：InkCube `0.1.28` ｜ 插件 API：`inkcube/v1`
+> 适用版本：InkCube `0.1.29` ｜ 插件 API：`inkcube/v1`
 
 这份文档面向插件作者与市场运营者，覆盖“本地开发 → 校验 → 打包 → 上架 → 升级/回滚”的最小闭环。
 
@@ -35,7 +35,7 @@ InkCube 有两层校验：
 | --- | --- | --- |
 | `trust.checksum` | 入口文件 | 快速校验单入口；`sha256:dev-placeholder` 视为未校验 |
 | `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 | 防止旁路 import / 资源被替换 |
-| `trust.signature` | 清单声明 | **0.1.28 仅展示，不验签**；市场来源仍需人工审核 |
+| `trust.signature` | 清单声明 | **0.1.29 仅展示，不验签**；市场来源仍需人工审核 |
 
 生成并写回摘要（保留 YAML 注释）：
 

@@ -17,8 +17,19 @@ import {
   type FSWatcher,
 } from 'node:fs'
 import JSZip from 'jszip'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  shell,
+  Tray,
+} from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
+import electronUpdater from 'electron-updater'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
   IPC_CHANNELS,
@@ -101,6 +112,7 @@ import {
   type SecretStatus,
   type Stage,
   type StylePackId,
+  type UpdateCheckResult,
   type WorldEntityInput,
 } from '@inkcube/contract'
 import {
@@ -143,6 +155,7 @@ import {
   type InkKernel,
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
+import { updateResult, updateSupport } from './updater'
 import {
   createLlmProvider,
   loadLlmSettings,
@@ -169,9 +182,16 @@ import { validateIpcArgs } from './ipc-validation'
 import { ProjectOperationLocks, allowsDraftSaveWhileActive } from './operation-locks'
 import type { ProjectOperationKind, ProjectOperationMeta } from './operation-locks'
 
+const { autoUpdater } = electronUpdater
+
 let workspace: WorkspaceService
 let secrets: SecretService
 let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
+let updaterConfigured = false
+let updateCheckPromise: Promise<UpdateCheckResult> | null = null
+const promptedUpdateVersions = new Set<string>()
 let nightRunActive = false
 const operationLocks = new ProjectOperationLocks()
 const disabledPlugins = new Set<string>()
@@ -1022,7 +1042,220 @@ function brandIconPath(): string {
     : resolve(__dirname, '../../../..', 'resources', 'branding', 'icon.png')
 }
 
+type UpdateCheckSource = 'auto' | 'manual' | 'tray'
+
+function showMainWindow(): void {
+  if (!workspace) return
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function createTray(): void {
+  if (tray) return
+  try {
+    const image = nativeImage.createFromPath(brandIconPath())
+    if (image.isEmpty()) {
+      smokeLog('tray skipped: empty icon')
+      return
+    }
+    const size = process.platform === 'darwin' ? 18 : process.platform === 'win32' ? 16 : 22
+    tray = new Tray(image.resize({ width: size, height: size }))
+    tray.setToolTip('InkCube · 墨方')
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: '显示主窗口', click: () => showMainWindow() },
+        { type: 'separator' },
+        { label: '检查更新…', click: () => void checkForUpdates('tray') },
+        { type: 'separator' },
+        {
+          label: '退出 InkCube',
+          click: () => {
+            isQuitting = true
+            app.quit()
+          },
+        },
+      ]),
+    )
+    tray.on('double-click', () => showMainWindow())
+    // Windows 单击托盘图标直接回到窗口；Linux 交给桌面环境弹出菜单。
+    if (process.platform === 'win32') tray.on('click', () => showMainWindow())
+  } catch (error) {
+    tray = null
+    smokeLog(`tray unavailable: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+function showUpdateDialog(
+  options: Electron.MessageBoxOptions,
+): Promise<Electron.MessageBoxReturnValue> {
+  return mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBox(mainWindow, options)
+    : dialog.showMessageBox(options)
+}
+
+function setUpdateProgress(value: number): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try {
+    mainWindow.setProgressBar(value)
+  } catch {
+    // 某些 Linux 桌面环境不支持任务栏进度；不影响更新流程。
+  }
+}
+
+function configureUpdater(): void {
+  if (updaterConfigured) return
+  updaterConfigured = true
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('download-progress', (progress) => {
+    setUpdateProgress(Math.max(0, Math.min(1, progress.percent / 100)))
+  })
+  autoUpdater.on('update-downloaded', (info) => {
+    setUpdateProgress(-1)
+    void promptInstallUpdate(info.version)
+  })
+  autoUpdater.on('error', (error) => {
+    setUpdateProgress(-1)
+    smokeLog(`updater error: ${error instanceof Error ? error.message : String(error)}`)
+  })
+}
+
+async function promptDownloadUpdate(version: string): Promise<void> {
+  const result = await showUpdateDialog({
+    type: 'info',
+    title: '发现新版本',
+    message: `InkCube ${version} 已发布`,
+    detail: `当前版本 ${app.getVersion()}。可以先下载安装包；下载完成后会再次询问是否重启。`,
+    buttons: ['下载并安装', '稍后'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  if (result.response !== 0) return
+  try {
+    await autoUpdater.downloadUpdate()
+  } catch (error) {
+    setUpdateProgress(-1)
+    await showUpdateDialog({
+      type: 'error',
+      title: '下载更新失败',
+      message: `无法下载 InkCube ${version}`,
+      detail: error instanceof Error ? error.message : String(error),
+      buttons: ['知道了'],
+    })
+  }
+}
+
+async function promptInstallUpdate(version: string): Promise<void> {
+  if (isQuitting) return
+  if (anyOperationBusy()) {
+    await showUpdateDialog({
+      type: 'warning',
+      title: '更新已下载',
+      message: `InkCube ${version} 已下载完成`,
+      detail: '当前仍有生成/夜航任务在运行。关闭应用时再安装，避免中断写作事务。',
+      buttons: ['退出时安装', '知道了'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return
+  }
+  const result = await showUpdateDialog({
+    type: 'info',
+    title: '更新已下载',
+    message: `InkCube ${version} 可以安装`,
+    detail: '立即重启会关闭当前窗口并应用更新；选择稍后则在退出应用时安装。',
+    buttons: ['立即重启安装', '退出时安装'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  if (result.response === 0) {
+    isQuitting = true
+    setImmediate(() => autoUpdater.quitAndInstall())
+  }
+}
+
+async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckResult> {
+  const currentVersion = app.getVersion()
+  const disabled =
+    automationMode ||
+    process.env['INKCUBE_DISABLE_AUTO_UPDATE'] === '1' ||
+    process.env['INKCUBE_SMOKE_SCREENSHOT'] !== undefined ||
+    process.env['INKCUBE_SMOKE_BUNDLE'] !== undefined
+  const support = updateSupport({
+    packaged: app.isPackaged,
+    platform: process.platform,
+    appImage: process.env['APPIMAGE'],
+    disabled,
+  })
+  if (!support.supported) {
+    const message = support.message ?? '当前环境不支持自动更新'
+    if (source === 'tray') {
+      await showUpdateDialog({
+        type: 'info',
+        title: '检查更新',
+        message,
+        buttons: ['知道了'],
+      })
+    }
+    return updateResult('unsupported', currentVersion, { message })
+  }
+  configureUpdater()
+  if (updateCheckPromise) return updateCheckPromise
+  updateCheckPromise = (async () => {
+    try {
+      const result = await autoUpdater.checkForUpdates()
+      const latest = result?.updateInfo?.version
+      if (latest && compareVersions(latest, currentVersion) > 0) {
+        const shouldPrompt = source !== 'auto' || !promptedUpdateVersions.has(latest)
+        if (shouldPrompt) {
+          promptedUpdateVersions.add(latest)
+          await promptDownloadUpdate(latest)
+        }
+        return updateResult('available', currentVersion, { version: latest })
+      }
+      if (source === 'tray') {
+        await showUpdateDialog({
+          type: 'info',
+          title: '检查更新',
+          message: '当前已是最新版本',
+          detail: `InkCube ${currentVersion}`,
+          buttons: ['知道了'],
+        })
+      }
+      return updateResult('not-available', currentVersion)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      smokeLog(`update check failed: ${message}`)
+      if (source === 'tray') {
+        await showUpdateDialog({
+          type: 'error',
+          title: '检查更新失败',
+          message: '无法连接更新源或读取更新元数据',
+          detail: message,
+          buttons: ['知道了'],
+        })
+      }
+      return updateResult('error', currentVersion, { message })
+    } finally {
+      updateCheckPromise = null
+    }
+  })()
+  return updateCheckPromise
+}
+
 function createWindow(): void {
+  const darkBackground =
+    appSettings?.theme === 'dark' ||
+    (appSettings?.theme === 'system' && nativeTheme.shouldUseDarkColors) ||
+    !appSettings
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -1032,7 +1265,7 @@ function createWindow(): void {
     autoHideMenuBar: true,
     title: 'InkCube · 墨方',
     icon: brandIconPath(),
-    backgroundColor: '#0E1013',
+    backgroundColor: darkBackground ? '#0E1013' : '#FBFAF7',
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       sandbox: true,
@@ -1043,6 +1276,13 @@ function createWindow(): void {
   })
 
   window.on('ready-to-show', () => window.show())
+  window.on('close', (event) => {
+    // 托盘常驻：关闭窗口只隐藏，真正退出走托盘菜单或 app.quit()。
+    if (!isQuitting && tray) {
+      event.preventDefault()
+      window.hide()
+    }
+  })
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null
   })
@@ -3558,6 +3798,7 @@ function registerIpc(): void {
     migrationVersion: 2,
     logLevel: appSettings.logLevel,
   }))
+  handle(IPC_CHANNELS.appCheckUpdate, (): Promise<UpdateCheckResult> => checkForUpdates('manual'))
   handle(IPC_CHANNELS.runtimeSnapshot, (): RuntimeSnapshot => runtimeSnapshot())
 
   handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
@@ -4330,9 +4571,7 @@ if (!gotSingleInstanceLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+    showMainWindow()
   })
 }
 
@@ -4393,10 +4632,16 @@ app
     registerIpc()
     smokeLog('ipc ready')
     createWindow()
+    createTray()
     smokeLog('window created')
+    // 首次启动不抢首屏：等界面稳定后再检查更新；真正是否执行由 updateSupport 决定。
+    const updateTimer = setTimeout(() => {
+      void checkForUpdates('auto')
+    }, 15_000)
+    updateTimer.unref?.()
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      showMainWindow()
     })
   })
   .catch((error) => {
@@ -4405,8 +4650,19 @@ app
     )
   })
 
+app.on('before-quit', () => {
+  isQuitting = true
+})
+
+app.on('will-quit', () => {
+  tray?.destroy()
+  tray = null
+})
+
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return
+  // 托盘常驻时窗口全部关闭只代表“隐藏”，真正退出由托盘菜单或 app.quit() 触发。
+  if (tray && !isQuitting) return
   workspace?.closeAll()
   closePluginRuntime()
   app.quit()

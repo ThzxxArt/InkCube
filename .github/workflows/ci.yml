@@ -190,7 +190,7 @@ jobs:
         run: pnpm rebuild:electron
 
       - name: Package unpacked app
-        run: pnpm --filter @inkcube/desktop exec electron-builder --dir
+        run: pnpm --filter @inkcube/desktop exec electron-builder --dir --publish never
 
       - name: Install display deps
         run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 fonts-wqy-zenhei
@@ -255,7 +255,7 @@ jobs:
             fonts-wqy-zenhei libfuse2t64 fakeroot
 
       - name: Build AppImage and deb
-        run: pnpm --filter @inkcube/desktop exec electron-builder --linux AppImage deb
+        run: pnpm --filter @inkcube/desktop exec electron-builder --linux AppImage deb --publish never
 
       - name: Upload Linux installers
         if: always()
@@ -265,6 +265,8 @@ jobs:
           path: |
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
+            apps/desktop/release/latest-linux.yml
+            apps/desktop/release/*.blockmap
           if-no-files-found: ignore
 
       - name: AppImage launch smoke
@@ -374,15 +376,19 @@ jobs:
       - name: Rebuild native modules for Electron
         run: pnpm rebuild:electron
 
-      - name: Build DMG
-        run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg
+      - name: Build DMG and ZIP
+        run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg zip --publish never
 
       - name: Upload macOS installer
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: macos-installers-${{ matrix.runner }}
-          path: apps/desktop/release/*.dmg
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/latest-mac.yml
+            apps/desktop/release/*.blockmap
           if-no-files-found: ignore
 
       - name: Mount DMG, install, launch and remove app
@@ -492,14 +498,17 @@ jobs:
         run: pnpm rebuild:electron
 
       - name: Build NSIS installer
-        run: pnpm --filter @inkcube/desktop exec electron-builder --win nsis
+        run: pnpm --filter @inkcube/desktop exec electron-builder --win nsis --publish never
 
       - name: Upload Windows installer
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: windows-installers
-          path: apps/desktop/release/*.exe
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/latest.yml
+            apps/desktop/release/*.blockmap
           if-no-files-found: ignore
 
       - name: Install, launch and uninstall
@@ -668,9 +677,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' \) -exec cp -v {} dist/ \;
+          find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name '*.zip' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp -v {} dist/ \;
           ls -lh dist
           test -n "$(find dist -maxdepth 1 -type f -print -quit)"
+          test -n "$(find dist -maxdepth 1 -name 'latest*.yml' -print -quit)"
 
       - name: Generate SHA256 checksums
         run: |

@@ -6,6 +6,10 @@ copyright: Copyright © 2026 ThzxxArt
 directories:
   output: release
   buildResources: build
+publish:
+  provider: github
+  owner: ThzxxArt
+  repo: InkCube
 files:
   - out/**/*
   - package.json
@@ -37,7 +41,9 @@ win:
   target: nsis
 mac:
   icon: build/icon.icns
-  target: dmg
+  target:
+    - dmg
+    - zip
   category: public.app-category.productivity
 linux:
   icon: build/icon.png

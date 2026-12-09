@@ -340,7 +340,7 @@ digest: 'sha256:...'
 #### PG-12 事务与账本一致性
 
 - **管什么**：① 三端一致：`chapter.content_hash == review.subjectHash == check.subjectHash`；② 账本 delta 与正文 diff 的实体消长一致（新增实体都能在正文找到首现句）；③ `journal` 该 `txid` 状态为 `pending` / `committed` / `rolled_back` 且与文件实际一致；④ `run_event` 中该章事件序列连续（`seq` 无洞）。
-- **0.1.28 实现**：`submitStage` 用实际正文 SHA256 作为 `subjectHash` 求值；P4/P5/P6/P7/P8 前置调用 `WorkspaceService.verifyChapterHash()`，磁盘正文与 `chapter.content_hash` 不一致时直接 `INK_SCHEMA_DIGEST_MISMATCH`，不会先写账本再失败。`assertP6Passed()` 也按实际正文 hash 比较，不信任可能过期的 DB 投影。
+- **0.1.29 实现**：`submitStage` 用实际正文 SHA256 作为 `subjectHash` 求值；P4/P5/P6/P7/P8 前置调用 `WorkspaceService.verifyChapterHash()`，磁盘正文与 `chapter.content_hash` 不一致时直接 `INK_SCHEMA_DIGEST_MISMATCH`，不会先写账本再失败。`assertP6Passed()` 也按实际正文 hash 比较，不信任可能过期的 DB 投影。
 - **判定**：`machine`（§15 七步事务的第 2 与第 6 步复用此逻辑）。
 - **不通过示例**：正文已 rename 但 DB `chapter.status` 仍为 P8。
 - **错误码**：`INK_TXN_READBACK_MISMATCH`、`INK_DELTA_LEDGER_INCONSISTENT`。
@@ -371,7 +371,7 @@ digest: 'sha256:...'
 
 - 插件**可以**注册 `advisory` 门控（`XG-<slug>`），**必须**声明 `severity`、`appliesTo: Stage[]`、`evaluate(ctx, artifact): GateFinding[]`。
 - 声明式插件门控规则**可以**声明 `platforms: Platform[]`；声明后仅在项目 `platform` 匹配时求值，未声明时保持全平台。平台作用域只影响该条插件规则，不改变 PG-11 / `R-X-*` 的全平台行为。
-- `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。0.1.28 尚未强制 `XG-*` 签名，见 `docs/deviations.md` #7。
+- `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。0.1.29 尚未强制 `XG-*` 签名，见 `docs/deviations.md` #7。
 - `XG-*` 的失败**必须**独立成组显示，**不得**与 `PG-*` 混排（避免作者误以为核心规范变了）。
 
 ---
@@ -764,7 +764,7 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 
 ### 9.2 编译期断言（不通过 → `INK_RULEPACK_INVALID`，插件拒绝启动）
 
-> **0.1.28 实现覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。下面第 2–7 条（owner / mutex / 正则安全 / 词表卫生 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
+> **0.1.29 实现覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。下面第 2–7 条（owner / mutex / 正则安全 / 词表卫生 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
 
 1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
 2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
@@ -967,7 +967,7 @@ countChars(text):
 | `author` / `license` / `description` / `category` / `tags` / `homepage` / `repository` | — | 否 | 生态元数据；`author.name` 与 `license` 缺失时 `plugin:validate` 只告警 |
 | `trust.checksum` | string | 否 | 入口文件 SHA256；`sha256:dev-placeholder` 视为未校验 |
 | `trust.packageChecksum` | string | 否 | 包级 SHA256；严格发布校验要求 |
-| `trust.signature` | string | 否 | **0.1.28 仅展示，不验签**；不得把它当安全边界 |
+| `trust.signature` | string | 否 | **0.1.29 仅展示，不验签**；不得把它当安全边界 |
 
 **可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段只用于插件台展示与市场运营，不参与权限编译、门控判定或运行时装载；缺失时保持插件可安装、可启用。
 
@@ -984,7 +984,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.28 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.28 新增的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；`ctx.net.fetchText` 默认 15s 超时与 4MB 响应上限。
+> **0.1.29 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.29 新增的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；`ctx.net.fetchText` 默认 15s 超时与 4MB 响应上限。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
@@ -1018,7 +1018,7 @@ countChars(text):
 | 12 | `manuscript.right.tab` | 稿件台右栏页签 | 面板（只读正文引用） |
 | 13 | `quality.column` | 质量台列 | 数值/徽标 |
 | 14 | `trace.detail.section` | 轨迹详情分段 | 只读 |
-| 15 | `editor.provider` | 编辑器替换 | **需签名**且独占；0.1.28 仅提供纯文本回退，不执行第三方组件（见 `docs/deviations.md` #2） |
+| 15 | `editor.provider` | 编辑器替换 | **需签名**且独占；0.1.29 仅提供纯文本回退，不执行第三方组件（见 `docs/deviations.md` #2） |
 | 16 | `theme.tokens` | 主题令牌覆盖 | CSS 变量子集 |
 
 ### 12.5 审核清单（上架前）
