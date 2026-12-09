@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.32] - 2026-12-09
+
+### Added
+
+- **插件权限启动复核**：已安装插件启动装载时对比 `plugin.yaml` 权限 key 与 `plugin-approvals.json`；新增/提升 `fs.write`、`net` 等权限会拒绝装载、写入 `plugin-audit.jsonl` 并提示重新安装授权，堵住本地改清单重启即生效的路径。
+- **夜航豁免共享入口**：`WorkspaceService.applyGateExemptions()` 公开，夜航 P0–P9 与人工 `submitStage` 使用同一套单条豁免语义。
+
+### Fixed
+
+- **夜航绕过单条豁免**：保存 `R-F-03` 等可豁免规则后，夜航不再重复阻断；不可豁免规则仍保持 blocking。
+- **豁免审计**：夜航报告继续携带 `exemptions`，与人工提交一致。
+
+### Tests
+
+- 测试基线：**706 个 Vitest / 83 文件**；覆盖率语句 95.50% / 分支 89.55% / 函数 97.27% / 行 96.75%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：夜航应用 `R-F-03` 豁免后归档；人工/夜航豁免语义一致。
+
 ## [0.1.31] - 2026-12-09
 
 ### Added
@@ -982,7 +999,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.31...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.32...HEAD
+[0.1.32]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.32
 [0.1.31]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.31
 [0.1.30]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.30
 [0.1.29]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.29

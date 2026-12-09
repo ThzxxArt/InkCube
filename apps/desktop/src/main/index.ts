@@ -851,6 +851,12 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
     assertPluginPackageIntegrity(parsed.manifest, plugin.path, parsed.entryPath, {
       allowOutsideEntry: plugin.source !== 'installed',
     })
+    if (plugin.source === 'installed') {
+      assertInstalledPluginPermissions(
+        parsed.manifest.id,
+        (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
+      )
+    }
     const info = await pluginKernel.loader.installSandboxed(
       parsed.manifest,
       parsed.entryPath,
@@ -1039,6 +1045,26 @@ async function authorizePluginPermissions(
   }
   approvals[pluginId] = [...new Set([...existing, ...requested])].sort()
   savePluginApprovals(approvals)
+}
+
+/**
+ * 已安装插件的权限清单必须在启动时仍被 G-E 批准覆盖。
+ * 本地修改 plugin.yaml 新增权限时，不能靠“重启即生效”绕过确认。
+ */
+function assertInstalledPluginPermissions(
+  pluginId: string,
+  permissions: Record<string, unknown>,
+): void {
+  const requested = pluginPermissionKeys(permissions)
+  if (requested.length === 0) return
+  const approved = loadPluginApprovals()[pluginId] ?? []
+  const missing = newPluginPermissionKeys(approved, requested)
+  if (missing.length === 0) return
+  appendPluginAudit('permission-denied', pluginId, missing.join(', '))
+  throw new InkError(
+    'INK_PERMISSION_DENIED',
+    `插件权限清单已变更，请重新安装并确认：${missing.join(', ')}`,
+  )
 }
 
 function loadDisabledPlugins(): void {

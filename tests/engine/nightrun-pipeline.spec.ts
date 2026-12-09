@@ -1247,6 +1247,27 @@ describe('night chapter pipeline', () => {
     expect(() => parseSemantic(semantic(1))).toThrow(InkError)
   })
 
+  it('夜航应用单条豁免，与人工 submitStage 使用同一语义', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveExemption(root, {
+        chapterNo: 1,
+        code: 'R-F-03',
+        reason: '剧情需要保留角色原话的引号混用，人工确认',
+      })
+      const draft = `${DRAFT}\n\n"他说，“走。”"`
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel({ draft }) },
+        service.projectSettings(root),
+      )
+      expect(outcome.report.blocking).toHaveLength(0)
+      expect(outcome.archived).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('无标题正文自动补标题，空 JSON 与非法 JSON 抛错', async () => {
     const { service, root, project } = setup()
     try {

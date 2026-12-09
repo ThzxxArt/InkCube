@@ -4898,6 +4898,15 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * 供夜航/自动链路复用：把已批准的单条豁免应用到门控报告。
+   * 人工 submitStage 与夜航必须使用同一份豁免语义。
+   */
+  applyGateExemptions(rootPathInput: string, chapterNo: number, report: GateReport): GateReport {
+    const { root } = this.handleFor(rootPathInput)
+    return this.applyExemptions(root, chapterNo, report)
+  }
+
   private applyExemptions(root: string, chapterNo: number, report: GateReport): GateReport {
     const exemptions = this.exemptions(root, chapterNo)
     if (exemptions.length === 0) return report

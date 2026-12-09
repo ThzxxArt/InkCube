@@ -158,6 +158,11 @@ const REQUIRED_SUMMARY_FIELDS = [
 export class NightChapterPipeline {
   constructor(private readonly workspace: WorkspaceService) {}
 
+  /** 夜航与人工阶段共用同一套豁免语义。 */
+  private gate(root: string, chapterNo: number, context: GateContext): GateReport {
+    return this.workspace.applyGateExemptions(root, chapterNo, evaluateGates(context))
+  }
+
   async run(
     root: string,
     input: NightChapterInput,
@@ -229,7 +234,7 @@ export class NightChapterPipeline {
     }
     for (const stage of ['P0', 'P1'] as const) {
       mark(stage, 'running', stage === 'P0' ? '立项与项目约束' : '世界观与风格约束')
-      const report = evaluateGates({ ...baseGateContext, stage })
+      const report = this.gate(root, chapterNo, { ...baseGateContext, stage })
       this.workspace.recordGateReport(root, chapterNo, stage, report, { pipelineStage: stage })
       if (!report.pass) {
         mark(stage, 'failed', `阻断 ${report.blocking.length} 项`)
@@ -288,7 +293,7 @@ export class NightChapterPipeline {
       plan = parsePlan(planResponse.text, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     }
-    const p2Report = evaluateGates({
+    const p2Report = this.gate(root, chapterNo, {
       ...baseGateContext,
       stage: 'P2',
       plan,
@@ -501,7 +506,7 @@ export class NightChapterPipeline {
     const draftStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5'] : ['P3']
     const draftReports = draftStages.map((gateStage) => ({
       stage: gateStage,
-      report: evaluateGates({ ...draftGateContext, stage: gateStage }),
+      report: this.gate(root, chapterNo, { ...draftGateContext, stage: gateStage }),
     }))
     const draftFindings = dedupeFindings(draftReports.flatMap((entry) => entry.report.blocking))
     if (draftFindings.length > 0) {
@@ -645,7 +650,7 @@ export class NightChapterPipeline {
     const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
     const preflightReports = preflightStages.map((stage) => ({
       stage,
-      report: evaluateGates({ ...preflightContext, stage }),
+      report: this.gate(root, chapterNo, { ...preflightContext, stage }),
     }))
     const failedStage = preflightReports.find((entry) => !entry.report.pass)?.stage ?? 'P4'
     const preflightFindings = dedupeFindings(
@@ -778,7 +783,7 @@ export class NightChapterPipeline {
       checkedAt: new Date().toISOString(),
     })
 
-    const p6Report = evaluateGates({
+    const p6Report = this.gate(root, chapterNo, {
       ...preflightContext,
       stage: 'P6',
       check: {
@@ -866,7 +871,7 @@ export class NightChapterPipeline {
     if (!existsSync(join(root, 'ledger', `ch${String(chapterNo).padStart(3, '0')}.delta.yaml`))) {
       this.workspace.applyLedgerDelta(root, chapterNo, [], subjectHash)
     }
-    const p7Report = evaluateGates({
+    const p7Report = this.gate(root, chapterNo, {
       ...preflightContext,
       stage: 'P7',
       artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
@@ -974,7 +979,7 @@ export class NightChapterPipeline {
     const blocking: GateReport['blocking'] = []
     const advisory: GateReport['advisory'] = []
     for (const gateStage of gateStages) {
-      const stageReport = evaluateGates({
+      const stageReport = this.gate(root, chapterNo, {
         stage: gateStage,
         chapterNo,
         projectId: project.id,
