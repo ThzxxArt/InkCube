@@ -14,6 +14,10 @@
     "@inkcube/rules": "workspace:*",
     "@inkcube/store": "workspace:*",
     "jszip": "3.10.2",
+    "unzipper": "0.12.5",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/unzipper": "0.10.11"
   }
 }

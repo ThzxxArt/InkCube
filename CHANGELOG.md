@@ -6,6 +6,27 @@
 
 （暂无）
 
+## [0.1.26] - 2026-12-09
+
+### Added
+
+- **流式恢复**：`restoreProjectBundle` 改为 `unzipper.Open.file` 只读中央目录，逐 entry 流解压并同步计算 SHA256 / size；不再用 JSZip `loadAsync` 把整包读入内存。
+- **真实 3 章夜航回归**：`real-nightrun.spec.ts` 连续跑 3 章，真实结果 121.5 / 109 / 115.5 分，107 分，56 次模型调用。
+- **真实中断续跑回归**：第 2 章初稿阶段取消，报告 `completed=1 / paused=true`，第 2 章已花 4 分被结算；再次启动从未完成章 2 续跑，最终 111 分、`attempts=3`，第 1 章正文不变。
+- **依赖**：`@inkcube/engine` 与桌面端直接依赖 `unzipper@0.12.5`；桌面构建外部化，避免 `@aws-sdk/client-s3` 被误打包。
+
+### Fixed
+
+- **恢复内存峰值**：不再整包 `readFileSync` / JSZip 加载；恢复内存与 `.inkproject` 大小解耦。
+- **兼容旧包**：没有 `files/databaseHash` 的旧包仍可恢复；`__MACOSX` / `.DS_Store` 条目自动跳过。
+- **流式校验**：新包仍逐文件校验 hash/size、数据库 `databaseHash`，并拒绝未登记文件。
+
+### Tests
+
+- 测试基线：**670 个 Vitest / 80 文件**；覆盖率语句 95.45% / 分支 89.35% / 函数 97.37% / 行 96.76%；Chromium E2E 68 个；真实 Electron 4 个 + 3 个真实模型 opt-in（无 key 跳过）。
+- 真实 `deepseek-flash` 3 章夜航：三章 done，得分 121.5 / 109 / 115.5，成本 107 分，56 runs。
+- 真实中断续跑：中断章 2 成本 4 分；续跑章 2 得分 111，attempts=3。
+
 ## [0.1.25] - 2026-12-09
 
 ### Added

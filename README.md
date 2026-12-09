@@ -6,8 +6,8 @@
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-670%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.49%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.25-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Coverage](https://img.shields.io/badge/coverage-95.45%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.26-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -387,12 +387,20 @@ inkcube/
 | 类别 | 当前基线 |
 | --- | --- |
 | Vitest | **670 个测试 / 80 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.49%** / 分支 **89.38%** / 函数 **97.37%** / 行 **96.76%** |
+| 覆盖率 | 语句 **95.45%** / 分支 **89.35%** / 函数 **97.37%** / 行 **96.76%** |
 | Chromium E2E | **68 个**（55 交互 + 13 视觉基线） |
-| Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 2 个真实模型 opt-in（无 key 跳过） |
+| Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
+
+**v0.1.26 流式解包与真实 3 章夜航（2026-12-09）：**
+
+- **流式恢复**：`.inkproject` 恢复从 JSZip 整包加载改为 `unzipper.Open.file` 只读中央目录；每个 entry 用流解压并同步计算 SHA256/size，不再把整包读入内存。
+- **真实 3 章夜航**：`deepseek-flash` 连续跑完 3 章，得分 **121.5 / 109 / 115.5**，成本 **107 分**、**56 次**模型调用；三章均 done。
+- **真实中断续跑**：第 2 章初稿阶段取消后，报告 `completed=1 / paused=true`，第 2 章已花 **4 分**被正确结算；再次启动从未完成章 2 续跑，最终 111 分、`attempts=3`，第 1 章正文不变。
+- **依赖**：`@inkcube/engine` 与桌面端直接依赖 `unzipper@0.12.5`；构建时外部化，避免 `@aws-sdk/client-s3` 被误打包。
+- **测试**：670 个 Vitest / 80 文件；68 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in（单章 / 3 章夜航 / 中断续跑，无 key 跳过）；覆盖率 95.45% / 89.35% / 97.37% / 96.76%。
 
 **v0.1.25 夜航 2 章连跑与 bundle 流式打包（2026-12-09）：**
 
@@ -678,7 +686,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.25** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.26** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

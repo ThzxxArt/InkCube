@@ -5,15 +5,15 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import JSZip from 'jszip'
+import { Open } from 'unzipper'
 import { InkError } from '@inkcube/contract'
 import type { ProjectSummary } from '@inkcube/contract'
 import { openDatabase } from '@inkcube/store'
@@ -149,10 +149,13 @@ export async function restoreProjectBundle(
   if (existsSync(target) && readdirSync(target).length > 0) {
     throw new InkError('INK_PROJECT_EXISTS', `目标目录非空：${target}`)
   }
-  // JSZip 的 loadAsync 不接受流；整包只在这里读一次，逐文件解压/校验仍是流式的。
-  const zip = await JSZip.loadAsync(readFileSync(bundlePath))
-  const manifestText = await zip.file('manifest.json')?.async('string')
-  if (!manifestText) throw new InkError('INK_SCHEMA_FIELD_MISSING', '包缺少 manifest.json')
+  // unzipper 只读中央目录，entry 数据按需流式解压；不再把整包读入内存。
+  const directory = await Open.file(bundlePath)
+  const manifestEntry = directory.files.find(
+    (entry) => entry.type === 'File' && entry.path === 'manifest.json',
+  )
+  if (!manifestEntry) throw new InkError('INK_SCHEMA_FIELD_MISSING', '包缺少 manifest.json')
+  const manifestText = (await manifestEntry.buffer()).toString('utf8')
   let manifest: ProjectBundleManifest
   try {
     manifest = JSON.parse(manifestText) as ProjectBundleManifest
@@ -162,7 +165,7 @@ export async function restoreProjectBundle(
   if (manifest.format !== 'inkcube/inkproject@1') {
     throw new InkError('INK_SCHEMA_VERSION_UNSUPPORTED', `不支持的包格式：${manifest.format}`)
   }
-  if (!zip.file('inkcube.db')) {
+  if (!directory.files.some((entry) => entry.type === 'File' && entry.path === 'inkcube.db')) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '包缺少 inkcube.db')
   }
 
@@ -172,9 +175,11 @@ export async function restoreProjectBundle(
   try {
     // 解压同时计算 hash/size；不在内存里保留整包或整文件。
     const extracted = new Map<string, { hash: string; size: number }>()
-    for (const [name, entry] of Object.entries(zip.files)) {
-      if (entry.dir || name === 'manifest.json') continue
-      const safe = normalizeEntry(name)
+    for (const entry of directory.files) {
+      if (entry.type === 'Directory' || entry.path === 'manifest.json') continue
+      if (entry.path === '__MACOSX' || entry.path.startsWith('__MACOSX/')) continue
+      if (basename(entry.path) === '.DS_Store') continue
+      const safe = normalizeEntry(entry.path)
       const path = join(staging, safe)
       mkdirSync(dirname(path), { recursive: true })
       const hash = createHash('sha256')
@@ -186,7 +191,7 @@ export async function restoreProjectBundle(
           callback(null, chunk)
         },
       })
-      await pipeline(entry.nodeStream(), meter, createWriteStream(path))
+      await pipeline(entry.stream(), meter, createWriteStream(path))
       extracted.set(safe, { hash: hash.digest('hex'), size })
     }
 
