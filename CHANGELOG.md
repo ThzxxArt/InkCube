@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.31] - 2026-12-09
+
+### Added
+
+- **真实 DeepSeek 回归**：`deepseek-flash` OpenAI Chat 单章 P0–P9 **111 分归档**（23 分成本）；连续 3 章夜航 **118 / 118 / 115.5**（76 分、56 次调用）；Anthropic Messages 端点 `deepseek-flash` 目录与补全成功。记录见 `docs/provider-compatibility.md` §6.1。
+
+### Fixed
+
+- **PG-05 短语误杀**：节拍覆盖率与 hook 复用 R-P-05 的“任意 4 字窗口 + 去停用词双字覆盖率”，`调出/调取` 等正常改写不再阻断。
+- **PG-14 绕过 P5**：严格风格包现在同时检查 P3 与 P5 修订稿的 R-S 偏离。
+- **导出空章**：蓝图/章卡预建但未写正文的占位章不再进入 Markdown/TXT/DOCX/EPUB 与投稿包。
+- **投稿章号**：`SC-10` 改为卷内连续递增，11–13 章等后续卷不再被误判跳号。
+- **成本预占泄漏**：`CostService.settle` 先校验实际成本再释放预占，非法结算不再吞掉 reservation。
+- **P8 脏产物**：`finalize` 在写盘前拒绝空 `handoff`，门控失败不再留下 summary/final 文件。
+
+### Tests
+
+- 测试基线：**705 个 Vitest / 83 文件**；覆盖率语句 95.34% / 分支 89.47% / 函数 97.20% / 行 96.60%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：PG-05 模糊短语、PG-14 P5、空章导出过滤、SC-10 后续卷、成本失败结算、空 handoff 终审回归。
+
 ## [0.1.30] - 2026-12-09
 
 ### Added
@@ -962,7 +982,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.30...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.31...HEAD
+[0.1.31]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.31
 [0.1.30]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.30
 [0.1.29]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.29
 [0.1.28]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.28

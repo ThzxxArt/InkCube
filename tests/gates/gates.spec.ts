@@ -380,6 +380,28 @@ describe('15 门控 × 4 夹具', () => {
     expect(evaluateGate('PG-05', missingBeat).length).toBeGreaterThan(0)
   })
 
+  it('PG-05 复用模糊短语匹配，改写后的节拍/钩子不误杀', () => {
+    const context = baseContext('P5')
+    context.plan = {
+      ...context.plan!,
+      beats: context.plan!.beats!.map((beat, index) =>
+        index === 0 ? { ...beat, goal: '调出对话日志' } : beat,
+      ),
+      hook: '断电前，屏幕打出：欢迎回来，陆沉。',
+    }
+    context.text = context.text
+      .replace('目标一：混入码头。', '他调取对话日志，屏幕忽然亮起。')
+      .replace('账本最后一页写着他自己的名字，竟然是他自己。', '欢迎回来，陆沉。')
+    expect(evaluateGate('PG-05', context)).toEqual([])
+  })
+
+  it('PG-14 在 P5 修订稿上继续生效', () => {
+    const context = baseContext('P5')
+    context.stylePack = 'cold-suspense'
+    context.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
+    expect(evaluateGate('PG-14', context).length).toBeGreaterThan(0)
+  })
+
   it('PG-15 同一阻断码只报告一次', () => {
     const context = baseContext('P6')
     context.text += '\n\n**粗体**'

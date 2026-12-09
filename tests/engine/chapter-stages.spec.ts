@@ -1229,6 +1229,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         '没有 JSON 对象',
         '{bad}',
         { summary: {}, handoff: {} },
+        { summary: summaryPayload.summary, handoff: {} },
         { summary: [], handoff: {} },
         { summary: summaryPayload.summary },
         { summary: { ...summaryPayload.summary, cast: [] }, handoff: summaryPayload.handoff },
@@ -1239,6 +1240,8 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           stages.finalize(root, project, 1, fakeModel({ summary: payload })),
         ).rejects.toThrow(InkError)
       }
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(false)
     } finally {
       service.closeAll()
     }

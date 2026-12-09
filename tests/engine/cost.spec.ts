@@ -31,6 +31,9 @@ describe('cost service', () => {
       expect(() => cost.settle('missing', 1)).toThrow(InkError)
       const id = cost.reserve(5)
       expect(() => cost.settle(id, -1)).toThrow(InkError)
+      expect(cost.usage()).toEqual({ spentCents: 0, reservedCents: 5, remainingCents: 5 })
+      cost.settle(id, 5)
+      expect(cost.usage()).toEqual({ spentCents: 5, reservedCents: 0, remainingCents: 5 })
     } finally {
       database.close()
     }

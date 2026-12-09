@@ -276,9 +276,9 @@
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
 | FR-IO-01 | **必须**支持导入 `.txt`/`.md` 既有稿：按章标题正则切分（规则可配），生成 `chapters/` 并写 `ledger/import-pending.yaml` 标 `needsReview`；模型辅助账本抽取当前尚未自动执行 | M | §6.1 |
-| FR-IO-02 | **必须**支持导出 Markdown 与纯文本（按卷/章合并，可选目录） | M | §6.5 |
+| FR-IO-02 | **必须**支持导出 Markdown 与纯文本（按卷/章合并，可选目录）；蓝图/章卡阶段预建但尚未写入正文的占位章**不得**导出为空章 | M | §6.5 |
 | FR-IO-03 | **应当**支持导出 DOCX 与 EPUB 3 | S | §6.5 |
-| FR-IO-04 | **应当**支持导出"平台投稿包"：按平台规则的章节切分、字数、命名、简介、标签、13 项自查报告 | S | 规则书 §7 |
+| FR-IO-04 | **应当**支持导出"平台投稿包"：按平台规则的章节切分、字数、命名、简介、标签、13 项自查报告；投稿包只包含已写章节，连续章号按卷内递增校验 | S | 规则书 §7 |
 | FR-IO-05 | **必须**支持整项目打包（`.inkproject` = zip：文件 + db 快照 + manifest）与还原 | M | §9.1 |
 
 **AC-IO-01**：Given 一份 30 万字 txt（含"第一章/第1章/楔子"混排），When 导入，Then 切分结果以预览表呈现，用户可修正边界后才落盘；落盘后每章 `status=P3`，`revision(kind=draft, actor=human:import)`。
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.30 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.31 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

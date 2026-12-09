@@ -59,10 +59,11 @@ export class CostService {
     const reservation = this.reservations.get(reservationId)
     if (!reservation)
       throw new InkError('INK_COST_ESTIMATE_UNAVAILABLE', `未知预占：${reservationId}`)
-    this.reservations.delete(reservationId)
     if (!Number.isFinite(actualCents) || actualCents < 0) {
       throw new InkError('INK_COST_ESTIMATE_UNAVAILABLE', '实际成本不可用')
     }
+    // 先校验再释放预占：非法结算不能把 reservation 吞掉。
+    this.reservations.delete(reservationId)
     const merged = { ...reservation.meta, ...meta }
     this.spentCents += actualCents
     if (this.options.persist === false) return

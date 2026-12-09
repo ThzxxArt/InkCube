@@ -81,7 +81,7 @@
 | P2 | 章卡计划 | 模型 `outliner` | `plans/chNNN.chapter.yaml` | PG-01, PG-05, PG-13 | 5–8 节拍，每节拍有 goal/obstacle/turn，章末钩子已声明 |
 | P3 | 初稿 | 模型 `drafter` | `chapters/chapter-NNN.md` | PG-01, PG-03, PG-04, PG-14 | 字数在区间、排版合规、风格偏差在容忍内 |
 | **P4** | 评审（主链） | 模型 `reviewer` | `reviews/chNNN.review.yaml` | PG-01, PG-07, PG-09 | 总分 ≥ minScore 且 A 组 ≥ 60，证据完整 |
-| P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11 | 无 blocker、无回归；人工修订不设硬轮次上限，自动修订按设置；完成后回 P4 |
+| P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11, PG-14 | 无 blocker、无回归；人工修订不设硬轮次上限，自动修订按设置；完成后回 P4 |
 | **P6** | 一致性校验（主链） | 引擎机检 + 模型语义 5 项 | `checks/chNNN.check.yaml` | PG-01, PG-06, PG-10, PG-15 | 机检 blocker 为 0，语义 5 项通过 |
 | **P7** | 状态同步（主链） | 模型抽取 + 引擎事务 | `ledger_*` 表 + `state/*.yaml` | PG-12 | 账本 delta 与正文一致，事务 readback 通过 |
 | **P8** | 终审（主链） | 模型生成 + 引擎事务 | `reviews/chNNN.final.yaml`（含**摘要卡与 handoff 定稿**） | PG-12, PG-13 | 三端一致、交付契约齐全（摘要卡 10 字段 + handoff 非空） |
@@ -237,7 +237,7 @@ digest: 'sha256:...'
 | PG-11 | 平台合规与禁词 | blocking/advisory | machine | P3, P5 | R-X-* |
 | PG-12 | 事务与账本一致性 | blocking | machine | P7, P8, P9 | — |
 | PG-13 | 交付契约完备 | blocking | machine | P2, P8 | R-P-01、R-P-02 |
-| PG-14 | 风格包偏差 | advisory（可升 blocking） | machine | P3 | R-S-* |
+| PG-14 | 风格包偏差 | advisory（可升 blocking） | machine | P3, P5 | R-S-* |
 | PG-15 | 机检阻断项清零 | blocking | machine | P6 | R-*-*（全部） |
 
 ### 4.2 逐条定义
@@ -274,7 +274,7 @@ digest: 'sha256:...'
 
 #### PG-05 结构与计划保真
 
-- **管什么**：① 章卡节拍数 ∈ [5,8]；② 每个节拍三字段（goal/obstacle/turn）非空；③ 正文实际覆盖节拍 ≥ `ceil(0.8 × 节拍数)`（当前机检按节拍 goal 前 4 字匹配；模型确认是否"真覆盖"）；④ P5 修订后不得减少节拍覆盖率；⑤ 章卡 `hook` 的前 4 字必须出现在正文（P2 只校验 hook 字段非空）。
+- **管什么**：① 章卡节拍数 ∈ [5,8]；② 每个节拍三字段（goal/obstacle/turn）非空；③ 正文实际覆盖节拍 ≥ `ceil(0.8 × 节拍数)`（机检复用“任意 4 字窗口 + 去停用词双字覆盖率”，与 R-P-05 同一实现；模型确认是否"真覆盖"）；④ P5 修订后不得减少节拍覆盖率；⑤ 章卡 `hook` 必须能在正文中匹配（同一模糊短语匹配；P2 只校验 hook 字段非空）。
 - **判定**：`hybrid`。机检给出覆盖率与候选锚点，模型只能回答"覆盖/未覆盖"，**不得**直接改覆盖率数字。
 - **不通过示例**：章卡 6 节拍，正文只推进 3 个，其余被跳过。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-P-05`）。
@@ -1290,7 +1290,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | P2 | PG-01, PG-05, PG-13 | 补节拍到 5–8 个 / 补钩子 |
 | P3 | PG-01, PG-03, PG-04, PG-14 | 补字数 / 修排版 / 调文风 |
 | P4 | PG-01, PG-07, PG-09 | 定向修订 / 补证据 |
-| P5 | PG-01, PG-03, PG-04, PG-08, PG-11 | 修 blocker / 防回归 / 去禁词 |
+| P5 | PG-01, PG-03, PG-04, PG-08, PG-11, PG-14 | 修 blocker / 防回归 / 去禁词 / 调文风 |
 | P6 | PG-01, PG-06, PG-10, PG-15 | 改连续性冲突 / 清机检 |
 | P7 | PG-12 | 对账 / 重跑事务 |
 | P8 | PG-12, PG-13 | 补交付字段 |

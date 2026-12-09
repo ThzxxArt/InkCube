@@ -422,4 +422,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.30 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.31 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

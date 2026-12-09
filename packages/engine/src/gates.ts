@@ -14,7 +14,12 @@ import {
   inspectWordCount,
   validWordTarget,
 } from '@inkcube/domain'
-import { detectAll, type DetectionContext, type LedgerSnapshot } from '@inkcube/rules'
+import {
+  detectAll,
+  matchesPlanPhrase,
+  type DetectionContext,
+  type LedgerSnapshot,
+} from '@inkcube/rules'
 
 export interface GateProject {
   genre: string
@@ -344,7 +349,7 @@ function gate05(context: GateContext): GateFinding[] {
   if (context.stage === 'P2') return findings
   if (beats.length > 0) {
     const covered = beats.filter(
-      (beat) => beat.goal && context.text.includes(beat.goal.slice(0, 4)),
+      (beat) => beat.goal && matchesPlanPhrase(context.text, beat.goal),
     ).length
     if (covered / beats.length < 0.8) {
       findings.push(
@@ -352,7 +357,7 @@ function gate05(context: GateContext): GateFinding[] {
       )
     }
   }
-  if (context.plan?.hook && !context.text.includes(context.plan.hook.slice(0, 4))) {
+  if (context.plan?.hook && !matchesPlanPhrase(context.text, context.plan.hook)) {
     findings.push(finding('PG-05', 'R-P-01', 'blocking', '章末钩子未体现'))
   }
   return findings
@@ -590,7 +595,7 @@ function gate13(context: GateContext): GateFinding[] {
 }
 
 function gate14(context: GateContext): GateFinding[] {
-  if (!applies(context, ['P3'])) return []
+  if (!applies(context, ['P3', 'P5'])) return []
   if (!context.stylePack || context.stylePack === 'none') return []
   const findings = detectAll(context.text, detectionContext(context))
     .filter((item) => item.code.startsWith('R-S-'))

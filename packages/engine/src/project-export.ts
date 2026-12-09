@@ -51,7 +51,7 @@ export function readProjectExport(rootPathInput: string): ProjectExportData {
       score: number | null
       content_hash: string | null
     }>
-    const chapters = rows.map((row) => {
+    const chapters = rows.flatMap((row) => {
       const path = join(root, 'chapters', `chapter-${String(row.no).padStart(3, '0')}.md`)
       const exists = existsSync(path)
       // 已写入过的章节必须有正文文件且 hash 一致；静默导出空串会丢章。
@@ -67,19 +67,27 @@ export function readProjectExport(rootPathInput: string): ProjectExportData {
             `第 ${row.no} 章正文与索引 hash 不一致，请先恢复或重新保存`,
           )
         }
-        return {
+        return [
+          {
+            no: row.no,
+            title: extractChapterTitle(`# ${row.title}`, row.title),
+            content: stripChapterHeading(raw),
+            score: row.score,
+          },
+        ]
+      }
+      // 蓝图/章卡阶段会预建 chapter 行；没有正文的空章不应进入导出与投稿包。
+      if (!exists) return []
+      const content = stripChapterHeading(readFileSync(path, 'utf8'))
+      if (!content.trim()) return []
+      return [
+        {
           no: row.no,
           title: extractChapterTitle(`# ${row.title}`, row.title),
-          content: stripChapterHeading(raw),
+          content,
           score: row.score,
-        }
-      }
-      return {
-        no: row.no,
-        title: extractChapterTitle(`# ${row.title}`, row.title),
-        content: exists ? stripChapterHeading(readFileSync(path, 'utf8')) : '',
-        score: row.score,
-      }
+        },
+      ]
     })
     return {
       project,

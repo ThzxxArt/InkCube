@@ -60,7 +60,7 @@ describe('project export snapshot', () => {
            VALUES (?, 2, '空章', 'idle', 0, NULL, NULL, NULL)`,
         )
         .run(project.id)
-      expect(readProjectExport(root).chapters.find((chapter) => chapter.no === 2)?.content).toBe('')
+      expect(readProjectExport(root).chapters.map((chapter) => chapter.no)).toEqual([1])
     } finally {
       service.closeAll()
     }

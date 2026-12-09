@@ -581,6 +581,9 @@ export class ChapterStageService {
       budget: { textChars: chapter.text.length },
     })
     const parsed = parseSummary(response.text)
+    if (!parsed.handoff || Object.keys(parsed.handoff).length === 0) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', 'handoff 不能为空')
+    }
     this.workspace.saveSummary(root, chapterNo, parsed.summary, parsed.handoff)
     this.workspace.saveFinal(root, chapterNo, {
       schema: 'inkcube/final@1',

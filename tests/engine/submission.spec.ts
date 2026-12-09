@@ -74,6 +74,23 @@ describe('submission package', () => {
     expect(zip.file('chapters/第001章 第1章_雾.txt')).not.toBeNull()
   })
 
+  it('SC-10 允许卷内连续章号，不再要求从第 1 章开始', () => {
+    const content = (no: number) => `# 第${no}章 雾\n\n${'字'.repeat(2450)}`
+    const report = evaluateSubmission(
+      input({
+        wordsMin: 2000,
+        wordsMax: 3000,
+        chapters: [11, 12, 13].map((no) => ({
+          no,
+          title: `第${no}章 雾`,
+          content: content(no),
+          score: 130,
+        })),
+      }),
+    )
+    expect(report.checks.find((check) => check.id === 'SC-10')?.passed).toBe(true)
+  })
+
   it('机器硬门槛失败时整体不通过', () => {
     const report = evaluateSubmission(
       input({

@@ -467,7 +467,7 @@ function normalizePlanText(value: string): string {
  * 现在优先任意 4 字窗口，其次用去停用词后的双字覆盖率，既保留
  * “必须真的写到章卡内容”的约束，又不会被同义改写误伤。
  */
-function matchesPlanPhrase(text: string, phrase: string): boolean {
+export function matchesPlanPhrase(text: string, phrase: string): boolean {
   const compactText = normalizePlanText(text)
   const compactPhrase = normalizePlanText(phrase)
   if (!compactPhrase) return false

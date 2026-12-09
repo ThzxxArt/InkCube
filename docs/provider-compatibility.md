@@ -136,6 +136,14 @@
 
 > 以上为真实 Key 实测；密钥未写入仓库、日志或截图。
 
+### 6.1 v0.1.31 真实回归（2026-12-09）
+
+- 模型：`deepseek-flash`
+- OpenAI 兼容：`https://api.deepseek.com`，Chat 流式；单章 P0–P9 真实生成归档，**111 分**，成本 **23 分**，阻断 0。
+- 夜航：连续 3 章全部 `done`，得分 **118 / 118 / 115.5**，成本 **76 分**，56 次模型调用，自动修订未触发。
+- Anthropic 兼容：`https://api.deepseek.com/anthropic`，Bearer 认证；`/models` 返回 `deepseek-flash` / `deepseek-v4-pro`，Messages 非流式回复“你好”成功。
+- 本轮未修改模型 ID、价格表或上下文上限；以上为真实付费调用结果。
+
 ## 7. 模型目录与推理能力发现（2026-12-05）
 
 四类 Provider 的“可用模型”都来自实时 `GET /models`，不再写死：

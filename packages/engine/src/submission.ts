@@ -91,7 +91,10 @@ export function evaluateSubmission(input: SubmissionInput): SubmissionReport {
   const titleLength = countChars(input.project.title)
   const tagsValid = input.tags.length >= 3 && input.tags.length <= 5
   const sequential =
-    input.chapters.length > 0 && input.chapters.every((chapter, index) => chapter.no === index + 1)
+    input.chapters.length > 0 &&
+    input.chapters.every(
+      (chapter, index) => index === 0 || chapter.no === input.chapters[index - 1]!.no + 1,
+    )
   const forbidden = (input.forbiddenWords ?? []).filter((word) =>
     input.chapters.some((chapter) => word && chapter.content.includes(word)),
   )
