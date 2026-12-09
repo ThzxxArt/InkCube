@@ -2,7 +2,7 @@ apiVersion: inkcube/v1
 id: ink-plugin-agent-continuity
 name: 连续性审计
 version: 0.2.0
-kind: [agent]
+kind: [agent, ui]
 description: 连续性审计角色、P6 语义/账本风险仪表盘与稿件台审计入口。
 category: 智能体
 tags: [连续性, 账本, P6]
@@ -22,5 +22,5 @@ config:
     maxTokensPerChapter: 256000
     temperature: 0.2
 trust:
-  checksum: 'sha256:ae8d6f05f42ff695304f0809955b08f42c0122f5c448ae50948d5821fb694c65'
-  packageChecksum: sha256:cf2f46e48dc0898d50077cf78e1ff8b9ebcc3da575ac3a9a891db9f577f2bd1c
+  checksum: 'sha256:11e32fda3062fde05e767bc6dbbce3e6337a1f3b5729e6ef7377cc1a9223a506'
+  packageChecksum: sha256:28293c13d2171e30034b31c28dc07fcd0c8016d0b2233b67d158bfef5a81fc84

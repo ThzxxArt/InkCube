@@ -2,7 +2,7 @@ apiVersion: inkcube/v1
 id: ink-plugin-gatepack-webnovel
 name: 网文门控包
 version: 0.2.0
-kind: [gate, rulepack]
+kind: [gate, rulepack, ui]
 description: 网文平台禁词提示、质量台合规列与逐章合规视图。
 category: 门控与合规
 tags: [网文, 平台, 禁词]
@@ -20,5 +20,5 @@ config:
     platforms: [fanqie, qidian, qimao, jinjiang]
     extraWords: []
 trust:
-  checksum: 'sha256:27857b64f8bb3ac2338234f0831606f1a40a33e51d33680db71ae2c8f7c362b8'
-  packageChecksum: sha256:2945f608008808673547384a63743e540e5ecee2400859947dcd174e6ce2d85d
+  checksum: 'sha256:3f95e352ebe8386b8753e268f91a34d83e065da6da20f3d0b0892e4f5c5e154f'
+  packageChecksum: sha256:9a54c61c07225daaa2692be56d403cfad2f4347bd6f86eae2e7ad4f935a8653d

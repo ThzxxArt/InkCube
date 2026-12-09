@@ -55,7 +55,7 @@ export default definePlugin({
   id: 'ink-plugin-agent-continuity',
   name: '连续性审计',
   version: '0.2.0',
-  kinds: ['agent'],
+  kinds: ['agent', 'ui'],
   apply(ctx: PluginContext, rawConfig?: unknown) {
     const config = readConfig(rawConfig)
     ctx.registerAgent(buildContinuityAgent(rawConfig))

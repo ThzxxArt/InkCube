@@ -61,7 +61,7 @@ export default definePlugin({
   id: 'ink-plugin-gatepack-webnovel',
   name: '网文门控包',
   version: '0.2.0',
-  kinds: ['gate', 'rulepack'],
+  kinds: ['gate', 'rulepack', 'ui'],
   apply(ctx: PluginContext, rawConfig?: unknown) {
     const { gate, config } = buildWebnovelGate(rawConfig)
     const scope = {

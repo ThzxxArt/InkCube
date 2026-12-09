@@ -22,6 +22,7 @@
 - **`transitionStage(idle)` 投影不一致**：`pipeline_state` 进入 idle 时同步把 `chapter.status` 写成 idle，质量台与书架不再显示旧阶段。
 - **P6 检查绑定过期 DB hash**：`assertP6Passed` 改为比较实际正文 hash，索引投影过期时也会正确阻断。
 - **插件安装 Windows 文件占用**：升级安装先卸载旧运行时再删除旧版本目录，避免 Windows 上删除失败留下半套状态。
+- **内置插件 kind 补齐**：`ink-gatepack-webnovel` 与 `ink-agent-continuity` 在清单、`definePlugin` 与市场索引中补上 `ui` kind，与其真实 UI 贡献点一致；校验和同步重算。
 - **插件包自动识别**：解压后根目录自动探测跳过 `__MACOSX` 与隐藏目录。
 
 ### Tests

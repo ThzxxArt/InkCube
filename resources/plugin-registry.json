@@ -8,7 +8,7 @@
       "version": "0.2.0",
       "description": "网文平台禁词提示、质量台合规列与 R-X-01..09 逐章合规视图。",
       "author": "ThzxxArt",
-      "kinds": ["gate", "rulepack"],
+      "kinds": ["gate", "rulepack", "ui"],
       "permissions": { "ui": { "slots": ["quality.column", "stage.views"] } },
       "checksum": "sha256:dev-placeholder",
       "verified": true,
@@ -30,7 +30,7 @@
       "version": "0.2.0",
       "description": "连续性审计角色、P6 语义与账本风险仪表盘，以及锁定设定核对入口。",
       "author": "ThzxxArt",
-      "kinds": ["agent"],
+      "kinds": ["agent", "ui"],
       "permissions": {
         "llm": { "budget": { "maxCallsPerChapter": 10 } },
         "ui": { "slots": ["manuscript.right.tab", "stage.views"] }
