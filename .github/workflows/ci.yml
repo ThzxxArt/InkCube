@@ -257,6 +257,9 @@ jobs:
       - name: Build AppImage and deb
         run: pnpm --filter @inkcube/desktop exec electron-builder --linux AppImage deb --publish never
 
+      - name: Verify Linux update metadata
+        run: test -s apps/desktop/release/latest-linux.yml
+
       - name: Upload Linux installers
         if: always()
         uses: actions/upload-artifact@v7
@@ -379,6 +382,9 @@ jobs:
       - name: Build DMG and ZIP
         run: pnpm --filter @inkcube/desktop exec electron-builder --mac dmg zip --publish never
 
+      - name: Verify macOS update metadata
+        run: test -s apps/desktop/release/latest-mac.yml
+
       - name: Upload macOS installer
         if: always()
         uses: actions/upload-artifact@v7
@@ -499,6 +505,13 @@ jobs:
 
       - name: Build NSIS installer
         run: pnpm --filter @inkcube/desktop exec electron-builder --win nsis --publish never
+
+      - name: Verify Windows update metadata
+        shell: pwsh
+        run: |
+          if (-not (Test-Path apps/desktop/release/latest.yml)) {
+            throw 'latest.yml was not generated'
+          }
 
       - name: Upload Windows installer
         if: always()
