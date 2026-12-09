@@ -83,8 +83,8 @@
 | **P4** | 评审（主链） | 模型 `reviewer` | `reviews/chNNN.review.yaml` | PG-01, PG-07, PG-09 | 总分 ≥ minScore 且 A 组 ≥ 60，证据完整 |
 | P5 | 修订（**回路**，不占主链） | 模型 `drafter`（可换） | 覆盖正文（patch 优先） | PG-01, PG-03, PG-04, PG-08, PG-11 | 无 blocker、无回归；人工修订不设硬轮次上限，自动修订按设置；完成后回 P4 |
 | **P6** | 一致性校验（主链） | 引擎机检 + 模型语义 5 项 | `checks/chNNN.check.yaml` | PG-01, PG-06, PG-10, PG-15 | 机检 blocker 为 0，语义 5 项通过 |
-| **P7** | 状态同步（主链） | 引擎事务 | `ledger_*` 表 + `state/*.yaml` | PG-12 | 账本 delta 与正文一致，事务 readback 通过 |
-| **P8** | 终审（主链） | 引擎事务 | `reviews/chNNN.final.yaml`（含**摘要卡与 handoff 定稿**） | PG-12, PG-13 | 三端一致、交付契约齐全（摘要卡 10 字段 + handoff 非空） |
+| **P7** | 状态同步（主链） | 模型抽取 + 引擎事务 | `ledger_*` 表 + `state/*.yaml` | PG-12 | 账本 delta 与正文一致，事务 readback 通过 |
+| **P8** | 终审（主链） | 模型生成 + 引擎事务 | `reviews/chNNN.final.yaml`（含**摘要卡与 handoff 定稿**） | PG-12, PG-13 | 三端一致、交付契约齐全（摘要卡 10 字段 + handoff 非空） |
 | **P9** | 归档交接（主链） | 引擎事务 | 章节目录 + 章索引 + 落盘 P8 产出的 `summary/chNNN.card.yaml`、`handoff/chNNN.yaml` | PG-12 | `committed`；**不改内容**，只落盘与建索引 |
 
 ### 2.1 迁移合法性（唯一权威表）
@@ -93,7 +93,10 @@
 idle → P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → done
                        ↑      ↓
                        └ P5 ←┘（P4 不达标 / P6 发现 blocker → 修订，轮次 +1）
+P5 → P3（重写整章）
+P5 → P6（修订后直接进入一致性校验；必须通过 review.subjectHash 守卫）
 P6 → P3（结构性问题，重写）
+任意 → 前一阶段（rollback，原因必填）
 done → P3（重开，需 G-D 且原因必填）
 任意 → idle（abort，丢弃未提交产物，轨迹留 aborted）
 ```
@@ -105,8 +108,8 @@ done → P3（重开，需 G-D 且原因必填）
 > **快照约束**：P5 修订会改写正文但不会自动重写 P4 评审。因此 P6/P7/P8/P9 提交前必须校验 `review.subjectHash` 与当前正文一致；不一致时直接拒绝并要求重新评审 P4。P7 及之后还要求 `check.subjectHash` 与当前正文一致。`ledger/chNNN.delta.yaml` 同样记录 `subjectHash`，旧正文的账本产物不得通过 P7。
 
 **规则**：
-- 除上表外的迁移**必须**被拒绝（`INK_STAGE_ILLEGAL_TRANSITION`），状态不变、不写文件。
-- 后退（P6→P3、done→P3）**必须**写 `journal(note=原因)`；`done→P3` 还需 **G-D** 人工确认。
+- 除上表与“任意→紧邻前一阶段”外的迁移**必须**被拒绝（`INK_STAGE_ILLEGAL_TRANSITION`），状态不变、不写文件。
+- 后退（P6→P3、done→P3、跨阶段回退）**必须**写 `journal(note=原因)`；`done→P3` 还需 **G-D** 人工确认。`P5→P4`、`P6→P5` 属常规回路，不额外要求 reason。
 - 每阶段进入即写 `run` 行与 `run_event(kind=system, payload={stage})`。
 
 ### 2.2 阶段级预算（默认值，可由 `gates/*.yaml` 覆盖）
@@ -271,7 +274,7 @@ digest: 'sha256:...'
 
 #### PG-05 结构与计划保真
 
-- **管什么**：① 章卡节拍数 ∈ [5,8]；② 每个节拍三字段（goal/obstacle/turn）非空；③ 正文实际覆盖节拍 ≥ `ceil(0.8 × 节拍数)`（`hybrid`：机检按场景切分粗对齐，模型确认是否"真覆盖"）；④ P5 修订后不得减少节拍覆盖率；⑤ 章末最后一个场景必须包含 `hook` 语义。
+- **管什么**：① 章卡节拍数 ∈ [5,8]；② 每个节拍三字段（goal/obstacle/turn）非空；③ 正文实际覆盖节拍 ≥ `ceil(0.8 × 节拍数)`（当前机检按节拍 goal 前 4 字匹配；模型确认是否"真覆盖"）；④ P5 修订后不得减少节拍覆盖率；⑤ 章卡 `hook` 的前 4 字必须出现在正文（P2 只校验 hook 字段非空）。
 - **判定**：`hybrid`。机检给出覆盖率与候选锚点，模型只能回答"覆盖/未覆盖"，**不得**直接改覆盖率数字。
 - **不通过示例**：章卡 6 节拍，正文只推进 3 个，其余被跳过。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-P-05`）。
@@ -289,13 +292,15 @@ digest: 'sha256:...'
 | SEM-04 | 情感/关系变化是否有过渡 | model |
 | SEM-05 | 本章是否违背世界硬规则 | model + 机检（规则关键词共现） |
 
+> **实现口径**：`evaluateGates` 只在 `check.semantic` 非空时校验“恰好 5 项且 id 唯一”；为空时 PG-06 只跑机检。单章/夜航生成默认 `semanticCheck: true`，人工 P6 应使用“语义一致性校验”入口，不能只跑 `check` 机检。
+
 - **不通过示例**：账本锁定"沈砚左眼有疤"，正文写"右眼"。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-C-03`，`expect/actual` 必填）。
 - **豁免**：`advisory` 可单条豁免；`locked` 字段漂移**不得**豁免，只能改正文或先解锁（解锁需 G-D 级确认）。
 
 #### PG-07 质量分门槛
 
-- **管什么**：`total ≥ minScore`（默认 120）**且** `A 组（R-W-01..06）≥ 60/90` **且** 无任一维度为 0（0 视为未评）。
+- **管什么**：`total ≥ minScore`（默认 120）**且** `A 组（R-W-01..06）≥ 60/90` **且** 模型/混合维度均 > 0（0 视为未评）；机检维度 0 分是有效低分，不按“未评”处理。
 - **判定**：`hybrid`（模型打分 + 机检覆盖，见 §5）。
 - **不通过示例**：总分 128，但 A 组 54（文笔漂亮、故事空）。
 - **错误码**：`INK_SCORE_BELOW_THRESHOLD`。
@@ -311,7 +316,7 @@ digest: 'sha256:...'
 
 #### PG-09 评审证据完备
 
-- **管什么**：15 维全填且 `max` 与规范一致；每维 `evidence` 为**正文逐字引用 ≥ 12 字**且可在正文中定位（子串匹配）；`proofs` 恰 3 段（strength/weakness/risk）；每条 issue 带 `anchor` 且 `quote` 可在正文定位。
+- **管什么**：15 维 `score` 全填（实现按维度满分夹取，未单独比对 `max` 字段）；`proofs` 恰 3 段（strength/weakness/risk），每段 `quote` **逐字 ≥ 12 字**且可在正文定位；每条 issue 若带 `anchor.quote`，必须可在正文定位。模型 `evidence` 字段当前未做逐字校验，阅读证明承担等价证据职责。
 - **判定**：`machine`（子串匹配 + 长度 + 结构）。
 - **不通过示例**：`evidence: '文笔不错'`（非引文）。
 - **错误码**：`INK_PROOF_MISSING`、`INK_PROOF_QUOTE_NOT_FOUND`。
@@ -334,21 +339,21 @@ digest: 'sha256:...'
 
 #### PG-12 事务与账本一致性
 
-- **管什么**：① 三端一致：`chapter.content_hash == review.subjectHash == check.subjectHash`；② 账本 delta 与正文 diff 的实体消长一致（新增实体都能在正文找到首现句）；③ `journal` 该 `txid` 状态为 `pending` 或 `committed` 且与文件实际一致；④ `run_event` 中该章事件序列连续（`seq` 无洞）。
+- **管什么**：① 三端一致：`chapter.content_hash == review.subjectHash == check.subjectHash`；② 账本 delta 与正文 diff 的实体消长一致（新增实体都能在正文找到首现句）；③ `journal` 该 `txid` 状态为 `pending` / `committed` / `rolled_back` 且与文件实际一致；④ `run_event` 中该章事件序列连续（`seq` 无洞）。
 - **判定**：`machine`（§15 七步事务的第 2 与第 6 步复用此逻辑）。
 - **不通过示例**：正文已 rename 但 DB `chapter.status` 仍为 P8。
 - **错误码**：`INK_TXN_READBACK_MISMATCH`、`INK_DELTA_LEDGER_INCONSISTENT`。
 
 #### PG-13 交付契约完备
 
-- **管什么**：P2：章卡含 `title/pov/goal/obstacle/beats/hook/word_target` 且 `beats` 合规；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
+- **管什么**：P2：章卡**必须**含 `title/beats/hook/word_target`；`pov/goal/obstacle` 允许后续补全，但 `beats` 必须 5–8 个且三字段非空；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
 - **判定**：`machine`（字段存在 + 非空 + 枚举合法）。
 - **不通过示例**：摘要卡缺 `情绪曲线` 字段。
 - **错误码**：`INK_SCHEMA_FIELD_MISSING`。
 
 #### PG-14 风格包偏差
 
-- **管什么**：`R-S-01..08` 中 8 个风格指标与该包目标区间的偏离。任一项超出 `tolerance`（默认 z ≤ 2.0）记 advisory；≥ 3 项超限或单项 z > 3.0 时，若 `stylePack.strict: true` 则升 blocking。
+- **管什么**：`R-S-01..08` 中 8 个风格指标与该包目标区间的偏离。任一项超出目标区间记 advisory；当 `stylePack.strict: true` 时，**命中 ≥ 3 项或命中 `R-S-01`（句长）即升 blocking**（当前实现口径，见 `packages/engine/src/gates.ts`）。
 - **判定**：`machine`（统计量）。
 - **不通过示例**：冷硬悬疑包目标对话占比 18%–28%，实测 46%。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-S-0x`）；advisory 时只入 `advisory_json`。
@@ -358,14 +363,14 @@ digest: 'sha256:...'
 
 - **管什么**：P6 汇总全部 67 条机检码 + 5 项语义检查，所有 `blocking` 计数为 0。
 - **判定**：`machine`（聚合）。
-- **说明**：PG-15 是**兜底门**——即使某条码未被专门门控覆盖，也不得漏放。它必须在 P6 最后执行，且其报告**必须**包含逐码计数（含 0 计数），便于审计"确实跑了 67 条"。
+- **说明**：PG-15 是**兜底门**——即使某条码未被专门门控覆盖，也不得漏放。它必须在 P6 最后执行。当前实现只返回命中的 blocking 码（按码去重），不生成 67 条全量计数；“确实跑了 67 条”的审计需结合 `scoreMachine` / `check.machine` 产物与规则包完整性断言。
 - **错误码**：`INK_GATE_BLOCKED`，`message` 列出编码与计数。
 
 ### 4.3 可扩展门控（`XG-*`）
 
 - 插件**可以**注册 `advisory` 门控（`XG-<slug>`），**必须**声明 `severity`、`appliesTo: Stage[]`、`evaluate(ctx, artifact): GateFinding[]`。
 - 声明式插件门控规则**可以**声明 `platforms: Platform[]`；声明后仅在项目 `platform` 匹配时求值，未声明时保持全平台。平台作用域只影响该条插件规则，不改变 PG-11 / `R-X-*` 的全平台行为。
-- `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。
+- `blocking` 级别的 `XG-*` **必须**来自签名包，且安装时通过 **G-E** 显式授权；本地 `--unsafe-dev` 下仅 `advisory` 生效。0.1.27 尚未强制 `XG-*` 签名，见 `docs/deviations.md` #7。
 - `XG-*` 的失败**必须**独立成组显示，**不得**与 `PG-*` 混排（避免作者误以为核心规范变了）。
 
 ---
@@ -428,16 +433,16 @@ s1 = 平均句长 ∈ [18, 34] 字           （文言/古风包用 [12, 28]）
 s2 = 相邻 2-gram 重复率 ≤ 0.06
 s3 = 形容词/副词堆叠句（一句 ≥3 个"的/地"修饰）≤ 2 句
 s4 = 标点为全角、无重复标点（R-F-09/10 为 0）
-每项满足得 1.5，部分满足得 0.75，违反得 0；合计 6
+每项满足得 1.5，违反得 0；合计 6（当前实现无 0.75 部分分）
 ```
 
 #### R-W-13 格式合规（6 分）
 
 ```
 base = 6
-每个 R-F blocker 命中  −1.0（同类最多扣 2）
-每个 R-F advisory 命中 −0.25（同类最多扣 0.5）
-下限 0
+每个 R-F blocker 命中  −1.0
+每个 R-F advisory 命中 −0.25
+同一规则码只计一次（去重后按码扣分）；下限 0
 ```
 
 #### R-W-14 字数与结构（5 分）
@@ -479,7 +484,9 @@ base = 4
 
 ```
 total = Σ R-W-01..15
-pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60) ∧ (∀i: score_i > 0)
+pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
+        ∧ (∀ model/hybrid 维度: score_i > 0)
+        ∧ (∀ machine 维度: score_i ≥ 0)
 ```
 
 - `minScore` 默认 120（80%），可被项目覆盖，合法区间 [90, 140]；> 140 视为"不可达"，PG-02 拒绝。
@@ -487,7 +494,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60) ∧ (∀i: score_i >
 
 ### 5.6 反刷分（Anti-gaming）条款
 
-1. **机检优先**：`R-W-08/10/13/14/15` 以机检为准，模型自评与机检差 > 3 分时以机检覆盖，并写 `machine_score` 证据行。
+1. **机检优先**：`R-W-08/10/13/14/15` **始终**以机检为准（不等待差值阈值），模型自评只保留在 `modelScores`，并写 `machine_score` 证据行。
 2. **背离告警**：模型总分与该章机检可解释部分（29 分）换算的期望值偏离 > 10 分 → 质量台标黄"自评异常"（FR-QA-05）。
 3. **跨章单调性**：同一卷内相邻章分数跃迁 > 25 分**应当**在报表中标注（可能是评审标准漂移）。
 4. **禁止指标化写作**：若某章出现"为凑信息密度而堆专名"（`R-P-06` 信息倾倒命中）则该章 `R-W-08` 上限降为 4 分。
@@ -719,7 +726,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60) ∧ (∀i: score_i >
 ```
 rulepacks/
 ├── zh-base.rulepack.yaml        # 主包（项目必绑）
-├── zh-base.words/               # 词表目录（每表一文件，便于 review）
+├── words/                       # 词表目录（每表一文件，便于 review）
 │   ├── ai-phrases.txt
 │   ├── cliche.txt
 │   ├── platform-fanqie.txt
@@ -755,6 +762,8 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 ```
 
 ### 9.2 编译期断言（不通过 → `INK_RULEPACK_INVALID`，插件拒绝启动）
+
+> **0.1.27 实现覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer。下面第 2–7 条（owner / mutex / 正则安全 / 词表卫生 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
 
 1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
 2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
@@ -800,10 +809,11 @@ interface Exemption {
 | SCHEMA | `INK_SCHEMA_VERSION_UNSUPPORTED` | `schema` 版本不识别 | 否 | 升级应用 |
 | SCHEMA | `INK_SCHEMA_FIELD_MISSING` | 必填字段缺失 | 否 | 重新生成该阶段 |
 | SCHEMA | `INK_SCHEMA_DIGEST_MISMATCH` | digest 自校验失败 | 否 | 重新生成 |
-| SCHEMA | `INK_SCHEMA_TOO_NEW` | DB `schema_version` 高于代码 | 否 | 升级应用 |
+| SCHEMA | `INK_SCHEMA_TOO_NEW` | DB `PRAGMA user_version` 高于代码支持 | 否 | 升级应用 |
 | STAGE | `INK_STAGE_ILLEGAL_TRANSITION` | 非法状态迁移 | 否 | 查看阶段轨 |
 | STAGE | `INK_STAGE_REVISE_LIMIT` | 历史错误码：旧版自动/人工修订轮次超限 | 否 | 人工接管/回滚 |
 | PIPE | `INK_PIPE_ALREADY_RUNNING` | 同项目并发提交 | 是（等待） | 等待或取消 |
+| PIPE | `INK_RUN_CANCELLED` | 用户协作式/强制中止 | 是（当前阶段已落盘） | 继续或回滚 |
 | GATE | `INK_GATE_BLOCKED` | 门控 blocking | 是（修订后） | 一键"按建议修" |
 | GATE | `INK_GATE_EXEMPTION_DENIED` | 对不可豁免码申请豁免 | 否 | 改正文 |
 | SCORE | `INK_SCORE_BELOW_THRESHOLD` | 未达 minScore / A 组 < 60 | 是（修订后） | 定向修订 |
@@ -853,7 +863,7 @@ countChars(text):
   1. 去掉 Markdown 标记符：标题 #、强调 ** __ * _、列表 - + *、引用 >、代码围栏 ```
   2. 去掉空白（空格、全角空格、制表、换行）
   3. 保留：汉字、字母、数字、全部标点（含省略号算 2 字符）
-  4. 返回 [...s].length（按码点计数，emoji 计 1）
+  4. 用 `Intl.Segmenter('zh-Hans', { granularity: 'grapheme' })` 分段计数（emoji 组合按 1 个字形）
 ```
 
 - 引擎、UI、门控、导出**必须**调用同一实现（`packages/domain/src/text.ts`），**不得**各自 `text.length`。
@@ -938,21 +948,25 @@ countChars(text):
 
 ## 12. 插件规范
 
-### 12.1 清单字段（`plugin.yaml`，全部必填除注明）
+### 12.1 清单字段（`plugin.yaml`）
 
-| 字段 | 类型 | 约束 |
-| --- | --- | --- |
-| `apiVersion` | string | 必须 `inkcube/v1`（v1 唯一合法值） |
-| `id` | string | `^ink-plugin-[a-z0-9-]{2,40}$`，全局唯一 |
-| `name` | string | ≤ 40 字，中文可 |
-| `version` | semver | 与安装包一致 |
-| `kind` | string[] | ⊆ `{provider:llm, provider:store, tool, agent, stage, gate, rulepack, ui, exporter, theme}`（**10 个取值**，其中 `ui`/`exporter`/`theme` 合并计为 1 个贡献点类别，故对外表述为 **8 类插件**） |
-| `engines.inkcube` | semver range | 必须与宿主兼容，否则 `INK_PLUGIN_INCOMPATIBLE` |
-| `engines.node` | semver range | host 侧必须 `>=24.9.0` |
-| `entry.host` / `entry.ui` | path | `ui` 可选；**不得**含 Node 内置模块引用 |
-| `permissions` | object | 见 §12.2，默认全空 |
-| `config.schema` | path | JSON Schema；缺省表示无配置 |
-| `trust.signature` / `trust.checksum` | string | 市场安装必须；本地开发可缺（`--unsafe-dev`） |
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `apiVersion` | string | 是 | 必须 `inkcube/v1`（v1 唯一合法值） |
+| `id` | string | 是 | `^ink-plugin-[a-z0-9-]{2,40}$`，全局唯一 |
+| `name` | string | 是 | ≤ 40 字，中文可 |
+| `version` | semver | 是 | 与安装包一致 |
+| `kind` | string[] | 是 | ⊆ `{provider:llm, provider:store, tool, agent, stage, gate, rulepack, ui, exporter, theme}`（**10 个取值**；`ui`/`exporter`/`theme` 合并计 1 类，对外称 **8 类插件**） |
+| `engines.inkcube` | semver range | 是 | 必须与宿主兼容，否则 `INK_PLUGIN_INCOMPATIBLE` |
+| `engines.node` | semver range | 是 | host 侧必须满足；CI 为 `>=24.9.0` |
+| `entry.host` | path | 是 | 第三方安装/市场包必须位于插件目录内；`examples/plugins` 开发夹具允许共享 `../shared` 入口 |
+| `entry.ui` | path | 否 | 当前不执行第三方 UI 组件代码；保留字段。`entry.host` 运行在 Node 子进程，可 import Node 模块；权限代理只约束 `ctx` 访问 |
+| `permissions` | object | 否 | 默认全空，见 §12.2 |
+| `config.schema` / `config.defaults` | path / object | 否 | 缺省表示无配置；当前只使用 defaults，schema 文件未执行 |
+| `author` / `license` / `description` / `category` / `tags` / `homepage` / `repository` | — | 否 | 生态元数据；`author.name` 与 `license` 缺失时 `plugin:validate` 只告警 |
+| `trust.checksum` | string | 否 | 入口文件 SHA256；`sha256:dev-placeholder` 视为未校验 |
+| `trust.packageChecksum` | string | 否 | 包级 SHA256；严格发布校验要求 |
+| `trust.signature` | string | 否 | **0.1.27 仅展示，不验签**；不得把它当安全边界 |
 
 **可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段只用于插件台展示与市场运营，不参与权限编译、门控判定或运行时装载；缺失时保持插件可安装、可启用。
 
@@ -961,7 +975,7 @@ countChars(text):
 | 权限 | 形态 | 说明 |
 | --- | --- | --- |
 | `fs.read` | glob[] | 仅 `$project/**` 与 `$plugin/**` |
-| `fs.write` | glob[] | **不得**含 `chapters/**`、`ledger_*`（写正文只能经 `ctx.pipeline`） |
+| `fs.write` | glob[] | **不得**含 `chapters/**`、`ledger_*`（写正文只能经受控写入口；桌面为 `WorkspaceService`，`ctx.pipeline` 为目标契约） |
 | `net` | host[] | 域名白名单；为空即断网 |
 | `db.read` | table[] | 只读表名白名单 |
 | `db.write` | table[] | 仅 `plugin_state` 与自定义表（前缀 `plugin_`） |
@@ -969,11 +983,13 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
+> **0.1.27 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。
+
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
 1. **不得**直接 `fs` 写 `chapters/`、`ledger_*`、`inkcube.db`（`INK_WRITE_FORBIDDEN`）。
 2. **不得**读取 `ctx.secrets` 明文；只能拿句柄。
-3. **不得**注册同名 `blocking` 门控绕过签名校验。
+3. **不得**注册同名 `blocking` 门控绕过签名校验；当前实现尚未强制 `XG-*` 签名，审查时必须人工确认来源。
 4. **不得**在 `ui` 入口使用 `require`/`process`/`fs`（渲染侧纯 ESM）。
 5. **必须**用 `ctx.effect()` 注册所有副作用（定时器、监听、文件句柄），保证卸载可逆。
 6. **必须**声明 `engines`，且在 `MAJOR` 不兼容时拒绝启动而非"尽力运行"。
@@ -999,13 +1015,14 @@ countChars(text):
 | 12 | `manuscript.right.tab` | 稿件台右栏页签 | 面板（只读正文引用） |
 | 13 | `quality.column` | 质量台列 | 数值/徽标 |
 | 14 | `trace.detail.section` | 轨迹详情分段 | 只读 |
-| 15 | `editor.provider` | 编辑器替换 | **需签名**且独占 |
+| 15 | `editor.provider` | 编辑器替换 | **需签名**且独占；0.1.27 仅提供纯文本回退，不执行第三方组件（见 `docs/deviations.md` #2） |
 | 16 | `theme.tokens` | 主题令牌覆盖 | CSS 变量子集 |
 
 ### 12.5 审核清单（上架前）
 
 - [ ] `plugin.yaml` 全字段通过 schema。
 - [ ] 权限为最小集，`net` 与 `fs.write` 有书面理由。
+- [ ] `trust.packageChecksum` 已校验；当前版本不验签，来源必须人工可信。
 - [ ] 无 `eval`/`new Function`/动态 `require`。
 - [ ] 装卸 3 轮零残留（句柄/定时器/注册表）。
 - [ ] 崩溃不影响宿主（kill 沙箱后主流程继续）。
@@ -1099,7 +1116,7 @@ context_meta:
 1. **只增不删**：实体退场改 `status: dead|retired|gone`，**不得**物理删除（破坏追溯）。
 2. `locked_json` 内的字段为**不可漂移**：修改必须走 G-D 级确认，并写 `revision(kind=patch, actor=human:*)`。
 3. 每次账本变更**必须**记录 `chapter_no` 与来源 `evidence`（正文引文），便于回溯"这条设定从哪来的"。
-4. `ctx.ledger.reconcile()` 输出三类差异：`missing_in_ledger`（正文有、账本无）、`missing_in_text`（账本有、正文未提）、`locked_drift`（锁定字段漂移）。差异**不得**自动修复，必须人工或 P7 事务处理。
+4. 对账当前复用 R-C 机检：`WorkspaceService.reconcileLedger()` 返回 `LedgerConflict[]`（code/severity/message/quote），尚未输出 `missing_in_ledger` / `missing_in_text` / `locked_drift` 三类结构化差异。差异**不得**自动修复，必须人工或 P7 事务处理。
 
 ### 14.2 伏笔回收窗口
 
@@ -1116,10 +1133,11 @@ context_meta:
 | --- | --- | --- | --- |
 | 1 `staging` | 写 `.staging/<txid>/`（正文、账本镜像、摘要卡、handoff） | 清理 staging，状态不变 | `txid` |
 | 2 `validate` | 三端 hash 一致 + 账本引用完整 + delta 与 diff 消长一致（= PG-12 逻辑） | `INK_TXN_READBACK_MISMATCH` 前置于此，停下并告警 | 纯读 |
-| 3 `backup` | 复制 `chapters/`、`state/` 到 `backups/<txid>/` + `manifest.json` | `INK_TXN_BACKUP_FAILED` | `txid` |
+| 3 `backup` | 复制 `chapters/`、`state/` 与本次 manifest 涉及的其他目录到 `backups/<txid>/` + `manifest.json` | `INK_TXN_BACKUP_FAILED` | `txid` |
 | 4 `pending` | `journal.jsonl` 写 `tx.pending{txid, files[], dbOps[]}` 并 fsync | 未 fsync 成功即中止 | `txid` |
-| 5 `rename` | 原子替换文件；DB 事务写 `chapter`/`revision`/`ledger_*`/`gate_result` | 回滚 DB 事务 + 用备份还原文件 | `txid` |
-| 6 `readback` | 重读文件与 DB，逐项比对 `manifest`（size + sha256 + 行数） | 判 `partial`，触发回滚 | `txid` |
+| 5 `rename` | 原子替换文件；随即逐文件 readback（size + sha256） | 用备份还原文件；DB 尚未提交 | `txid` |
+| 5b `db-commit` | 文件 readback 通过后，DB 事务写 `chapter`/`revision`/`ledger_*`/`gate_result` 并在事务内回读 | 回滚 DB 事务 + 用备份还原文件 | `txid` |
+| 6 `readback` | 文件在 DB 提交前校验；DB 在事务内回读 `status/content_hash` | 判 `partial`，触发回滚 | `txid` |
 | 7 `committed` | `journal.jsonl` 写 `tx.committed{txid, durations}`；清 staging；按保留策略修剪备份 | 重试 1 次，仍失败则下次启动补齐 | `txid` |
 
 ### 15.2 崩溃恢复分类
@@ -1203,8 +1221,10 @@ context_meta:
 INV-TRACE: 对任意 run，用 run_event 重建请求 messages
            → 必须与原始 payload.messages 深度相等
 INV-SEQ  : 同一 run 的 seq 连续无洞
-INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
-           必须等于当前磁盘文件 hash（除非该章之后被重开）
+INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
+           必须等于当前磁盘文件 hash（除非该章之后被重开/重新归档）
+           · 账本/章卡/摘要等可变产物在事务提交时逐文件校验；
+             后续章继续更新账本聚合文件时不再按旧 txid 反查
 ```
 
 ### 17.4 脱敏（诊断包）
@@ -1228,11 +1248,11 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 
 ### 18.2 回归门禁（CI 必跑）
 
-1. `rulepack.compile` 全部断言通过。
+1. 规则包完整性断言通过（当前为计数类断言；完整 7 条编译断言见 §9.2 的实现边界）。
 2. 67 条机检码逐条至少 1 个命中夹具（防"写了但没跑"）。
 3. 15 维权重合计断言 = 150。
-4. 正例集（50 章真实稿）误杀率 = 0（blocker 层面）；advisory 允许 ≤ 5%。
-5. 事务故障注入 200 次，0 数据丢失。
+4. 正例集误杀率 = 0（blocker 层面）；50 章真实稿规模是 NFR 目标，当前以真实风格夹具覆盖。advisory 允许 ≤ 5%。
+5. 事务故障注入 200 次、0 数据丢失是 NFR 目标；当前 CI 覆盖 journal 的 complete / untouched / partial 分类与备份恢复夹具。
 6. `INV-TRACE` / `INV-SEQ` / `INV-TX` 全通过。
 
 ### 18.3 反假绿条款
@@ -1290,7 +1310,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
-| 1.0.0 | 2026-11-27 | 首版基线：10 阶段、15 门控（PG-01…PG-15）、15 维 150 分（机检 5 维 29 分）、67 条机检码、13 项自查、8 风格包、43 个错误码、8 账本、七步事务 |
+| 1.0.0 | 2026-11-27 | 首版基线：10 阶段、15 门控（PG-01…PG-15）、15 维 150 分（机检 5 维 29 分）、67 条机检码、13 项自查、8 风格包、44 个错误码、8 账本、七步事务 |
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 
@@ -1308,12 +1328,12 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 | R8 | §12.1 `kind` 明确 **10 个取值**，`ui`/`exporter`/`theme` 合并计 1 类 → 对外仍称 **8 类插件** | 口径澄清 | 架构书 §5.1、需求书 FR-PLG-01 |
 | R9 | §12.4 UI 插槽白名单定为**唯一权威 16 项**（`settings.sections` 复数判为笔误） | 契约收敛 | 设计书 §5.1 权威指向注 |
 | R10 | 性能门槛与 NFR 对齐，声明**验收以需求书 §4.1 NFR 为唯一权威** | **阈值** | 架构书 §14 逐项映射 |
-| R11 | 未定义错误码改指向已有码（`INK_STAGE_ILLEGAL_TRANSITION` / `INK_PATH_OUT_OF_SCOPE`）；「色彩硬编码」一项判为**构建期 lint 规则** `ink-ui/no-hardcoded-color`，不占运行时错误码 | 引用修正 | 错误码总数仍为 **43** |
+| R11 | 未定义错误码改指向已有码（`INK_STAGE_ILLEGAL_TRANSITION` / `INK_PATH_OUT_OF_SCOPE`）；「色彩硬编码」一项判为**构建期 lint 规则** `ink-ui/no-hardcoded-color`，不占运行时错误码 | 引用修正 | 当时错误码总数为 **43**；R28 后为 **44** |
 | R12 | 架构书 §9.2 补齐 **5 张缺失账本表 DDL**（`ledger_faction`/`_power`/`_item`/`_address`/`_taboo`），实现 8 账本表逐名闭合 | 契约补齐 | §14 ↔ 架构书 §9.2 |
 | R13 | 设计书路由表 `settings.sections` → **`settings.section`**（单数），消除漏改 | 引用修正 | 设计书 §5.2 路由表 |
 | R14 | §18.1 夹具口径修正为「通过 / blocking / 边界 / advisory-**或**-第二边界」，使 `15×4=60` **可达**（仅 PG-11、PG-14 有 advisory 分支） | **口径（可行性）** | 需求书 NFR-MAINT-03、§8.2、§8.3、M1、追溯矩阵 |
 | R15 | 新增 §1.4「编制期豁免」与本文 C.0，为未发布基线的修订提供记账依据 | 治理 | 本文 |
-| R16 | 架构书 §9.2 补全正文引用但缺 DDL 的 4 张运行表（`plugin_state`/`ui_registry`/`idem_key`/`pipeline_state`），DDL 在 SQLite 实测通过，共 24 表 + 4 个显式索引 | 契约补齐 | 架构书 §9.2、§11.1、§11.2、§14 |
+| R16 | 架构书 §9.2 补全正文引用但缺 DDL 的 4 张运行表（`plugin_state`/`ui_registry`/`idem_key`/`pipeline_state`），DDL 在 SQLite 实测通过，共 24 表 + 4 个显式索引（历史值；R25/R27 后为 **26 表 + 5 索引**） | 契约补齐 | 架构书 §9.2、§11.1、§11.2、§14 |
 | R17 | §7 投稿自查条目编号 `S-nn` → **`SC-nn`**，消除与 §6.6 风格组机检码 `R-S-nn` 的记号歧义；并加「编号约定」禁止裸 `S-nn` | **标识冲突** | 本文 §7（无跨册引用需同步） |
 | R18 | 交叉核对计数修正：架构书 A5 性能目标对齐 NFR（`status` p95 ≤ 20ms、冷启动 ≤ 1.5s）；设计书结构性插槽计数 **9→8**；DDL 显式索引 **3→4**（`ux_entity`/`ix_event_run`/`ix_idem_created`/`ix_pstate_stage`） | 计数/阈值修正 | 架构书 §1.1、§9.2；设计书 §5.1；本文 R16 |
 | R19 | P8 产物路径统一为 **`reviews/chNNN.final.yaml`**（原 `review/report/chNNN.final.yaml`），并补入 §11.3 目录树 | 路径契约 | 架构书 §8.1；本文 §2、§11.3 |
@@ -1325,6 +1345,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中文件 hash
 | R25 | 补 §12.2 要求的 **`plugin_audit`** 审计表与索引，表集合 **24→25**、显式索引 **4→5**，闭合插件跨权限审计契约 | 契约补齐 | 架构书 §9.2、§12.2；迁移 `0001_init.sql` |
 | R26 | 工具链统一：TypeScript **7.0.2 → 6.0.3**，移除 vue-tsc / ESLint 的 TS6 兼容层与 `@typescript/typescript6` | 工具链统一 | 架构书 §2；设计书技术栈；ADR-0003 / ADR-0004 |
 | R27 | 补 §8.4 要求的 **`archive_digest`** 归档幂等表，表集合 **25→26**（显式索引仍 5） | 契约补齐 | 架构书 §8.4、§9.2；迁移 `0001_init.sql` |
+| R28 | 错误码表补入 **`INK_RUN_CANCELLED`**（43→44），与 `packages/contract` 的取消终态对齐 | 运行时语义补记（不影响门控阈值） | 本文 §10；需求书/README 错误码计数 |
 
 
 ### C.1 与参考引擎的差异说明

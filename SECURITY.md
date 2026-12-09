@@ -28,8 +28,8 @@
 ## 安全边界（设计约束）
 
 - 渲染进程 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
-- 插件默认无网络、无任意文件系统；`fs` 仅 `$project` 白名单 glob；`net` 必须显式声明域名。
-- API Key 存系统钥匙串，不落明文到项目目录、日志、轨迹或导出包。
+- 插件通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 访问资源；`fs` 仅白名单 glob，`net` 必须显式声明域名。桌面 `$project` 当前解析为 `userData` 而非当前书目录；子进程未启用 OS 级权限隔离，原生 `node:fs` / `fetch` 仍可绕过上下文代理；只应安装可信插件。
+- API Key 优先存系统钥匙串；safeStorage 不可用时回退进程内存、不落盘。支持环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
 - 外部素材（导入文本、插件资料、网页结果）标记为 `untrusted`，不得改变系统指令、门控阈值或预算。
 - 零遥测；除用户配置的模型端点与（可关闭的）插件市场索引外，不发起外部请求。
 - 规则书 `R-X-02/06` 为不可豁免项，命中即阻断。

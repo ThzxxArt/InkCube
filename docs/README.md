@@ -1,6 +1,6 @@
 # InkCube 文档导航
 
-> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-03** ｜ 状态：规范基线（开发前）
+> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-09** ｜ 状态：规范基线与 0.1.27 实现对齐
 
 ## 先读哪一本
 
@@ -38,23 +38,24 @@
 | 机检码 | 67 条（R-F 12 / R-L 14 / R-P 12 / R-C 12 / R-X 9 / R-S 8）；blocking 29 |
 | 投稿自查 | 13 项 SC-01…SC-13；权重满分 19，通过线 16 |
 | 风格包 | 8 个 + `none` |
-| 错误码 | 43 个 / 19 个 DOMAIN |
+| 错误码 | 44 个 / 19 个 DOMAIN |
 | 账本 | 8 本 |
 | 数据表 | 26 张表 + 5 个显式索引（8 张账本表） |
 | 归档事务 | 七步：staging → validate → backup → pending → rename → readback → committed |
 | UI 插槽 | 16 个（规则书 §12.4 为唯一权威） |
 | 智能体 | 8 角色 |
-| 需求规模 | 100 FR（M 88 / S 12）、41 NFR、7 DR、14 AC、16 ADR |
+| 需求规模 | 100 FR（M 88 / S 12）、41 NFR、7 DR、14 AC、16 条工程 ADR |
 
 ## 治理
 
 - **变更记录**：规则书附录 C.0 记录 v1.0.0 编制期修订（R1–R27）。
-- **ADR**：[docs/adr](./adr/) 记录不可逆架构决策；新增决策请复制 `0001` 的格式。
+- **ADR**：[docs/adr](./adr/) 记录不可逆工程决策（当前 16 条）；架构书 §18 另列 10 条产品级 ADR，编号体系独立。新增决策请复制 `0001` 的格式。
 - **偏离**：任何偏离规范的行为必须记入 [deviations.md](./deviations.md)，写明理由、影响与回滚方案。
 - **发布后**：一旦打 tag 或交付，规则书任何阈值/级别/阻断集合变更必须升 `rulepackVersion`，不得再援引编制期豁免。
 
 ## 相关入口
 
+- 与实现不一致的行为：[deviations.md](./deviations.md)
 - 仓库首页：[../README.md](../README.md)
 - 第三方插件发布与市场运营：[plugin-publishing.md](./plugin-publishing.md)
 - Provider 真实接口实测：[provider-compatibility.md](./provider-compatibility.md)

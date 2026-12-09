@@ -1,14 +1,18 @@
 # 测试夹具
 
-## 目录约定
+## 当前状态
 
-```text
-tests/fixtures/
-├─ chapters/          # 真实风格章节样本（正例集）
-├─ gates/             # 15 门控 × 4 类：通过 / blocking / 边界 /（advisory 或第二边界）
-├─ plugins/           # 20 个示例插件契约夹具（M0）
-└─ projects/          # 600 章 / 崩溃恢复 / 导入切分夹具
-```
+0.1.27 的 `tests/fixtures/` **只有本说明文件**；门控、导入、归档、bundle 等夹具都在对应 `tests/**/*.spec.ts` 中内联构造，不依赖本目录的静态文件。
+
+| 夹具 | 实际位置 |
+| --- | --- |
+| 15 门控 × 4 类（60 条） | `tests/gates/gates.spec.ts` 的 `fixtures` 数组 |
+| 归档崩溃/恢复分类 | `tests/engine/archive.spec.ts` |
+| bundle 大文件/流式/篡改 | `tests/engine/bundle.spec.ts` |
+| 600 章性能 | `scripts/check-scale.ts`（内存 SQLite 生成） |
+| 20 个示例插件装卸 | `tests/kernel/loader.spec.ts` |
+| Chromium E2E / 视觉 | `tests/e2e/` |
+| Electron 页面基线 | `tests/electron/pages.spec.ts-snapshots/` |
 
 ## 门控夹具口径（规则书 §18.1）
 
@@ -17,7 +21,4 @@ tests/fixtures/
 - 合计 `15 × 4 = 60`。
 - 正例必须是真实风格文本，不得用占位符；blocking 例必须精确命中目标门控且不误触其它 blocker。
 
-## 当前状态
-
-0.1.0 骨架只包含 lint/领域/迁移夹具；60 条门控夹具按 M1 出口标准补齐。
-在此之前，`pnpm check:docs` 会保证规则书、需求书、代码注册表三处数字一致。
+> 早期文档描述的 `chapters/`、`gates/`、`plugins/`、`projects/` 静态目录尚未落地；新增夹具请优先就近放在对应测试文件，确需共享样本再建目录并更新本表。

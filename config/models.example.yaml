@@ -1,5 +1,5 @@
 # InkCube 模型能力表（示例）
-# 复制到 ~/.inkcube/config/models.yaml 后按实际探测结果修改。
+# 复制到 <userData>/config/models.yaml 后按实际探测结果修改。
 # 代码不得硬编码模型 ID；启动时 ModelProbe 会覆盖 context / maxOutput / price。
 # 所有 price 统一为人民币元 / 百万 tokens。
 schema: inkcube/models@1

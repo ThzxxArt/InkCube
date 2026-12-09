@@ -7,7 +7,7 @@ inputs:
   - { kind: review, ref: 'reviews/ch{{chapter}}.review.yaml', required: true }
   - { kind: gate_report, ref: 'reviews/ch{{chapter}}.final.yaml', required: false }
 constraints:
-  max_rounds: 3
+  # 人工 P5 不设硬轮次上限；自动修订轮数由应用设置控制，不在任务书里写死。
   must_include: [patch, reason]
   must_avoid: [R-P-01, R-C-03, R-L-01]
 output: { schema: schemas/draft.json, format: markdown }

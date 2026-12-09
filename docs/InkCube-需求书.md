@@ -116,7 +116,7 @@
 ## 3. 功能需求
 
 > 每条 FR 给：需求描述（必须/应当）、优先级、追溯（架构章节、规则书条目）。验收标准（AC）为 **GWT 用例**，挂在**关键 FR 段末**（当前共 **14 条**，覆盖 9 个域），其余 FR 由追溯矩阵（§9）与门控夹具（规则书 §18.1）保证可验收。
-> **全局约束**：所有写操作走 `ctx.pipeline` 单一写入口；所有写必须幂等（`idemKey`）；所有判定必须可在 headless 下复现。详见《架构书》§6.3、§8。
+> **全局约束**：正文与账本写入必须走受控写入口（桌面实现为 `WorkspaceService`，插件侧保留 `ctx.pipeline` 契约）；所有写必须幂等（`idemKey`）；所有判定必须可在 headless 下复现。详见《架构书》§6.3、§8。
 
 ### 3.1 项目管理（PRJ）
 
@@ -125,15 +125,15 @@
 | FR-PRJ-01 | 用户**必须**能新建项目：指定书名、题材（12 类之一）、平台（fanqie/qidian/qimao/jinjiang/none）、目标章数、单章字数区间、预算、项目目录 | M | §9.2 `project` |
 | FR-PRJ-02 | 项目**必须**是"目录即项目"：`chapters/`、`outline/`、`ledger/`、`state/`、`.staging/`、`backups/`、`journal.jsonl`、`inkcube.db` 同处一根目录；`root_path` 唯一 | M | §9.1、§9.2 |
 | FR-PRJ-03 | 书架**必须**支持列出/排序（最近活动/质量/进度/创建时间）/筛选（题材、状态） | M | §7.1 设计书 |
-| FR-PRJ-04 | 删除项目**必须**二次确认（输入书名）并移入回收区（`backups/deleted-<ts>/`），**不得**直接销毁 | M | §8.3 备份策略 |
-| FR-PRJ-05 | 用户**应当**能"复制项目"作为新书起点（复制 `outline/`、`ledger/`，不复制 `chapters/`） | S | §9.1 |
+| FR-PRJ-04 | 删除项目**必须**二次确认（输入书名）并移入应用数据目录的回收区（`backups/deleted-<ts>-<id>/`），**不得**直接销毁 | M | §8.3 备份策略 |
+| FR-PRJ-05 | 用户**应当**能"复制项目"作为新书起点（复制 `outline/`、`plans/`、`ledger/` 与账本表，不复制 `chapters/`） | S | §9.1 |
 | FR-PRJ-06 | 应用**必须**内置示例项目《雾港档案》（3 章已归档 + 完整设定集），供离线体验 | M | §7.1 空态 |
 | FR-PRJ-07 | 顶栏**必须**提供项目切换器：任意项目页可直接切换，保留当前区块（稿件台按新书下一章）；切换后页面不得显示上一项目的数据，未保存草稿先写回原项目 | M | §7.1 设计书、ADR-0013 |
 | FR-PRJ-08 | 多项目并行时写锁**必须**按项目隔离；同一项目内生成/阶段/夜航/蓝图互斥，不同项目可并行；每日预算按全部项目当日成本合计，后台运行状态在书架与切换器可见 | M | §6.3、ADR-0013 |
 | FR-PRJ-09 | 应用**必须**能查询主进程当前运行的项目任务；渲染进程重载或切换项目后恢复运行状态与中止入口；单章生成/阶段任务运行期间允许保存其他章节草稿，夜航/蓝图仍锁全书 | M | §6.3、ADR-0014 |
 
 **AC-PRJ-01**：Given 空书架，When 新建项目并填完 6 个字段，Then 根目录出现 8 个条目（含 `journal.jsonl`），`project` 表落 1 行，`schema_version=1`；重复同路径创建返回 `INK_PROJECT_EXISTS` 且不写入任何文件。
-**AC-PRJ-02**：Given 已有项目，When 另一实例同时打开同一 `root_path`，Then 第二实例进入只读模式并提示"项目已被占用"（`INK_LOCK_HELD`），**不得**双写。
+**AC-PRJ-02**：Given 已有项目，When 另一实例同时打开同一 `root_path`，Then 第二实例进入只读模式并提示"项目已被占用"（`INK_LOCK_HELD`），**不得**双写。当前桌面实现改用 Electron 单实例锁聚焦已运行窗口，见 `docs/deviations.md` #1。
 **AC-PRJ-03**：Given 书架有 A/B 两本书且 A 正在生成，When 从 B 的顶栏切换器选择 A，Then URL、顶栏与页面数据都只属于 A；B 的未保存草稿先写回 B，B 的写操作不被 A 的运行锁阻塞。
 **AC-PRJ-04**：Given A 书正在生成，When 渲染进程重载，Then 顶栏、书架与项目切换器从主进程快照恢复 A 的运行任务并可中止；B 书保持空闲；取消后运行锁释放，草稿保存恢复。
 
@@ -144,7 +144,7 @@
 | FR-ONB-01 | 向导**必须**为 5 步：基础信息（题材/平台/作者/受众/更新节奏/标签/目录）→ 故事定位（premise/卖点/主线/对标/禁忌）→ 风格包（含 `none`，**不得**允许"稍后再选"）与 POV → 蓝图偏好（章卡数/卷数/节奏/补充说明）→ 预算与确认 | M | §6.1 设计书 |
 | FR-ONB-02 | 第 3 步**必须**写入 `style_pack`（含布尔 `strict`，`strict=true` 时 PG-14 的 `R-S-*` 违反可升 blocking），作为 PG-14 判定依据；未选不得进入下一步；确认后**必须**停在 **G-A** 一次性确认（可改可退，确认即锁定） | M | 规则书 §8、§4 PG-14 |
 | FR-ONB-03 | 向导**必须**产出蓝图（`outline/blueprint.yaml`：卷结构、主线、主要人物 ≤12、核心设定 ≤20、前 10 章章卡骨架） | M | §6.1 |
-| FR-ONB-04 | 蓝图生成后**必须**停在人工闸门 **G-B**：接受 / 就地改 / 重生成（重生成保留用户已改条目） | M | §6.4 |
+| FR-ONB-04 | 蓝图生成后**必须**停在人工闸门 **G-B**：接受 / 就地改 / 重生成；`preserveEdits` 当前保留用户已改的蓝图条目，但同章章卡会被重新生成覆盖 | M | §6.4 |
 | FR-ONB-05 | 向导**应当**支持"从既有稿件导入开书"（见 FR-IO-01） | S | §6.1 |
 | FR-ONB-06 | 第 1–2 步的创作档案**必须**写入项目 `meta_json` 并在项目详情回读；premise / 卖点 / 主线 / 对标 / 禁忌 / POV / 标签 / 补充说明**必须**作为蓝图生成输入 | M | §6.1、§9.2 架构书 |
 
@@ -180,7 +180,7 @@
 | FR-GATE-06 | 系统**必须**实现 15 维 / 150 分评分，其中 5 维（`R-W-08/10/13/14/15`，共 29 分）**必须**由机器计算，模型自评不得覆盖机检结论 | M | 规则书 §5 |
 | FR-GATE-07 | 评分门槛 `minScore` 默认 120，可由项目覆盖；门槛判定**必须**同时检查"总分 ≥ 门槛"与"A 组 ≥ 60/90" | M | 规则书 §5.5 |
 | FR-GATE-08 | 评审输出**必须**含 3 段"阅读证明"（逐字引用原文 ≥ 12 字），缺失判 `INK_PROOF_MISSING` | M | 规则书 §5.4 |
-| FR-GATE-09 | 插件**可以**注册 `advisory` 门控；`blocking` 门控**必须**来自签名包（本地开发需 `--unsafe-dev`） | M | §5.1 |
+| FR-GATE-09 | 插件**可以**注册 `advisory` 门控；`blocking` 门控**必须**来自签名包（本地开发需 `--unsafe-dev`）。当前实现尚未强制签名校验，见 `docs/deviations.md` #7 | M | §5.1 |
 | FR-GATE-10 | 门控灯带**必须**展示 15 条门控的实时状态与计数，点击定位到首个阻塞项 | M | §7.2 设计书 |
 
 **AC-GATE-01**：Given 正文命中 3 条 blocker 与 2 条 advisory，When P6 求值，Then 报告含 5 项，`pass=false`，`blocking` 数组长度 3，且所有项带 `anchor`（段落、偏移、引文）。
@@ -191,7 +191,7 @@
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
 | FR-MS-01 | 编辑器**必须**为三段式：左（章卡/节拍）· 中（正文）· 右（批注/问题/引用）；窄屏或专注写作模式可折叠左右栏 | M | §7.3 设计书 |
-| FR-MS-02 | 编辑器**必须**可被插件替换（`ctx.ui.register('editor.provider')`），默认 Tiptap 3，存储格式为 Markdown | M | §11.2 |
+| FR-MS-02 | 编辑器**必须**可被插件替换（`ctx.ui.register('editor.provider')`），默认 Tiptap 3，存储格式为 Markdown；当前只提供纯文本回退，见 `docs/deviations.md` #2 | M | §11.2 |
 | FR-MS-03 | 顶部条**必须**显示引擎口径字数、目标区间与进度、章节状态、版本下拉、"与上次归档对比"、保存状态与上一章/下一章导航 | M | §7.3 |
 | FR-MS-04 | 每条 issue **必须**带锚点 `{paragraph, offsetFrom, offsetTo, quote}`；正文变更导致失配时**必须**显示"锚点失效"，**不得**静默移动 | M | §7.3 |
 | FR-MS-05 | AI 修订**必须**以建议模式呈现（红删绿增），支持逐段接受/拒绝；拒绝**必须**记录理由 | M | §7.3 |
@@ -219,10 +219,10 @@
 
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
-| FR-QA-01 | 质量台**必须**以表格展示全书章节：章号、标题、状态、字数、总分、A/B/C 组得分、阻断项数、修订轮次、花费 | M | §7.5 |
-| FR-QA-02 | **必须**支持按分数/字数/阻断项排序与筛选，并高亮"低于门槛"章 | M | §7.5 |
+| FR-QA-01 | 质量台**必须**以表格展示全书章节：章号、标题、状态、字数、总分、A/B/C 组得分、自评/机检、阻断项数；修订轮次与花费当前未进入质量表 | M | §7.5 |
+| FR-QA-02 | **必须**支持按章号/字数/总分/阻断项排序，并高亮"低于门槛"章 | M | §7.5 |
 | FR-QA-03 | **必须**提供 15 维雷达图（单章）与全书均值趋势（最近 20 章） | M | §7.5 |
-| FR-QA-04 | **应当**支持导出"审稿报告"（Markdown/PDF：逐章得分 + 未解决issue + 伏笔逾期清单） | S | §6.5 `ctx.export` |
+| FR-QA-04 | **应当**支持导出"审稿报告"（当前为 Markdown：逐章得分 + 未解决 issue + 伏笔逾期清单；PDF 尚未实现） | S | §6.5 `ctx.export` |
 | FR-QA-05 | **必须**标出"分数高但机检扣分多"的异常章（模型自评与机检背离 > 10 分），供人工复核 | M | 规则书 §5.6 |
 
 ### 3.8 轨迹台（TR）
@@ -243,16 +243,16 @@
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
 | FR-PLG-01 | 系统**必须**支持 8 类贡献点插件：`provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui/exporter/theme`；`plugin.yaml` 的 `kind` 枚举为 10 个独立取值（`ui`/`exporter`/`theme` 分列，合并计为 1 类） | M | 架构书 §5.1、规则书 §12.1 |
-| FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明（apiVersion/id/kind/engines/entry/permissions/config/trust），字段缺失即拒绝加载 | M | §5.2 |
+| FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化 | M | §5.2 |
 | FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续） | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
-| FR-PLG-05 | 插件安装**必须**校验 `checksum` 与（若有）签名；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
+| FR-PLG-05 | 插件安装**必须**校验 `checksum` 与包摘要；签名校验为规范目标（当前未实现，见 `docs/deviations.md` #7）；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
 | FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀 | M | §5.3 |
 | FR-PLG-08 | 插件台**必须**显示：来源、版本、权限摘要、状态、最近错误、"谁覆盖了谁"（同名 agent/stage 覆盖关系） | M | §7.7 |
 | FR-PLG-09 | 系统**必须**提供"开发模式"：本地目录直接装载（`--unsafe-dev`）、HMR、控制台日志回传 | S | §5.3 |
 | FR-PLG-10 | 系统**应当**支持从市场安装（`plugins.inkcube.app` 索引，可换镜像），并支持离线 tarball 安装 | S | §5.4 |
-| FR-PLG-11 | 至少 1 个 `provider:llm` 与 1 个 `provider:store` **必须**处于启用态，否则拒绝启动（`INK_PLUGIN_REQUIRED_MISSING`） | M | §5.1 |
+| FR-PLG-11 | 至少 1 个 `provider:llm` 与 1 个 `provider:store` **必须**处于启用态，否则拒绝启动（`INK_PLUGIN_REQUIRED_MISSING`）；当前桌面以宿主内置 Provider 满足该语义，见 `docs/deviations.md` #4 | M | §5.1 |
 
 **AC-PLG-01**：Given 20 个示例插件全部装卸 3 轮，When 卸载完成，Then 注册表条目为 0、UI 插槽为空、进程退出、无残留定时器/文件句柄（内存与句柄快照对比为零增长）。
 
@@ -263,19 +263,19 @@
 | FR-AGT-01 | 系统**必须**内置 8 个角色：planner / worldsmith / caster / outliner / drafter / reviewer / continuity / showrunner，定义于 `agents/*.yaml` | M | §7.1 |
 | FR-AGT-02 | 每个角色**必须**声明 `allowedTools`（最小权限）、`temperature`、`maxOutputTokens`、`budget`、`outputSchema`、`onFailure` | M | §7.1 |
 | FR-AGT-03 | 角色**必须**可被同名插件覆盖，覆盖关系在插件台可见 | M | §7.1 |
-| FR-AGT-04 | 系统**必须**支持子代理（`dispatch`）：共享 `traceId`、独立 `runId`，结果聚合后由主代理裁决 | M | §7.2 |
+| FR-AGT-04 | 系统**必须**支持子代理（`dispatch`）：共享 `traceId`、独立 `runId`，结果聚合后由主代理裁决；`packages/agent` 已提供 `dispatch()`，桌面流水线尚未启用 | M | §7.2 |
 | FR-AGT-05 | Agent Loop **必须**有终止条件：产物满足契约 / `maxSteps`（默认 12）/ 预算耗尽 / 用户中止 | M | §7.2 |
 | FR-AGT-06 | 工具调用**必须**先过 schema 校验与权限校验；参数非法回灌错误但不计入重试上限 | M | §7.3 |
-| FR-AGT-07 | 夜航**必须**支持参数：章数上限（默认 5）、预算上限（默认 8 元）、质量下限（默认 120）、是否自动修订、异常策略（挂起/跳过） | M | §6.3 设计书 |
+| FR-AGT-07 | 夜航**必须**支持参数：章数上限（面板当前默认 3；`DEFAULT_NIGHT_RUN_CHAPTERS=5` 尚未接入 UI）、预算上限（默认 8 元）、质量下限（默认 120）、是否自动修订、异常策略（挂起/跳过） | M | §6.3 设计书 |
 | FR-AGT-08 | 夜航**不得**跳过门控；PG-07 未达标**不得**自动归档；预算耗尽**必须**挂起而非降级 | M | §6.3 |
 | FR-AGT-09 | 夜航结束**必须**产出日报（每章得分/字数/被拒次数/花费），未达标章标黄待人工 | M | §6.3 |
-| FR-AGT-10 | 同项目 pipeline **必须**互斥（`tx_lock`）；跨项目并发上限默认 `min(4, cores/2)` | M | §7.2 |
+| FR-AGT-10 | 同项目 pipeline **必须**互斥（桌面实现为 `ProjectOperationLocks`）；跨项目并发上限 `min(4, cores/2)` 为规划目标，当前未设全局并发队列 | M | §7.2 |
 
 ### 3.11 导入导出（IO）
 
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
-| FR-IO-01 | **必须**支持导入 `.txt`/`.md` 既有稿：按章标题正则切分（规则可配），生成 `chapters/` + 初始账本抽取（模型辅助，标 `needsReview`） | M | §6.1 |
+| FR-IO-01 | **必须**支持导入 `.txt`/`.md` 既有稿：按章标题正则切分（规则可配），生成 `chapters/` 并写 `ledger/import-pending.yaml` 标 `needsReview`；模型辅助账本抽取当前尚未自动执行 | M | §6.1 |
 | FR-IO-02 | **必须**支持导出 Markdown 与纯文本（按卷/章合并，可选目录） | M | §6.5 |
 | FR-IO-03 | **应当**支持导出 DOCX 与 EPUB 3 | S | §6.5 |
 | FR-IO-04 | **应当**支持导出"平台投稿包"：按平台规则的章节切分、字数、命名、简介、标签、13 项自查报告 | S | 规则书 §7 |
@@ -341,7 +341,7 @@
 | --- | --- | --- |
 | NFR-SEC-01 | 渲染进程必须 `contextIsolation:true`、`sandbox:true`、`nodeIntegration:false`，preload 只暴露 `window.ink` | 架构书 §11.1 |
 | NFR-SEC-02 | 所有 IPC 参数在主进程入口用 zod 校验，非法 `INK_IPC_INVALID` | §11.1 |
-| NFR-SEC-03 | 插件默认无网络、无任意 fs；`fs` 仅 `$project` 下白名单 glob | §12.2 |
+| NFR-SEC-03 | 插件经 `ctx` 默认无网络、无任意 fs；`fs` 仅白名单 glob（当前 `$project` 解析为 userData，见 deviations #7） | §12.2 |
 | NFR-SEC-04 | 密钥不落明文：不进日志、不进轨迹 payload、不进导出包 | §12.3 |
 | NFR-SEC-05 | 提示注入防护：外部素材（导入文本、插件提供的资料）标记为 `untrusted`，不得改变系统指令与门控阈值 | 规则书 §16 |
 | NFR-DATA-01 | 数据可迁移：`.inkproject` 含 `schema_version`，跨版本升级必须提供迁移路径 | §9.3 |
@@ -354,7 +354,7 @@
 | 编号 | 需求 | 指标 |
 | --- | --- | --- |
 | NFR-MAINT-01 | 内核零业务 import：`packages/kernel` 不得 import 任何 `plugins/*`（官方插件包） | CI 依赖图断言 |
-| NFR-MAINT-02 | 规则引擎纯函数覆盖率 ≥ 90%；核心模块行覆盖 ≥ 80% | vitest coverage 门禁 |
+| NFR-MAINT-02 | `packages/**/src` 每文件语句 / 分支 / 函数 / 行覆盖率 ≥ 85% | `vitest.config.ts` 的 `perFile: true` 门禁 |
 | NFR-MAINT-03 | 每条门控至少 4 个夹具：通过 / blocking / 边界各 ≥ 1，第 4 条为 advisory 例（**仅** PG-11、PG-14 有此分支）或第二边界例；合计 60（口径见规则书 §18.1） | 夹具完整性脚本 |
 | NFR-MAINT-04 | 类型严格：`strict: true`、无 `any`（例外需 `// eslint-disable` 且计数不增长） | `vue-tsc --noEmit` |
 | NFR-MAINT-05 | 反假绿：禁止 `--passWithNoTests`；测试数为 0 视为失败 | CI 脚本 |
@@ -376,7 +376,7 @@
 | 编号 | 需求 |
 | --- | --- |
 | NFR-COMPAT-01 | Windows 10 1809+ / macOS 13+ / Ubuntu 22.04+（AppImage + deb） |
-| NFR-COMPAT-02 | Node ≥ 24.9.0（构建与 Agent Host 运行时）、Electron 45.x |
+| NFR-COMPAT-02 | Node ≥ 24.9.0（构建与 Electron 主进程运行时）、Electron 45.x |
 | NFR-COMPAT-03 | 窗口最小 1024×700；1280×800 完整布局；支持 100%–200% 缩放与多显示器 |
 | NFR-COMPAT-04 | 中文字体回退链完整（思源宋/黑 → 系统），无方块字 |
 
@@ -409,10 +409,10 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **2026-11-27 npm `latest` 实测版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.27 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
-5. 单一写入口：只有 `ink-pipeline` 可写 `chapters/` 与 `ledger_*`（`INK_WRITE_FORBIDDEN`）。
+5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。
 
 ### 6.2 假设
 
@@ -478,16 +478,16 @@
 
 | FR | 架构模块/服务 | 关键测试 | 里程碑 |
 | --- | --- | --- | --- |
-| FR-PIPE-04/05 | `ctx.pipeline` + journal + `ctx.workspace` | `tx.crash-inject.spec.ts` | M1 |
-| FR-GATE-01..03 | `ctx.gates` + `ctx.rules` | `gate.*.spec.ts`（60 夹具 = 15 门控 × 4 类） | M1 |
-| FR-GATE-06/07 | `machine_score` + 评分器 | `score.machine.spec.ts` | M1 |
-| FR-WB-01..07 | `ctx.ledger` + `ledger_*` 表 | `ledger.reconcile.spec.ts` | M1 |
-| FR-SRH-02/03 | `ctx.search` + brief 装配器 | `context.trim.spec.ts`（token 预算） | M1 |
-| FR-MS-02..06 | `ctx.ui` 插槽 + Tiptap + `revision` | `manuscript.anchor.e2e.ts` | M2 |
-| FR-TR-01..06 | `ctx.trace` + `run_event` | `trace.invariant.spec.ts` | M1/M2 |
-| FR-PLG-01..07 | Cordis 装载器 + 沙箱 + 权限 | `plugin.load-unload.spec.ts` | M0 |
-| FR-AGT-07..09 | `ctx.agents` + `ctx.cost` | `nightrun.sim.spec.ts` | M3 |
-| FR-IO-01/05 | `ctx.export` + 打包器 | `import.split.spec.ts` | M3 |
+| FR-PIPE-04/05 | `WorkspaceService` + journal + `ctx.workspace` | `tests/engine/archive.spec.ts` | M1 |
+| FR-GATE-01..03 | `ctx.gates` + `ctx.rules` | `tests/gates/gates.spec.ts`（60 夹具 = 15 门控 × 4 类） | M1 |
+| FR-GATE-06/07 | `machine_score` + 评分器 | `tests/engine/scoring.spec.ts` | M1 |
+| FR-WB-01..07 | `ctx.ledger` + `ledger_*` 表 | `tests/engine/ledger-manual.spec.ts`、`workspace.spec.ts` | M1 |
+| FR-SRH-02/03 | `ctx.search` + brief 装配器 | `tests/engine/context.spec.ts`、`role-context.spec.ts` | M1 |
+| FR-MS-02..06 | `ctx.ui` 插槽 + Tiptap + `revision` | `tests/e2e/interactions.spec.ts`、`tests/engine/workspace.spec.ts` | M2 |
+| FR-TR-01..06 | `ctx.trace` + `run_event` | `tests/engine/trace.spec.ts` | M1/M2 |
+| FR-PLG-01..07 | Cordis 装载器 + 沙箱 + 权限 | `tests/kernel/loader.spec.ts`、`tests/kernel/sandbox.spec.ts` | M0 |
+| FR-AGT-07..09 | `ctx.agents` + `ctx.cost` | `tests/engine/nightrun.spec.ts`、`nightrun-pipeline.spec.ts` | M3 |
+| FR-IO-01/05 | `ctx.export` + 打包器 | `tests/engine/import.spec.ts`、`bundle.spec.ts` | M3 |
 
 ---
 
@@ -497,7 +497,7 @@
 
 | 编号 | 风险 | 影响 | 应对 | 关联需求 |
 | --- | --- | --- | --- | --- |
-| RISK-01 | Cordis 4.x API 漂移 | 插件生态破裂 | vendor 锁定 + 契约测试 + `compat.ts` 适配层 | FR-PLG-01..04 |
+| RISK-01 | Cordis 4.x API 漂移 | 插件生态破裂 | vendor 锁定 + 契约测试；适配层按实际 API 差异补充 | FR-PLG-01..04 |
 | RISK-02 | 门控误杀 | 作者弃用 | 新码先 `advisory` 一个版本；`exemptions` 单条豁免；真实稿反例集回归 | FR-GATE-05 |
 | RISK-03 | 评分主观化（优化指标而非好看） | 产出"应试作文" | 5 维机检 + 3 段阅读证明 + 机检/自评背离告警 | FR-GATE-06/08、FR-QA-05 |
 | RISK-04 | 长文成本失控 | 单本超预算 | 前缀缓存 + 摘要卡 + 分级模型（Flash 写 / Pro 审） | NFR-COST-01..03 |
@@ -510,7 +510,7 @@
 | 编号 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
 | OQ-01 | ~~12 题材与 8 风格包的具体清单与目标值~~ **已定稿** | PG-02、规则书 §11.6 | 枚举清单已在《规则书》§11.6 固化为唯一权威（`genre` 12 类 / `platform` 5 值 / `style_pack` 9 值）；**剩余未决仅为各风格的阈值标定值**（需真实稿标定，不阻塞 M0–M2） |
-| OQ-02 | 67 条机检码里哪 12 条可升 blocker | 误杀率 | 先全 `advisory`，跑 50 章真实稿后升级 |
+| OQ-02 | 67 条机检码中哪些 advisory 可升 blocker | 误杀率 | 新码先 `advisory`，跑 50 章真实稿后按 §9.3 升级 |
 | OQ-03 | 子代理并行度上限（成本 vs 时延） | 夜航时长 | 默认 3，实测后调 |
 | OQ-04 | EPUB/DOCX 导出保真度（表格/图片） | 投稿可用性 | v1 仅文本级，图片走占位 |
 | OQ-05 | 插件市场签名密钥托管方案 | 供应链安全 | 官方密钥离线冷存 + 双人复核 |

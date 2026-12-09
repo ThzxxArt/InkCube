@@ -34,7 +34,7 @@ pnpm test && pnpm typecheck
 
 - TypeScript `strict: true`，禁止 `any`；类型导入使用 `import type`。
 - 领域层（`packages/domain`）必须是纯函数，不依赖 Electron / 文件系统 / 网络。
-- 写正文与账本只能经 `ctx.pipeline`；其它路径直接写会被 `INK_WRITE_FORBIDDEN` 拒绝。
+- 写正文与账本：桌面端统一经 `WorkspaceService`，插件端保留 `ctx.pipeline` 契约；其它路径直接写会被 `INK_WRITE_FORBIDDEN` 拒绝。
 - 所有注册必须是可逆 effect；插件卸载后不得残留定时器、监听或文件句柄。
 - 错误必须带 `INK_*` 错误码、中文文案与一个可执行 `hint`。
 - UI 文案走 `vue-i18n` key，不硬编码中文；颜色走 `--ink-*` 令牌，不硬编码色值。

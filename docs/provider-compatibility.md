@@ -106,7 +106,9 @@
 - Anthropic Base URL：`https://api.deepseek.com/anthropic`
 - 模型：`deepseek-flash`、`deepseek-v4-pro`
 - 真实 `/models`：上下文 **1,048,576**，最大输出 **393,216**，`effort.supported_levels = [low, high, max]`
-- 两个模型都支持 Chat Completions / Responses / Anthropic Messages
+- 两个模型都支持 Chat Completions / Responses；Anthropic Messages 通过设置页的 **Anthropic 兼容** Provider、Base URL `https://api.deepseek.com/anthropic` 接入（不是 `DeepSeek` Provider 的接口族）
+
+> 下表 Chat/Responses 由 `DeepSeek` Provider 实测；Anthropic Messages 由 `Anthropic 兼容` Provider 指向 `https://api.deepseek.com/anthropic` 实测。
 
 | 接口 | deepseek-flash | deepseek-v4-pro |
 | --- | --- | --- |
@@ -130,7 +132,7 @@
 
 1. **OpenAI Chat 连 DeepSeek 时必须用 `max_tokens`**：DeepSeek 会接受 `max_completion_tokens` 但不生效。实测传 128，实际生成 2902 个 token。InkCube 不按域名硬编码，设置页可把“OpenAI Chat 输出上限字段”显式改为 `max_tokens`。
 2. **DeepSeek Anthropic Base 下没有 `/anthropic/models`**：模型目录在根 `https://api.deepseek.com/models`。InkCube 会先试 `/anthropic/models`，404 后自动回退根目录；其他第三方 Anthropic 兼容网关走同一套回退逻辑，也可显式填写模型目录 URL。
-3. **推理 token 与正文共享 `max_tokens`**：`deepseek-v4-pro` 在 `reasoning_effort=max` 下，单次推理可稳定用到 4.5K–7K tokens；旧的 4,000/6,000 输出上限会被思考全部吃光，正文为空。InkCube 现在按产物规模计算可见预算，再按强度追加推理地板（max=32K、xhigh=20K、high/default=12K、low=6K、minimal=4K），总预算受模型 393,216 上限约束；短推理测试仍建议至少 8192 token。该策略已在 1M 上下文 / 384K 输出的真实项目 SIT 中验证。
+3. **推理 token 与正文共享 `max_tokens`**：`deepseek-v4-pro` 在 `reasoning_effort=max` 下，单次推理可稳定用到 4.5K–7K tokens；旧的 4,000/6,000 输出上限会被思考全部吃光，正文为空。InkCube 现在按产物规模计算可见预算，再按强度追加推理地板（max=192K、xhigh=128K、high/medium/default=128K、low=32K、minimal=16K），总预算受模型 393,216 与 Agent `maxOutputTokens` 上限约束；短推理测试仍建议至少 8192 token。该策略已在 1M 上下文 / 384K 输出的真实项目 SIT 中验证。
 
 > 以上为真实 Key 实测；密钥未写入仓库、日志或截图。
 
@@ -171,7 +173,7 @@ DeepSeek 的真实模型对象形如：
 { "context_window": 1000000, "max_output_tokens": 384000, "effort": { "supported_levels": ["low", "high", "max"] } }
 ```
 
-> DeepSeek / Anthropic 的结构来自 2026-12-05 官方 API 文档；OpenCode Go 来自当日真实 Key 实测。OpenAI 官方 `/models` 文档在当日不可访问，因此 OpenAI 只按实际返回字段解析，未返回的能力不猜测，回退本地模型表。官方 DeepSeek / OpenAI / Anthropic 端点尚未用真实 Key 做补全实测。
+> DeepSeek / Anthropic 的结构来自 2026-12-05 官方 API 文档；OpenCode Go 来自当日真实 Key 实测。OpenAI 官方 `/models` 文档在当日不可访问，因此 OpenAI 只按实际返回字段解析，未返回的能力不猜测，回退本地模型表。DeepSeek 官方端点已在 §6 用真实 Key 实测；OpenAI 官方与 Anthropic 官方端点尚未做补全实测。
 
 ## 8. 上下文与输出上限配置（所有 Provider）
 

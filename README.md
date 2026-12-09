@@ -7,7 +7,7 @@
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-670%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.45%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.26-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.27-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -102,7 +102,7 @@
 
 长任务最容易伤体验的不是慢，而是“界面看起来卡死、不同页面数字对不上”。InkCube 现在把这件事当成基础设施：
 
-- **单一变更广播**：主进程在每次写操作后广播 `ink:data:changed`，带 `project/chapter/quality/outline/worldbook/cost/trace/pipeline/checkpoint/plugins/settings` 作用域；书架、指挥台、质量台、章卡表、设定集、轨迹台、顶栏成本按作用域防抖刷新，不再依赖“离开页面再回来”。
+- **单一变更广播**：主进程在每次写操作后广播 `ink:data:changed`，带 `project/chapter/quality/outline/worldbook/cost/trace/pipeline/checkpoint/plugins/settings/runtime` 作用域；书架、指挥台、质量台、章卡表、设定集、轨迹台、顶栏成本按作用域防抖刷新，不再依赖“离开页面再回来”。
 - **P0–P9 结构化事件**：`ink:pipeline:progress` 逐阶段发送 `running / passed / failed` 与自动修订尝试序号；顶部全局状态条、单章流水线灯带、页脚阶段轨、稿件台活动面板共享同一份事件。
 - **运行中章节优先**：底部栏与门控灯带按“正在生成的章节”取状态，而不是当前路由停留的旧章；稿件台在当前章已归档且下一章开写时自动跟随（有未保存修改时不打断）。
 - **流式活动面板**：`ink:model:activity` 推送思考/正文字符数、正文尾部预览与已用时长；呼吸灯、扫描进度条和本地计时器保证模型短暂静默时界面仍在动。
@@ -199,7 +199,7 @@ flowchart LR
 **关键设计：**
 
 - **正文是唯一真相**：`chapters/*.md` 为准，SQLite 与 YAML 账本是影子层，不能反向覆盖作者手改。
-- **单一写入口**：正文与账本只能经 `PipelineService` 事务写入，其他路径会被 `INK_WRITE_FORBIDDEN` 拒绝。
+- **单一写入口**：正文与账本由 `WorkspaceService` / 流水线事务统一写入；插件直接写会被 `INK_WRITE_FORBIDDEN` 拒绝。
 - **一次返回全部阻塞项**：门控收集所有失败，作者一次改完，不用“修一个、跑一次”。
 - **可逆与可回放**：阶段可 rollback，归档有 journal，run 可 replay / fork。
 - **反假绿**：机检结果不得被模型覆盖；评分必须有 3 段可定位的阅读证明。
@@ -213,13 +213,13 @@ flowchart TB
   subgraph Desktop[Electron 桌面]
     R[Vue 3 Renderer<br/>五区工作台]
     M[Main Process<br/>窗口 · 密钥 · 文件 · SQLite · IPC]
-    A[Agent Host<br/>Cordis Context]
-    S[Plugin Sandboxes<br/>utilityProcess]
+    A[Engine + Cordis Kernel<br/>（主进程内）]
+    S[Plugin Sandboxes<br/>Node child_process]
   end
 
   R <-->|typed IPC + zod| M
-  M <--> A
-  A --> E[Engine<br/>Pipeline · Gates · Ledger · Cost]
+  M --> A
+  A --> E[Pipeline · Gates · Ledger · Cost · Trace]
   A --> RU[Rules<br/>67 条机检码]
   A --> PR[Providers<br/>DeepSeek / OpenAI / Anthropic / OpenCode]
   A --> S
@@ -231,8 +231,8 @@ flowchart TB
 
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
-- **Agent Host**：Cordis 根 Context，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`。
-- **Plugin Sandbox**：第三方插件在独立 `utilityProcess` 中运行，默认无网络、无任意文件系统。
+- **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.27 尚未启用 OS 级权限隔离与签名验证，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -271,9 +271,9 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
-| 配置层 | `inkcube.yml` + `inkcube.patch.yml` + `profiles/` + `models.yaml`，YAML 一等公民 |
+| 配置层 | 桌面实际使用 `settings.json` / `llm.json` / `model-capabilities.json`；`inkcube.yml` + `patch` + `profiles` 的内核加载器仍在，桌面启动尚未接入 |
 
-插件清单（`plugin.yaml`）必须声明 `id`、`version`、`kind`、权限与贡献点；清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
+插件清单（`plugin.yaml`）必须声明 `apiVersion`、`id`、`name`、`version`、`kind`、`engines`、`entry`；`permissions` / `config` / `trust` 可缺省并按空值归一化。清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
 ---
 
@@ -281,7 +281,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 
 | Provider | 接口族 | 说明 |
 | --- | --- | --- |
-| **DeepSeek** | OpenAI Chat / OpenAI Responses / Anthropic Messages | 默认 `https://api.deepseek.com`；Anthropic 兼容 Base 为 `/anthropic`；真实 Key 已实测三套接口的流式/非流式、思考开关与 low/high/max effort |
+| **DeepSeek** | OpenAI Chat / OpenAI Responses；Anthropic Messages 走 Anthropic 兼容 Provider | 默认 `https://api.deepseek.com`；Anthropic 兼容 Base 为 `https://api.deepseek.com/anthropic`；真实 Key 已实测 Chat/Responses 与 Anthropic 兼容网关的流式/非流式、思考开关与 low/high/max effort |
 | **OpenAI 兼容** | Chat Completions / Responses | 自定义 Base URL；可选 `max_tokens` / `max_completion_tokens` |
 | **Anthropic 兼容** | Messages API | 默认 `anthropic-version: 2026-10-21`；支持 adaptive / manual thinking budget |
 | **OpenCode Go** | OpenAI Chat / OpenAI Responses / Anthropic Messages | 三种接口族；自动携带 `x-opencode-session` 稳定会话头 |
@@ -289,7 +289,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 - 模型清单来自实时 `GET /models`，解析上下文、输出上限、价格与 reasoning effort；缺失能力才回退本地模型表。价格统一为人民币元/百万 tokens：DeepSeek 使用官方高峰价（闲时减半），Provider 目录美元价按 1 USD = 7.2 CNY 折算。
 - 执笔/评审模型可分别覆盖上下文长度与最大输出 token；覆盖值用于任务书装配、请求上限与轨迹回放。
 - 设置页“测试连接”会真实读取 `/models`，并各发一次最小非流式/流式补全。
-- API Key 只写系统钥匙串，不落明文到项目目录、日志、轨迹或导出包。
+- API Key 优先写系统钥匙串（safeStorage）；safeStorage 不可用时回退进程内存、不落盘，也支持 `INKCUBE_LLM_API_KEY` / `DEEPSEEK_API_KEY` 环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
 
 > DeepSeek 目录实测：1,048,576 上下文 / 393,216 最大输出；`deepseek-flash` / `deepseek-v4-pro` 均可用。真实项目链路验证记录见 [Provider 实测矩阵](./docs/provider-compatibility.md)。
 
@@ -411,9 +411,9 @@ inkcube/
 | 文档 | 回答什么问题 |
 | --- | --- |
 | [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 41 NFR / 14 AC） |
-| [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 条路由 / “墨与光”视觉系统） |
-| [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条 ADR） |
-| [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 43 错误码 |
+| [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 个主界面路由 + 插件视图深链 / “墨与光”视觉系统） |
+| [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条产品级 ADR；另有 16 条工程 ADR） |
+| [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 机检码 / 44 错误码 |
 | [Provider 实测矩阵](./docs/provider-compatibility.md) | OpenAI Chat/Responses、Anthropic Messages、DeepSeek 与 OpenCode 的真实流式 / 思考 / effort 差异 |
 | [文档导航](./docs/README.md) | 四册阅读顺序、效力顺序与关键数字 |
 | [ADR](./docs/adr/) | 不可逆架构决策记录 |
@@ -433,7 +433,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.26** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.27** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

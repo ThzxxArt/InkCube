@@ -23,7 +23,7 @@ resources/*   → 数据与模板，不被 TS 直接 import
 
 1. `packages/kernel` 不得 import 任何 `plugins/*` 或 `apps/*`（NFR-MAINT-01）。
 2. `packages/domain` 必须是纯函数，不依赖 Electron、文件系统、网络、数据库。
-3. 正文与账本写路径唯一：只能经 `ctx.pipeline`；其它包不得直接写 `chapters/` 或 `ledger_*`。
+3. 正文与账本写路径唯一：桌面由 `WorkspaceService` 承担，插件侧保留 `ctx.pipeline` 目标契约；其它包不得直接写 `chapters/` 或 `ledger_*`。
 4. `packages/contract` 不得依赖任何其它 `@inkcube/*` 包，保持契约零环。
 5. 跨包类型只从 `@inkcube/contract` 导出，避免循环类型。
 

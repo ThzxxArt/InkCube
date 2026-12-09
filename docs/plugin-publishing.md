@@ -1,6 +1,6 @@
 # 第三方插件发布与市场运营
 
-> 适用版本：InkCube `0.1.22+` ｜ 插件 API：`inkcube/v1`
+> 适用版本：InkCube `0.1.27` ｜ 插件 API：`inkcube/v1`
 
 这份文档面向插件作者与市场运营者，覆盖“本地开发 → 校验 → 打包 → 上架 → 升级/回滚”的最小闭环。
 
@@ -19,7 +19,7 @@ my-plugin/
 
 最低要求：
 
-- `plugin.yaml` 声明 `apiVersion / id / name / version / kind / engines / entry / permissions`
+- `plugin.yaml` 声明 `apiVersion / id / name / version / kind / engines / entry`；`permissions / config / trust` 可缺省并按空值归一化
 - `id` 必须是 `ink-plugin-<slug>`，全小写
 - `version` 必须是 semver
 - `entry.host` 必须位于插件目录内（**禁止绝对路径与 `../`**）
@@ -33,8 +33,9 @@ InkCube 有两层校验：
 
 | 字段 | 覆盖范围 | 用途 |
 | --- | --- | --- |
-| `trust.checksum` | 入口文件 | 快速校验单入口 |
-| `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules` 外的全部文件 | 防止旁路 import / 资源被替换 |
+| `trust.checksum` | 入口文件 | 快速校验单入口；`sha256:dev-placeholder` 视为未校验 |
+| `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 | 防止旁路 import / 资源被替换 |
+| `trust.signature` | 清单声明 | **0.1.27 仅展示，不验签**；市场来源仍需人工审核 |
 
 生成并写回摘要（保留 YAML 注释）：
 
@@ -56,7 +57,7 @@ trust:
 pnpm plugin:checksum plugins/my-plugin
 ```
 
-本地开发可以保留 `sha256:dev-placeholder`，但**市场远端安装必须提供真实 SHA256**；缺少或 placeholder 会被拒绝。
+本地开发可以保留 `sha256:dev-placeholder`，但**市场远端安装必须提供真实归档 SHA256**；缺少或 placeholder 会被拒绝。入口 `trust.checksum` 的 placeholder 当前不会被安装器拒绝，发布前请用 `plugin:seal` 写入真实值。
 
 ---
 
@@ -71,8 +72,8 @@ pnpm check:plugins
 `--strict` 会要求：
 
 - `trust.packageChecksum` 已声明且匹配
-- 入口 checksum 不是 placeholder
 - `package.json` 版本与 `plugin.yaml` 一致
+- 入口 checksum 为 placeholder 时仍只告警；发布流水线应额外拒绝 placeholder
 
 `pnpm check:plugins` 会校验：
 
@@ -143,9 +144,10 @@ pnpm plugin:pack plugins/my-plugin
 
 规则：
 
-- `version` 必须 semver；同一 id 重复时市场选择最高版本
-- `downloadUrl` 只接受 http(s)
+- `version` 必须 semver；市场索引与安装目录中同一 id 多版本时都选最高版本
+- `downloadUrl` 必须 HTTPS；仅 `localhost` / `127.0.0.1` / `::1` 允许 HTTP（本地开发）
 - 远端条目必须有真实 `checksum`；`sha256:dev-placeholder` 只允许随包内置条目
+- 当前安装器校验归档 `checksum` 与包内 `checksum` / `packageChecksum`，但不验证 `trust.signature`
 - `verified: true` 表示官方/人工审核；未标记按“社区插件”展示
 - `engines` 会展示在插件台；实际安装仍以 manifest 校验为准
 
@@ -164,9 +166,10 @@ pnpm plugin:pack plugins/my-plugin
 
 授权记录写入 `plugin-approvals.json`（原子写 + `.bak`）。插件后续新增权限会再次确认；移除权限不会自动回收历史授权。
 
-插件在沙箱中运行：
+插件在独立 Node 子进程中运行：
 
-- 未授权文件/网络/数据库/密钥访问会被拒绝并写审计
+- 通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的未授权访问会被拒绝并写审计；`db` / `llm` 权限仍是清单预留，尚无运行时 API
+- 子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；请只安装可信插件
 - UI 只允许声明式插槽与 token，不执行第三方组件代码
 - 插件崩溃后立即回收贡献点，不自动重启，由插件台手动重载
 
