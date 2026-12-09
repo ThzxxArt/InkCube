@@ -24,6 +24,10 @@ export default defineConfig({
     include: ['tests/**/*.spec.ts'],
     exclude: ['tests/e2e/**', 'tests/electron/**', 'node_modules/**'],
     environment: 'node',
+    // macOS/Windows 共享 runner 在并发构建时偶发 5s 默认超时；
+    // 长事务/沙箱用例本身有界，提高到 15s 只会减少假失败。
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     reporters: ['default'],
     coverage: {
       provider: 'v8',

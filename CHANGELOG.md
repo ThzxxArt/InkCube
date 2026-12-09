@@ -8,6 +8,7 @@
 
 - **插件权限启动复核**：已安装插件启动装载时对比 `plugin.yaml` 权限 key 与 `plugin-approvals.json`；新增/提升 `fs.write`、`net` 等权限会拒绝装载、写入 `plugin-audit.jsonl` 并提示重新安装授权，堵住本地改清单重启即生效的路径。
 - **夜航豁免共享入口**：`WorkspaceService.applyGateExemptions()` 公开，夜航 P0–P9 与人工 `submitStage` 使用同一套单条豁免语义。
+- **CI 超时稳定性**：Vitest `testTimeout` / `hookTimeout` 提升到 15s，避免 macOS/Windows 共享 runner 在并发构建时把 2–5s 的长事务/沙箱用例误判为超时。
 
 ### Fixed
 
