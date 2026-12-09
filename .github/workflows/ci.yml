@@ -683,7 +683,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name '*.zip' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp -v {} dist/ \;
+          find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp -v {} dist/ \;
           ls -lh dist
           test -n "$(find dist -maxdepth 1 -type f -print -quit)"
           test -n "$(find dist -maxdepth 1 -name 'latest*.yml' -print -quit)"
