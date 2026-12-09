@@ -76,6 +76,7 @@ const nightRun = z.object({
   budgetCents: z.number().int().min(1).max(100_000_000),
   minScore: z.number().int().min(90).max(140),
   autoRevise: z.boolean(),
+  maxReviseRounds: z.number().int().min(0).max(5).optional(),
   onError: z.enum(['pause', 'skip']),
   drafterModel: optionalText,
   reviewerModel: optionalText,

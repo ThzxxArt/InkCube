@@ -1,10 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { WorkspaceService, createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
-import { openDatabase } from '@inkcube/store'
+import {
+  WorkspaceService,
+  createProjectBundle,
+  restoreProjectBundle,
+  type ProjectBundleManifest,
+} from '@inkcube/engine'
+import { openDatabase, type InkDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
 const input = (root: string) => ({
@@ -91,6 +97,71 @@ describe('project bundle', () => {
     }
   })
 
+  it('大项目多文件 + 4MB 二进制走 staging/流式打包并可完整恢复', async () => {
+    const { base, root, service } = setup()
+    try {
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      const big = randomBytes(4 * 1024 * 1024)
+      writeFileSync(join(root, 'outline/big.bin'), big)
+      for (let index = 0; index < 120; index += 1) {
+        writeFileSync(join(root, 'outline', `f-${index}.txt`), `file-${index}\n`, 'utf8')
+      }
+      const bundle = join(base, 'large.inkproject')
+      const manifest = await createProjectBundle(root, bundle)
+      expect(manifest.files?.length).toBeGreaterThanOrEqual(121)
+      const bigFile = manifest.files?.find((file) => file.path === 'outline/big.bin')
+      expect(bigFile).toMatchObject({ size: big.byteLength })
+
+      const restoredRoot = join(base, 'large-restored')
+      await restoreProjectBundle(bundle, restoredRoot)
+      expect(readFileSync(join(restoredRoot, 'outline/big.bin')).equals(big)).toBe(true)
+      expect(readFileSync(join(restoredRoot, 'outline/f-119.txt'), 'utf8')).toBe('file-119\n')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('空 content_hash 章 / .tmp / symlink 不进入 bundle', async () => {
+    const { base, root, service } = setup()
+    try {
+      const projectId = service.open(root).id
+      const database = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)?.database.db
+      database
+        ?.prepare(
+          `INSERT INTO chapter
+           (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, 2, '空章', 'idle', 0, NULL, NULL, NULL)`,
+        )
+        .run(projectId)
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      writeFileSync(join(root, 'outline/ignored.tmp'), 'x', 'utf8')
+      if (process.platform !== 'win32') {
+        writeFileSync(join(root, 'outline/target.txt'), 'target', 'utf8')
+        symlinkSync('target.txt', join(root, 'outline/link.txt'))
+      }
+      const manifest = await createProjectBundle(root, join(base, 'skip.inkproject'))
+      expect(manifest.files?.some((file) => file.path === 'chapters/chapter-002.md')).toBe(false)
+      expect(manifest.files?.some((file) => file.path === 'outline/ignored.tmp')).toBe(false)
+      expect(manifest.files?.some((file) => file.path === 'outline/link.txt')).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章节文件缺失时拒绝打包', async () => {
+    const { base, root, service } = setup()
+    try {
+      rmSync(join(root, 'chapters/chapter-001.md'))
+      await expect(createProjectBundle(root, join(base, 'missing.inkproject'))).rejects.toThrow(
+        InkError,
+      )
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('全量快照：篡改文件/数据库/新增未登记文件都拒绝', async () => {
     const { base, root, service } = setup()
     try {
@@ -121,6 +192,48 @@ describe('project bundle', () => {
         zip.file('extra.txt', 'x')
       })
       await expect(restoreProjectBundle(extra, join(base, 'extra-out'))).rejects.toThrow(InkError)
+
+      const rewriteManifest = async (
+        name: string,
+        mutate: (manifest: ProjectBundleManifest) => void,
+      ): Promise<string> => {
+        const zip = await JSZip.loadAsync(readFileSync(bundle))
+        const manifest = JSON.parse(
+          await zip.file('manifest.json')!.async('string'),
+        ) as ProjectBundleManifest
+        mutate(manifest)
+        zip.file('manifest.json', JSON.stringify(manifest))
+        const path = join(base, name)
+        writeFileSync(path, await zip.generateAsync({ type: 'nodebuffer' }))
+        return path
+      }
+      const noDatabaseHash = await rewriteManifest('no-db-hash.inkproject', (manifest) => {
+        delete manifest.databaseHash
+      })
+      await expect(
+        restoreProjectBundle(noDatabaseHash, join(base, 'no-db-hash-out')),
+      ).rejects.toThrow(InkError)
+
+      const missingFile = await rewriteManifest('missing-file.inkproject', (manifest) => {
+        manifest.files?.push({ path: 'missing.txt', hash: '0'.repeat(64), size: 1 })
+      })
+      await expect(
+        restoreProjectBundle(missingFile, join(base, 'missing-file-out')),
+      ).rejects.toThrow(InkError)
+
+      const badSize = await rewriteManifest('bad-size.inkproject', (manifest) => {
+        manifest.files![0]!.size += 1
+      })
+      await expect(restoreProjectBundle(badSize, join(base, 'bad-size-out'))).rejects.toThrow(
+        InkError,
+      )
+
+      const malformed = await rewriteManifest('malformed.inkproject', (manifest) => {
+        manifest.files!.push({} as never)
+      })
+      await expect(restoreProjectBundle(malformed, join(base, 'malformed-out'))).rejects.toThrow(
+        InkError,
+      )
     } finally {
       service.closeAll()
     }

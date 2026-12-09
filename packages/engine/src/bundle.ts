@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   copyFileSync,
+  createReadStream,
+  createWriteStream,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import JSZip from 'jszip'
 import { InkError } from '@inkcube/contract'
 import type { ProjectSummary } from '@inkcube/contract'
@@ -46,33 +49,37 @@ export async function createProjectBundle(
   const root = resolve(rootPathInput)
   const summary = new ProjectService().summary(root)
   const databasePath = join(root, 'inkcube.db')
-  const snapshot = join(root, '.staging', `bundle-${randomUUID()}.db`)
-  mkdirSync(dirname(snapshot), { recursive: true })
+  const bundleRoot = join(root, '.staging', `bundle-${randomUUID()}`)
+  const filesDir = join(bundleRoot, 'files')
+  const snapshot = join(bundleRoot, 'inkcube.db')
+  mkdirSync(filesDir, { recursive: true })
   try {
-    // 先一次性捕获所有发布文件，后续只使用这份 buffer，避免 zip 阶段再读到新内容。
-    const files = captureFiles(root)
+    // 先把所有发布文件流式复制到 staging；hash 与 size 是对 staging 字节计算的，
+    // 后续 zip 只读 staging，内存占用与项目大小解耦。
+    const files = await stageFiles(root, filesDir)
     const database = openDatabase({ path: databasePath })
     try {
       await database.db.backup(snapshot)
     } finally {
       database.close()
     }
-    const databaseBuffer = readFileSync(snapshot)
+    const databaseHash = await sha256File(snapshot)
 
-    // 快照 DB 与文件必须同一版本：逐章校验 content_hash，并锁定同一次读到的 buffer。
+    // 快照 DB 与 staging 文件必须同一版本：逐章校验 content_hash。
     const snapshotDb = openDatabase({ path: snapshot })
     try {
       const rows = snapshotDb.db
         .prepare('SELECT no, content_hash FROM chapter WHERE project_id = ?')
         .all(summary.id) as Array<{ no: number; content_hash: string | null }>
+      const hashes = new Map(files.map((file) => [file.path, file.hash]))
       for (const row of rows) {
         if (!row.content_hash) continue
         const file = `chapters/chapter-${String(row.no).padStart(3, '0')}.md`
-        const buffer = files.get(file)
-        if (!buffer) {
+        const digest = hashes.get(file)
+        if (!digest) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文文件缺失：${file}`)
         }
-        if (sha256(buffer) !== row.content_hash) {
+        if (digest !== row.content_hash) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `打包时正文与数据库快照不一致：${file}`)
         }
       }
@@ -80,8 +87,6 @@ export async function createProjectBundle(
       snapshotDb.close()
     }
 
-    const entries = [...files.entries()].sort(([left], [right]) => left.localeCompare(right))
-    const zip = new JSZip()
     const manifest: ProjectBundleManifest = {
       format: 'inkcube/inkproject@1',
       createdAt: new Date().toISOString(),
@@ -96,22 +101,24 @@ export async function createProjectBundle(
         averageScore: summary.averageScore,
         updatedAt: summary.updatedAt,
       },
-      databaseHash: sha256(databaseBuffer),
-      files: entries.map(([path, buffer]) => ({
-        path,
-        hash: sha256(buffer),
-        size: buffer.byteLength,
-      })),
+      databaseHash,
+      files,
     }
+    const zip = new JSZip()
     zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
-    zip.file('inkcube.db', databaseBuffer)
-    for (const [path, buffer] of entries) zip.file(path, buffer)
-    const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+    zip.file('inkcube.db', createReadStream(snapshot))
+    for (const file of files) {
+      zip.file(file.path, createReadStream(join(filesDir, file.path)))
+    }
+
     const target = resolve(outputPath)
     mkdirSync(dirname(target), { recursive: true })
     const temporary = `${target}.${randomUUID()}.tmp`
     try {
-      writeFileSync(temporary, buffer)
+      await pipeline(
+        zip.generateNodeStream({ streamFiles: true, compression: 'DEFLATE' }),
+        createWriteStream(temporary),
+      )
       try {
         renameSync(temporary, target)
       } catch {
@@ -123,7 +130,7 @@ export async function createProjectBundle(
     }
     return manifest
   } finally {
-    rmSync(snapshot, { force: true })
+    rmSync(bundleRoot, { recursive: true, force: true })
   }
 }
 
@@ -142,6 +149,7 @@ export async function restoreProjectBundle(
   if (existsSync(target) && readdirSync(target).length > 0) {
     throw new InkError('INK_PROJECT_EXISTS', `目标目录非空：${target}`)
   }
+  // JSZip 的 loadAsync 不接受流；整包只在这里读一次，逐文件解压/校验仍是流式的。
   const zip = await JSZip.loadAsync(readFileSync(bundlePath))
   const manifestText = await zip.file('manifest.json')?.async('string')
   if (!manifestText) throw new InkError('INK_SCHEMA_FIELD_MISSING', '包缺少 manifest.json')
@@ -162,16 +170,24 @@ export async function restoreProjectBundle(
   const staging = join(dirname(target), `.${randomUUID()}.restore`)
   mkdirSync(staging, { recursive: true })
   try {
-    for (const [name, entry] of Object.entries(zip.files)) {
-      if (entry.dir || name === 'manifest.json') continue
-      normalizeEntry(name)
-    }
+    // 解压同时计算 hash/size；不在内存里保留整包或整文件。
+    const extracted = new Map<string, { hash: string; size: number }>()
     for (const [name, entry] of Object.entries(zip.files)) {
       if (entry.dir || name === 'manifest.json') continue
       const safe = normalizeEntry(name)
       const path = join(staging, safe)
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, await entry.async('nodebuffer'))
+      const hash = createHash('sha256')
+      let size = 0
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          hash.update(chunk)
+          size += chunk.length
+          callback(null, chunk)
+        },
+      })
+      await pipeline(entry.nodeStream(), meter, createWriteStream(path))
+      extracted.set(safe, { hash: hash.digest('hex'), size })
     }
 
     // 新包逐文件校验；老包没有 files/databaseHash 时保持兼容。
@@ -185,31 +201,27 @@ export async function restoreProjectBundle(
           throw new InkError('INK_SCHEMA_PARSE_FAILED', 'manifest.files 条目非法')
         }
         const safe = normalizeEntry(file.path)
-        const path = join(staging, safe)
-        if (!existsSync(path)) {
+        const actual = extracted.get(safe)
+        if (!actual) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件缺失：${safe}`)
         }
-        const buffer = readFileSync(path)
-        if (sha256(buffer) !== file.hash) {
+        if (actual.hash !== file.hash) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件 hash 不一致：${safe}`)
         }
-        if (typeof file.size === 'number' && buffer.byteLength !== file.size) {
+        if (typeof file.size === 'number' && actual.size !== file.size) {
           throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', `包内文件大小不一致：${safe}`)
         }
         expectedFiles.add(safe)
       }
     }
     if (manifest.databaseHash) {
-      const databasePath = join(staging, 'inkcube.db')
-      const actual = existsSync(databasePath) ? sha256(readFileSync(databasePath)) : 'missing'
+      const actual = extracted.get('inkcube.db')?.hash
       if (actual !== manifest.databaseHash) {
         throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '包内数据库 hash 不一致')
       }
     }
     if (Array.isArray(manifest.files)) {
-      for (const [name, entry] of Object.entries(zip.files)) {
-        if (entry.dir || name === 'manifest.json') continue
-        const safe = normalizeEntry(name)
+      for (const safe of extracted.keys()) {
         if (safe === 'inkcube.db') continue
         if (!expectedFiles.has(safe)) {
           throw new InkError('INK_SCHEMA_FIELD_MISSING', `包内存在未登记文件：${safe}`)
@@ -289,9 +301,9 @@ function reassignRestoredProject(
   }
 }
 
-function captureFiles(root: string): Map<string, Buffer> {
-  const files = new Map<string, Buffer>()
-  const visit = (directory: string, isRoot: boolean): void => {
+async function stageFiles(root: string, filesDir: string): Promise<ProjectBundleFile[]> {
+  const files: ProjectBundleFile[] = []
+  const visit = async (directory: string, isRoot: boolean): Promise<void> => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue
       if (EXCLUDED.has(entry.name)) continue
@@ -305,24 +317,40 @@ function captureFiles(root: string): Map<string, Buffer> {
       }
       const full = join(directory, entry.name)
       if (entry.isDirectory()) {
-        visit(full, false)
+        await visit(full, false)
         continue
       }
       if (!entry.isFile()) continue
       const path = relative(root, full).split(sep).join('/')
+      const target = join(filesDir, path)
+      mkdirSync(dirname(target), { recursive: true })
+      const hash = createHash('sha256')
+      let size = 0
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          hash.update(chunk)
+          size += chunk.length
+          callback(null, chunk)
+        },
+      })
       try {
-        files.set(path, readFileSync(full))
+        await pipeline(createReadStream(full), meter, createWriteStream(target))
       } catch (error) {
         throw new InkError('INK_SCHEMA_PARSE_FAILED', `打包时无法读取文件：${path}`, error)
       }
+      files.push({ path, hash: hash.digest('hex'), size })
     }
   }
-  visit(root, true)
-  return files
+  await visit(root, true)
+  return files.sort((left, right) => left.path.localeCompare(right.path))
 }
 
-function sha256(value: Buffer): string {
-  return createHash('sha256').update(value).digest('hex')
+async function sha256File(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer)
+  }
+  return hash.digest('hex')
 }
 
 function normalizeEntry(name: string): string {

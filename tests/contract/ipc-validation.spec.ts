@@ -37,6 +37,19 @@ describe('IPC 参数校验', () => {
       validateIpcArgs(IPC_CHANNELS.pipelineSubmit, [projectId, 'P4', { chapterNo: 1 }, 'idem-1']),
     ).not.toThrow()
     expect(() =>
+      validateIpcArgs(IPC_CHANNELS.nightRunStart, [
+        projectId,
+        {
+          chapters: 2,
+          budgetCents: 3000,
+          minScore: 90,
+          autoRevise: true,
+          maxReviseRounds: 2,
+          onError: 'pause',
+        },
+      ]),
+    ).not.toThrow()
+    expect(() =>
       validateIpcArgs(IPC_CHANNELS.settingsSave, [
         {
           theme: 'dark',

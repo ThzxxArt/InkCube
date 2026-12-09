@@ -6,6 +6,28 @@
 
 （暂无）
 
+## [0.1.25] - 2026-12-09
+
+### Added
+
+- **真实 2 章夜航回归**：`tests/electron/real-nightrun.spec.ts` 用真实 `deepseek-flash` 连续跑 2 章，校验 two done、成本、质量台、trace 与章节正文；无 `DEEPSEEK_API_KEY` 时自动 skip。
+- **异常中断恢复回归**：确定性 pipeline 测试覆盖“第 1 章归档 → 第 2 章 P3 协作式中止 → `nextChapterNo` 回到 2 → 重跑只补第 2 章”。
+- **bundle 流式打包**：`createProjectBundle` 改为项目 `.staging` 磁盘 staging；文件用流复制并同步计算 hash/size，zip 用 `JSZip.generateNodeStream` 流式写出，不再把整项目文件读进内存。
+- **bundle 流式恢复**：每个 zip entry 用 `nodeStream` 解压并同步计算 hash/size，再按 manifest 校验；`inkcube.db` 校验 `databaseHash`。
+- **大项目回归**：121 个文件 + 4MB 二进制 bundle/restore 往返通过。
+
+### Fixed
+
+- **`nightRunStart` IPC 丢字段**：`maxReviseRounds` 补进严格 schema，不再被 strip 后回退到应用默认值。
+- **bundle 内存放大**：打包阶段不再 `captureFiles` 全量 Buffer；恢复阶段不再 `readFileSync` 每个文件二次校验。
+- **恢复校验覆盖**：新增缺文件、大小不一致、manifest 条目非法、`files` 缺 `databaseHash` 等拒绝路径。
+
+### Tests
+
+- 夜航连续 2 章、异常中断续跑、bundle 大项目/多文件、manifest 篡改路径全部覆盖。
+- 测试基线：**670 个 Vitest / 80 文件**；覆盖率语句 95.49% / 分支 89.38% / 函数 97.37% / 行 96.76%；Chromium E2E 68 个；真实 Electron 4 个 + 2 个真实模型 opt-in（无 key 跳过）。
+- 真实 `deepseek-flash` 夜航：第 1/2 章均 done，得分 108 / 116，成本 52 分，38 次模型调用。
+
 ## [0.1.24] - 2026-12-09
 
 ### Added

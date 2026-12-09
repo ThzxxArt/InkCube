@@ -5,6 +5,7 @@ import { InkError } from '@inkcube/contract'
 import { countChars, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
   NightChapterPipeline,
+  NightRunService,
   WorkspaceService,
   parseReview,
   sanitizeGeneratedMarkdown,
@@ -254,6 +255,90 @@ describe('night chapter pipeline', () => {
       expect(service.readChapter(root, 1).text.length).toBeGreaterThan(100)
       expect(service.readReview(root, 1)).toBeNull()
       expect(events.some((event) => event.stage === 'P4')).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('夜航连续跑完 2 章，报告与章节状态一致', async () => {
+    const { service, root, project } = setup()
+    try {
+      const cost = service.costService(
+        root,
+        { projectCents: 3000, chapterCents: 3000, dayCents: 3000 },
+        false,
+      )
+      const night = new NightRunService(cost)
+      const pipeline = new NightChapterPipeline(service)
+      const report = await night.run(
+        {
+          chapters: 2,
+          startChapter: 1,
+          budgetCents: 3000,
+          minScore: 90,
+          autoRevise: false,
+          onError: 'pause',
+        },
+        async (chapterNo, attempt) =>
+          pipeline.run(
+            root,
+            { project, chapterNo, attempt, model: fakeModel() },
+            service.projectSettings(root),
+          ),
+      )
+      expect(report.completed).toBe(2)
+      expect(report.skipped).toBe(0)
+      expect(report.paused).toBe(false)
+      expect(report.records.map((record) => record.chapterNo)).toEqual([1, 2])
+      expect(report.records.every((record) => record.status === 'done')).toBe(true)
+      expect(report.costCents).toBeGreaterThan(0)
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(service.readChapter(root, 2).status).toBe('done')
+      expect(service.nextChapterNo(root)).toBe(3)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章节中断后 nextChapterNo 回到未完成章，重跑不重复前一章', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      const first = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(first.archived).toBe(true)
+      const firstText = service.readChapter(root, 1).text
+      let stop = false
+      const interrupted = pipeline.run(
+        root,
+        {
+          project,
+          chapterNo: 2,
+          attempt: 1,
+          model: fakeModel(),
+          shouldStop: () => stop,
+          onStage: (event) => {
+            if (event.stage === 'P3' && event.status === 'passed') stop = true
+          },
+        },
+        service.projectSettings(root),
+      )
+      await expect(interrupted).rejects.toMatchObject({ code: 'INK_RUN_CANCELLED' })
+      expect(service.nextChapterNo(root)).toBe(2)
+      expect(service.readChapter(root, 1).text).toBe(firstText)
+
+      const resumed = await pipeline.run(
+        root,
+        { project, chapterNo: 2, attempt: 1, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(resumed.archived).toBe(true)
+      expect(service.readChapter(root, 2).status).toBe('done')
+      expect(service.nextChapterNo(root)).toBe(3)
+      expect(service.readChapter(root, 3).text).toBe('')
     } finally {
       service.closeAll()
     }
