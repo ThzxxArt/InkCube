@@ -281,6 +281,15 @@ jobs:
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/appimage-smoke.png" \
             "$APPIMAGE" --appimage-extract-and-run --no-sandbox --disable-gpu
           test -s test-results/appimage-smoke.png
+          BUNDLE_USER_DATA=$(mktemp -d)
+          BUNDLE_RESULT="$PWD/test-results/appimage-bundle.json"
+          timeout 120s xvfb-run -a env \
+            INKCUBE_USER_DATA="$BUNDLE_USER_DATA" \
+            INKCUBE_DISABLE_SAFE_STORAGE=1 \
+            INKCUBE_SMOKE_BUNDLE=1 \
+            INKCUBE_SMOKE_BUNDLE_RESULT="$BUNDLE_RESULT" \
+            "$APPIMAGE" --appimage-extract-and-run --no-sandbox --disable-gpu
+          node scripts/assert-bundle-smoke.mjs "$BUNDLE_RESULT"
 
       - name: deb install, launch and uninstall
         run: |
@@ -304,6 +313,15 @@ jobs:
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/deb-smoke.png" \
             "$BIN" --no-sandbox --disable-gpu
           test -s test-results/deb-smoke.png
+          BUNDLE_USER_DATA=$(mktemp -d)
+          BUNDLE_RESULT="$PWD/test-results/deb-bundle.json"
+          timeout 120s xvfb-run -a env \
+            INKCUBE_USER_DATA="$BUNDLE_USER_DATA" \
+            INKCUBE_DISABLE_SAFE_STORAGE=1 \
+            INKCUBE_SMOKE_BUNDLE=1 \
+            INKCUBE_SMOKE_BUNDLE_RESULT="$BUNDLE_RESULT" \
+            "$BIN" --no-sandbox --disable-gpu
+          node scripts/assert-bundle-smoke.mjs "$BUNDLE_RESULT"
           sudo dpkg --purge "$PKG"
           if dpkg -s "$PKG" >/dev/null 2>&1; then
             echo "deb package still installed after removal" >&2
@@ -318,6 +336,8 @@ jobs:
           path: |
             test-results/appimage-smoke.png
             test-results/deb-smoke.png
+            test-results/appimage-bundle.json
+            test-results/deb-bundle.json
           if-no-files-found: ignore
 
   installer-smoke-macos:
@@ -407,6 +427,29 @@ jobs:
             process.exit(result.status ?? 1);
           ' "$USER_DATA" "$PWD/test-results/macos-smoke.png" "$BIN"
           test -s test-results/macos-smoke.png
+          BUNDLE_USER_DATA=$(mktemp -d)
+          node --input-type=commonjs -e '
+            const { spawnSync } = require("node:child_process");
+            const [userData, resultPath, bin] = process.argv.slice(1);
+            const env = {
+              ...process.env,
+              INKCUBE_USER_DATA: userData,
+              INKCUBE_DISABLE_SAFE_STORAGE: "1",
+              INKCUBE_SMOKE_BUNDLE: "1",
+              INKCUBE_SMOKE_BUNDLE_RESULT: resultPath,
+            };
+            const result = spawnSync(bin, ["--disable-gpu"], {
+              env,
+              timeout: 120_000,
+              stdio: "inherit",
+            });
+            if (result.error) {
+              console.error(result.error);
+              process.exit(1);
+            }
+            process.exit(result.status ?? 1);
+          ' "$BUNDLE_USER_DATA" "$PWD/test-results/macos-bundle.json" "$BIN"
+          node scripts/assert-bundle-smoke.mjs "$PWD/test-results/macos-bundle.json"
           sudo rm -rf /Applications/InkCube.app
           test ! -e /Applications/InkCube.app
 
@@ -415,7 +458,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: installer-smoke-macos
-          path: test-results/macos-smoke.png
+          path: |
+            test-results/macos-smoke.png
+            test-results/macos-bundle.json
           if-no-files-found: ignore
 
   installer-smoke-windows:
@@ -491,6 +536,23 @@ jobs:
           if ($launch.ExitCode -ne 0) { throw "installed app exit $($launch.ExitCode)" }
           if (-not (Test-Path $screenshot)) { throw 'installed app did not write screenshot' }
 
+          $bundleUserData = Join-Path $env:RUNNER_TEMP 'inkcube-bundle-userdata'
+          $bundleResult = Join-Path $PWD 'test-results/windows-bundle.json'
+          Remove-Item Env:INKCUBE_SMOKE_SCREENSHOT -ErrorAction SilentlyContinue
+          $env:INKCUBE_USER_DATA = $bundleUserData
+          $env:INKCUBE_DISABLE_SAFE_STORAGE = '1'
+          $env:INKCUBE_SMOKE_BUNDLE = '1'
+          $env:INKCUBE_SMOKE_BUNDLE_RESULT = $bundleResult
+          $bundleLaunch = Start-Process -FilePath $app.FullName -ArgumentList '--disable-gpu' -PassThru
+          if (-not $bundleLaunch.WaitForExit(120000)) {
+            $bundleLaunch.Kill()
+            throw 'installed app bundle smoke did not exit within 120s'
+          }
+          if ($bundleLaunch.ExitCode -ne 0) {
+            throw "installed app bundle smoke exit $($bundleLaunch.ExitCode)"
+          }
+          node scripts/assert-bundle-smoke.mjs $bundleResult
+
           $installDir = $app.Directory.FullName
           $uninstaller = Get-ChildItem $installDir -Filter 'Uninstall*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'uninstaller not found' }
@@ -504,7 +566,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: installer-smoke-windows
-          path: test-results/windows-smoke.png
+          path: |
+            test-results/windows-smoke.png
+            test-results/windows-bundle.json
           if-no-files-found: ignore
 
   visual:

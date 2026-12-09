@@ -156,7 +156,7 @@ test('真实 DeepSeek 夜航：连续 3 章生成与归档', async () => {
   }
 })
 
-test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async () => {
+test('真实 DeepSeek 夜航：中断第 3 章后从未完成章续跑', async () => {
   test.setTimeout(40 * 60_000)
   const userData = mkdtempSync(join(tmpdir(), 'inkcube-nightrun-resume-'))
   const rootPath = join(userData, 'book')
@@ -170,7 +170,7 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
           genre: '悬疑',
           platform: 'fanqie',
           stylePack: 'cold-suspense',
-          totalChapters: 2,
+          totalChapters: 3,
           wordsMin: 700,
           wordsMax: 1000,
           budgetCents: 5000,
@@ -181,7 +181,7 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
 
         let requested = false
         const unsubscribe = ink.nightRun.onProgress((message) => {
-          if (!requested && message.includes('第 2 章：生成初稿')) {
+          if (!requested && message.includes('第 3 章：生成初稿')) {
             requested = true
             void ink.run.cancel(`nightrun:${project.id}`)
           }
@@ -189,24 +189,24 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
         let firstReport: Awaited<ReturnType<InkBridge['nightRun']['start']>>
         try {
           firstReport = await ink.nightRun.start(project.id, {
-            chapters: 2,
+            chapters: 3,
             budgetCents: 3000,
             minScore: 90,
-            autoRevise: false,
-            maxReviseRounds: 0,
+            autoRevise: true,
+            maxReviseRounds: 2,
             onError: 'pause',
           })
         } finally {
           unsubscribe()
         }
         const afterInterrupt = await Promise.all(
-          [1, 2].map(async (chapterNo) => ({
+          [1, 2, 3].map(async (chapterNo) => ({
             chapterNo,
             status: await ink.pipeline.status(project.id, chapterNo),
             chapter: await ink.chapter.read(project.id, chapterNo),
           })),
         )
-        const firstChapterBefore = afterInterrupt[0]!.chapter.text
+        const chaptersBefore = afterInterrupt.map((entry) => entry.chapter.text)
 
         const secondReport = await ink.nightRun.start(project.id, {
           chapters: 1,
@@ -217,7 +217,7 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
           onError: 'pause',
         })
         const final = await Promise.all(
-          [1, 2].map(async (chapterNo) => ({
+          [1, 2, 3].map(async (chapterNo) => ({
             chapterNo,
             status: await ink.pipeline.status(project.id, chapterNo),
             chapter: await ink.chapter.read(project.id, chapterNo),
@@ -226,10 +226,11 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
         const quality = await ink.quality.list(project.id)
         const cost = await ink.cost.summary(project.id)
         return {
+          requested,
           firstReport,
           secondReport,
           afterInterrupt,
-          firstChapterBefore,
+          chaptersBefore,
           final,
           quality,
           cost,
@@ -241,6 +242,7 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
     console.warn(
       '[real-nightrun-resume]',
       JSON.stringify({
+        requested: result.requested,
         interrupted: {
           completed: result.firstReport.completed,
           paused: result.firstReport.paused,
@@ -269,23 +271,28 @@ test('真实 DeepSeek 夜航：中断第 2 章后从未完成章续跑', async (
       }),
     )
 
-    expect(result.firstReport.completed).toBe(1)
+    expect(result.requested).toBe(true)
+    expect(result.firstReport.completed).toBe(2)
     expect(result.firstReport.paused).toBe(true)
-    expect(result.firstReport.records.map((record) => record.chapterNo)).toEqual([1, 2])
+    expect(result.firstReport.records.map((record) => record.chapterNo)).toEqual([1, 2, 3])
     expect(result.firstReport.records[0]?.status).toBe('done')
-    expect(result.firstReport.records[1]?.status).toBe('paused')
-    expect(result.firstReport.records[1]?.costCents).toBeGreaterThan(0)
+    expect(result.firstReport.records[1]?.status).toBe('done')
+    expect(result.firstReport.records[2]?.status).toBe('paused')
+    expect(result.firstReport.records[2]?.costCents).toBeGreaterThan(0)
     expect(result.afterInterrupt[0]?.chapter.status).toBe('done')
-    expect(result.afterInterrupt[1]?.chapter.status).not.toBe('done')
+    expect(result.afterInterrupt[1]?.chapter.status).toBe('done')
+    expect(result.afterInterrupt[2]?.chapter.status).not.toBe('done')
 
     expect(result.secondReport.completed).toBe(1)
     expect(result.secondReport.paused).toBe(false)
-    expect(result.secondReport.records[0]?.chapterNo).toBe(2)
-    expect(result.final[0]?.chapter.text).toBe(result.firstChapterBefore)
+    expect(result.secondReport.records[0]?.chapterNo).toBe(3)
+    expect(result.final[0]?.chapter.text).toBe(result.chaptersBefore[0])
+    expect(result.final[1]?.chapter.text).toBe(result.chaptersBefore[1])
     expect(result.final[0]?.chapter.status).toBe('done')
     expect(result.final[1]?.chapter.status).toBe('done')
-    expect(result.final[1]?.chapter.text.trim().length).toBeGreaterThan(0)
-    expect(result.quality.filter((row) => row.status === 'done')).toHaveLength(2)
+    expect(result.final[2]?.chapter.status).toBe('done')
+    expect(result.final[2]?.chapter.text.trim().length).toBeGreaterThan(0)
+    expect(result.quality.filter((row) => row.status === 'done')).toHaveLength(3)
     expect(result.cost.projectCents).toBeGreaterThan(0)
   } finally {
     await app.close().catch(() => undefined)

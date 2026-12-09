@@ -6,6 +6,26 @@
 
 （暂无）
 
+## [0.1.27] - 2026-12-09
+
+### Added
+
+- **安装态 bundle/restore 冒烟**：主进程新增 `INKCUBE_SMOKE_BUNDLE` / `INKCUBE_SMOKE_BUNDLE_RESULT` 钩子；CI 在 Linux AppImage/deb、macOS DMG、Windows NSIS 安装后真实创建项目、导出 `.inkproject`、用 unzipper 流式恢复并校验正文与 manifest。
+- **真实 3 章中断夜航**：`deepseek-flash` 连续跑 3 章，第 3 章初稿时取消；前两章 114 / 108.5 分 done，第 3 章 paused 且已花 3 分被结算；再次启动 `nextChapterNo=3`，第 3 章 116 分 done，前两章正文不变，总成本 101 分。
+- **真实 3 章连续夜航**：v0.1.26 回归 121.5 / 109 / 115.5 分、107 分、56 runs。
+
+### Fixed
+
+- **README 发行版描述滞后**：顶部“正式发行版”从 v0.1.22 更新为 v0.1.27。
+- **README 测试与质量历史堆积**：移除 v0.1.19–v0.1.26 的重复版本块，只保留最新 v0.1.27。
+- **安装态 unzipper 运行时**：通过打包后 AppImage / deb（本地额外验证 `electron-builder --dir`）真实 bundle/restore 冒烟，防止依赖未随安装包分发。
+
+### Tests
+
+- 测试基线：**670 个 Vitest / 80 文件**；覆盖率语句 95.45% / 分支 89.35% / 函数 97.37% / 行 96.76%；Chromium E2E 68 个；真实 Electron 4 个 + 3 个真实模型 opt-in（无 key 跳过）。
+- 真实 3 章中断夜航：章 1 114 分、章 2 108.5 分、章 3 中断花 3 分后续跑 116 分，总成本 101 分。
+- 真实 3 章连续夜航：121.5 / 109 / 115.5 分，107 分，56 runs。
+
 ## [0.1.26] - 2026-12-09
 
 ### Added

@@ -581,6 +581,65 @@ function smokeLog(message: string): void {
   }
 }
 
+/**
+ * 安装态 bundle/restore 冒烟：在打包后的主进程里真实创建项目、导出 .inkproject、
+ * 再用 unzipper 流式恢复并读取正文。CI 安装包脚本设置 INKCUBE_SMOKE_BUNDLE=1 触发。
+ */
+async function runBundleSmoke(): Promise<void> {
+  const resultPath = process.env['INKCUBE_SMOKE_BUNDLE_RESULT']
+  const root = join(app.getPath('userData'), 'smoke-bundle')
+  const source = join(root, 'source')
+  const restored = join(root, 'restored')
+  const bundle = join(root, 'smoke.inkproject')
+  const writeResult = (result: Record<string, unknown>): void => {
+    if (!resultPath) return
+    mkdirSync(dirname(resultPath), { recursive: true })
+    writeFileSync(resultPath, JSON.stringify(result, null, 2), 'utf8')
+  }
+  try {
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(root, { recursive: true })
+    workspace.create({
+      title: '安装态打包回归',
+      genre: '悬疑',
+      platform: 'fanqie',
+      stylePack: 'cold-suspense',
+      totalChapters: 2,
+      wordsMin: 10,
+      wordsMax: 2000,
+      budgetCents: 100,
+      rootPath: source,
+    })
+    workspace.confirmStyle(source)
+    workspace.saveDraft(source, 1, '# 第1章 安装态\n\n打包恢复正文。')
+    const manifest = await createProjectBundle(source, bundle)
+    const summary = await restoreProjectBundle(bundle, restored)
+    workspace.open(restored)
+    const chapter = workspace.readChapter(restored, 1)
+    const ok =
+      summary.title === '安装态打包回归' &&
+      chapter.text.includes('打包恢复正文') &&
+      Array.isArray(manifest.files) &&
+      manifest.files.length > 0 &&
+      Boolean(manifest.databaseHash)
+    const result = {
+      ok,
+      title: summary.title,
+      chapter: chapter.text.slice(0, 120),
+      files: manifest.files?.length ?? 0,
+      databaseHash: manifest.databaseHash ?? null,
+    }
+    writeResult(result)
+    smokeLog(`bundle smoke: ${ok ? 'ok' : 'failed'}`)
+    app.exit(ok ? 0 : 1)
+  } catch (error) {
+    const result = { ok: false, error: error instanceof Error ? error.message : String(error) }
+    writeResult(result)
+    smokeLog(`bundle smoke failed: ${result.error}`)
+    app.exit(1)
+  }
+}
+
 smokeLog('main module loaded')
 process.on('uncaughtException', (error) => smokeLog(`uncaught: ${error.stack ?? error}`))
 process.on('unhandledRejection', (error) => smokeLog(`unhandled: ${String(error)}`))
@@ -4297,6 +4356,10 @@ app
     const recovery = workspace.recoverAll()
     const partial = recovery.filter((item) => item.needsHumanReview)
     if (partial.length > 0) smokeLog(`recovery needs review: ${partial.length}`)
+    if (process.env['INKCUBE_SMOKE_BUNDLE'] === '1') {
+      await runBundleSmoke()
+      return
+    }
     for (const project of workspace.list()) {
       try {
         const backup = workspace.backupIfDue(
