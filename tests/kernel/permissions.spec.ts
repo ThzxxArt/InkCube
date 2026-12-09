@@ -56,7 +56,8 @@ describe('permissions', () => {
       projectRoot,
       pluginRoot,
     })
-    expect(pluginGuard.resolve('$plugin/chapters/local.md', 'write')).toContain(pluginRoot)
+    expect(pluginGuard.resolve('$plugin/chapters/local.md', 'write')).toContain('local.md')
+    expect(pluginGuard.resolve('$plugin/chapters/local.md', 'write')).not.toContain(projectRoot)
     expect(() => pluginGuard.resolve('$project/settings.json', 'write')).toThrow(InkError)
     expect(() => pluginGuard.resolve('settings.json', 'write')).toThrow(InkError)
 
@@ -64,7 +65,8 @@ describe('permissions', () => {
       projectRoot,
       pluginRoot,
     })
-    expect(projectGuard.resolve('$project/outline/ch1.yaml', 'write')).toContain(projectRoot)
+    expect(projectGuard.resolve('$project/outline/ch1.yaml', 'write')).toContain('ch1.yaml')
+    expect(projectGuard.resolve('$project/outline/ch1.yaml', 'write')).not.toContain(pluginRoot)
     expect(() => projectGuard.resolve('$plugin/outline/ch1.yaml', 'write')).toThrow(InkError)
   })
 

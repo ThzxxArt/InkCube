@@ -82,7 +82,13 @@ function redactLogs(logs: string[], paths: string[]): string[] {
   const normalizedPaths = paths.filter((path) => path.trim()).sort((a, b) => b.length - a.length)
   return logs.map((line) => {
     let output = line
-    for (const path of normalizedPaths) output = output.split(path).join('[path]')
+    for (const path of normalizedPaths) {
+      // 日志是 JSON Lines；Windows 路径在字符串里会变成双反斜杠，两个变体都要抹。
+      const escaped = JSON.stringify(path).slice(1, -1)
+      for (const variant of new Set([path, escaped])) {
+        output = output.split(variant).join('[path]')
+      }
+    }
     return output
       .replace(/sk-[A-Za-z0-9_-]{8,}/gu, '[redacted-key]')
       .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')

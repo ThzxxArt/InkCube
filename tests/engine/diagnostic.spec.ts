@@ -113,6 +113,19 @@ describe('diagnostic bundle', () => {
     const report = await reportFrom(buffer)
     expect(report.logs?.lines).toBe(3)
     expect(report.logs?.bytes).toBeGreaterThan(0)
+    const windowsBuffer = await createDiagnosticBundle({
+      app,
+      plugins: [],
+      paths: ['C:\\Users\\demo'],
+      logs: [JSON.stringify({ msg: 'project at C:\\Users\\demo\\book' })],
+    })
+    const windowsLogs = await (
+      await JSZip.loadAsync(windowsBuffer)
+    )
+      .file('logs.txt')!
+      .async('string')
+    expect(windowsLogs).toContain('[path]')
+    expect(windowsLogs).not.toContain('C:\\\\Users\\\\demo')
   })
 
   it('没有项目目录或数据库时仍生成基础诊断', async () => {
