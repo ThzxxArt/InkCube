@@ -32,7 +32,7 @@ const qualityColumns = computed(() =>
 )
 const rows = computed(() => qualityStore.rows)
 const minScore = computed(() => projectStore.detail?.minScore ?? 120)
-const sortBy = ref<'chapter' | 'score' | 'words' | 'blocking'>('chapter')
+const sortBy = ref<'chapter' | 'score' | 'words' | 'blocking' | 'cost' | 'rounds'>('chapter')
 const sortDirection = ref<'asc' | 'desc'>('asc')
 const statusFilter = ref<'all' | 'done' | 'draft' | 'below'>('all')
 
@@ -53,7 +53,12 @@ const filteredRows = computed(() => {
     if (sortBy.value === 'score') result = (left.score ?? -1) - (right.score ?? -1)
     else if (sortBy.value === 'words') result = left.wordCount - right.wordCount
     else if (sortBy.value === 'blocking') result = left.blockingCount - right.blockingCount
-    else result = left.chapterNo - right.chapterNo
+    else if (sortBy.value === 'cost') result = (left.costCents ?? 0) - (right.costCents ?? 0)
+    else if (sortBy.value === 'rounds') {
+      const leftRounds = (left.manualRounds ?? 0) + (left.autoRounds ?? 0)
+      const rightRounds = (right.manualRounds ?? 0) + (right.autoRounds ?? 0)
+      result = leftRounds - rightRounds
+    } else result = left.chapterNo - right.chapterNo
     return sortDirection.value === 'asc' ? result : -result
   })
 })
@@ -107,6 +112,15 @@ const average = computed(() => {
   if (scored.length === 0) return null
   return Math.round(scored.reduce((sum, row) => sum + (row.score ?? 0), 0) / scored.length)
 })
+const totalCostCents = computed(() =>
+  rows.value.reduce((sum, row) => sum + (row.costCents ?? 0), 0),
+)
+const totalRounds = computed(() =>
+  rows.value.reduce((sum, row) => sum + (row.manualRounds ?? 0) + (row.autoRounds ?? 0), 0),
+)
+function formatCents(cents: number): string {
+  return `¥${(cents / 100).toFixed(2)}`
+}
 const anomalies = computed(() =>
   rows.value.filter(
     (row) =>
@@ -262,6 +276,8 @@ useDataRefresh(
         <n-tag :bordered="false" type="info"
           >已归档 {{ rows.filter((row) => row.status === 'done').length }} 章</n-tag
         >
+        <n-tag :bordered="false">成本 {{ formatCents(totalCostCents) }}</n-tag>
+        <n-tag :bordered="false">修订 {{ totalRounds }} 轮</n-tag>
         <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
         <n-button
           secondary
@@ -423,6 +439,8 @@ useDataRefresh(
             <th>A / B / C</th>
             <th>自评 / 机检</th>
             <th @click="toggleSort('blocking')">阻断</th>
+            <th @click="toggleSort('rounds')">修订(人/自)</th>
+            <th @click="toggleSort('cost')">成本</th>
             <th v-for="column in qualityColumns" :key="`${column.pluginId}:${column.id}`">
               {{ column.title }}
             </th>
@@ -458,12 +476,18 @@ useDataRefresh(
             </td>
             <td class="mono">{{ row.modelScore ?? '—' }} / {{ row.machineTotal ?? '—' }}</td>
             <td class="mono">{{ row.blockingCount }}</td>
+            <td class="mono">{{ row.manualRounds ?? 0 }} / {{ row.autoRounds ?? 0 }}</td>
+            <td class="mono" :title="`${row.costCents ?? 0} 分`">
+              {{ formatCents(row.costCents ?? 0) }}
+            </td>
             <td v-for="column in qualityColumns" :key="`${column.pluginId}:${column.id}`">
               <span class="ink-chip" :title="column.description">{{ column.title }}</span>
             </td>
           </tr>
           <tr v-if="filteredRows.length === 0">
-            <td :colspan="8 + qualityColumns.length" class="ink-muted">没有符合筛选条件的章节。</td>
+            <td :colspan="10 + qualityColumns.length" class="ink-muted">
+              没有符合筛选条件的章节。
+            </td>
           </tr>
         </tbody>
       </table>

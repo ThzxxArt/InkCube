@@ -160,7 +160,7 @@ function withBodyIdleTimeout(response: Response, idleMs: number): Response {
   })
 }
 
-async function cancelBody(response: Response): Promise<void> {
+export async function cancelBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel()
   } catch {

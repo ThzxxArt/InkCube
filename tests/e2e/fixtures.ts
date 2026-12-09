@@ -150,7 +150,7 @@ export const test = base.extend({
           id: 'ink-plugin-gatepack-webnovel',
           name: '网文门控包',
           version: '0.2.0',
-          kinds: ['gate', 'rulepack'],
+          kinds: ['gate', 'rulepack', 'ui'],
           enabled: true,
           status: 'active',
           permissions: { ui: { slots: ['quality.column', 'stage.views'] } },
@@ -169,7 +169,7 @@ export const test = base.extend({
           id: 'ink-plugin-agent-continuity',
           name: '连续性审计',
           version: '0.2.0',
-          kinds: ['agent'],
+          kinds: ['agent', 'ui'],
           enabled: true,
           status: 'active',
           permissions: {
@@ -197,7 +197,7 @@ export const test = base.extend({
           version: '0.2.1',
           description: '网文平台门控与规则包，覆盖质量列与禁词检查。',
           author: 'ThzxxArt',
-          kinds: ['gate', 'rulepack'],
+          kinds: ['gate', 'rulepack', 'ui'],
           permissions: {},
           source: 'bundled',
           localPath: 'plugins/ink-plugin-gatepack-webnovel',
@@ -215,7 +215,7 @@ export const test = base.extend({
           version: '0.2.0',
           description: '跨章人物、时间线与账本一致性审计。',
           author: 'InkCube Labs',
-          kinds: ['agent'],
+          kinds: ['agent', 'ui'],
           permissions: { net: [] },
           source: 'remote',
           downloadUrl: 'https://plugins.inkcube.app/packages/continuity.inkpkg',
@@ -514,12 +514,12 @@ export const test = base.extend({
         app: {
           info: async () => ({
             name: 'InkCube',
-            version: '0.1.0',
+            version: '0.1.30',
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',
           }),
-          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.0' }),
+          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.30' }),
         },
         runtime: {
           snapshot: async () => {
@@ -944,6 +944,9 @@ export const test = base.extend({
               groupA: no <= 4 ? 72 : null,
               groupB: no <= 4 ? 38 : null,
               groupC: no <= 4 ? 14 : null,
+              manualRounds: no === 4 ? 2 : no <= 3 ? 1 : 0,
+              autoRounds: no === 4 ? 1 : no <= 3 ? 0 : 0,
+              costCents: no <= 4 ? 9 + no * 7 : 0,
             })),
           detail: async () => ({
             chapterNo: 4,
@@ -1222,14 +1225,14 @@ export const test = base.extend({
                 version: '0.2.0',
                 status: plugins.find((plugin) => plugin.id === 'ink-plugin-gatepack-webnovel')
                   ?.status,
-                kinds: ['gate', 'rulepack'],
+                kinds: ['gate', 'rulepack', 'ui'],
               },
               {
                 id: 'ink-plugin-agent-continuity',
                 version: '0.2.0',
                 status: plugins.find((plugin) => plugin.id === 'ink-plugin-agent-continuity')
                   ?.status,
-                kinds: ['agent'],
+                kinds: ['agent', 'ui'],
               },
               {
                 id: 'ink-plugin-style-cold-suspense',
@@ -1474,6 +1477,12 @@ export const test = base.extend({
             pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
             devMode: false,
             backupRetention: 5,
+            chapterBudgetCents: 1500,
+            dayBudgetCents: 8000,
+            nightBudgetCents: 800,
+            budgetAction: 'pause',
+            backupDirectory: '',
+            logLevel: 'warn',
             autoReviseRounds: 2,
             unattendedMode: false,
           }),

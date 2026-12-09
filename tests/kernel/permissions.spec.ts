@@ -49,6 +49,31 @@ describe('permissions', () => {
     expect(() => permissionSet({ fs: { read: ['../escape'] } })).toThrow(InkError)
   })
 
+  it('$plugin 模式只匹配插件私有根，不能跨根读写项目文件', () => {
+    const projectRoot = tempProject()
+    const pluginRoot = tempProject()
+    const pluginGuard = new PathGuard(permissionSet({ fs: { write: ['$plugin/**'] } }), {
+      projectRoot,
+      pluginRoot,
+    })
+    expect(pluginGuard.resolve('$plugin/chapters/local.md', 'write')).toContain(pluginRoot)
+    expect(() => pluginGuard.resolve('$project/settings.json', 'write')).toThrow(InkError)
+    expect(() => pluginGuard.resolve('settings.json', 'write')).toThrow(InkError)
+
+    const projectGuard = new PathGuard(permissionSet({ fs: { write: ['$project/outline/**'] } }), {
+      projectRoot,
+      pluginRoot,
+    })
+    expect(projectGuard.resolve('$project/outline/ch1.yaml', 'write')).toContain(projectRoot)
+    expect(() => projectGuard.resolve('$plugin/outline/ch1.yaml', 'write')).toThrow(InkError)
+  })
+
+  it('权限 scope 冻结，插件不能通过 push 自我提权', () => {
+    const set = permissionSet({ fs: { read: ['$project/outline/**'] } })
+    expect(Object.isFrozen(set.scopes)).toBe(true)
+    expect(() => (set.scopes as string[]).push('secrets:read:keychain://inkcube/llm')).toThrow()
+  })
+
   it('PathGuard 读取 / 写入 / 越界 / 未授权', () => {
     const root = tempProject()
     mkdirSync(join(root, 'outline'), { recursive: true })
@@ -164,6 +189,25 @@ describe('permissions', () => {
     await expect(broker.fetchText('https://api.deepseek.com')).rejects.toThrow(InkError)
     await expect(broker.fetchText('https://evil.com')).rejects.toThrow(InkError)
     expect(audit.entries.map((entry) => entry.result)).toEqual(['error', 'denied'])
+  })
+
+  it('网络不自动跟随重定向，避免白名单域名 302 到内网', async () => {
+    let observedRedirect: string | undefined
+    const broker = new PermissionBroker({
+      manifest: manifest('ink-plugin-net-redirect', { net: ['allowed.example'] }),
+      projectRoot: tempProject(),
+      fetchImpl: ((_url: string, init?: RequestInit) => {
+        observedRedirect = init?.redirect
+        return Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: 'http://169.254.169.254/latest/meta-data' },
+          }),
+        )
+      }) as typeof fetch,
+    })
+    await expect(broker.fetchText('https://allowed.example/redirect')).rejects.toThrow(InkError)
+    expect(observedRedirect).toBe('manual')
   })
 
   it('网络响应体按流式字节上限拒绝，空响应体可正常读取', async () => {

@@ -22,7 +22,7 @@ import {
 import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
-import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
+import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
@@ -164,6 +164,18 @@ export class NightChapterPipeline {
     settings: ProjectSettings,
   ): Promise<NightChapterOutcome> {
     const { project, chapterNo, model } = input
+    // 夜航不能绕过人工闸门：G-C 未确认或 G-B 蓝图未确认时，必须在任何模型调用前停下。
+    const checkpoint = this.workspace.checkpointStatus(root)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
+    const blueprintGate = this.workspace.blueprintGate(root)
+    if (blueprintGate.pending) {
+      throw new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图')
+    }
     let spentCents = 0
     // 修订前先抓取上一轮门控阻断；P0/P1/P2 会写新的 gate_result，
     // 如果等到 draftContext 再读，最新记录已被这些通过阶段覆盖。
@@ -1237,6 +1249,12 @@ export function parseReview(text: string): ReviewPayload {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `评审缺维度 ${dimension.id}`)
     }
+    if (value < 0 || value > dimension.max) {
+      throw new InkError(
+        'INK_SCHEMA_FIELD_MISSING',
+        `评审维度 ${dimension.id} 越界：${value}（应在 0–${dimension.max}）`,
+      )
+    }
     scores[dimension.id] = value
   }
   const issues = (raw.issues ?? []).map((issue) => ({
@@ -1309,7 +1327,7 @@ export function groundReview(review: ReviewPayload, text: string): ReviewPayload
   }
 }
 
-function parseSemantic(text: string): SemanticPayload[] {
+export function parseSemantic(text: string): SemanticPayload[] {
   const raw = extractJson(text) as { semantic?: unknown }
   if (!Array.isArray(raw.semantic) || raw.semantic.length !== 5) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查必须恰好 5 项')
@@ -1324,7 +1342,7 @@ function parseSemantic(text: string): SemanticPayload[] {
     if (!id) throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查缺 id')
     return {
       id,
-      pass: Boolean(entry.pass),
+      pass: parseSemanticPass(entry.pass),
       note: String(entry.note ?? '').trim(),
       quote: String(entry.quote ?? '').trim() || undefined,
     }

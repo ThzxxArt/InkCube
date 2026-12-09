@@ -12,7 +12,12 @@ import {
   NTag,
   useMessage,
 } from 'naive-ui'
-import type { ModelActivity, NightRunReport } from '@inkcube/contract'
+import {
+  DEFAULT_NIGHT_RUN_BUDGET_CENTS,
+  DEFAULT_NIGHT_RUN_CHAPTERS,
+  type ModelActivity,
+  type NightRunReport,
+} from '@inkcube/contract'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -40,8 +45,8 @@ const visible = computed({
   get: () => props.show,
   set: (value) => emit('update:show', value),
 })
-const chapters = ref<number | null>(3)
-const budgetYuan = ref<number | null>(8)
+const chapters = ref<number | null>(DEFAULT_NIGHT_RUN_CHAPTERS)
+const budgetYuan = ref<number | null>(DEFAULT_NIGHT_RUN_BUDGET_CENTS / 100)
 const minScore = ref<number | null>(120)
 const autoRevise = ref(true)
 const onError = ref<'pause' | 'skip'>('pause')
@@ -129,8 +134,11 @@ async function start(): Promise<void> {
   })
   try {
     report.value = await window.ink.nightRun.start(props.projectId, {
-      chapters: Math.max(1, Math.round(chapters.value ?? 3)),
-      budgetCents: Math.max(1, Math.round((budgetYuan.value ?? 8) * 100)),
+      chapters: Math.max(1, Math.round(chapters.value ?? DEFAULT_NIGHT_RUN_CHAPTERS)),
+      budgetCents: Math.max(
+        1,
+        Math.round((budgetYuan.value ?? DEFAULT_NIGHT_RUN_BUDGET_CENTS / 100) * 100),
+      ),
       minScore: Math.max(90, Math.round(minScore.value ?? 120)),
       autoRevise: autoRevise.value,
       maxReviseRounds: settingsStore.appSettings.autoReviseRounds,
@@ -203,7 +211,11 @@ watch(
     if (!value) return
     void refreshKey()
     if (!settingsStore.loaded) await settingsStore.load()
-    budgetYuan.value = Math.max(1, Math.round(settingsStore.appSettings.nightBudgetCents / 100))
+    const configured = settingsStore.appSettings.nightBudgetCents
+    budgetYuan.value =
+      Number.isFinite(configured) && configured > 0
+        ? Math.max(1, Math.round(configured / 100))
+        : DEFAULT_NIGHT_RUN_BUDGET_CENTS / 100
     if (projectStore.activeProject) {
       await projectStore.loadDetail()
       minScore.value = projectStore.detail?.minScore ?? 120

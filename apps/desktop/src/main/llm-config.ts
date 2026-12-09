@@ -323,6 +323,21 @@ export function llmCredentialIdentity(settings: LlmSettings): string {
   })
 }
 
+/**
+ * 环境变量密钥只在明确匹配 provider 时使用：
+ * `DEEPSEEK_API_KEY` 不得在 OpenAI/Anthropic/OpenCode provider 下被复用；
+ * `INKCUBE_LLM_API_KEY` 是用户显式选择的通用覆盖。
+ */
+export function envApiKey(
+  provider: LlmProviderId,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const explicit = env['INKCUBE_LLM_API_KEY']?.trim()
+  if (explicit) return explicit
+  if (provider === 'deepseek') return env['DEEPSEEK_API_KEY']?.trim() || undefined
+  return undefined
+}
+
 export function resolveLlmCredentialValue(
   settings: LlmSettings,
   explicit: string | undefined,

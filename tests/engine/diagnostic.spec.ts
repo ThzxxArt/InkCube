@@ -91,6 +91,30 @@ describe('diagnostic bundle', () => {
     }
   })
 
+  it('诊断包附带最近日志并脱敏路径与密钥', async () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    const buffer = await createDiagnosticBundle({
+      app,
+      plugins: [],
+      paths: [base],
+      logs: [
+        JSON.stringify({ msg: `project at ${root}`, level: 'info' }),
+        JSON.stringify({ msg: 'key sk-abcdefghijklmnop', level: 'warn' }),
+        JSON.stringify({ msg: 'auth Bearer abc.def-123', level: 'error' }),
+      ],
+    })
+    const zip = await JSZip.loadAsync(buffer)
+    const logs = await zip.file('logs.txt')?.async('string')
+    expect(logs).toContain('[path]')
+    expect(logs).not.toContain(root)
+    expect(logs).not.toContain('sk-abcdefghijklmnop')
+    expect(logs).not.toContain('Bearer abc.def-123')
+    const report = await reportFrom(buffer)
+    expect(report.logs?.lines).toBe(3)
+    expect(report.logs?.bytes).toBeGreaterThan(0)
+  })
+
   it('没有项目目录或数据库时仍生成基础诊断', async () => {
     const base = tempProject()
     const report = await (async () => {

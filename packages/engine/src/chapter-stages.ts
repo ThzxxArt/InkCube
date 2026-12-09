@@ -12,7 +12,7 @@ import {
 } from '@inkcube/domain'
 import { groundReview, parseReview } from './nightrun-pipeline.js'
 import { sanitizeGeneratedMarkdown } from './markdown.js'
-import { normalizeSummaryPayload, parseModelJson } from './model-json.js'
+import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import type { ContextMetaV2 } from './context.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
@@ -713,7 +713,7 @@ function parseSemantic(text: string): SemanticItem[] {
     if (!id) throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查缺 id')
     return {
       id,
-      pass: Boolean(entry.pass),
+      pass: parseSemanticPass(entry.pass),
       note: String(entry.note ?? '').trim(),
       quote: String(entry.quote ?? '').trim() || undefined,
     }

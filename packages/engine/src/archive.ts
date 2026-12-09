@@ -22,7 +22,8 @@ import type { InkDatabase } from '@inkcube/store'
 export interface ArchiveInput {
   projectId: string
   chapterNo: number
-  title: string
+  /** 缺省时使用“第 N 章”；幂等重存可省略标题。 */
+  title?: string
   content: string
   score?: number
   files?: Record<string, string>
@@ -74,6 +75,17 @@ export class ArchiveService {
       )
       .get(input.projectId, input.chapterNo, hash) as { txid: string } | undefined
     if (existing) {
+      // 同正文重存是幂等的，但重评/补评可能带来新分数或标题。
+      // 只更新元数据，不新增 revision、不重写正文、不改变 txid。
+      if (input.title !== undefined || input.score !== undefined) {
+        this.database.db
+          .prepare(
+            `UPDATE chapter
+             SET title = COALESCE(?, title), score = COALESCE(?, score)
+             WHERE project_id = ? AND no = ?`,
+          )
+          .run(input.title ?? null, input.score ?? null, input.projectId, input.chapterNo)
+      }
       return { txid: existing.txid, idempotent: true, committedAt: new Date().toISOString() }
     }
 
@@ -167,7 +179,7 @@ export class ArchiveService {
           .run(
             input.projectId,
             input.chapterNo,
-            input.title,
+            input.title ?? `第${input.chapterNo}章`,
             countChars(input.content),
             input.score ?? null,
             hash,

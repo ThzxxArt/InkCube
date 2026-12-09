@@ -217,6 +217,14 @@ test('重载后夜航任务在本项目内恢复并可中止', async ({ page }) 
     .toContain('nightrun:demo-wugang')
 })
 
+test('夜航面板默认章数与预算来自契约常量', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command?nightrun=1')
+  await page.waitForSelector('.nightrun-modal')
+  const modal = page.locator('.nightrun-modal')
+  await expect(modal.locator('.field', { hasText: '章数上限' }).locator('input')).toHaveValue('5')
+  await expect(modal.locator('.field', { hasText: '预算上限' }).locator('input')).toHaveValue('8')
+})
+
 test('轨迹台展示模型请求、响应、用量与上下文装配', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/trace')
   await page.waitForSelector('.trace-run-card')
@@ -1120,7 +1128,11 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')
+  await expect(page.locator('.page-actions')).toContainText('成本 ¥1.06')
+  await expect(page.locator('.page-actions')).toContainText('修订 6 轮')
   await expect(page.locator('.data-table tbody tr').first()).toContainText('72 / 38 / 14')
+  await expect(page.locator('.data-table tbody tr').first()).toContainText('1 / 0')
+  await expect(page.locator('.data-table tbody tr').first()).toContainText('¥0.16')
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出审稿报告' }).click()
   const download = await downloadPromise

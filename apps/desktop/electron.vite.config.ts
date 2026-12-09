@@ -3,6 +3,25 @@ import { resolve } from 'node:path'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import type { Plugin } from 'vite'
+import { CONTENT_SECURITY_POLICY } from './security-policy.js'
+
+const cspPlugin: Plugin = {
+  name: 'inkcube-csp',
+  apply: 'build',
+  transformIndexHtml() {
+    return [
+      {
+        tag: 'meta',
+        attrs: {
+          'http-equiv': 'Content-Security-Policy',
+          content: CONTENT_SECURITY_POLICY,
+        },
+        injectTo: 'head-prepend',
+      },
+    ]
+  },
+}
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const rendererRoot = resolve(root, 'src/renderer')
@@ -68,7 +87,7 @@ export default defineConfig({
   renderer: {
     root: rendererRoot,
     resolve: { alias },
-    plugins: [vue(), UnoCSS()],
+    plugins: [vue(), UnoCSS(), cspPlugin],
     build: {
       rollupOptions: {
         input: resolve(rendererRoot, 'index.html'),

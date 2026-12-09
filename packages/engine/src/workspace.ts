@@ -80,6 +80,7 @@ import {
 } from './gates.js'
 import type { RawChapter } from './import.js'
 import type { NightRunReport } from './nightrun.js'
+import { parseSemanticPass } from './model-json.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
 import { scoreMachine } from './scoring.js'
 import { searchProject, type SearchHit } from './search.js'
@@ -106,6 +107,9 @@ export interface QualityRow {
   blockingCount: number
   modelScore?: number | null
   machineTotal?: number | null
+  manualRounds: number
+  autoRounds: number
+  costCents: number
 }
 
 export interface ProjectSettings {
@@ -1847,7 +1851,7 @@ export class WorkspaceService {
           )
           .map((item) => ({
             id: String(item.id ?? 'SEM-00'),
-            pass: Boolean(item.pass),
+            pass: parseSemanticPass(item.pass),
             note: typeof item.note === 'string' ? item.note : undefined,
           }))
       : []
@@ -2121,11 +2125,18 @@ export class WorkspaceService {
     const rows = handle.database.db
       .prepare(
         `SELECT c.no, c.title, c.status, c.word_count, c.score, c.content_hash,
-                COALESCE(p.blocking_count, 0) AS blocking_count
-         FROM chapter c LEFT JOIN pipeline_state p ON p.project_id = c.project_id AND p.chapter_no = c.no
+                COALESCE(p.blocking_count, 0) AS blocking_count,
+                COALESCE(r.cost_cents, 0) AS cost_cents
+         FROM chapter c
+         LEFT JOIN pipeline_state p ON p.project_id = c.project_id AND p.chapter_no = c.no
+         LEFT JOIN (
+           SELECT chapter_no, SUM(cost_cents) AS cost_cents
+           FROM run WHERE project_id = ? AND chapter_no IS NOT NULL
+           GROUP BY chapter_no
+         ) r ON r.chapter_no = c.no
          WHERE c.project_id = ? ORDER BY c.no`,
       )
-      .all(handle.id) as Array<{
+      .all(handle.id, handle.id) as Array<{
       no: number
       title: string
       status: string
@@ -2133,6 +2144,7 @@ export class WorkspaceService {
       score: number | null
       content_hash: string | null
       blocking_count: number
+      cost_cents: number
     }>
     return rows.map((row) => {
       const review = this.readReview(root, row.no)
@@ -2151,6 +2163,7 @@ export class WorkspaceService {
           )
         : null
       const final = review ? computeScore(row.no, recordScores(review.scores)) : null
+      const rounds = this.revisionRoundStats(root, row.no)
       return {
         chapterNo: row.no,
         title: row.title,
@@ -2165,6 +2178,9 @@ export class WorkspaceService {
         groupA: fresh ? (final?.groupA ?? null) : null,
         groupB: fresh ? (final?.groupB ?? null) : null,
         groupC: fresh ? (final?.groupC ?? null) : null,
+        manualRounds: rounds.manual,
+        autoRounds: rounds.auto,
+        costCents: Number(row.cost_cents) || 0,
       }
     })
   }
@@ -3237,7 +3253,7 @@ export class WorkspaceService {
       chapterNo,
       chapter.title,
       chapter.text,
-      chapter.score ?? this.reviewDetail(root, chapterNo)?.total ?? undefined,
+      review.total ?? chapter.score ?? undefined,
     )
     this.markStage(root, chapterNo, 'done')
     return receipt
@@ -4335,8 +4351,11 @@ export class WorkspaceService {
           }
           case 'item.upsert': {
             const name = String(operation.name ?? '').trim()
-            const state = String(operation.state ?? 'holding')
-            if (!name || !['holding', 'destroyed', 'transferred'].includes(state)) {
+            const state = operation.state === undefined ? undefined : String(operation.state)
+            if (
+              !name ||
+              (state !== undefined && !['holding', 'destroyed', 'transferred'].includes(state))
+            ) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'item.upsert 参数非法')
             }
             const existing = handle.database.db
@@ -4345,13 +4364,16 @@ export class WorkspaceService {
             if (existing) {
               handle.database.db
                 .prepare(
-                  'UPDATE ledger_item SET chapter_no = ?, owner = ?, state = ?, evidence = ? WHERE id = ?',
+                  `UPDATE ledger_item
+                   SET chapter_no = ?, owner = COALESCE(?, owner), state = COALESCE(?, state),
+                       evidence = COALESCE(?, evidence)
+                   WHERE id = ?`,
                 )
                 .run(
                   chapterNo,
-                  String(operation.owner ?? ''),
-                  state,
-                  String(operation.evidence ?? ''),
+                  operation.owner === undefined ? null : String(operation.owner),
+                  state ?? null,
+                  operation.evidence === undefined ? null : String(operation.evidence),
                   existing.id,
                 )
             } else {
@@ -4366,7 +4388,7 @@ export class WorkspaceService {
                   chapterNo,
                   name,
                   String(operation.owner ?? ''),
-                  state,
+                  state ?? 'holding',
                   String(operation.evidence ?? ''),
                 )
             }
@@ -4477,8 +4499,16 @@ export class WorkspaceService {
             )
             if (existing) {
               handle.database.db
-                .prepare('UPDATE ledger_timeline SET location = ?, cast_json = ? WHERE id = ?')
-                .run(String(operation.location ?? ''), castJson, existing.id)
+                .prepare(
+                  `UPDATE ledger_timeline
+                   SET location = COALESCE(?, location), cast_json = COALESCE(?, cast_json)
+                   WHERE id = ?`,
+                )
+                .run(
+                  operation.location === undefined ? null : String(operation.location),
+                  Array.isArray(operation.cast) ? castJson : null,
+                  existing.id,
+                )
               result.timeline += 1
               break
             }
@@ -4516,15 +4546,28 @@ export class WorkspaceService {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'faction.upsert 缺 a/b/relation')
             }
             const existing = handle.database.db
-              .prepare('SELECT id FROM ledger_faction WHERE project_id = ? AND a = ? AND b = ?')
-              .get(handle.id, a, b) as { id: string } | undefined
-            const since = finiteInteger(operation.since, chapterNo)
+              .prepare(
+                'SELECT id, since FROM ledger_faction WHERE project_id = ? AND a = ? AND b = ?',
+              )
+              .get(handle.id, a, b) as { id: string; since: number } | undefined
+            const since =
+              operation.since === undefined
+                ? (existing?.since ?? chapterNo)
+                : finiteInteger(operation.since, chapterNo)
             if (existing) {
               handle.database.db
                 .prepare(
-                  'UPDATE ledger_faction SET chapter_no = ?, relation = ?, since = ?, evidence = ? WHERE id = ?',
+                  `UPDATE ledger_faction
+                   SET chapter_no = ?, relation = ?, since = ?, evidence = COALESCE(?, evidence)
+                   WHERE id = ?`,
                 )
-                .run(chapterNo, relation, since, String(operation.evidence ?? ''), existing.id)
+                .run(
+                  chapterNo,
+                  relation,
+                  since,
+                  operation.evidence === undefined ? null : String(operation.evidence),
+                  existing.id,
+                )
             } else {
               handle.database.db
                 .prepare(
@@ -4560,14 +4603,17 @@ export class WorkspaceService {
             if (existing) {
               handle.database.db
                 .prepare(
-                  'UPDATE ledger_power SET chapter_no = ?, level = ?, cost = ?, limits = ?, evidence = ? WHERE id = ?',
+                  `UPDATE ledger_power
+                   SET chapter_no = ?, level = COALESCE(?, level), cost = COALESCE(?, cost),
+                       limits = COALESCE(?, limits), evidence = COALESCE(?, evidence)
+                   WHERE id = ?`,
                 )
                 .run(
                   chapterNo,
-                  String(operation.level ?? ''),
-                  String(operation.cost ?? ''),
-                  String(operation.limits ?? ''),
-                  String(operation.evidence ?? ''),
+                  operation.level === undefined ? null : String(operation.level),
+                  operation.cost === undefined ? null : String(operation.cost),
+                  operation.limits === undefined ? null : String(operation.limits),
+                  operation.evidence === undefined ? null : String(operation.evidence),
                   existing.id,
                 )
             } else {
@@ -4607,12 +4653,14 @@ export class WorkspaceService {
             if (existing) {
               handle.database.db
                 .prepare(
-                  'UPDATE ledger_address SET chapter_no = ?, context = ?, evidence = ? WHERE id = ?',
+                  `UPDATE ledger_address
+                   SET chapter_no = ?, context = COALESCE(?, context), evidence = COALESCE(?, evidence)
+                   WHERE id = ?`,
                 )
                 .run(
                   chapterNo,
-                  String(operation.context ?? ''),
-                  String(operation.evidence ?? ''),
+                  operation.context === undefined ? null : String(operation.context),
+                  operation.evidence === undefined ? null : String(operation.evidence),
                   existing.id,
                 )
             } else {

@@ -25,6 +25,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  session,
   shell,
   Tray,
 } from 'electron'
@@ -156,6 +157,8 @@ import {
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
 import { updateResult, updateSupport } from './updater'
+import { createAppLogger, type AppLogger, type AppLogLevel } from './app-logger'
+import { securityHeaders } from '../../security-policy'
 import {
   createLlmProvider,
   loadLlmSettings,
@@ -165,6 +168,7 @@ import {
   llmConfigured,
   llmCredentialIdentity,
   resolveLlmCredentialValue,
+  envApiKey,
   applyLlmLimits,
   applyModelOverrides,
   LLM_SECRET_REF,
@@ -202,6 +206,7 @@ let pluginKernel: InkKernel | null = null
 let pluginReloadTimer: ReturnType<typeof setTimeout> | null = null
 let pluginDevMode = false
 let appSettings: AppSettings
+let appLogger: AppLogger | null = null
 const activeAbortControllers = new Map<string, AbortController>()
 const activeOperationControllers = new Map<string, AbortController>()
 /** 协作式中止请求：先登记，等当前阶段落盘后在阶段边界停下。 */
@@ -601,6 +606,10 @@ function smokeLog(message: string): void {
   }
 }
 
+function appLog(level: AppLogLevel, message: string, fields?: Record<string, unknown>): void {
+  appLogger?.[level](message, fields)
+}
+
 /**
  * 安装态 bundle/restore 冒烟：在打包后的主进程里真实创建项目、导出 .inkproject、
  * 再用 unzipper 流式恢复并读取正文。CI 安装包脚本设置 INKCUBE_SMOKE_BUNDLE=1 触发。
@@ -661,8 +670,14 @@ async function runBundleSmoke(): Promise<void> {
 }
 
 smokeLog('main module loaded')
-process.on('uncaughtException', (error) => smokeLog(`uncaught: ${error.stack ?? error}`))
-process.on('unhandledRejection', (error) => smokeLog(`unhandled: ${String(error)}`))
+process.on('uncaughtException', (error) => {
+  smokeLog(`uncaught: ${error.stack ?? error}`)
+  appLog('error', 'process.uncaughtException', { error })
+})
+process.on('unhandledRejection', (error) => {
+  smokeLog(`unhandled: ${String(error)}`)
+  appLog('error', 'process.unhandledRejection', { error })
+})
 
 try {
   if (process.env['INKCUBE_USER_DATA']) {
@@ -840,6 +855,7 @@ async function loadRuntimePlugin(plugin: PluginSummary): Promise<void> {
       parsed.manifest,
       parsed.entryPath,
       parsed.manifest.config?.defaults,
+      { pluginRoot: plugin.path },
     )
     pluginRuntimeInfo.set(plugin.id, info)
     if (info.status === 'failed') {
@@ -1084,9 +1100,11 @@ function createTray(): void {
     tray.on('double-click', () => showMainWindow())
     // Windows 单击托盘图标直接回到窗口；Linux 交给桌面环境弹出菜单。
     if (process.platform === 'win32') tray.on('click', () => showMainWindow())
+    appLog('info', 'tray.ready')
   } catch (error) {
     tray = null
     smokeLog(`tray unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    appLog('warn', 'tray.unavailable', { error })
   }
 }
 
@@ -1117,11 +1135,13 @@ function configureUpdater(): void {
   })
   autoUpdater.on('update-downloaded', (info) => {
     setUpdateProgress(-1)
+    appLog('info', 'update.downloaded', { version: info.version })
     void promptInstallUpdate(info.version)
   })
   autoUpdater.on('error', (error) => {
     setUpdateProgress(-1)
     smokeLog(`updater error: ${error instanceof Error ? error.message : String(error)}`)
+    appLog('error', 'update.error', { error })
   })
 }
 
@@ -1197,6 +1217,7 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
   })
   if (!support.supported) {
     const message = support.message ?? '当前环境不支持自动更新'
+    appLog('info', 'update.unsupported', { source, message })
     if (source === 'tray') {
       await showUpdateDialog({
         type: 'info',
@@ -1214,6 +1235,7 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
       const result = await autoUpdater.checkForUpdates()
       const latest = result?.updateInfo?.version
       if (latest && compareVersions(latest, currentVersion) > 0) {
+        appLog('info', 'update.available', { source, currentVersion, version: latest })
         const shouldPrompt = source !== 'auto' || !promptedUpdateVersions.has(latest)
         if (shouldPrompt) {
           promptedUpdateVersions.add(latest)
@@ -1234,6 +1256,7 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       smokeLog(`update check failed: ${message}`)
+      appLog('warn', 'update.check.failed', { source, message })
       if (source === 'tray') {
         await showUpdateDialog({
           type: 'error',
@@ -1249,6 +1272,17 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
     }
   })()
   return updateCheckPromise
+}
+
+function installSecurityHeaders(): void {
+  const headers = securityHeaders({
+    dev: Boolean(process.env['ELECTRON_RENDERER_URL']),
+  })
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const responseHeaders: Record<string, string[]> = { ...details.responseHeaders }
+    for (const [key, value] of Object.entries(headers)) responseHeaders[key] = [value]
+    callback({ responseHeaders })
+  })
 }
 
 function createWindow(): void {
@@ -2148,10 +2182,9 @@ async function probeModelCapabilities(request?: LlmSaveRequest): Promise<ModelCa
 
 /** 只读取环境变量/钥匙串；是否允许空密钥由 settings.auth.scheme 决定。 */
 function getApiKey(): string | undefined {
-  const fromEnv =
-    process.env['INKCUBE_LLM_API_KEY']?.trim() ?? process.env['DEEPSEEK_API_KEY']?.trim()
-  if (fromEnv) return fromEnv
   const settings = loadLlmSettings(llmSettingsPath())
+  const fromEnv = envApiKey(settings.provider)
+  if (fromEnv) return fromEnv
   try {
     const value = secrets.getValue(LLM_SECRET_REF).trim()
     if (value) return value
@@ -3783,6 +3816,11 @@ function registerIpc(): void {
       } catch (error) {
         // 部分失败的写操作也可能已落盘（例如生成到一半保存了草稿），失败同样要让界面失效刷新。
         if (MUTATING_CHANNELS.has(channel)) broadcastDataChanged(channel, args, null)
+        appLog('warn', 'ipc.failed', {
+          channel,
+          code: error instanceof InkError ? error.code : 'UNKNOWN',
+          message: error instanceof Error ? error.message : String(error),
+        })
         throw error
       }
     })
@@ -4496,6 +4534,12 @@ function registerIpc(): void {
       },
       plugins: listPlugins(),
       projectRoot,
+      logs: appLogger?.tail(500) ?? [],
+      paths: [
+        app.getPath('userData'),
+        ...workspace.list().map((project) => project.rootPath),
+        ...(projectRoot ? [projectRoot] : []),
+      ],
     })
     const target = join(
       directory,
@@ -4555,6 +4599,8 @@ function registerIpc(): void {
     const saved = saveAppSettings(settingsPath(), settings)
     appSettings = saved
     if (pluginKernel) pluginKernel.logger.level = saved.logLevel
+    if (appLogger) appLogger.level = saved.logLevel
+    appLog('info', 'settings.saved', { logLevel: saved.logLevel, devMode: saved.devMode })
     if (previous.devMode !== saved.devMode) {
       closePluginRuntime()
       await initPluginRuntime().catch((error) => {
@@ -4581,6 +4627,17 @@ app
     if (!gotSingleInstanceLock) return
     smokeLog('app ready')
     electronApp.setAppUserModelId('app.inkcube.desktop')
+    appSettings = loadAppSettings(settingsPath())
+    appLogger = createAppLogger({
+      directory: join(app.getPath('userData'), 'logs'),
+      level: appSettings.logLevel,
+    })
+    appLog('info', 'app.ready', {
+      version: app.getVersion(),
+      electron: process.versions.electron ?? '',
+      node: process.versions.node,
+      platform: process.platform,
+    })
     workspace = new WorkspaceService(join(app.getPath('userData'), 'shelf.json'), {
       resourcesDir: app.isPackaged
         ? join(process.resourcesPath, 'resources')
@@ -4592,11 +4649,14 @@ app
     })
     smokeLog(`workspace shelf: ${join(app.getPath('userData'), 'shelf.json')}`)
     smokeLog('workspace ready')
-    appSettings = loadAppSettings(settingsPath())
+    appLog('info', 'workspace.ready', { projects: workspace.list().length })
     smokeLog(`settings loaded: devMode=${appSettings.devMode}`)
     const recovery = workspace.recoverAll()
     const partial = recovery.filter((item) => item.needsHumanReview)
-    if (partial.length > 0) smokeLog(`recovery needs review: ${partial.length}`)
+    if (partial.length > 0) {
+      smokeLog(`recovery needs review: ${partial.length}`)
+      appLog('warn', 'workspace.recovery.needsReview', { count: partial.length })
+    }
     if (process.env['INKCUBE_SMOKE_BUNDLE'] === '1') {
       await runBundleSmoke()
       return
@@ -4622,8 +4682,10 @@ app
     smokeLog('plugins loaded')
     await initPluginRuntime().catch((error) => {
       smokeLog(`plugin runtime failed: ${String(error)}`)
+      appLog('error', 'plugins.runtime.failed', { error })
     })
     smokeLog(`plugin runtime ready: ${pluginRuntimeInfo.size} loaded`)
+    appLog('info', 'plugins.runtime.ready', { loaded: pluginRuntimeInfo.size })
 
     app.on('browser-window-created', (_event, window) => {
       optimizer.watchWindowShortcuts(window)
@@ -4631,9 +4693,11 @@ app
 
     registerIpc()
     smokeLog('ipc ready')
+    installSecurityHeaders()
     createWindow()
     createTray()
     smokeLog('window created')
+    appLog('info', 'window.created', { tray: Boolean(tray) })
     // 首次启动不抢首屏：等界面稳定后再检查更新；真正是否执行由 updateSupport 决定。
     const updateTimer = setTimeout(() => {
       void checkForUpdates('auto')
@@ -4648,10 +4712,12 @@ app
     smokeLog(
       `whenReady failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
     )
+    appLog('error', 'app.whenReady.failed', { error })
   })
 
 app.on('before-quit', () => {
   isQuitting = true
+  appLog('info', 'app.beforeQuit')
 })
 
 app.on('will-quit', () => {

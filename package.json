@@ -1,6 +1,6 @@
 {
   "name": "inkcube",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "description": "InkCube（墨方）— 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用",
   "private": true,
   "type": "module",
@@ -41,6 +41,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:docs": "tsx scripts/check-docs.ts",
+    "check:release": "tsx scripts/check-release.ts",
     "check:schema": "tsx scripts/check-schema.ts",
     "check:contract": "tsx scripts/check-contract.ts",
     "check:plugins": "tsx scripts/plugin.ts check-all",

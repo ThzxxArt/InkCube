@@ -579,6 +579,12 @@ export interface QualityRow {
   groupA?: number | null
   groupB?: number | null
   groupC?: number | null
+  /** 人工 P5 修订轮数；来自 state/revise-NNN.json。 */
+  manualRounds?: number
+  /** 自动修订尝试次数；与人工轮数分开统计。 */
+  autoRounds?: number
+  /** 本章已记录的真实成本（分），含失败/截断调用。 */
+  costCents?: number
 }
 
 export interface ReviewDetail {

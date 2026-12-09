@@ -675,7 +675,12 @@ watch(
                 <n-tag :bordered="false">log {{ appInfo?.logLevel ?? '—' }}</n-tag>
               </div>
               <p class="panel-note">
-                诊断包脱敏：去掉密钥与绝对路径，保留 hash 与最近事件元数据，不含正文。
+                诊断包脱敏：去掉密钥与绝对路径，保留 hash 与最近事件元数据，不含正文；附带最近 500
+                行运行日志。
+              </p>
+              <p class="panel-note">
+                运行日志写入数据目录 logs/inkcube.log（JSON Lines，2MB × 3
+                轮转），设置保存后日志级别立即生效。
               </p>
               <div class="page-actions wrap">
                 <n-button secondary :loading="checkingUpdate" @click="checkUpdate"

@@ -1,7 +1,7 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
-import { fetchWithRetry, resolveAuthHeaders } from './request.js'
+import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -124,9 +124,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         this.requestPolicy,
         'catalog',
       )
-      if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
+      if (response.status === 401) {
+        await cancelBody(response)
+        throw new InkError('INK_LLM_AUTH_FAILED')
+      }
       if (response.ok) return response.json()
       lastStatus = response.status
+      await cancelBody(response)
       if (response.status !== 404 && response.status !== 405) {
         throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
       }
@@ -351,8 +355,12 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   private async assertOk(response: Response): Promise<void> {
-    if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
+    if (response.status === 401) {
+      await cancelBody(response)
+      throw new InkError('INK_LLM_AUTH_FAILED')
+    }
     if (!response.ok) {
+      await cancelBody(response)
       throw new InkError('INK_LLM_UNAVAILABLE', `模型调用失败：${response.status}`)
     }
   }

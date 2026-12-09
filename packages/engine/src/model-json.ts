@@ -1,6 +1,17 @@
 import { InkError } from '@inkcube/contract'
 
 /**
+ * 语义检查的 pass 只接受布尔值；兼容模型偶发的 "true"/"false" 字符串。
+ * 其他值一律拒绝，避免 Boolean("false") === true 把失败项放行。
+ */
+export function parseSemanticPass(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (value === 'true') return true
+  if (value === 'false') return false
+  throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查 pass 必须是布尔值')
+}
+
+/**
  * 解析模型返回的 JSON 对象。
  *
  * 模型偶尔会在数组/对象结尾前被截断，或在末尾多一个逗号。这里先按原样解析，

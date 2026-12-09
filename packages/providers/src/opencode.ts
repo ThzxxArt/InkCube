@@ -2,7 +2,7 @@ import { InkError } from '@inkcube/contract'
 import { AnthropicCompatibleProvider } from './anthropic.js'
 import { parseModelCatalogPayload } from './catalog.js'
 import { OpenAICompatibleProvider } from './openai.js'
-import { fetchWithRetry, resolveAuthHeaders } from './request.js'
+import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   modelIds,
   trimBaseUrl,
@@ -120,8 +120,12 @@ export class OpenCodeProvider implements ProviderTransport {
       this.requestPolicy,
       'catalog',
     )
-    if (response.status === 401) throw new InkError('INK_LLM_AUTH_FAILED')
+    if (response.status === 401) {
+      await cancelBody(response)
+      throw new InkError('INK_LLM_AUTH_FAILED')
+    }
     if (!response.ok) {
+      await cancelBody(response)
       throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
     }
     return response.json()

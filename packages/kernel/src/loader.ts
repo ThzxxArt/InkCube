@@ -105,13 +105,18 @@ export class PluginLoader {
     manifest: PluginManifest,
     entryPath: string,
     config?: unknown,
-    sandboxOptions: { timeoutMs?: number; invokeTimeoutMs?: number } = {},
+    sandboxOptions: {
+      timeoutMs?: number
+      invokeTimeoutMs?: number
+      /** 当前插件自己的安装目录；用于把 $plugin 绑定到插件私有根。 */
+      pluginRoot?: string
+    } = {},
   ): Promise<PluginRuntimeInfo> {
     if (this.plugins.has(manifest.id)) throw new Error(`插件已安装：${manifest.id}`)
     try {
       const runtime = await SandboxRuntime.load(manifest, entryPath, config, {
         projectRoot: this.options.projectRoot,
-        pluginRoot: this.options.pluginRoot,
+        pluginRoot: sandboxOptions.pluginRoot ?? this.options.pluginRoot,
         audit: this.options.audit,
         secrets: this.options.secrets,
         logger: this.options.logger,

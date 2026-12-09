@@ -2,6 +2,37 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.30] - 2026-12-09
+
+### Added
+
+- **质量台成本与修订可见性**：章节质量表新增“人工/自动修订轮次”和“本章真实成本”两列，均支持排序；表头汇总全书成本与修订总轮次；审稿报告同步输出逐章修订/成本与合计。
+- **常驻运行日志**：主进程日志写入 `<userData>/logs/inkcube.log`（JSON Lines，单文件 2MB、保留 3 份轮转），覆盖启动、恢复、托盘、插件运行时、更新检查与 IPC 失败；日志级别设置保存后立即生效。
+- **诊断包附带日志**：`logs.txt` 携带最近 500 行运行日志，打包前抹去 userData/项目绝对路径、API Key 与 Bearer 令牌；`diagnostic.json` 记录日志行数与字节数。
+- **生产态 CSP**：构建期向渲染 HTML 注入 Content-Security-Policy，限制脚本、连接、对象与表单目标；开发态不注入以保留 Vite HMR。
+- **夜航默认值对齐契约**：面板章数默认值改为 `DEFAULT_NIGHT_RUN_CHAPTERS`（5 章），预算默认值改为 `DEFAULT_NIGHT_RUN_BUDGET_CENTS`（8 元）。
+- **夜航前置闸门**：单章夜航在模型调用前检查 G-C 归档抽查与 G-B 蓝图确认，未通过时不再跑完整章。
+- **保存与切章保护**：自动保存旧响应不再回滚保存期间的新输入；切章/切项目改由 `onBeforeRouteUpdate` 先保存再放行；章节读取失败清空上一章快照。
+- **插件权限根隔离**：`$plugin/**` 绑定当前插件目录，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结；`ctx.net.fetchText` 禁止自动重定向。
+- **Provider 响应释放**：非 2xx 响应先取消 body 再抛错，避免悬挂连接。
+- **发布一致性门禁**：新增 `pnpm check:release`，校验根/桌面版本一致、发布说明存在；tag CI 额外断言 tag 与 package version 一致。
+
+### Fixed
+
+- **夜航预算显示 NaN**：设置快照缺少 `nightBudgetCents` 时，面板不再用 `undefined / 100` 覆盖默认值，而是回退到契约默认 8 元。
+- **质量台成本口径**：成本按 `run` 表汇总，包含失败与截断调用，不把失败请求记成 0。
+- **质量报告列对齐**：新增成本/修订列后同步修正表头、逐章行与空态 colspan，避免插件列错位。
+- **归档重评丢分**：同正文幂等归档现在更新标题/分数；`archiveChapter` 优先使用新鲜评审分，重评后质量台不再显示旧分。
+- **账本部分更新清空字段**：P7 物品/势力/能力/称谓/时间线 upsert 未提供的字段保留旧值。
+- **评分与语义越界**：评审分数必须在 0–维度满分；语义 `pass` 只接受布尔值或 `"true"/"false"`，不再把 `"false"` 当通过。
+- **环境变量密钥串用**：`DEEPSEEK_API_KEY` 只在 DeepSeek provider 下使用，不再发给 OpenAI/Anthropic/OpenCode。
+
+### Tests
+
+- 测试基线：**702 个 Vitest / 83 文件**；覆盖率语句 95.33% / 分支 89.44% / 函数 97.20% / 行 96.61%；Chromium E2E **71 个**（56 交互 + 15 视觉基线）；真实 Electron 4 个 + 3 个真实模型 opt-in（无 key 跳过）。
+- 新增：日志级别过滤/轮转/tail、CSP 与开发态头、质量台成本与修订、诊断日志脱敏、夜航契约默认值与前置闸门、归档重评元数据、账本部分更新、评分/语义边界、权限根隔离与 scope 冻结、重定向拒绝、Provider body 取消、环境密钥门控；Electron 工作流断言日志落盘与 `logs.txt`。
+- 更新：质量台视觉基线（成本/修订标签与表格列）。
+
 ## [0.1.29] - 2026-12-09
 
 ### Added
@@ -931,7 +962,22 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.30...HEAD
+[0.1.30]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.30
+[0.1.29]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.29
+[0.1.28]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.28
+[0.1.27]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.27
+[0.1.26]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.26
+[0.1.25]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.25
+[0.1.24]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.24
+[0.1.23]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.23
+[0.1.22]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.22
+[0.1.21]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.21
+[0.1.20]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.20
+[0.1.19]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.19
+[0.1.18]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.18
+[0.1.17]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.17
+[0.1.16]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.16
 [0.1.15]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.15
 [0.1.14]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.14
 [0.1.13]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.13

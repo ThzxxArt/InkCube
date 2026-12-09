@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
   ChapterArchiveComparison,
@@ -325,6 +325,8 @@ const nextChapter = computed(() =>
 let autosave: ReturnType<typeof setTimeout> | undefined
 let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0
+/** 保存响应返回时若编辑器已有新输入，阻止 current watcher 回滚文本。 */
+let suppressCurrentSync = false
 
 let ancillaryToken = 0
 async function refreshAncillary(): Promise<void> {
@@ -389,8 +391,15 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   firstDirtyAt = 0
   saveState.value = 'saving'
   saveError.value = ''
-  const saved = await chapterStore.save(targetProject, saveChapterNo, text.value)
-  if (saved && projectId.value === targetProject) {
+  const submitted = text.value
+  const saved = await chapterStore.save(targetProject, saveChapterNo, submitted)
+  if (saved && projectId.value === targetProject && chapterNo.value === saveChapterNo) {
+    // 服务端快照必须写回 current 以刷新 dirty/hash；但若保存期间用户继续输入，
+    // 先挂起 current watcher，避免把编辑器回滚到较旧的快照。
+    suppressCurrentSync = true
+    chapterStore.current = saved
+    await nextTick()
+    suppressCurrentSync = false
     saveState.value = 'saved'
     try {
       await loadRevisions(saveChapterNo)
@@ -980,6 +989,7 @@ onMounted(async () => {
 watch(
   () => chapterStore.current,
   (chapter) => {
+    if (suppressCurrentSync) return
     if (chapter?.text && chapter.text !== text.value) text.value = chapter.text
   },
 )
@@ -1071,7 +1081,7 @@ watch(text, () => {
   autosave = setTimeout(flushAutosave, 800)
 })
 
-onBeforeRouteLeave(async () => {
+async function saveBeforeChapterChange(): Promise<boolean> {
   if (!ready.value || !projectId.value || !dirty.value) return true
   if (!canEdit.value) {
     message.warning('正文还有未保存修改，且当前项目正在运行；请等待完成或先复制正文')
@@ -1083,7 +1093,16 @@ onBeforeRouteLeave(async () => {
     return false
   }
   return true
+}
+
+onBeforeRouteUpdate(async (to) => {
+  const nextProject = String(to.params.projectId ?? projectId.value)
+  const nextChapter = Number(to.params.chapterNo ?? chapterNo.value)
+  if (nextProject === projectId.value && nextChapter === chapterNo.value) return true
+  return saveBeforeChapterChange()
 })
+
+onBeforeRouteLeave(async () => saveBeforeChapterChange())
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShortcut)

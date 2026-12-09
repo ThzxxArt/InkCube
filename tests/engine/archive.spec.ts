@@ -73,6 +73,46 @@ describe('seven-step archive', () => {
       const first = await service.archive({ projectId, chapterNo: 1, title: '雾', content })
       const second = await service.archive({ projectId, chapterNo: 1, title: '雾', content })
       expect(second.idempotent).toBe(true)
+      // 同正文重评只更新元数据，不新增 revision、不换 txid。
+      const rescored = await service.archive({
+        projectId,
+        chapterNo: 1,
+        title: '雾·改',
+        content,
+        score: 140,
+      })
+      expect(rescored.idempotent).toBe(true)
+      expect(rescored.txid).toBe(first.txid)
+      expect(
+        handle.database.db
+          .prepare('SELECT title, score FROM chapter WHERE project_id = ? AND no = 1')
+          .get(projectId),
+      ).toEqual({ title: '雾·改', score: 140 })
+      expect(
+        handle.database.db
+          .prepare('SELECT count(*) c FROM revision WHERE project_id = ?')
+          .get(projectId),
+      ).toEqual({ c: 1 })
+      const titleOnly = await service.archive({
+        projectId,
+        chapterNo: 1,
+        title: '雾·再改',
+        content,
+      })
+      expect(titleOnly.idempotent).toBe(true)
+      expect(
+        handle.database.db
+          .prepare('SELECT title, score FROM chapter WHERE project_id = ? AND no = 1')
+          .get(projectId),
+      ).toEqual({ title: '雾·再改', score: 140 })
+      await service.archive({ projectId, chapterNo: 1, title: '雾·再改', content, score: 145 })
+      expect(
+        handle.database.db
+          .prepare('SELECT title, score FROM chapter WHERE project_id = ? AND no = 1')
+          .get(projectId),
+      ).toEqual({ title: '雾·再改', score: 145 })
+      const noMeta = await service.archive({ projectId, chapterNo: 1, content })
+      expect(noMeta.idempotent).toBe(true)
       expect(second.txid).toBe(first.txid)
       await expect(
         service.archive({

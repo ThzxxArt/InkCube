@@ -17,6 +17,10 @@ export interface DiagnosticInput {
   app: DiagnosticAppInfo
   plugins: PluginSummary[]
   projectRoot?: string
+  /** 最近的运行日志行；写入 logs.txt 前会脱敏。 */
+  logs?: string[]
+  /** 需要从日志中抹去的绝对路径（userData / 项目根等）。 */
+  paths?: string[]
   runtime?: {
     arch?: string
     release?: string
@@ -32,6 +36,7 @@ export interface DiagnosticReport {
   runtime: Record<string, unknown>
   plugins: PluginSummary[]
   project: Record<string, unknown> | null
+  logs: { lines: number; bytes: number } | null
   database: {
     integrity: string
     tables: Record<string, number>
@@ -51,8 +56,13 @@ export interface DiagnosticReport {
  */
 export async function createDiagnosticBundle(input: DiagnosticInput): Promise<Buffer> {
   const report = collectDiagnostic(input)
+  const logs = redactLogs(input.logs ?? [], [
+    ...(input.paths ?? []),
+    ...(input.projectRoot ? [input.projectRoot] : []),
+  ])
   const zip = new JSZip()
   zip.file('diagnostic.json', `${JSON.stringify(report, null, 2)}\n`)
+  if (logs.length > 0) zip.file('logs.txt', `${logs.join('\n')}\n`)
   zip.file(
     'README.txt',
     [
@@ -60,11 +70,23 @@ export async function createDiagnosticBundle(input: DiagnosticInput): Promise<Bu
       '',
       '本包不包含正文、密钥或绝对路径。',
       'diagnostic.json 记录版本、插件、数据库完整性与最近事件元数据。',
+      'logs.txt 是最近运行日志，已抹去 userData / 项目绝对路径、API Key 与 Bearer 令牌。',
       '如需附加失败章节片段，必须由用户显式勾选。',
       '',
     ].join('\n'),
   )
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
+function redactLogs(logs: string[], paths: string[]): string[] {
+  const normalizedPaths = paths.filter((path) => path.trim()).sort((a, b) => b.length - a.length)
+  return logs.map((line) => {
+    let output = line
+    for (const path of normalizedPaths) output = output.split(path).join('[path]')
+    return output
+      .replace(/sk-[A-Za-z0-9_-]{8,}/gu, '[redacted-key]')
+      .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
+  })
 }
 
 export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
@@ -78,6 +100,12 @@ export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
       totalMemory: input.runtime?.totalMemory ?? totalmem(),
       freeMemory: input.runtime?.freeMemory ?? freemem(),
     },
+    logs: input.logs?.length
+      ? {
+          lines: input.logs.length,
+          bytes: Buffer.byteLength(input.logs.join('\n'), 'utf8'),
+        }
+      : null,
     plugins: input.plugins.map((plugin) => {
       const copy = { ...plugin }
       delete copy.path

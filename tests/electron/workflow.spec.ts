@@ -472,8 +472,16 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     const diagnosticZip = await JSZip.loadAsync(readFileSync(chain.diagnostic))
     const diagnosticJson = await diagnosticZip.file('diagnostic.json')!.async('string')
     expect(diagnosticJson).toContain('inkcube/diagnostic@1')
+    expect(diagnosticJson).toContain('"logs"')
     expect(diagnosticJson).not.toContain(chain.secret)
     expect(diagnosticJson).not.toContain(projectRoot)
+    expect(existsSync(join(userData, 'logs', 'inkcube.log'))).toBe(true)
+    expect(readFileSync(join(userData, 'logs', 'inkcube.log'), 'utf8')).toContain(
+      '"msg":"settings.saved"',
+    )
+    const diagnosticLogs = await diagnosticZip.file('logs.txt')!.async('string')
+    expect(diagnosticLogs).toContain('"msg":"settings.saved"')
+    expect(diagnosticLogs).not.toContain(userData)
 
     const exportZip = await JSZip.loadAsync(readFileSync(chain.exportAll))
     expect(Object.keys(exportZip.files)).toContain(`projects/${projectId}.inkproject`)

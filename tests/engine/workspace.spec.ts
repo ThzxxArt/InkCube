@@ -326,6 +326,47 @@ describe('workspace service', () => {
     }
   })
 
+  it('质量台汇总每章真实成本与人工/自动修订轮次', () => {
+    const { service, root } = workspace()
+    try {
+      const summary = service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n雾把码头吃掉了。')
+      service.incrementManualRevisionRound(root, 1)
+      service.incrementManualRevisionRound(root, 1)
+      service.incrementAutoRevisionRound(root, 1)
+      const handle = (
+        service as unknown as { handles: Map<string, { database: InkDatabase }> }
+      ).handles.get(root)
+      if (!handle) throw new Error('handle missing')
+      const trace = new TraceService(handle.database)
+      const ok = trace.startRun({
+        projectId: summary.id,
+        chapterNo: 1,
+        agentId: 'drafter',
+        model: 'flash',
+      })
+      trace.finishRun(ok.id, 'ok', { costCents: 23 })
+      const failed = trace.startRun({
+        projectId: summary.id,
+        chapterNo: 1,
+        agentId: 'reviewer',
+        model: 'pro',
+      })
+      trace.finishRun(failed.id, 'failed', { costCents: 7 })
+      const row = service.quality(root)[0]
+      expect(row).toMatchObject({
+        chapterNo: 1,
+        manualRounds: 2,
+        autoRounds: 1,
+        costCents: 30,
+      })
+      expect(service.qualityReport(root)).toContain('| 1 | 雾 | P3 |')
+      expect(service.qualityReport(root)).toContain('| 2/1 | 30 |')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('修订列表与命名快照', () => {
     const { service, root } = workspace()
     try {

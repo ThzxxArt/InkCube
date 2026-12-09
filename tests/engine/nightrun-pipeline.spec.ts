@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -8,6 +8,7 @@ import {
   NightRunService,
   WorkspaceService,
   parseReview,
+  parseSemantic,
   sanitizeGeneratedMarkdown,
   type NightModel,
 } from '@inkcube/engine'
@@ -503,6 +504,7 @@ describe('night chapter pipeline', () => {
         volumes: [{ title: '第一卷', chapters: 3, arc: '起' }],
         foreshadows: [],
       })
+      service.confirmBlueprint(root)
       service.saveEntity(root, {
         kind: '设定规则',
         name: '账本规则',
@@ -1181,6 +1183,68 @@ describe('night chapter pipeline', () => {
     expect(withOverrides.machineOverrides).toEqual([
       { code: 'R-P-03', reason: '目标明确', quote: QUOTE },
     ])
+  })
+
+  it('夜航在 G-C / G-B 未确认时不调用模型', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new NightChapterPipeline(service)
+      let calls = 0
+      const model: NightModel = {
+        async complete() {
+          calls += 1
+          return { text: '{}', costCents: 0 }
+        },
+      }
+      writeFileSync(
+        join(root, 'state/checkpoint.yaml'),
+        `schema: inkcube/checkpoint@1\nchapterNo: 1\ncreatedAt: '${new Date().toISOString()}'\n`,
+        'utf8',
+      )
+      await expect(
+        pipeline.run(
+          root,
+          { project, chapterNo: 1, attempt: 1, model },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(/G-C/)
+      expect(calls).toBe(0)
+
+      service.passCheckpoint(root)
+      writeFileSync(join(root, 'outline/blueprint.yaml'), 'schema: inkcube/blueprint@1\n', 'utf8')
+      await expect(
+        pipeline.run(
+          root,
+          { project, chapterNo: 1, attempt: 1, model },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(/G-B/)
+      expect(calls).toBe(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('parseReview 拒绝越界评分，parseSemantic 只接受布尔语义', () => {
+    const inflated = Object.fromEntries(
+      SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max + 50]),
+    )
+    expect(() => parseReview(JSON.stringify({ scores: inflated }))).toThrow(InkError)
+    expect(() =>
+      parseReview(JSON.stringify({ scores: { ...review.scores, 'R-W-01': -1 } })),
+    ).toThrow(InkError)
+    const semantic = (pass: unknown) =>
+      JSON.stringify({
+        semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+          id,
+          pass,
+          note: '检查',
+        })),
+      })
+    expect(parseSemantic(semantic('false')).every((item) => item.pass === false)).toBe(true)
+    expect(parseSemantic(semantic('true')).every((item) => item.pass === true)).toBe(true)
+    expect(() => parseSemantic(semantic('no'))).toThrow(InkError)
+    expect(() => parseSemantic(semantic(1))).toThrow(InkError)
   })
 
   it('无标题正文自动补标题，空 JSON 与非法 JSON 抛错', async () => {

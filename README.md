@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-687%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-702%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.33%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.29-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.30-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.29**：桌面体验与更新链路——底部 P0–P9 / PG-01–PG-15 字号与触达面积提升，关闭窗口默认常驻系统托盘，`electron-updater` 接入 GitHub Releases（Windows NSIS / Linux AppImage），亮色主题次级文本与状态色对比度全面达到 AA。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.30**：质量、数据与边界加固——质量台新增每章真实成本与修订轮次并支持排序；主进程日志落盘并轮转，诊断包附带脱敏日志；生产构建注入 CSP；夜航默认值与 G-C/G-B 前置闸门对齐；修复自动保存回滚、切章丢稿、归档重评丢分、账本部分更新清字段与插件权限跨根等数据/安全问题。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -232,7 +232,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.29 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；OS 级权限隔离与签名验证仍未启用，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.30 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；OS 级权限隔离与签名验证仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -320,13 +320,14 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（687 个 / 81 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（702 个 / 83 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
-| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（70 个测试） |
+| `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
 | `pnpm lint` / `pnpm format:check` | ESLint / Prettier |
 | `pnpm typecheck` | Node + Electron main + Vue 三端类型检查 |
 | `pnpm check:docs` | 校验四册文档计数与交叉引用 |
+| `pnpm check:release` | 校验根/桌面版本与发布说明一致，tag 与 package version 一致 |
 | `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
 | `pnpm check:contract` | 插件清单 / 市场索引 / 资源契约 |
 | `pnpm check:plugins` | 正式插件 / 开发示例 / 市场示例包校验 |
@@ -386,21 +387,24 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **687 个测试 / 81 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.33%** / 分支 **89.51%** / 函数 **97.25%** / 行 **96.60%** |
-| Chromium E2E | **70 个**（55 交互 + 15 视觉基线） |
+| Vitest | **702 个测试 / 83 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.33%** / 分支 **89.44%** / 函数 **97.20%** / 行 **96.61%** |
+| Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.29 桌面体验、托盘与自动更新（2026-12-09）：**
+**v0.1.30 质量、日志与安全（2026-12-09）：**
 
-- **底部栏可读性**：P0–P9 阶段字号 9px → 11px、阶段条 3px → 4px；PG-01–PG-15 门控胶囊 8px → 10px、内边距与间距同步放大，并提供 `title` / `aria-current` 完整阶段说明。
-- **托盘常驻**：关闭主窗口默认隐藏到系统托盘，后台生成与夜航继续运行；托盘菜单提供“显示主窗口 / 检查更新 / 退出 InkCube”，双击托盘恢复窗口，第二实例也会唤回现有窗口。
-- **自动更新**：`electron-updater` 接入 GitHub Releases（`latest*.yml` + blockmap）；启动 15s 后自动检查，发现版本弹原生下载提示，下载完成提示“立即重启 / 退出时安装”；托盘与设置页均可手动检查。Windows NSIS / Linux AppImage 已启用，macOS 与 deb 暂走手动下载（`docs/deviations.md` #8）。
-- **亮色对比度**：亮色 `text-2 / text-3 / accent / ok / warn / danger` 全部在 `bg-0` / `bg-2` 上达到 ≥ 4.5:1；补齐 `--ink-muted` / `--ink-text` 语义别名，模型活动卡与质量雷达改用主题令牌，不再写死暗色。
-- **测试**：687 个 Vitest / 81 文件；70 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.33% / 89.51% / 97.25% / 96.60%。
+- **质量台成本/修订**：章节表新增“人工/自动修订轮次”和“本章真实成本”两列，支持排序；表头汇总全书成本与修订总轮次；审稿报告同步输出逐章修订/成本与合计。
+- **常驻日志**：主进程写入 `<userData>/logs/inkcube.log`（JSON Lines、2MB × 3 轮转），覆盖启动、恢复、托盘、插件、更新与 IPC 失败；设置页日志级别保存后立即生效。
+- **诊断包**：附带最近 500 行 `logs.txt`，打包前抹去 userData/项目绝对路径、API Key 与 Bearer 令牌；`diagnostic.json` 记录日志行数与字节数。
+- **生产态 CSP**：构建期注入 `default-src 'self' file:`、`script-src 'self' file:`、`connect-src 'self'`、`object-src 'none'`；开发态不注入以保留 HMR。
+- **夜航默认值**：章数默认 5、预算默认 8 元，直接读取契约常量；设置缺省时不再出现 `NaN`；夜航启动前检查 G-C/G-B。
+- **数据完整性**：自动保存旧响应不再回滚新输入；切章/切项目先保存再放行；读取失败清空旧章；同正文重评更新归档分数；P7 账本部分 upsert 保留未提供字段。
+- **权限边界**：`$plugin/**` 绑定当前插件目录，不能跨根写项目或其他插件；权限 scope 冻结；网络请求禁止自动重定向；Provider 非 2xx 先取消 body。
+- **测试**：702 个 Vitest / 83 文件；71 个 Chromium E2E；真实 Electron 4 个 + 3 个真实模型 opt-in；覆盖率 95.33% / 89.44% / 97.20% / 96.61%。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -433,7 +437,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.29** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.30** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

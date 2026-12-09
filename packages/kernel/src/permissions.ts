@@ -65,7 +65,7 @@ export class PermissionSet {
 
   constructor(permissions: PluginPermissions) {
     this.permissions = permissions
-    this.scopes = compileScopes(permissions)
+    this.scopes = Object.freeze(compileScopes(permissions))
   }
 
   has(scope: PermissionScope): boolean {
@@ -176,16 +176,17 @@ export class PathGuard {
     if (isAbsolute(userPath)) {
       throw new InkError('INK_PATH_OUT_OF_SCOPE', `不允许绝对路径：${userPath}`)
     }
-    const { root, relativePath } = this.splitRoot(userPath)
+    const { root, relativePath, kind } = this.splitRoot(userPath)
     const candidate = resolve(root, relativePath)
     this.assertInside(root, candidate)
-    this.assertPattern(relativePath, mode)
+    this.assertPattern(relativePath, mode, kind)
 
     const realRoot = realpathIfExists(root)
     const existingAncestor = nearestExisting(candidate)
     if (existingAncestor) {
       const realAncestor = realpathSync.native(existingAncestor)
-      this.assertInside(realRoot, realAncestor)
+      // 目标文件尚未创建时，最近存在的祖先可能就是根目录本身。
+      if (realAncestor !== realRoot) this.assertInside(realRoot, realAncestor)
     }
     if (existsSync(candidate)) {
       this.assertInside(realRoot, realpathSync.native(candidate))
@@ -193,14 +194,26 @@ export class PathGuard {
     return candidate
   }
 
-  private splitRoot(userPath: string): { root: string; relativePath: string } {
+  private splitRoot(userPath: string): {
+    root: string
+    relativePath: string
+    kind: 'project' | 'plugin'
+  } {
     if (userPath.startsWith('$plugin/')) {
-      return { root: this.pluginRoot, relativePath: userPath.slice('$plugin/'.length) }
+      return {
+        root: this.pluginRoot,
+        relativePath: userPath.slice('$plugin/'.length),
+        kind: 'plugin',
+      }
     }
     if (userPath.startsWith('$project/')) {
-      return { root: this.projectRoot, relativePath: userPath.slice('$project/'.length) }
+      return {
+        root: this.projectRoot,
+        relativePath: userPath.slice('$project/'.length),
+        kind: 'project',
+      }
     }
-    return { root: this.projectRoot, relativePath: userPath }
+    return { root: this.projectRoot, relativePath: userPath, kind: 'project' }
   }
 
   private assertInside(root: string, candidate: string): void {
@@ -210,13 +223,23 @@ export class PathGuard {
     }
   }
 
-  private assertPattern(relativePath: string, mode: 'read' | 'write'): void {
+  private assertPattern(
+    relativePath: string,
+    mode: 'read' | 'write',
+    kind: 'project' | 'plugin',
+  ): void {
     const patterns =
       mode === 'read'
         ? this.permissions.permissions.fs?.read
         : this.permissions.permissions.fs?.write
     const normalized = relativePath.split(sep).join('/')
     const allowed = (patterns ?? []).some((pattern) => {
+      // $plugin 模式只匹配插件自身目录，$project/裸模式只匹配项目根；
+      // 否则 `$plugin/**` 会被剥成 `**`，从而跨根写到项目文件。
+      const patternKind: 'project' | 'plugin' = pattern.startsWith('$plugin/')
+        ? 'plugin'
+        : 'project'
+      if (patternKind !== kind) return false
       const normalizedPattern = pattern.replace(/^\$(project|plugin)\//, '')
       return picomatch(normalizedPattern, { dot: true })(normalized)
     })
@@ -374,7 +397,14 @@ export class PermissionBroker {
       const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs)
       timer.unref?.()
       try {
-        const response = await this.fetchImpl(url, { signal: controller.signal })
+        const response = await this.fetchImpl(url, {
+          signal: controller.signal,
+          // 不自动跟随重定向：白名单域名不能 302 到内网或未授权域名。
+          redirect: 'manual',
+        })
+        if (response.status >= 300 && response.status < 400) {
+          throw new InkError('INK_PERMISSION_DENIED', `不允许自动重定向：${url}`)
+        }
         if (!response.ok) throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
         return await readResponseText(response, this.maxFetchBytes)
       } catch (error) {

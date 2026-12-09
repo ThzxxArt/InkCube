@@ -70,6 +70,31 @@ describe('provider request resilience', () => {
     expect(calls).toBe(1)
   })
 
+  it('non-2xx 响应先取消 body 再抛错，避免悬挂连接', async () => {
+    let cancelled = false
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'sk-test',
+      requestPolicy: { maxRetries: 0, retryDelayMs: 1 },
+      fetchImpl: (async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('error'))
+              // 保持打开，模拟服务端错误响应体未结束；cancel 必须被调用。
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        )) as typeof fetch,
+    })
+    await expect(
+      provider.complete({ model: 'demo', messages: [{ role: 'user', content: 'hi' }] }),
+    ).rejects.toMatchObject({ code: 'INK_LLM_UNAVAILABLE' })
+    expect(cancelled).toBe(true)
+  })
+
   it('respects Retry-After on 429', async () => {
     let calls = 0
     const provider = new OpenAICompatibleProvider({

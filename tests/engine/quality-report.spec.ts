@@ -19,8 +19,19 @@ describe('quality report', () => {
           wordCount: 3000,
           score: 130,
           blockingCount: 0,
+          manualRounds: 2,
+          autoRounds: 1,
+          costCents: 37,
         },
-        { chapterNo: 2, title: '船', status: 'P3', wordCount: 2800, score: 110, blockingCount: 2 },
+        {
+          chapterNo: 2,
+          title: '船',
+          status: 'P3',
+          wordCount: 2800,
+          score: 110,
+          blockingCount: 2,
+          costCents: 5,
+        },
       ],
       details: {
         1: {
@@ -38,7 +49,9 @@ describe('quality report', () => {
       overdue: [{ id: 'FS-004', title: '账本名字', dueChapter: 4, currentChapter: 6 }],
     })
     expect(markdown).toContain('# 《审稿样书》审稿报告')
-    expect(markdown).toContain('| 1 | 雾 | done | 3000 | 130 | 78 | 38 | 14 | 0 |')
+    expect(markdown).toContain('| 1 | 雾 | done | 3000 | 130 | 78 | 38 | 14 | 0 | 2/1 | 37 |')
+    expect(markdown).toContain('修订轮次：人工 2 / 自动 1')
+    expect(markdown).toContain('累计成本：42 分（约 ¥0.42）')
     expect(markdown).toContain('R-P-01')
     expect(markdown).toContain('FS-004')
     expect(markdown).toContain('低于 120 分的章节：第 2 章')

@@ -49,6 +49,9 @@ jobs:
       - name: Docs consistency
         run: pnpm check:docs
 
+      - name: Release version consistency
+        run: pnpm check:release
+
       - name: Schema consistency
         run: pnpm check:schema
 

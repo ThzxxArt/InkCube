@@ -7,6 +7,7 @@ import {
   applyModelOverrides,
   llmConfigured,
   llmCredentialIdentity,
+  envApiKey,
   loadLlmSettings,
   providerAuth,
   resolveLlmCredentialValue,
@@ -364,6 +365,20 @@ describe('LLM settings migration', () => {
       context: 1_000_000,
       maxOutput: 393_216,
     })
+  })
+
+  it('DEEPSEEK_API_KEY 只对 DeepSeek provider 生效，通用覆盖变量可跨 provider', () => {
+    const env = {
+      DEEPSEEK_API_KEY: 'sk-deepseek-only',
+      INKCUBE_LLM_API_KEY: '',
+    } as NodeJS.ProcessEnv
+    expect(envApiKey('deepseek', env)).toBe('sk-deepseek-only')
+    expect(envApiKey('openai', env)).toBeUndefined()
+    expect(envApiKey('anthropic', env)).toBeUndefined()
+    expect(envApiKey('opencode', env)).toBeUndefined()
+    expect(envApiKey('openai', { ...env, INKCUBE_LLM_API_KEY: 'sk-explicit-generic' })).toBe(
+      'sk-explicit-generic',
+    )
   })
 
   it('LLM 设置原子保存并在主文件损坏时回退 .bak', () => {

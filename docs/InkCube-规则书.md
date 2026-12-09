@@ -984,7 +984,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.29 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.29 新增的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；`ctx.net.fetchText` 默认 15s 超时与 4MB 响应上限。
+> **0.1.30 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；权限 scope 冻结，插件不能修改 `ctx.permissions` 自我提权。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.30 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
@@ -1120,6 +1120,7 @@ context_meta:
 2. `locked_json` 内的字段为**不可漂移**：修改必须走 G-D 级确认，并写 `revision(kind=patch, actor=human:*)`。
 3. 每次账本变更**必须**记录 `chapter_no` 与来源 `evidence`（正文引文），便于回溯"这条设定从哪来的"。
 4. 对账当前复用 R-C 机检：`WorkspaceService.reconcileLedger()` 返回 `LedgerConflict[]`（code/severity/message/quote），尚未输出 `missing_in_ledger` / `missing_in_text` / `locked_drift` 三类结构化差异。差异**不得**自动修复，必须人工或 P7 事务处理。
+5. P7 增量 upsert 只更新本次提供的字段；未提供的 `owner`、`level`、`cost`、`limits`、`context`、`evidence`、`since`、`location`、`cast` 等**必须**保留旧值，**不得**用空串清空。
 
 ### 14.2 伏笔回收窗口
 

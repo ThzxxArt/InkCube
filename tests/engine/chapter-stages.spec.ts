@@ -906,6 +906,18 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         addresses: 1,
       })
       expect(service.entities(root).find((item) => item.name === '沈砚')?.summary).toBe('主角更新')
+      const partialSnapshot = service.ledgerSnapshot(root)
+      expect(partialSnapshot.items?.find((item) => item.name === '账本')).toMatchObject({
+        owner: '沈砚',
+        state: 'destroyed',
+      })
+      expect(
+        service.ledgerOverview(root).powers.find((item) => item.name === '心眼'),
+      ).toMatchObject({
+        level: '二阶',
+        cost: '记忆',
+        limits: '每日一次',
+      })
 
       const third = service.applyLedgerDelta(root, 3, [
         // 空 aliases/summary/status 不能把第二章写入的实体资料清空。
@@ -934,6 +946,9 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         { op: 'address.upsert', from: '阿棠', to: '沈砚', term: '砚哥', evidence: '当众' },
       ])
       expect(fourth).toMatchObject({ factions: 1, powers: 1, addresses: 1 })
+      expect(
+        service.ledgerOverview(root).addresses.find((item) => item.term === '砚哥'),
+      ).toMatchObject({ context: '公开', evidence: '当众' })
 
       // 真实模型会把 since/weight 写成“三年前/高”；不能把 NaN 直接写进 NOT NULL 列。
       service.applyLedgerDelta(root, 5, [
