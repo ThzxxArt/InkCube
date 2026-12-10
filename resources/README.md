@@ -6,6 +6,7 @@
 | `briefs/` | P0–P9 阶段任务书模板 | 规则书 §13.1 |
 | `styles/` | 8 个内置风格包 | 规则书 §8 |
 | `rulepacks/` | 主规则包 + 平台扩展 + 词表 | 规则书 §9 |
+| `plugin-registry.json` | GitHub 市场不可达时的官方内置目录回退 | 架构书 §5.4 |
 | `schemas/` | JSON Schema | 架构书 §10 |
 
 约束：

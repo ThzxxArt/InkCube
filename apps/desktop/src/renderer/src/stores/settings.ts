@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { AppSettings } from '@inkcube/contract'
+import { DEFAULT_PLUGIN_REGISTRY_SOURCE, type AppSettings } from '@inkcube/contract'
 
 const FALLBACK: AppSettings = {
   theme: 'dark',
@@ -8,7 +8,7 @@ const FALLBACK: AppSettings = {
   reducedMotion: false,
   language: 'zh-CN',
   autoSave: true,
-  pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+  pluginRegistryUrl: DEFAULT_PLUGIN_REGISTRY_SOURCE,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,

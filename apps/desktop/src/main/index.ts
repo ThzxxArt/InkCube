@@ -33,9 +33,11 @@ import type { IpcMainInvokeEvent } from 'electron'
 import electronUpdater from 'electron-updater'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import {
+  DEFAULT_PLUGIN_REGISTRY_SOURCE,
   IPC_CHANNELS,
   InkError,
   compareVersions,
+  parsePluginRegistrySource,
   type AppInfo,
   type AppSettings,
   type ArchiveReceipt,
@@ -124,11 +126,14 @@ import {
   type NightChapterOutcome,
   WorkspaceService,
   ModelActivityReporter,
+  assertMarketManifestMatches,
+  assertMarketUpdateRepository,
   computeModelBudget,
   createDiagnosticBundle,
   createProjectBundle,
   createSubmissionPackage,
   assembleContext,
+  fetchGitHubTopicMarket,
   fetchMarketIndex,
   parseMarketIndex,
   isRetryableEmptyOutput,
@@ -1741,7 +1746,10 @@ function copyPluginPackage(source: string, destination: string): void {
   walk(source, destination, true)
 }
 
-async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
+async function installPluginAt(
+  sourceInput: string,
+  options: { market?: MarketPlugin } = {},
+): Promise<PluginSummary[]> {
   let source = sourceInput
   let manifestPath = join(source, 'plugin.yaml')
   if (!existsSync(manifestPath)) {
@@ -1759,6 +1767,7 @@ async function installPluginAt(sourceInput: string): Promise<PluginSummary[]> {
     enforceEntryContainment: true,
   })
   assertPluginPackageIntegrity(parsed.manifest, source, parsed.entryPath)
+  if (options.market) assertMarketManifestMatches(options.market, parsed.manifest)
   const relativeEntry = relative(source, parsed.entryPath)
   await authorizePluginPermissions(
     parsed.manifest.id,
@@ -1870,29 +1879,73 @@ async function uninstallPlugin(pluginId: string): Promise<PluginSummary[]> {
   return listPlugins()
 }
 
-async function marketEntries(): Promise<MarketPlugin[]> {
-  const url =
+const MARKET_CACHE_MS = 60_000
+let marketCache: { key: string; at: number; entries: MarketPlugin[] } | undefined
+
+function bundledMarketEntries(): MarketPlugin[] {
+  const candidates = [
+    join(process.cwd(), 'resources/plugin-registry.json'),
+    join(app.getAppPath(), '../../resources/plugin-registry.json'),
+    join(process.resourcesPath, 'resources/plugin-registry.json'),
+  ]
+  for (const path of candidates) {
+    if (!existsSync(path)) continue
+    try {
+      return parseMarketIndex(JSON.parse(readFileSync(path, 'utf8')), 'bundled')
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+/**
+ * 插件市场入口。
+ *
+ * 默认走 GitHub topic `inkcube-plugin`：搜索公开仓库 → 读取 latest Release 的
+ * `inkplugin.json` → 安装同 Release 的 `<id>-<version>.inkpkg`。GitHub 不可达时
+ * 回退随包官方目录；`off` 则完全不发在线请求。
+ */
+async function marketEntries(force = false): Promise<MarketPlugin[]> {
+  const configured =
     process.env['INKCUBE_PLUGIN_REGISTRY'] ??
     appSettings?.pluginRegistryUrl ??
-    'https://plugins.inkcube.app/index/v1.json'
-  try {
-    return await fetchMarketIndex(url, { timeoutMs: 5000 })
-  } catch {
-    const candidates = [
-      join(process.cwd(), 'resources/plugin-registry.json'),
-      join(app.getAppPath(), '../../resources/plugin-registry.json'),
-      join(process.resourcesPath, 'resources/plugin-registry.json'),
-    ]
-    for (const path of candidates) {
-      if (!existsSync(path)) continue
-      try {
-        return parseMarketIndex(JSON.parse(readFileSync(path, 'utf8')), 'bundled')
-      } catch {
-        return []
-      }
-    }
-    return []
+    DEFAULT_PLUGIN_REGISTRY_SOURCE
+  const source = parsePluginRegistrySource(configured)
+  const key = source ? JSON.stringify(source) : `invalid:${configured}`
+  if (
+    !force &&
+    marketCache &&
+    marketCache.key === key &&
+    Date.now() - marketCache.at < MARKET_CACHE_MS
+  ) {
+    return marketCache.entries
   }
+  let entries: MarketPlugin[]
+  try {
+    if (!source || source.type === 'off') {
+      entries = bundledMarketEntries()
+    } else if (source.type === 'github-topic') {
+      const result = await fetchGitHubTopicMarket(source.topic, {
+        token: process.env['INKCUBE_GITHUB_TOKEN'],
+        userAgent: `InkCube/${app.getVersion()}`,
+      })
+      for (const warning of result.warnings) appLog('warn', `plugin market: ${warning}`)
+      // topic 可能暂时没有插件；保留官方内置目录，避免首次打开市场看到空页。
+      entries = result.plugins.length > 0 ? result.plugins : bundledMarketEntries()
+    } else {
+      entries = await fetchMarketIndex(source.url, { timeoutMs: 5000 })
+    }
+  } catch (error) {
+    // 离线/限额/索引损坏时保持插件台可用；官方内置目录不依赖网络。
+    appLog(
+      'warn',
+      `plugin market fallback: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    entries = bundledMarketEntries()
+  }
+  marketCache = { key, at: Date.now(), entries }
+  return entries
 }
 
 function isSecurePluginDownload(url: string): boolean {
@@ -1929,8 +1982,10 @@ function bundledPluginPath(entry: MarketPlugin): string | undefined {
 async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   const entry = (await marketEntries()).find((item) => item.id === id)
   if (!entry) throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场中不存在插件：${id}`)
+  const installed = listPlugins().find((plugin) => plugin.id === id)
+  if (installed) assertMarketUpdateRepository(entry, installed.repository)
   const bundled = bundledPluginPath(entry)
-  if (bundled) return installPluginAt(bundled)
+  if (bundled) return installPluginAt(bundled, { market: entry })
   if (!entry.downloadUrl) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 缺少下载地址`)
   }
@@ -1979,7 +2034,7 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
     const extracted = join(temporary, 'extracted')
     mkdirSync(extracted, { recursive: true })
     await extractPluginArchive(archive, extracted)
-    return await installPluginAt(extracted)
+    return await installPluginAt(extracted, { market: entry })
   } finally {
     rmSync(temporary, { recursive: true, force: true })
   }
@@ -4376,7 +4431,7 @@ function registerIpc(): void {
     await syncPluginRuntime()
   })
   handle(IPC_CHANNELS.pluginsInstall, () => installPlugin())
-  handle(IPC_CHANNELS.pluginsMarket, () => marketEntries())
+  handle(IPC_CHANNELS.pluginsMarket, (_event, force?: boolean) => marketEntries(force === true))
   handle(IPC_CHANNELS.pluginsInstallMarket, (_event, id: string) => installMarketPlugin(id))
   handle(IPC_CHANNELS.pluginsUninstall, (_event, id: string) => uninstallPlugin(id))
   handle(IPC_CHANNELS.pluginsAudit, (_event, id?: string) => readPluginAudit(id))

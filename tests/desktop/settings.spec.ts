@@ -41,7 +41,7 @@ describe('应用设置持久化', () => {
     expect(loaded.logLevel).toBe('info')
   })
 
-  it('非法插件市场地址回退到默认 https 地址', () => {
+  it('非法插件市场源回退到默认 GitHub topic', () => {
     const path = settingsPath()
     const saved = saveAppSettings(path, {
       ...DEFAULT_APP_SETTINGS,
@@ -49,6 +49,57 @@ describe('应用设置持久化', () => {
     })
     expect(saved.pluginRegistryUrl).toBe(DEFAULT_APP_SETTINGS.pluginRegistryUrl)
     expect(loadAppSettings(path).pluginRegistryUrl).toBe(DEFAULT_APP_SETTINGS.pluginRegistryUrl)
+  })
+
+  it('插件市场源支持 GitHub topic、topic 页面、off 与自定义索引', () => {
+    const path = settingsPath()
+    expect(
+      saveAppSettings(path, {
+        ...DEFAULT_APP_SETTINGS,
+        pluginRegistryUrl: 'https://github.com/topics/inkcube-plugin',
+      }).pluginRegistryUrl,
+    ).toBe('github-topic:inkcube-plugin')
+    expect(
+      saveAppSettings(path, {
+        ...DEFAULT_APP_SETTINGS,
+        pluginRegistryUrl: 'OFF',
+      }).pluginRegistryUrl,
+    ).toBe('off')
+    expect(
+      saveAppSettings(path, {
+        ...DEFAULT_APP_SETTINGS,
+        pluginRegistryUrl: 'https://example.test/index.json',
+      }).pluginRegistryUrl,
+    ).toBe('https://example.test/index.json')
+    expect(
+      saveAppSettings(path, {
+        ...DEFAULT_APP_SETTINGS,
+        pluginRegistryUrl: 'github-topic:INKCUBE-PLUGIN',
+      }).pluginRegistryUrl,
+    ).toBe('github-topic:inkcube-plugin')
+    for (const invalid of ['', '   ', 'github-topic:bad_topic', 'https://github.com/topics/']) {
+      expect(
+        saveAppSettings(path, {
+          ...DEFAULT_APP_SETTINGS,
+          pluginRegistryUrl: invalid,
+        }).pluginRegistryUrl,
+      ).toBe(DEFAULT_APP_SETTINGS.pluginRegistryUrl)
+    }
+  })
+
+  it('旧的占位市场域名自动迁移到 GitHub topic', () => {
+    const path = settingsPath()
+    for (const legacy of [
+      'https://plugins.inkcube.app/index/v1.json',
+      'https://plugins.inkcube.app/index/v1.json/',
+      'http://plugins.inkcube.app/index/v1.json',
+    ]) {
+      const saved = saveAppSettings(path, {
+        ...DEFAULT_APP_SETTINGS,
+        pluginRegistryUrl: legacy,
+      })
+      expect(saved.pluginRegistryUrl).toBe('github-topic:inkcube-plugin')
+    }
   })
 
   it('主文件损坏后保存不会覆盖健康备份', () => {

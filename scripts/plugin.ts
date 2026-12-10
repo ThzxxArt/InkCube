@@ -165,6 +165,14 @@ function printResult(result: ValidationResult, strict = false): void {
   )
 }
 
+async function buildArchive(result: ValidationResult): Promise<Buffer> {
+  const zip = new JSZip()
+  for (const file of walk(result.directory)) {
+    zip.file(file, readFileSync(join(result.directory, file)))
+  }
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
 async function pack(directoryInput: string, output?: string, strict = false): Promise<void> {
   const result = validate(directoryInput, strict)
   if (result.errors.length > 0) {
@@ -172,12 +180,7 @@ async function pack(directoryInput: string, output?: string, strict = false): Pr
     process.exitCode = 1
     return
   }
-  const directory = result.directory
-  const zip = new JSZip()
-  for (const file of walk(directory)) {
-    zip.file(file, readFileSync(join(directory, file)))
-  }
-  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+  const buffer = await buildArchive(result)
   const target = resolve(output ?? join(root, 'dist', `${result.id}-${result.version}.inkpkg`))
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, buffer)
@@ -190,6 +193,93 @@ async function pack(directoryInput: string, output?: string, strict = false): Pr
         checksum: sha256(buffer),
         packageChecksum: result.packageChecksum,
         entryChecksum: result.entryChecksum,
+        warnings: result.warnings,
+      },
+      null,
+      2,
+    ),
+  )
+}
+
+function githubRepository(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') return undefined
+    const parts = url.pathname
+      .replace(/\/+$/u, '')
+      .replace(/\.git$/iu, '')
+      .replace(/^\//u, '')
+      .split('/')
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return undefined
+    return `https://github.com/${parts[0]}/${parts[1]}`
+  } catch {
+    return undefined
+  }
+}
+
+async function release(directoryInput: string, output?: string): Promise<void> {
+  const result = validate(directoryInput, true)
+  if (result.errors.length > 0) {
+    printResult(result, true)
+    process.exitCode = 1
+    return
+  }
+  const parsed = loadPluginManifest(join(result.directory, 'plugin.yaml'), {
+    hostVersion: hostVersion(),
+    nodeVersion: process.versions.node,
+    baseDir: result.directory,
+    enforceEntryContainment: true,
+  })
+  const manifest = parsed.manifest
+  if (!manifest.description) {
+    throw new Error('plugin.yaml 缺少 description；GitHub 市场元数据必须包含一句话说明')
+  }
+  const repository = githubRepository(manifest.repository)
+  if (!repository) {
+    throw new Error('plugin.yaml.repository 必须是 https://github.com/<owner>/<repo>')
+  }
+  const buffer = await buildArchive(result)
+  const checksum = sha256(buffer)
+  const targetDirectory = resolve(output ?? join(root, 'dist', 'market', result.id))
+  mkdirSync(targetDirectory, { recursive: true })
+  const archive = join(targetDirectory, `${result.id}-${result.version}.inkpkg`)
+  writeFileSync(archive, buffer)
+  const metadata = {
+    schema: 'inkcube/plugin-release@1',
+    id: manifest.id,
+    name: manifest.name,
+    version: manifest.version,
+    description: manifest.description,
+    author: manifest.author?.name,
+    kinds: manifest.kind,
+    permissions: manifest.permissions,
+    license: manifest.license,
+    engines: manifest.engines,
+    category: manifest.category,
+    tags: manifest.tags,
+    homepage: manifest.homepage,
+    repository,
+    changelog: process.env['INKCUBE_PLUGIN_CHANGELOG']?.trim().slice(0, 5000) || undefined,
+    checksum,
+    publishedAt: new Date().toISOString(),
+  }
+  const metadataPath = join(targetDirectory, 'inkplugin.json')
+  writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8')
+  const sumsPath = join(targetDirectory, 'SHA256SUMS.txt')
+  writeFileSync(sumsPath, `${checksum.slice('sha256:'.length)}  ${basename(archive)}\n`, 'utf8')
+  console.log(
+    JSON.stringify(
+      {
+        status: 'released',
+        archive,
+        metadata: metadataPath,
+        sums: sumsPath,
+        bytes: statSync(archive).size,
+        checksum,
+        packageChecksum: result.packageChecksum,
+        repository,
+        tag: `v${manifest.version}`,
         warnings: result.warnings,
       },
       null,
@@ -350,6 +440,10 @@ switch (command) {
     if (!target) throw new Error('用法：plugin.ts pack <目录> [输出.inkpkg] [--strict]')
     await pack(target, output?.startsWith('--') ? undefined : output, strict)
     break
+  case 'release':
+    if (!target) throw new Error('用法：plugin.ts release <目录> [输出目录]')
+    await release(target, output?.startsWith('--') ? undefined : output)
+    break
   case 'seal':
     if (!target) throw new Error('用法：plugin.ts seal <目录>')
     seal(target)
@@ -363,7 +457,7 @@ switch (command) {
     break
   default:
     console.error(
-      '用法：plugin.ts <validate|checksum|seal|sign|pack|check-all> <目录> [输出] [--strict]',
+      '用法：plugin.ts <validate|checksum|seal|sign|pack|release|check-all> <目录> [输出] [--strict]',
     )
     process.exitCode = 1
 }

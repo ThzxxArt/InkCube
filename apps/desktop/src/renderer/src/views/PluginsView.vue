@@ -13,6 +13,7 @@ import {
 } from 'naive-ui'
 import {
   compareVersions,
+  sameRepository,
   type MarketPlugin,
   type PluginLifecycleEntry,
   type PluginRegistryEntry,
@@ -183,14 +184,14 @@ function registryRows(): Array<{ label: string; rows: PluginRegistryEntry[] }> {
   ].filter((entry) => entry.rows.length > 0)
 }
 
-async function loadMarket(): Promise<void> {
+async function loadMarket(force = false): Promise<void> {
   if (!window.ink) {
     marketLoaded.value = true
     return
   }
   marketLoading.value = true
   try {
-    market.value = await window.ink.plugins.market()
+    market.value = await window.ink.plugins.market(force)
   } catch {
     market.value = []
   } finally {
@@ -233,7 +234,14 @@ function pluginHasUpdate(plugin: PluginSummary): boolean {
 }
 
 function marketEntry(id: string): MarketPlugin | undefined {
-  return market.value.find((item) => item.id === id)
+  const plugin = plugins.value.find((item) => item.id === id)
+  return market.value.find(
+    (item) =>
+      item.id === id &&
+      (!plugin?.repository ||
+        !item.repository ||
+        sameRepository(item.repository, plugin.repository)),
+  )
 }
 
 function pluginUpdateLabel(plugin: PluginSummary): string {
@@ -243,6 +251,18 @@ function pluginUpdateLabel(plugin: PluginSummary): string {
 
 function marketEntryVerified(entry: MarketPlugin): boolean {
   return entry.verified === true
+}
+
+function marketSourceLabel(entry: MarketPlugin): string {
+  if (entry.source === 'github') return 'GitHub 社区'
+  if (entry.source === 'remote') return '自定义索引'
+  return '内置目录'
+}
+
+function marketSourceType(entry: MarketPlugin): 'success' | 'info' | 'default' {
+  if (entry.source === 'github') return 'success'
+  if (entry.source === 'remote') return 'info'
+  return 'default'
 }
 
 function marketEntryIntegrity(entry: MarketPlugin): string {
@@ -263,9 +283,17 @@ function isSecureDownload(url: string): boolean {
   }
 }
 
+function marketRepositoryConflict(entry: MarketPlugin): boolean {
+  if (!entry.repository) return false
+  const current = plugins.value.find((plugin) => plugin.id === entry.id)
+  if (!current) return false
+  return !current.repository || !sameRepository(current.repository, entry.repository)
+}
+
 function marketInstallIssue(entry: MarketPlugin): string {
   if (!entry.localPath && !entry.downloadUrl) return '缺少安装来源'
-  if (entry.source === 'remote' && !entry.localPath) {
+  if (marketRepositoryConflict(entry)) return '已安装版本来自另一个仓库，请先卸载'
+  if (entry.source !== 'bundled' && !entry.localPath) {
     if (!entry.downloadUrl || !isSecureDownload(entry.downloadUrl)) {
       return '远端插件必须使用 HTTPS 下载'
     }
@@ -782,7 +810,7 @@ useDataRefresh(['plugins'], load, 120)
             <n-switch v-model:value="marketOnlyAvailable" size="small" />
             仅看可安装 / 可更新
           </label>
-          <n-button size="tiny" secondary :loading="marketLoading" @click="loadMarket"
+          <n-button size="tiny" secondary :loading="marketLoading" @click="loadMarket(true)"
             >刷新市场</n-button
           >
           <n-button
@@ -800,7 +828,9 @@ useDataRefresh(['plugins'], load, 120)
           <n-spin size="small" /> 加载市场…
         </div>
         <div v-else-if="filteredMarket.length === 0" class="panel-note">
-          没有匹配的市场条目；可清空搜索，或使用“安装插件”导入本地目录 / .inkpkg。
+          没有匹配的市场条目。默认通过 GitHub topic
+          <span class="mono">inkcube-plugin</span>
+          发现插件；也可清空搜索，或使用“安装插件”导入本地目录 / .inkpkg。
         </div>
         <div v-else class="plugin-grid">
           <article
@@ -817,12 +847,8 @@ useDataRefresh(['plugins'], load, 120)
                 </h2>
                 <p class="mono ink-muted">{{ entry.id }} · v{{ entry.version }}</p>
               </div>
-              <n-tag
-                size="small"
-                :bordered="false"
-                :type="entry.source === 'remote' ? 'info' : 'default'"
-              >
-                {{ entry.source === 'remote' ? '远端' : '内置目录' }}
+              <n-tag size="small" :bordered="false" :type="marketSourceType(entry)">
+                {{ marketSourceLabel(entry) }}
               </n-tag>
             </div>
             <p class="ink-muted market-desc">{{ entry.description }}</p>

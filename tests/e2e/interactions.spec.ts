@@ -972,6 +972,15 @@ test('插件市场支持搜索、分类与更新提示', async ({ page }) => {
   await page.waitForSelector('.plugin-card')
   await page.locator('.plugin-tabs .n-tabs-tab', { hasText: '插件市场' }).click()
   await expect(page.getByPlaceholder('搜索市场插件、作者或标签')).toBeVisible()
+  await expect(
+    page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' }),
+  ).toContainText('内置目录')
+  await expect(page.locator('.market-card', { hasText: '连续性审计 Pro' })).toContainText(
+    '自定义索引',
+  )
+  await expect(page.locator('.market-card', { hasText: '对话节奏助手' })).toContainText(
+    'GitHub 社区',
+  )
   const marketCard = page.locator('.market-card', { hasText: 'ink-plugin-gatepack-webnovel' })
   await expect(marketCard).toContainText('更新到 v0.2.1')
   await marketCard.getByRole('button', { name: '更新到 v0.2.1' }).click()

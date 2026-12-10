@@ -947,7 +947,8 @@ export interface MarketPlugin {
   author?: string
   kinds: PluginKind[]
   permissions: Record<string, unknown>
-  source: 'bundled' | 'remote'
+  /** bundled=随包官方目录；remote=自定义 JSON 索引；github=GitHub topic 发现。 */
+  source: 'bundled' | 'remote' | 'github'
   checksum?: string
   downloadUrl?: string
   localPath?: string
@@ -1144,6 +1145,83 @@ export interface CostSummary {
   budgetCents: number
 }
 
+/** 0.1.34 起的默认插件源：GitHub topic 发现 + Release 资产安装。 */
+export const DEFAULT_PLUGIN_REGISTRY_SOURCE = 'github-topic:inkcube-plugin'
+
+export type PluginRegistrySource =
+  { type: 'github-topic'; topic: string } | { type: 'json'; url: string } | { type: 'off' }
+
+const GITHUB_TOPIC_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$/iu
+
+/**
+ * 解析插件源设置。
+ *
+ * 支持四种写法：
+ * - `github-topic:inkcube-plugin`（默认）；
+ * - `https://github.com/topics/inkcube-plugin`（等价写法）；
+ * - `https://…/index.json`（自定义静态索引）；
+ * - `off`（只看随包内置目录，不发起在线请求）。
+ */
+export function parsePluginRegistrySource(value: string): PluginRegistrySource | undefined {
+  const text = value.trim()
+  if (!text) return undefined
+  if (/^off$/iu.test(text)) return { type: 'off' }
+  if (/^github-topic:/iu.test(text)) {
+    const topic = text
+      .slice(text.indexOf(':') + 1)
+      .trim()
+      .toLowerCase()
+    return GITHUB_TOPIC_PATTERN.test(topic) ? { type: 'github-topic', topic } : undefined
+  }
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+  if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
+    if (!url.pathname.startsWith('/topics/')) {
+      return { type: 'json', url: text }
+    }
+    if (!url.search && !url.hash) {
+      const match = /^\/topics\/([^/]+)\/?$/u.exec(url.pathname)
+      if (match?.[1] && GITHUB_TOPIC_PATTERN.test(match[1])) {
+        return { type: 'github-topic', topic: match[1].toLowerCase() }
+      }
+    }
+    return undefined
+  }
+  return { type: 'json', url: text }
+}
+
+/**
+ * 把 GitHub 仓库 URL 归一化后比较。
+ *
+ * 市场条目与插件清单必须指向同一个仓库，避免别的仓库用同名 id 抢占升级。
+ */
+export function normalizeRepositoryUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const text = value.trim()
+  if (!text) return undefined
+  try {
+    const url = new URL(text)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+    const host = url.hostname.toLowerCase().replace(/^www\./u, '')
+    const path = url.pathname.replace(/\/+$/u, '').replace(/\.git$/iu, '')
+    if (!path) return undefined
+    return `${host}${path}`.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
+export function sameRepository(left?: string, right?: string): boolean {
+  const a = normalizeRepositoryUrl(left)
+  const b = normalizeRepositoryUrl(right)
+  return Boolean(a && b && a === b)
+}
+
 export type ThemeMode = 'dark' | 'light' | 'system'
 
 export interface AppSettings {
@@ -1152,6 +1230,7 @@ export interface AppSettings {
   reducedMotion: boolean
   language: 'zh-CN' | 'en-US'
   autoSave: boolean
+  /** 兼容旧字段名；值可为 `github-topic:<topic>`、http(s) JSON 索引或 `off`。 */
   pluginRegistryUrl: string
   devMode: boolean
   backupRetention: number
@@ -1994,7 +2073,7 @@ export interface InkBridge {
     list(): Promise<PluginSummary[]>
     toggle(id: string): Promise<void>
     install(): Promise<PluginSummary[]>
-    market(): Promise<MarketPlugin[]>
+    market(refresh?: boolean): Promise<MarketPlugin[]>
     installMarket(id: string): Promise<PluginSummary[]>
     uninstall(id: string): Promise<PluginSummary[]>
     audit(id?: string): Promise<PluginLifecycleEntry[]>

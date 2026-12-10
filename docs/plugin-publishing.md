@@ -1,12 +1,114 @@
-# 第三方插件发布与市场运营
+# 第三方插件开发、打包与 GitHub 发布
 
-> 适用版本：InkCube `0.1.29` ｜ 插件 API：`inkcube/v1`
+> 适用版本：InkCube `0.1.34` ｜ 插件 API：`inkcube/v1` ｜ 市场协议：`inkcube/plugin-release@1`
 
-这份文档面向插件作者与市场运营者，覆盖“本地开发 → 校验 → 打包 → 上架 → 升级/回滚”的最小闭环。
+本文是第三方插件作者的完整手册：从本地开发、校验、签名、打包，到用 GitHub topic `inkcube-plugin` 发布、被发现、安装、升级与卸载。
 
 ---
 
-## 1. 目录结构
+## 0. 先看结论
+
+一个可被 InkCube 市场发现的第三方插件，需要同时满足：
+
+1. 公开 GitHub 仓库带 topic **`inkcube-plugin`**（不要是 fork / archived / disabled）。
+2. 仓库根目录有 `plugin.yaml`，`repository` 与真实仓库 URL 一致。
+3. 发布一个 **latest Release**，tag 为 `v<semver>`。
+4. Release 里至少包含三个资产：
+   - `inkplugin.json`：市场元数据；
+   - `<plugin-id>-<version>.inkpkg`：插件包；
+   - `SHA256SUMS.txt`：归档校验和。
+5. Release 不是 draft / prerelease；`releases/latest` 必须能取到这份 Release。
+
+最短命令链（在 InkCube 仓库内执行）：
+
+```bash
+pnpm plugin:validate /path/to/my-plugin --strict
+pnpm plugin:seal /path/to/my-plugin
+INKCUBE_PLUGIN_SIGNING_KEY=./signing-key.pem pnpm plugin:sign /path/to/my-plugin
+pnpm plugin:release /path/to/my-plugin /path/to/release-output
+gh release create v0.1.0 /path/to/release-output/* --title "v0.1.0"
+```
+
+> `plugin:release` 会重新打包，因此 `plugin:seal` 必须在打包前执行；`plugin:sign` 必须放在 `plugin:seal` 之后，因为签名载荷包含 `trust` 之外的清单字段，而 `packageChecksum` 不包含 `plugin.yaml` 自身。推荐顺序：**validate → seal → sign → release**。
+
+---
+
+## 1. 市场是怎么工作的
+
+### 1.1 默认来源：GitHub topic
+
+自 `0.1.34` 起，默认插件源是：
+
+```text
+github-topic:inkcube-plugin
+```
+
+应用打开「插件台 → 插件市场」或点击「刷新市场」时：
+
+1. 调用 GitHub Search API：
+   `GET https://api.github.com/search/repositories?q=topic:inkcube-plugin&sort=updated&order=desc`
+2. 过滤 private、fork、archived、disabled 仓库；
+3. 对每个仓库读取 latest Release 的元数据：
+   `https://github.com/<owner>/<repo>/releases/latest/download/inkplugin.json`
+4. 用元数据里的 `repository` 与发现仓库做绑定校验；
+5. 把同仓库 Release 的 `<plugin-id>-<version>.inkpkg` 作为下载地址；
+6. 安装时先校验归档 SHA256，再校验包内 `plugin.yaml` / `checksum` / `packageChecksum` / 可选签名。
+
+市场列表在内存中缓存 **60 秒**；点击「刷新市场」会绕过缓存。
+
+### 1.2 旧地址说明
+
+`0.1.33` 及更早版本内置的：
+
+```text
+https://plugins.inkcube.app/index/v1.json
+```
+
+是一个**占位域名，从未真实存在**（DNS 不解析）。旧版本实际上一直回退到随包内置的 `resources/plugin-registry.json`。`0.1.34` 起：
+
+- 默认改为 GitHub topic；
+- 旧设置中的该 URL 会在加载/保存时自动迁移为 `github-topic:inkcube-plugin`；
+- 不再把虚构域名写进新文档或默认值。
+
+### 1.3 插件源类型
+
+设置页「插件市场源」支持：
+
+| 值 | 行为 |
+| --- | --- |
+| `github-topic:inkcube-plugin` | 默认；GitHub topic 发现 + Release 安装 |
+| `https://github.com/topics/inkcube-plugin` | 与上一行等价，便于直接粘贴 topic 页面 |
+| `https://…/index.json` | 自建静态 JSON 索引，兼容旧市场格式 |
+| `off` | 不发起在线市场请求，只显示随包内置官方目录 |
+
+环境变量 `INKCUBE_PLUGIN_REGISTRY` 优先于设置页。GitHub API 额度不足时，可设置只读 Token：
+
+```bash
+INKCUBE_GITHUB_TOKEN=ghp_xxx
+```
+
+Token 只用于 GitHub Search API，不会写入设置、日志或插件包。没有 Token 时，GitHub 搜索限额约为 10 次/分钟。
+
+### 1.4 离线回退
+
+GitHub / 自定义索引不可达、超时、返回结构错误，或 GitHub topic 暂无有效插件时：
+
+- 应用不会阻断插件台；
+- 自动回退到随包 `resources/plugin-registry.json` 中的 **10 个官方内置插件**；
+- 运行日志 `logs/inkcube.log` 记录回退原因；
+- 已在本地安装的第三方插件不受影响。
+
+---
+
+## 2. 开发环境与目录
+
+### 2.1 环境要求
+
+- Node.js **≥ 24.9**
+- pnpm **≥ 11**
+- InkCube **≥ 0.1.34**（宿主版本必须满足插件 `engines.inkcube`）
+
+### 2.2 推荐目录
 
 ```text
 my-plugin/
@@ -15,214 +117,697 @@ my-plugin/
   src/
     index.ts
   assets/
+  README.md
+  LICENSE
+  CHANGELOG.md
 ```
 
 最低要求：
 
-- `plugin.yaml` 声明 `apiVersion / id / name / version / kind / engines / entry`；`permissions / config / trust` 可缺省并按空值归一化
-- `id` 必须是 `ink-plugin-<slug>`，全小写
-- `version` 必须是 semver
-- `entry.host` 必须位于插件目录内（**禁止绝对路径与 `../`**）
-- 不支持符号链接；安装器会拒绝包内 symlink
+- `plugin.yaml` 是唯一权威清单；
+- `plugin.yaml` 必须位于包根目录；
+- `entry.host` 必须位于插件目录内；
+- 不允许符号链接；
+- `package.json` 版本必须与 `plugin.yaml` 一致（`--strict` 会检查）。
+
+### 2.3 使用 InkCube 的发布工具
+
+发布工具目前随 InkCube 仓库提供：
+
+```bash
+git clone https://github.com/ThzxxArt/InkCube.git
+cd InkCube
+pnpm install
+pnpm plugin:validate /path/to/my-plugin --strict
+```
+
+独立插件仓库推荐在 GitHub Actions 中同时 checkout InkCube 与插件仓库；见 §8.4 的工作流模板。
+
+### 2.4 本地开发模式
+
+在 InkCube 设置页开启「开发者模式」，或：
+
+```bash
+INKCUBE_UNSAFE_DEV=1 pnpm dev
+# 或
+pnpm dev -- --unsafe-dev
+```
+
+开发模式会：
+
+- 扫描 `INKCUBE_DEV_PLUGIN_DIR` 指定的目录；
+- 监听 `.js/.mjs/.cjs/.ts/.json/.yaml` 变化并热重载；
+- 允许装载 `examples/plugins` 示例；
+- 连续 3 次热重载失败自动禁用插件并写审计。
+
+示例：
+
+```bash
+INKCUBE_DEV_PLUGIN_DIR=/path/to/my-plugin pnpm dev
+```
 
 ---
 
-## 2. 包完整性：entry checksum 与 packageChecksum
+## 3. `plugin.yaml` 完整参考
 
-InkCube 有两层校验：
+### 3.1 最小清单
 
-| 字段 | 覆盖范围 | 用途 |
-| --- | --- | --- |
-| `trust.checksum` | 入口文件 | 快速校验单入口；`sha256:dev-placeholder` 视为未校验 |
-| `trust.packageChecksum` | 除根目录 `plugin.yaml`、根目录 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 | 防止旁路 import / 资源被替换 |
-| `trust.signature` + `trust.publicKey` | 去掉 `trust` 后的清单稳定 JSON | 可选 ed25519 签名；启动时验签并钉住 keyId |
-| `trust.keyId` | 公钥指纹 | 可选；必须等于 `ed25519:sha256:<SPKI DER 指纹>` |
-
-已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名 keyId；启动时摘要、权限 key 或 keyId 任一变化都会拒绝装载并要求重新安装。签名仍未强制（`docs/deviations.md` #9）。
-
-签名示例（生成密钥后，对 `manifestSignaturePayload(manifest)` 的 UTF-8 字节签名）：
-
-```bash
-# INKCUBE_PLUGIN_SIGNING_KEY 可以是 PEM 文件路径，或 ed25519 PKCS8 DER 的 base64
-INKCUBE_PLUGIN_SIGNING_KEY=./signing-key.pem pnpm plugin:sign plugins/my-plugin
+```yaml
+apiVersion: inkcube/v1
+id: ink-plugin-dialogue-rhythm
+name: 对话节奏检查
+version: 0.1.0
+kind: [gate]
+description: 检查长对话与信息密度，给出可执行的拆分建议。
+category: 写作辅助
+tags: [对话, 节奏]
+homepage: 'https://github.com/example/inkcube-plugin-dialogue'
+repository: 'https://github.com/example/inkcube-plugin-dialogue'
+author: { name: 林深, url: 'https://github.com/example' }
+license: MIT
+engines:
+  inkcube: '>=0.1.34 <2.0.0'
+  node: '>=24.9.0'
+entry:
+  host: ./src/index.ts
+permissions: {}
+config:
+  defaults: {}
+trust:
+  checksum: 'sha256:<入口文件摘要>'
+  packageChecksum: 'sha256:<包内容摘要>'
 ```
+
+### 3.2 字段说明
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `apiVersion` | 是 | 固定 `inkcube/v1` |
+| `id` | 是 | `ink-plugin-<slug>`，小写字母/数字/连字符，2–40 字符 |
+| `name` | 是 | 展示名，≤ 40 字 |
+| `version` | 是 | 合法 semver；升级判断按 semver 比较 |
+| `kind` | 是 | 非空数组：`provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui`、`exporter`、`theme` |
+| `description` | 市场建议必填 | ≤ 200 字；GitHub 市场发布要求存在 |
+| `category` / `tags` | 否 | 市场分类与标签；tags ≤ 12 个 |
+| `homepage` / `repository` | GitHub 市场必填 `repository` | `repository` 必须等于发现仓库 URL |
+| `author.name` | 严格发布建议 | 缺失时只告警 |
+| `license` | 严格发布建议 | 缺失时只告警 |
+| `engines.inkcube` / `engines.node` | 是 | semver 范围；不满足直接拒绝装载 |
+| `entry.host` | 是 | 插件宿主侧入口，必须在插件目录内 |
+| `entry.ui` | 否 | 当前只做声明式 UI，不执行第三方 Vue/ESM 组件 |
+| `permissions` | 否 | 缺省按全空归一化 |
+| `config.defaults` | 否 | 传给 `ctx.pluginConfig`；`config.schema` 暂不执行 |
+| `trust.*` | 否 | 入口/包摘要与可选 ed25519 签名 |
+
+### 3.3 权限
+
+```yaml
+permissions:
+  fs:
+    read: ['$plugin/**']
+    write: ['$plugin/**']
+  net: ['api.example.com']
+  db:
+    read: ['chapters']
+    write: ['plugin_state']
+  llm:
+    budget: { maxCallsPerChapter: 10 }
+  ui:
+    slots: ['quality.column', 'stage.views']
+  secrets: ['keychain://my-plugin/api-key']
+```
+
+| 权限 | 运行时现状 |
+| --- | --- |
+| `fs.read` / `fs.write` | 经 `ctx.fs` 白名单；`$plugin/**` 只匹配当前插件目录，`$project/**` 当前解析为 `userData` |
+| `net` | 经 `ctx.net.fetchText`；必须声明域名，默认 15s 超时 / 单次 4MB，禁止自动重定向 |
+| `db` / `llm` | 清单预留；当前 SDK 尚未暴露运行时 API |
+| `ui.slots` | 只有 `ui` / `theme` 等声明式贡献点；渲染进程不执行第三方组件代码 |
+| `secrets` | `ctx.secrets.get()` 只返回 `{ ref, redacted: true }`，不返回明文 |
+
+安装/升级时，宿主只对**新增权限**弹一次 G-E 授权；授权记录写入 `plugin-approvals.json`。插件后续新增权限会再次确认。
+
+> 安全边界：插件宿主进程是 `child_process.fork`，不是 OS 级权限沙箱。原生 `node:fs` / `fetch` 仍可绕过 `ctx` 代理。只安装你信任的插件。
+
+### 3.4 清单签名
+
+可选 ed25519 签名：
 
 ```yaml
 trust:
   signature: 'ed25519:<base64 signature>'
   publicKey: 'ed25519:<base64 SPKI DER>'
-  keyId: 'ed25519:sha256:<DER sha256>'
+  keyId: 'ed25519:sha256:<SPKI DER sha256>'
 ```
 
-生成并写回摘要（保留 YAML 注释）：
+签名载荷是**去掉 `trust` 后的稳定键序 JSON**。验签失败、`keyId` 与公钥指纹不一致、安装后 `keyId` 变化都会拒绝装载。
+
+生成签名：
 
 ```bash
-pnpm plugin:seal plugins/my-plugin
+# PKCS8 PEM 文件
+INKCUBE_PLUGIN_SIGNING_KEY=./signing-key.pem pnpm plugin:sign /path/to/my-plugin
+
+# 或 PKCS8 DER 的 base64
+INKCUBE_PLUGIN_SIGNING_KEY="$(base64 -w0 signing-key.der)" pnpm plugin:sign /path/to/my-plugin
 ```
 
-等价于手动写入：
+签名仍是可选项；未签名插件依赖：
 
-```yaml
-trust:
-  checksum: 'sha256:...'
-  packageChecksum: 'sha256:...'
-```
+- 市场/Release 归档 SHA256；
+- `trust.checksum`；
+- `trust.packageChecksum`；
+- 安装时记录的 `plugin.yaml` 字节摘要（TOFU，首次信任）；
+- 本地 G-E 权限审批。
 
-只查看摘要而不改文件：
-
-```bash
-pnpm plugin:checksum plugins/my-plugin
-```
-
-本地开发可以保留 `sha256:dev-placeholder`，但**市场远端安装必须提供真实归档 SHA256**；缺少或 placeholder 会被拒绝。入口 `trust.checksum` 的 placeholder 当前不会被安装器拒绝，发布前请用 `plugin:seal` 写入真实值。
+完整发布者公钥信任库/强制签名尚未实现，见 `docs/deviations.md` #9。
 
 ---
 
-## 3. 本地校验
+## 4. 插件入口示例
+
+### 4.1 门控插件
+
+`src/index.ts`：
+
+```ts
+import { defineGate, definePlugin } from '@inkcube/sdk'
+
+export const dialogueGate = defineGate({
+  id: 'XG-market-dialogue',
+  title: '对话节奏与信息密度检查',
+  severity: 'advisory',
+  order: 111,
+  appliesTo: ['P3', 'P4', 'P5'],
+  rules: [
+    {
+      code: 'R-L-09',
+      pattern: '[“"][^”"\\n]{80,}[”"]',
+      flags: 'u',
+      message: '单段对话过长，建议拆分动作与停顿',
+      severity: 'advisory',
+    },
+  ],
+})
+
+export default definePlugin({
+  id: 'ink-plugin-dialogue-rhythm',
+  name: '对话节奏检查',
+  version: '0.1.0',
+  kinds: ['gate'],
+  apply(ctx) {
+    ctx.registerGate(dialogueGate)
+    ctx.log('dialogue gate registered')
+  },
+})
+```
+
+### 4.2 工具插件
+
+```ts
+import { definePlugin, defineTool } from '@inkcube/sdk'
+
+export default definePlugin({
+  id: 'ink-plugin-word-count',
+  name: '字数统计工具',
+  version: '0.1.0',
+  kinds: ['tool'],
+  apply(ctx) {
+    ctx.registerTool(
+      defineTool({
+        name: 'plugin.wordCount',
+        title: '统计字数',
+        description: '返回当前章节字数；不修改正文。',
+        scopes: ['chapter:read'],
+        idempotent: true,
+        async handler(args, toolCtx) {
+          const chapterNo = Number((args as { chapterNo?: number }).chapterNo ?? toolCtx.chapterNo)
+          if (!chapterNo) {
+            return {
+              ok: false,
+              error: { code: 'INK_IPC_INVALID', message: '缺少章节号', hint: '传入 chapterNo' },
+            }
+          }
+          return { ok: true, value: { chapterNo } }
+        },
+      }),
+    )
+  },
+})
+```
+
+### 4.3 约束
+
+- 每个插件工具 ≤ 200、Agent ≤ 100、门控 ≤ 200、阶段 ≤ 100、UI 贡献点 ≤ 500；
+- 工具必须返回合法 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；
+- 所有副作用必须通过 `ctx.effect()` 注册，保证卸载可逆；
+- 不得直接写 `chapters/`、`ledger_*`、`inkcube.db`；
+- 不得注册同名 blocking 门控绕过审查；
+- 日志不得输出正文片段超过 200 字。
+
+---
+
+## 5. 本地校验与摘要
+
+### 5.1 校验
 
 ```bash
-pnpm plugin:validate plugins/my-plugin
-pnpm plugin:validate plugins/my-plugin --strict
+pnpm plugin:validate /path/to/my-plugin
+pnpm plugin:validate /path/to/my-plugin --strict
 pnpm check:plugins
 ```
 
-`--strict` 会要求：
+`--strict` 要求：
 
-- `trust.packageChecksum` 已声明且匹配
-- `package.json` 版本与 `plugin.yaml` 一致
-- 入口 checksum 为 placeholder 时仍只告警；发布流水线应额外拒绝 placeholder
+- `trust.packageChecksum` 已声明且匹配；
+- `package.json` 版本与 `plugin.yaml` 一致；
+- 签名（若有）验签通过。
 
-`pnpm check:plugins` 会校验：
+仍只告警的项：
 
-- `plugins/` 正式内置插件
-- `examples/plugins/` 开发夹具（允许共享 `../shared` 入口）
-- `examples/market-plugins/` 市场示例
+- 入口 checksum 缺失或 `sha256:dev-placeholder`；
+- 缺少 `author.name` / `license` / `description`。
+
+发布到 GitHub 前，请把告警清零或明确接受。
+
+### 5.2 写回摘要
+
+```bash
+pnpm plugin:seal /path/to/my-plugin
+```
+
+会保留 YAML 注释，写入：
+
+```yaml
+trust:
+  checksum: 'sha256:<入口文件>'
+  packageChecksum: 'sha256:<除 plugin.yaml / node_modules / .git 外的包内容>'
+```
+
+只查看不写回：
+
+```bash
+pnpm plugin:checksum /path/to/my-plugin
+```
+
+### 5.3 摘要覆盖范围
+
+| 字段 | 覆盖范围 |
+| --- | --- |
+| `trust.checksum` | 入口文件 |
+| `trust.packageChecksum` | 除根 `plugin.yaml`、根 `node_modules`、`.git` / `.staging` / `.backup` 外的全部文件 |
+| Release `.inkpkg` SHA256 | 整个 ZIP 归档 |
+
+三层都通过，才能说明“市场声明的包”和“实际安装的包”一致。
 
 ---
 
-## 4. 打包
+## 6. 打包
 
 ```bash
-pnpm plugin:pack plugins/my-plugin
+pnpm plugin:pack /path/to/my-plugin
+pnpm plugin:pack /path/to/my-plugin /tmp/my-plugin.inkpkg --strict
 ```
 
-输出：
+输出示例：
 
 ```json
 {
-  "archive": "dist/ink-plugin-my-plugin-0.1.0.inkpkg",
-  "bytes": 12345,
-  "checksum": "sha256:...",
-  "packageChecksum": "sha256:..."
+  "status": "ok",
+  "archive": "/path/to/dist/ink-plugin-dialogue-rhythm-0.1.0.inkpkg",
+  "bytes": 2019,
+  "checksum": "sha256:<整个 .inkpkg>",
+  "packageChecksum": "sha256:<包内容>",
+  "entryChecksum": "sha256:<入口文件>"
 }
 ```
 
-- `archive`：可上传的 `.inkpkg`
-- `checksum`：**市场索引里的 `checksum` 应填这个值**（整个归档的 SHA256）
-- `packageChecksum`：应写入 `plugin.yaml` 的包摘要（解包后文件内容）
+`.inkpkg` 是 ZIP 容器，安装器会：
 
-远端安装流程会：
-
-1. 下载 `.inkpkg`
-2. 校验市场索引 `checksum`
-3. 解压（路径、文件数、解压体积限制）
-4. 校验 `entry.host` / `trust.checksum` / `trust.packageChecksum`
-5. 校验 manifest / engines
-6. 原子安装到 `id@version`
+- 拒绝绝对路径、`..`、盘符路径；
+- 拒绝符号链接；
+- 限制文件数 ≤ 5000；
+- 限制解压后体积 ≤ 200MB；
+- 校验入口真实路径仍在插件目录内；
+- 校验 `entry.host` / `trust.checksum` / `trust.packageChecksum` / 签名；
+- 先复制到 `.staging` 并二次校验，再原子替换 `id@version`。
 
 ---
 
-## 5. 市场索引条目
+## 7. GitHub 发布
+
+### 7.1 仓库设置
+
+1. 创建**公开**仓库；
+2. 仓库根目录放 `plugin.yaml`、`package.json`、`src/` 等；
+3. 在仓库 **About → Topics** 添加 `inkcube-plugin`；
+4. `plugin.yaml.repository` 必须填写该仓库 URL，例如：
+   `https://github.com/alice/inkcube-plugin-dialogue`；
+5. 不要使用 fork 仓库发布；fork 会被市场过滤。
+
+### 7.2 版本与 tag
+
+- `plugin.yaml.version` 与 `package.json.version` 必须一致；
+- Release tag 必须是 `v<version>`，例如 `v0.1.0`；
+- 升级判断使用 semver：`0.1.1 > 0.1.0`，预发布版本按 semver 规则比较；
+- 发布后不要删除旧 tag；需要回滚时优先发布新的修复版本，或让用户本地安装旧 `.inkpkg`。
+
+### 7.3 Release 资产
+
+每个 latest Release 必须包含：
+
+| 资产 | 说明 |
+| --- | --- |
+| `inkplugin.json` | 市场元数据，见 §7.4 |
+| `<plugin-id>-<version>.inkpkg` | 插件包，文件名必须完全匹配 |
+| `SHA256SUMS.txt` | 建议提供，便于人工核对 |
+
+> 下载地址由应用按 `<id>-<version>.inkpkg` 自动拼接：
+> `https://github.com/<owner>/<repo>/releases/latest/download/<id>-<version>.inkpkg`
+> 因此文件名不能改。
+
+### 7.4 `inkplugin.json`
 
 ```json
 {
-  "id": "ink-plugin-my-plugin",
-  "name": "我的插件",
+  "schema": "inkcube/plugin-release@1",
+  "id": "ink-plugin-dialogue-rhythm",
+  "name": "对话节奏检查",
   "version": "0.1.0",
-  "description": "一句话说明",
-  "author": "作者名",
-  "kinds": ["tool", "gate"],
-  "permissions": { "net": ["api.example.com"] },
+  "description": "检查长对话与信息密度，给出可执行的拆分建议。",
+  "author": "林深",
+  "kinds": ["gate"],
+  "permissions": {},
   "license": "MIT",
-  "engines": { "inkcube": ">=0.1.22 <2.0.0", "node": ">=24.9.0" },
-  "verified": true,
-  "checksum": "sha256:<整个 .inkpkg 的摘要>",
-  "downloadUrl": "https://plugins.inkcube.app/packages/my-plugin-0.1.0.inkpkg",
+  "engines": { "inkcube": ">=0.1.34 <2.0.0", "node": ">=24.9.0" },
   "category": "写作辅助",
   "tags": ["对话", "节奏"],
-  "homepage": "https://example.com/my-plugin",
-  "repository": "https://github.com/example/my-plugin",
+  "homepage": "https://github.com/alice/inkcube-plugin-dialogue",
+  "repository": "https://github.com/alice/inkcube-plugin-dialogue",
   "changelog": "0.1.0 · 首个版本",
-  "featured": false,
-  "downloads": 0,
-  "publishedAt": "2026-12-08T00:00:00.000Z"
+  "checksum": "sha256:<整个 .inkpkg 的 SHA256>",
+  "publishedAt": "2026-12-10T00:00:00.000Z"
 }
 ```
 
 规则：
 
-- `version` 必须 semver；市场索引与安装目录中同一 id 多版本时都选最高版本
-- `downloadUrl` 必须 HTTPS；仅 `localhost` / `127.0.0.1` / `::1` 允许 HTTP（本地开发）
-- 远端条目必须有真实 `checksum`；`sha256:dev-placeholder` 只允许随包内置条目
-- 当前安装器校验归档 `checksum` 与包内 `checksum` / `packageChecksum`，但不验证 `trust.signature`
-- `verified: true` 表示官方/人工审核；未标记按“社区插件”展示
-- `engines` 会展示在插件台；实际安装仍以 manifest 校验为准
+- `repository` 必须与发现仓库一致，否则该条目被跳过；
+- `checksum` 必须是 64 位小写 sha256；
+- `id` / `version` 必须与 `inkplugin.json` 和 Release 资产文件名一致；
+- `permissions` 只用于市场展示；安装授权以包内 `plugin.yaml` 为准；
+- `verified` 不由作者填写；应用只把官方 owner（`ThzxxArt`）标记为“官方验证”，其余均为“社区插件”。
+
+### 7.5 用 `plugin:release` 生成资产
+
+```bash
+pnpm plugin:release /path/to/my-plugin /path/to/release-output
+```
+
+输出：
+
+```text
+release-output/
+  ink-plugin-dialogue-rhythm-0.1.0.inkpkg
+  inkplugin.json
+  SHA256SUMS.txt
+```
+
+命令会：
+
+1. 以 `--strict` 校验；
+2. 检查 `description` 与 `repository`；
+3. 打包 `.inkpkg`；
+4. 写入 `checksum`、`publishedAt`、`repository`；
+5. 生成 `SHA256SUMS.txt`。
+
+可选环境变量：
+
+```bash
+INKCUBE_PLUGIN_CHANGELOG='0.1.0 · 首个版本；新增对话节奏门控' \
+  pnpm plugin:release /path/to/my-plugin /path/to/release-output
+```
+
+### 7.6 手动发布
+
+```bash
+gh release create v0.1.0 release-output/* \
+  --repo alice/inkcube-plugin-dialogue \
+  --title "v0.1.0" \
+  --notes "首个版本"
+```
+
+确认：
+
+```bash
+gh release view v0.1.0 --repo alice/inkcube-plugin-dialogue --json isDraft,isPrerelease,assets
+```
+
+`isDraft=false`、`isPrerelease=false`，且资产名完全匹配。
+
+### 7.7 GitHub Actions 自动发布
+
+在插件仓库 `.github/workflows/release.yml`：
+
+```yaml
+name: Release plugin
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v7
+
+      - name: Checkout InkCube tooling
+        uses: actions/checkout@v7
+        with:
+          repository: ThzxxArt/InkCube
+          path: .inkcube
+          ref: v0.1.34
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install tooling
+        run: pnpm install --frozen-lockfile
+        working-directory: .inkcube
+
+      - name: Build release assets
+        run: |
+          pnpm plugin:release "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/release-output"
+        working-directory: .inkcube
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-output/*
+          generate_release_notes: true
+```
+
+注意：
+
+- `plugin:release` 的第二个参数是**输出目录**，不是文件；
+- `working-directory` 必须是 InkCube 仓库，否则找不到 workspace 依赖；
+- tag 必须与 `plugin.yaml.version` 一致；
+- 发布后 GitHub Search 有延迟，应用最多等待 60 秒缓存或手动刷新。
 
 ---
 
-## 6. 权限与授权
+## 8. 安装、升级与卸载
 
-安装/升级时，主进程只对**新增权限**弹一次确认，列出：
+### 8.1 发现
 
-- `fs.read:*` / `fs.write:*`
-- `db.read:*` / `db.write:*`
-- `net:*`
-- `llm`（模型调用）
-- `ui:*`（界面插槽）
-- `secrets:*`（密钥引用）
+应用在插件市场显示：
 
-授权记录写入 `plugin-approvals.json`（原子写 + `.bak`）。插件后续新增权限会再次确认；移除权限不会自动回收历史授权。
+- 名称、id、版本、说明、作者、分类、标签；
+- `GitHub 社区` / `自定义索引` / `内置目录` 来源标签；
+- 官方验证 / 社区插件；
+- SHA256 状态、权限风险摘要、兼容范围；
+- 已安装版本与可用更新。
 
-插件在独立 Node 子进程中运行：
+### 8.2 安装
 
-- 通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的未授权访问会被拒绝并写审计；`db` / `llm` 权限仍是清单预留，尚无运行时 API
-- 子进程 → 宿主消息必须通过 zod schema；工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500 是单插件贡献点上限；只有 `ui/theme` 插件能注册 UI 插槽
-- 工具 `handler` 必须返回合法 `ToolResult`；非法结构统一归一化为 `INK_PLUGIN_CRASHED`
-- `ctx.net.fetchText` 默认 15s 超时、单次响应 4MB 上限；流式读取超过上限会立即取消
-- 子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；请只安装可信插件
-- UI 只允许声明式插槽与 token，不执行第三方组件代码
-- 插件崩溃 / `fatal` / 非法 IPC 会立即回收贡献点并终止子进程，不自动重启，由插件台手动重载；卸载超时会按 `pluginId` 兜底清理注册表
+点击「安装」后：
+
+1. `marketEntries()` 找到条目；
+2. 下载 `.inkpkg`（HTTPS，30s 超时，≤ 50MB）；
+3. 校验 Release 归档 SHA256；
+4. 解压并校验路径/文件数/体积；
+5. 校验包内清单 `id` / `version` / `repository` 与市场条目一致；
+6. 校验入口/包摘要/签名；
+7. 对新增权限触发 G-E 逐项确认；
+8. 原子安装到 `<userData>/plugins/<id>@<version>`；
+9. 记录 `plugin.yaml` 字节摘要、版本、可选 keyId；
+10. 卸载旧版本运行时并装载新版本。
+
+如果包内清单 id、版本或仓库与市场条目不一致，安装会被拒绝：
+
+- `INK_PLUGIN_INCOMPATIBLE`：id/版本不一致；
+- `INK_PLUGIN_SIGNATURE_INVALID`：仓库不一致、归档/包摘要/签名失败。
+
+### 8.3 升级
+
+- 市场版本 semver 高于已安装版本时显示「更新到 v…」；
+- 「更新全部」逐个升级，单个失败不阻断其它插件；
+- 升级会原子替换 `id@version`，失败恢复旧版本；
+- 同一 id 只保留当前版本目录；
+- 升级后权限只对**新增 key**再次确认；
+- 运行时按版本变化自动重载。
+
+跨仓库升级会被拒绝：市场条目声明 `repository` 时，必须与已安装清单 `repository` 一致。这样另一个仓库不能仅凭同名 id 接管升级；GitHub 条目的 `repository` 由发现仓库强制提供。
+
+### 8.4 禁用与重载
+
+- 禁用插件会移除 UI 贡献点、不再装载运行时；
+- 重载会卸载后重新装载；连续 3 次失败自动禁用并写审计；
+- 开发模式文件变化会自动重载。
+
+### 8.5 卸载
+
+- 只允许卸载 `source=installed` 的插件；
+- 确认后删除所有 `<id>@<version>` 目录；
+- 清除禁用状态、权限审批、清单摘要记录；
+- 卸载运行时并按 `pluginId` 清理贡献点；
+- 内置与示例插件不可卸载。
+
+### 8.6 回滚
+
+- 本地回滚：重新安装旧 `.inkpkg`（插件台「安装插件」）；
+- 远端回滚：Releases 的 `latest` 始终指向最新发布；如果必须让市场回退，发布一个**更高版本号**的修复包，或让用户本地安装旧包；
+- 不建议删除已发布的 Release/tag，会破坏已安装用户的更新判断与审计。
 
 ---
 
-## 7. 生命周期与审计
+## 9. 自定义 JSON 索引（可选）
 
-插件台支持：
+如果不想用 GitHub topic，仍可自建静态索引：
 
-- 安装、升级、重载、禁用、卸载
-- 查看生命周期日志（安装/更新/启用/禁用/重载/崩溃/权限拒绝）
-- 显示“官方验证 / 社区插件”、包校验状态、权限风险摘要、市场更新
+```json
+{
+  "schema": "inkcube/registry@1",
+  "generatedAt": "2026-12-10T00:00:00.000Z",
+  "plugins": [
+    {
+      "id": "ink-plugin-dialogue-rhythm",
+      "name": "对话节奏检查",
+      "version": "0.1.0",
+      "description": "检查长对话与信息密度。",
+      "author": "林深",
+      "kinds": ["gate"],
+      "permissions": {},
+      "license": "MIT",
+      "engines": { "inkcube": ">=0.1.34 <2.0.0", "node": ">=24.9.0" },
+      "checksum": "sha256:<整个 .inkpkg>",
+      "downloadUrl": "https://example.com/packages/ink-plugin-dialogue-rhythm-0.1.0.inkpkg",
+      "repository": "https://github.com/alice/inkcube-plugin-dialogue",
+      "category": "写作辅助",
+      "tags": ["对话"],
+      "changelog": "0.1.0 · 首个版本",
+      "publishedAt": "2026-12-10T00:00:00.000Z"
+    }
+  ]
+}
+```
 
-日志超过 1MB 会轮转为 `plugin-audit.jsonl.1`，避免无限增长。
+规则：
+
+- `downloadUrl` 必须 HTTPS；仅 `localhost` / `127.0.0.1` / `::1` 允许 HTTP；
+- 远端条目必须有真实 `checksum`；`sha256:dev-placeholder` 只允许随包内置条目；
+- 自定义索引条目若声明 `repository`，包内清单也必须一致；
+- 索引不可达时回退内置官方目录。
 
 ---
 
-## 8. 升级与回滚
+## 10. 安全模型与已知边界
 
-- 升级会原子替换 `id@version`；失败恢复旧版本
-- 同一 id 只保留当前版本目录（ADR-0005）
-- 需要回滚时，重新安装旧版本 `.inkpkg`，或在插件台从本地包安装
-- 远端升级必须通过新的 archive checksum 与包摘要；不匹配直接拒绝
+### 10.1 已实现
+
+- Release 归档 SHA256；
+- 入口 checksum；
+- 包级 `packageChecksum`（覆盖旁路 import）；
+- 可选 ed25519 清单签名与 keyId 钉住；
+- 安装记录 `plugin.yaml` 字节摘要，启动复核；
+- 权限 key 与 G-E 审批记录启动复核；
+- GitHub 发现仓库与元数据 `repository` 绑定；
+- 包内清单 id/版本/仓库与市场条目绑定；
+- 解压路径/数量/体积限制；
+- 拒绝符号链接；
+- 插件子进程崩溃隔离、贡献点回收、卸载兜底；
+- 插件生命周期审计 `plugin-audit.jsonl`（1MB 轮转）。
+
+### 10.2 尚未实现
+
+- 强制所有插件签名；
+- 发布者公钥信任库 / key 轮换；
+- GitHub Asset API 的 `digest` 强制比对（当前以 `inkplugin.json` 的 `checksum` 为准）；
+- 中心化人工审核 / 恶意插件下架机制；
+- OS 级插件沙箱（原生 `node:fs` / `fetch` 仍可绕过 `ctx`）；
+- 按书目录隔离 `$project`（当前是 `userData`）。
+
+### 10.3 信任边界
+
+- **GitHub 账号被攻陷**：攻击者可替换 Release 资产和 `inkplugin.json`。签名插件能降低风险，但公钥信任库尚未实现；请优先安装带签名且你已核对 keyId 的插件。
+- **同名 id 跨仓库**：应用会优先官方 owner；两个社区仓库声明同一 id 时全部忽略。
+- **市场元数据与包内权限不一致**：安装授权以包内 `plugin.yaml` 为准；市场卡片只作展示。
+- **仓库迁移**：`repository` 变更会导致包内清单/市场条目不一致；请发布新 id 或明确迁移公告。
 
 ---
 
-## 9. 发布检查清单
+## 11. 故障排查
 
-- [ ] `pnpm plugin:validate <dir> --strict`
-- [ ] `pnpm plugin:pack <dir>`
-- [ ] `plugin.yaml` 的 `packageChecksum` 已写入
-- [ ] 市场索引 `checksum` 使用 `.inkpkg` 的 SHA256
-- [ ] `engines.inkcube` 覆盖目标宿主版本
-- [ ] `permissions` 最小化；没有未使用的 fs/db/net/secrets
-- [ ] `author` / `license` / `homepage` / `repository` 完整
-- [ ] 在插件台完成一次真实安装、升级、禁用、卸载回归
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 市场里看不到插件 | 仓库没有 `inkcube-plugin` topic；fork/archived；缓存未过期 | 添加 topic；确认公开且非 fork；点「刷新市场」 |
+| `GitHub Release 元数据返回 404` | latest Release 没有 `inkplugin.json`，或 Release 是 draft/prerelease | 重新发布非 draft Release，上传 `inkplugin.json` |
+| 安装 404 | 资产名不是 `<id>-<version>.inkpkg` | 用 `plugin:release` 生成，原样上传 |
+| `插件包清单 id … 与市场条目 … 不一致` | 元数据/资产与实际包不一致 | 重新执行 `plugin:release`，不要手改元数据 |
+| `插件包版本 … 与市场条目 … 不一致` | tag、`plugin.yaml`、`inkplugin.json` 版本不一致 | 三处统一为同一 semver |
+| `插件包仓库 … 与市场来源 … 不一致` | `plugin.yaml.repository` 不是发现仓库 | 改成真实仓库 URL 并重新发布 |
+| `插件入口 checksum 校验失败` | `trust.checksum` 过期 | `pnpm plugin:seal` 后重新打包 |
+| `插件包 checksum 校验失败` | `packageChecksum` 过期或包内容被改 | `pnpm plugin:seal` 后重新打包 |
+| `插件清单签名校验失败` | 签名后改了清单/权限 | 重新 `plugin:sign` |
+| `插件清单字节摘要已变更` | 安装后手改 `plugin.yaml` | 重新安装并确认权限 |
+| `插件清单签名密钥已变更` | 发布者 keyId 变化 | 核对发布者后重新安装 |
+| GitHub API 403 / 限额 | 未配置 Token 或额度用尽 | 设置 `INKCUBE_GITHUB_TOKEN`；等待重置 |
+| 市场一直显示内置目录 | 源被设为 `off`、GitHub 不可达或自定义索引损坏 | 检查设置页；查看 `logs/inkcube.log` |
+| 插件装载失败 | `engines` 不匹配、入口缺失、权限/摘要变化 | 插件台查看日志；修正清单或重装 |
+
+---
+
+## 12. 发布检查清单
+
+- [ ] 仓库公开，带 topic `inkcube-plugin`，不是 fork/archived
+- [ ] `plugin.yaml` 的 `id` 符合 `ink-plugin-<slug>`
+- [ ] `plugin.yaml.repository` 等于真实 GitHub 仓库 URL
+- [ ] `plugin.yaml.version` = `package.json.version` = tag `v<version>`
+- [ ] `pnpm plugin:validate <dir> --strict` 通过
+- [ ] `pnpm plugin:seal <dir>` 写入入口与包摘要
+- [ ] 如使用签名：`pnpm plugin:sign <dir>` 验签通过，私钥未入库
+- [ ] `pnpm plugin:release <dir> <out>` 生成三个资产
+- [ ] Release 非 draft / 非 prerelease
+- [ ] 资产名 `<id>-<version>.inkpkg` 完全匹配
+- [ ] `inkplugin.json.repository` 与仓库一致
+- [ ] `inkplugin.json.checksum` 等于归档 SHA256
+- [ ] 在 InkCube 插件台完成一次真实安装、升级、禁用、重载、卸载
+- [ ] 权限最小化；没有未使用的 fs/db/net/secrets
+- [ ] README 写明权限、数据访问、外部网络请求与卸载残留
+
+---
+
+## 13. 兼容性
+
+- 插件 API：`inkcube/v1`
+- 市场元数据：`inkcube/plugin-release@1`
+- 内置 JSON 索引：`inkcube/registry@1`（可选）
+- InkCube `0.1.34` 不改变 `.inkproject`、规则包 `1.0.0`、数据库 schema v2。
+- 旧 `https://plugins.inkcube.app/index/v1.json` 设置会自动迁移；不需要手动清空配置。

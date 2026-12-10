@@ -32,6 +32,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       INKCUBE_USER_DATA: meta.userData,
       INKCUBE_DISABLE_SAFE_STORAGE: '1',
       INKCUBE_SMOKE_LOG: join(pageRoot, 'main.log'),
+      // 自动化测试不访问真实 GitHub；市场回退到随包官方目录。
+      INKCUBE_PLUGIN_REGISTRY: 'off',
       // 自动化测试绕过原生文件选择器；生产环境不设置此变量。
       INKCUBE_IMPORT_ROOTS: pageRoot,
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',

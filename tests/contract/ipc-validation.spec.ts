@@ -4,6 +4,25 @@ import { validateIpcArgs } from '../../apps/desktop/src/main/ipc-validation.js'
 
 const projectId = 'project-1'
 
+const validSettings = {
+  theme: 'dark',
+  fontScale: 100,
+  reducedMotion: false,
+  language: 'zh-CN',
+  autoSave: true,
+  pluginRegistryUrl: 'github-topic:inkcube-plugin',
+  devMode: false,
+  backupRetention: 5,
+  chapterBudgetCents: 1500,
+  dayBudgetCents: 8000,
+  nightBudgetCents: 800,
+  budgetAction: 'pause',
+  backupDirectory: '',
+  logLevel: 'warn',
+  autoReviseRounds: 2,
+  unattendedMode: false,
+} as const
+
 describe('IPC 参数校验', () => {
   it('接收合法项目 / 章节 / 阶段参数', () => {
     expect(() =>
@@ -30,6 +49,8 @@ describe('IPC 参数校验', () => {
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.pluginsReload, ['ink-plugin-gatepack-webnovel']),
     ).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, [true])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, [])).not.toThrow()
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.projectRestore, [
         { bundlePath: '/tmp/book.inkproject', targetPath: '/tmp/book-restored' },
@@ -59,7 +80,29 @@ describe('IPC 参数校验', () => {
           reducedMotion: false,
           language: 'zh-CN',
           autoSave: true,
-          pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+          pluginRegistryUrl: 'github-topic:inkcube-plugin',
+          devMode: false,
+          backupRetention: 5,
+          chapterBudgetCents: 1500,
+          dayBudgetCents: 8000,
+          nightBudgetCents: 800,
+          budgetAction: 'pause',
+          backupDirectory: '',
+          logLevel: 'warn',
+          autoReviseRounds: 2,
+          unattendedMode: false,
+        },
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.settingsSave, [
+        {
+          theme: 'dark',
+          fontScale: 100,
+          reducedMotion: false,
+          language: 'zh-CN',
+          autoSave: true,
+          pluginRegistryUrl: 'off',
           devMode: false,
           backupRetention: 5,
           chapterBudgetCents: 1500,
@@ -127,6 +170,17 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.appInfo, ['unexpected'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.runtimeSnapshot, ['unexpected'])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.settingsSave, [{ theme: 'neon' }])).toThrow(InkError)
+    for (const pluginRegistryUrl of [
+      'file:///tmp/plugins.json',
+      'github-topic:bad_topic',
+      'https://github.com/topics/',
+      '',
+    ]) {
+      expect(() =>
+        validateIpcArgs(IPC_CHANNELS.settingsSave, [{ ...validSettings, pluginRegistryUrl }]),
+      ).toThrow(InkError)
+    }
+    expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, ['yes'])).toThrow(InkError)
   })
 
   it('可选尾参缺失时按 undefined 处理', () => {

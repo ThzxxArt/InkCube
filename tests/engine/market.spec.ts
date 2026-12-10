@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { InkError } from '@inkcube/contract'
-import { fetchMarketIndex, parseMarketIndex, verifyMarketArtifact } from '@inkcube/engine'
+import { InkError, type MarketPlugin, type PluginManifest } from '@inkcube/contract'
+import {
+  assertMarketManifestMatches,
+  assertMarketUpdateRepository,
+  fetchMarketIndex,
+  parseMarketIndex,
+  verifyMarketArtifact,
+} from '@inkcube/engine'
 
 const entry = {
   id: 'ink-plugin-market-demo',
@@ -186,5 +192,69 @@ describe('plugin market registry', () => {
     expect(verifyMarketArtifact(data, `sha256:${sum}`)).toBe(true)
     expect(verifyMarketArtifact(data, `sha256:${'0'.repeat(64)}`)).toBe(false)
     expect(verifyMarketArtifact(data, 'md5:abc')).toBe(false)
+  })
+
+  it('市场条目必须与包内清单 id/版本/仓库一致', () => {
+    const manifest: PluginManifest = {
+      apiVersion: 'inkcube/v1',
+      id: 'ink-plugin-market-demo',
+      name: '市场示例',
+      version: '1.0.0',
+      kind: ['tool'],
+      engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' },
+      entry: { host: './src/index.ts' },
+      permissions: {
+        net: [],
+        fs: { read: [], write: [] },
+        db: { read: [], write: [] },
+        ui: { slots: [] },
+        secrets: [],
+      },
+      repository: 'https://github.com/ThzxxArt/InkCube',
+    }
+    const entry: MarketPlugin = {
+      ...remoteEntry,
+      kinds: ['tool'],
+      source: 'remote',
+      repository: 'https://github.com/ThzxxArt/InkCube',
+    }
+    expect(() => assertMarketManifestMatches(entry, manifest)).not.toThrow()
+    expect(() =>
+      assertMarketManifestMatches({ ...entry, id: 'ink-plugin-other' }, manifest),
+    ).toThrow(InkError)
+    expect(() => assertMarketManifestMatches({ ...entry, version: '2.0.0' }, manifest)).toThrow(
+      InkError,
+    )
+    expect(() =>
+      assertMarketManifestMatches(
+        { ...entry, repository: 'https://github.com/other/InkCube' },
+        manifest,
+      ),
+    ).toThrow(InkError)
+    expect(() =>
+      assertMarketManifestMatches(
+        { ...entry, source: 'github' },
+        { ...manifest, repository: undefined },
+      ),
+    ).toThrow(InkError)
+    expect(() =>
+      assertMarketManifestMatches({ ...entry, repository: undefined }, manifest),
+    ).not.toThrow()
+    expect(() =>
+      assertMarketUpdateRepository(entry, 'https://github.com/ThzxxArt/InkCube'),
+    ).not.toThrow()
+    expect(() =>
+      assertMarketUpdateRepository(
+        { ...entry, source: 'github' },
+        'https://github.com/other/InkCube',
+      ),
+    ).toThrow(InkError)
+    expect(() => assertMarketUpdateRepository({ ...entry, source: 'github' }, undefined)).toThrow(
+      InkError,
+    )
+    expect(() => assertMarketUpdateRepository(entry, undefined)).toThrow(InkError)
+    expect(() =>
+      assertMarketUpdateRepository({ ...entry, repository: undefined }, undefined),
+    ).not.toThrow()
   })
 })

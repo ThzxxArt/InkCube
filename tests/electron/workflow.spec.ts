@@ -28,6 +28,8 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
       INKCUBE_USER_DATA: userData,
       INKCUBE_DISABLE_SAFE_STORAGE: '1',
       INKCUBE_SMOKE_LOG: logPath,
+      // 自动化测试不访问真实 GitHub；市场回退到随包官方目录。
+      INKCUBE_PLUGIN_REGISTRY: 'off',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     },
   })

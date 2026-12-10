@@ -975,7 +975,9 @@ countChars(text):
 
 **清单完整性**：已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名的 `keyId`；启动时摘要或 keyId 变化会拒绝装载并要求重新安装。签名载荷为“去掉 `trust` 字段后的稳定键序 JSON”。未签名插件仍受摘要与权限审批保护，但完整供应链信任链（发布者公钥目录/强制签名）尚未启用，见 `docs/deviations.md` #9。
 
-**可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段只用于插件台展示与市场运营，不参与权限编译、门控判定或运行时装载；缺失时保持插件可安装、可启用。
+**GitHub 市场绑定**：通过 `inkcube-plugin` topic 安装时，发现仓库、Release 元数据 `inkplugin.json.repository` 与包内清单 `repository` 必须一致；包内清单 `id` / `version` 必须与市场条目一致。任一不一致拒绝安装，防止同仓库上传另一个插件 id 或跨仓库同名 id 抢占升级。未声明 `repository` 的 GitHub 条目或插件包不得进入市场安装路径。
+
+**可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段不参与权限编译、门控判定或运行时装载；本地安装缺失时仍可保持可安装、可启用。例外：通过 GitHub 市场发现/安装时，`repository` 是**必填**，且必须与发现仓库和 `inkplugin.json.repository` 一致；`description` 缺失时市场列表回退仓库描述，`plugin:release` 则要求清单显式声明。
 
 ### 12.2 权限枚举（最小权限，逐项授权）
 
@@ -1032,6 +1034,8 @@ countChars(text):
 - [ ] `plugin.yaml` 全字段通过 schema。
 - [ ] 权限为最小集，`net` 与 `fs.write` 有书面理由。
 - [ ] `trust.packageChecksum` 已校验；如提供 `trust.signature` / `publicKey`，验签通过且 keyId 与公钥一致；未签名插件来源必须人工可信。
+- [ ] GitHub 发布：公开仓库带 topic `inkcube-plugin`，非 fork / archived / disabled；`plugin.yaml.repository` 等于发现仓库；tag 为 `v<version>` 且 Release 非 draft / prerelease。
+- [ ] GitHub Release 包含 `inkplugin.json`（`inkcube/plugin-release@1`）、`<id>-<version>.inkpkg`、`SHA256SUMS.txt`；`checksum` 等于归档 SHA256，`id/version/repository` 与包内清单一致。
 - [ ] 无 `eval`/`new Function`/动态 `require`。
 - [ ] 装卸 3 轮零残留（句柄/定时器/注册表）。
 - [ ] 崩溃不影响宿主（kill 沙箱后主流程继续）。
@@ -1281,7 +1285,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 1. **AI 参与透明**：导出投稿包**必须**含 `ai_assisted` 字段；应用内**应当**提供"AI 参与说明"文案供作者按平台要求使用。
 2. **不代发布**：InkCube **不**自动投稿、不代登录平台、不规避平台风控（NG3）。
 3. **版权**：`R-X-03` 拦截真实品牌/名人/歌词；用户素材的版权责任由用户承担，应用只提供检测。
-4. **隐私**：零遥测；除用户配置的模型端点与（可关闭的）插件市场索引外**不得**发起外部请求。
+4. **隐私**：零遥测；除用户配置的模型端点与（可关闭的）插件市场发现（GitHub Search API / Release 资产）外**不得**发起外部请求。
 5. **不生成违法内容**：`R-X-02/06` 为不可豁免项，命中即阻断，且不提供"关闭开关"。
 6. **数据主权**：项目为本地目录，用户可随时整包带走（`.inkproject`）；删除项目进入回收区而非销毁。
 

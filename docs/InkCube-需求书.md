@@ -246,12 +246,12 @@
 | FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化 | M | §5.2 |
 | FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED` | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
-| FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；可选 ed25519 清单签名**必须**验签并钉住 keyId；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
+| FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；包内清单 `id` / `version` / `repository` **必须**与市场条目一致；可选 ed25519 清单签名**必须**验签并钉住 keyId；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
 | FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀；runtime dispose 超时/失败时按 `pluginId` 兜底清理注册表 | M | §5.3 |
 | FR-PLG-08 | 插件台**必须**显示：来源、版本、权限摘要、状态、最近错误、"谁覆盖了谁"（同名 agent/stage 覆盖关系） | M | §7.7 |
 | FR-PLG-09 | 系统**必须**提供"开发模式"：本地目录直接装载（`--unsafe-dev`）、HMR、控制台日志回传 | S | §5.3 |
-| FR-PLG-10 | 系统**应当**支持从市场安装（`plugins.inkcube.app` 索引，可换镜像），并支持离线 tarball 安装 | S | §5.4 |
+| FR-PLG-10 | 系统**应当**支持从 GitHub topic `inkcube-plugin` 发现并安装插件（latest Release 的 `inkplugin.json` + `<id>-<version>.inkpkg`），可换自定义 JSON 索引或设 `off` 关闭在线市场，并支持离线 `.inkpkg` 安装 | S | §5.4 |
 | FR-PLG-11 | 至少 1 个 `provider:llm` 与 1 个 `provider:store` **必须**处于启用态，否则拒绝启动（`INK_PLUGIN_REQUIRED_MISSING`）；当前桌面以宿主内置 Provider 满足该语义，见 `docs/deviations.md` #4 | M | §5.1 |
 
 **AC-PLG-01**：Given 20 个示例插件全部装卸 3 轮，When 卸载完成，Then 注册表条目为 0、UI 插槽为空、进程退出、无残留定时器/文件句柄（内存与句柄快照对比为零增长）。
@@ -293,7 +293,7 @@
 | FR-SET-04 | **必须**提供主题设置（亮/暗/跟随系统、字号 90%–140%、减少动效），并尊重 `prefers-reduced-motion`；亮色次级文本与状态色在 `bg-0`/`bg-2` 上对比度 ≥ 4.5:1 | M | §8 设计书 |
 | FR-SET-05 | **必须**提供语言设置（v1 中文，`en-US` 骨架），错误码与规则码不翻译 | M | §11 设计书 |
 | FR-SET-06 | **必须**提供数据管理：备份位置、保留份数、立即备份、打开数据目录、导出全部数据（zip） | M | §9.3 |
-| FR-SET-07 | **必须**提供插件源设置（默认市场，可换镜像/关闭）与"开发者模式"开关 | S | §5.4 |
+| FR-SET-07 | **必须**提供插件源设置（默认 GitHub topic `inkcube-plugin`，可换自定义 JSON 索引或关闭）与"开发者模式"开关 | S | §5.4 |
 | FR-SET-08 | **必须**提供诊断：版本信息、迁移版本、日志级别、生成诊断包、手动检查更新；关闭窗口默认隐藏到托盘；运行日志**必须**落盘到数据目录 `logs/` 并轮转，诊断包附带最近日志且脱敏 | M | §13.3 |
 
 ### 3.13 检索与上下文装配（SRH）
@@ -347,7 +347,7 @@
 | NFR-DATA-01 | 数据可迁移：`.inkproject` 含 `schema_version`，跨版本升级必须提供迁移路径 | §9.3 |
 | NFR-DATA-02 | 降级写禁止：`schema_version` 高于代码 → `INK_SCHEMA_TOO_NEW` 拒绝启动 | §9.3 |
 | NFR-DATA-03 | 备份：每日 `VACUUM INTO`，保留 7 份；项目级保留 5 份（可配） | §9.3 |
-| NFR-DATA-04 | 隐私：零遥测；除用户配置的模型端点、可关闭的插件市场索引与版本更新检查外**不得**发起任何外部请求 | ADR-09 |
+| NFR-DATA-04 | 隐私：零遥测；除用户配置的模型端点、可关闭的插件市场发现（GitHub Search API / Release 资产）与版本更新检查外**不得**发起任何外部请求 | ADR-09 |
 
 ### 4.4 可维护性与可测试性（MAINT）
 
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.33 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.34 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

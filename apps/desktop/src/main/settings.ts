@@ -8,7 +8,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
-import type { AppSettings } from '@inkcube/contract'
+import {
+  DEFAULT_PLUGIN_REGISTRY_SOURCE,
+  parsePluginRegistrySource,
+  type AppSettings,
+} from '@inkcube/contract'
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -16,7 +20,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   reducedMotion: false,
   language: 'zh-CN',
   autoSave: true,
-  pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+  pluginRegistryUrl: DEFAULT_PLUGIN_REGISTRY_SOURCE,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,
@@ -78,17 +82,18 @@ export function saveAppSettings(path: string, settings: AppSettings): AppSetting
 }
 
 function normalizeRegistryUrl(value: unknown): string {
-  if (typeof value !== 'string') return DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  if (typeof value !== 'string') return DEFAULT_PLUGIN_REGISTRY_SOURCE
   const trimmed = value.trim()
-  if (!trimmed) return DEFAULT_APP_SETTINGS.pluginRegistryUrl
-  try {
-    const url = new URL(trimmed)
-    return url.protocol === 'http:' || url.protocol === 'https:'
-      ? trimmed
-      : DEFAULT_APP_SETTINGS.pluginRegistryUrl
-  } catch {
-    return DEFAULT_APP_SETTINGS.pluginRegistryUrl
+  if (!trimmed) return DEFAULT_PLUGIN_REGISTRY_SOURCE
+  // 0.1.34 之前内置的是一个从未解析过的占位域名；旧设置直接迁移到 GitHub topic。
+  if (/^https?:\/\/plugins\.inkcube\.app\/index\/v1\.json\/?$/iu.test(trimmed)) {
+    return DEFAULT_PLUGIN_REGISTRY_SOURCE
   }
+  const source = parsePluginRegistrySource(trimmed)
+  if (!source) return DEFAULT_PLUGIN_REGISTRY_SOURCE
+  if (source.type === 'off') return 'off'
+  if (source.type === 'github-topic') return `github-topic:${source.topic}`
+  return source.url
 }
 
 function normalizeSettings(raw: Partial<AppSettings>): AppSettings {

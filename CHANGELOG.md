@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.34] - 2026-12-10
+
+### Added
+
+- **GitHub topic 插件市场**：默认源改为 `github-topic:inkcube-plugin`，通过 GitHub Search API 发现公开仓库，读取 latest Release 的 `inkplugin.json`，安装同 Release 的 `<id>-<version>.inkpkg`；新增 `packages/engine/src/github-market.ts`。
+- **发布工具**：新增 `pnpm plugin:release`，一条命令生成 `.inkpkg`、`inkplugin.json` 与 `SHA256SUMS.txt`；自动写入归档 SHA256、仓库、兼容范围与发布时间。
+- **市场源设置**：支持 `github-topic:<topic>`、GitHub topic 页面 URL、自定义 JSON 索引与 `off`；新增 `INKCUBE_GITHUB_TOKEN` 提升 GitHub API 限额；市场刷新支持强制绕过 60 秒缓存。
+- **插件文档重写**：`docs/plugin-publishing.md` 完整覆盖开发、清单、权限、签名、校验、打包、GitHub Release、发现、安装、升级、卸载、回滚、故障排查与发布检查清单。
+
+### Changed
+
+- **默认市场源**：删除从未解析的 `https://plugins.inkcube.app/index/v1.json` 占位地址；旧设置自动迁移到 GitHub topic。设置页标签改为「插件市场源」，并说明 `off` 与自定义索引。
+- **市场来源标记**：`MarketPlugin.source` 增加 `github`；插件台显示 `GitHub 社区` / `自定义索引` / `内置目录`，不再把 GitHub 条目笼统标成“远端”。
+- **IPC**：`plugins.market(refresh?: boolean)` 支持强制刷新；`pluginRegistryUrl` 校验收敛到 `parsePluginRegistrySource()`。
+- **文档同步**：四册、README、SECURITY、docs 导航、偏离记录与 Release 说明对齐 0.1.34；README/架构书版本引用更新。
+
+### Fixed
+
+- **虚构插件市场 URL**：旧版本市场请求必然失败并静默回退内置目录；0.1.34 使用真实 GitHub 资源，失败时显式记录回退原因。
+- **市场包身份不一致**：安装前校验包内清单 `id` / `version` / `repository` 与市场条目一致，堵住“同一 Release 上传另一个插件 id”的覆盖路径。
+- **跨仓库同名 id 抢占升级**：GitHub 发现仓库、元数据 `repository` 与包内清单三方绑定；社区仓库同名 id 冲突时全部忽略，官方仓库优先。
+- **旧设置残留**：历史占位 URL 自动迁移，不再让市场看起来可用但永远不可达。
+
+### Tests
+
+- 测试基线：**735 个 Vitest / 87 文件**；覆盖率语句 95.50% / 分支 89.57% / 函数 97.42% / 行 96.76%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：GitHub topic 发现、Release 元数据解析、仓库/版本/ID 绑定、超时与限额错误、旧设置迁移、`off` 与自定义索引、`plugin:release`。
+- 真实 GitHub API 冒烟：`topic:inkcube-plugin` 可命中当前公开仓库；无 `inkplugin.json` 的仓库按 404 跳过。
+
 ## [0.1.33] - 2026-12-09
 
 ### Added
@@ -1020,7 +1049,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.33...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.34...HEAD
+[0.1.34]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.34
 [0.1.33]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.33
 [0.1.32]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.32
 [0.1.31]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.31

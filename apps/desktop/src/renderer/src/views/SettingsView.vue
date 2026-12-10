@@ -2,14 +2,15 @@
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { NButton, NInput, NInputNumber, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
-import type {
-  AppInfo,
-  AppSettings,
-  DataMaintenanceResult,
-  ProjectDetail,
-  ProjectMeta,
-  ThemeMode,
-  UpdateCheckResult,
+import {
+  DEFAULT_PLUGIN_REGISTRY_SOURCE,
+  type AppInfo,
+  type AppSettings,
+  type DataMaintenanceResult,
+  type ProjectDetail,
+  type ProjectMeta,
+  type ThemeMode,
+  type UpdateCheckResult,
 } from '@inkcube/contract'
 import ModelSettingsPanel from '@/components/ModelSettingsPanel.vue'
 import PluginSlot from '@/components/PluginSlot.vue'
@@ -92,7 +93,7 @@ const appSettings = ref<AppSettings>({
   reducedMotion: false,
   language: 'zh-CN',
   autoSave: true,
-  pluginRegistryUrl: 'https://plugins.inkcube.app/index/v1.json',
+  pluginRegistryUrl: DEFAULT_PLUGIN_REGISTRY_SOURCE,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,
@@ -546,9 +547,18 @@ watch(
                 <span class="ink-muted">可换镜像 / 本地开发目录</span>
               </div>
               <label class="field">
-                <span>市场索引 URL</span>
-                <n-input v-model:value="appSettings.pluginRegistryUrl" />
+                <span>插件市场源</span>
+                <n-input
+                  v-model:value="appSettings.pluginRegistryUrl"
+                  placeholder="github-topic:inkcube-plugin"
+                />
               </label>
+              <p class="panel-note">
+                默认通过 GitHub topic
+                <span class="mono">inkcube-plugin</span>
+                发现 Release 资产；也可填 <span class="mono">off</span> 关闭在线市场，或填 https
+                JSON 索引地址使用自建市场。
+              </p>
               <div class="switch-row">
                 <span>开发者模式（--unsafe-dev 等价）</span>
                 <n-switch v-model:value="appSettings.devMode" />

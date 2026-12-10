@@ -185,7 +185,7 @@ const api: InkBridge = {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsList),
     toggle: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsToggle, id),
     install: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsInstall),
-    market: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsMarket),
+    market: (refresh = false) => ipcRenderer.invoke(IPC_CHANNELS.pluginsMarket, refresh),
     installMarket: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsInstallMarket, id),
     uninstall: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsUninstall, id),
     audit: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsAudit, id),

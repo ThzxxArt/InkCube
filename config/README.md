@@ -22,6 +22,6 @@
 
 - 桌面启动读取 `settings.json` / `llm.json` / `model-capabilities.json` / `shelf.json`；主文件损坏时回退 `.bak`。
 - `config/models.yaml` 是可选能力表；设置页“刷新模型目录”的实时探测结果写入 `model-capabilities.json`，并覆盖示例值。
-- `inkcube.yml`、`inkcube.patch.yml` 与 `profiles/` 由 `packages/kernel/src/config.ts` 解析，当前用于内核测试/嵌入式宿主；**桌面 0.1.30 启动尚未加载这套组合根**。
+- `inkcube.yml`、`inkcube.patch.yml` 与 `profiles/` 由 `packages/kernel/src/config.ts` 解析，当前用于内核测试/嵌入式宿主；**桌面 0.1.34 启动尚未加载这套组合根**。
 - `inkcube.patch.yml` 按 `id` 覆盖整行 `config`，**替换而非深合并**。
-- YAML 组合根、插件清单与市场索引必须过对应 schema，非法即拒绝加载；桌面 `settings.json` / `llm.json` 采用“归一化 + `.bak` 回退”，主文件与备份都损坏时才回到安全默认值。
+- YAML 组合根、插件清单与内置市场目录必须过对应 schema，非法即拒绝加载；GitHub Release 的 `inkplugin.json` 由市场发现器按 `inkcube/plugin-release@1` 校验。桌面 `settings.json` / `llm.json` 采用“归一化 + `.bak` 回退”，主文件与备份都损坏时才回到安全默认值。

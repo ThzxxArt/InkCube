@@ -154,7 +154,7 @@
 | `/p/:projectId/plugin` | 插件视图 PluginStage | 固定项目级插件页入口，页内导航切换 `stage.views` | 是 |
 | `/p/:projectId/plugin/:pluginId/:viewId` | 插件视图深链 | 旧深链兼容；插件禁用/视图下线有独立空态 | 是 |
 | `/plugins` | 插件台 Plugins | 已装/可装/权限/日志/开发模式 | 核心 |
-| `/settings` | 设置 | 模型、密钥、预算、外观、快捷键、数据 | `settings.section` |
+| `/settings` | 设置 | 模型、密钥、预算、外观、快捷键、数据、插件源 | `settings.section` |
 | `/onboarding` | 开书向导 | 5 步向导 | 步骤可插入 |
 
 ---
@@ -294,14 +294,14 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 
 ### 7.7 插件台 Plugins
 
-- 三栏：已安装（含启用开关、权限摘要、错误徽标）/ 市场（搜索、分类、安装量、评分）/ 详情（README、权限清单、健康检查、更新日志）。
+- 三栏：已安装（含启用开关、权限摘要、错误徽标）/ 市场（GitHub topic 发现、搜索、分类、官方/社区标记、来源与校验状态、更新/批量更新）/ 详情（README、权限清单、健康检查、更新日志）。
 - **权限弹窗**必须逐项列出插件清单里的原始键与解析后的作用域：`fs.read: ['$project/**']`、`fs.write: []`、`net: ['api.deepseek.com']`、`llm`、`db.read: ['chapters']`、`ui.slots: ['stage.views']`。
 - 开发模式：本地插件目录 / `--unsafe-dev` / 文件监听热重载；插件控制台当前提供日志与生命周期信息，服务树/effect 列表尚未提供。
 - 禁用/卸载即"零残留"：服务的所有 effect 回滚，UI 贡献点消失，不刷新整页（视图级卸载）。
 
 ### 7.8 设置
 
-模型（提供方、模型 ID、温度、思考开关、并发）、密钥（系统钥匙串，仅显示尾号）、预算（日/书/单章）、外观（主题、字号、行宽、密度）、快捷键、数据（备份目录、导出默认格式、数据库维护）、诊断（日志级别、日志落盘与轮转、导出诊断包、检查更新）。关闭主窗口默认隐藏到系统托盘；设置页明确提示从托盘菜单完全退出。
+模型（提供方、模型 ID、温度、思考开关、并发）、密钥（系统钥匙串，仅显示尾号）、预算（日/书/单章）、外观（主题、字号、行宽、密度）、快捷键、插件源（默认 GitHub topic `inkcube-plugin`，可换自定义 JSON 索引或 `off`）、数据（备份目录、导出默认格式、数据库维护）、诊断（日志级别、日志落盘与轮转、导出诊断包、检查更新）。关闭主窗口默认隐藏到系统托盘；设置页明确提示从托盘菜单完全退出。
 
 ---
 
@@ -422,4 +422,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.33 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.34 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

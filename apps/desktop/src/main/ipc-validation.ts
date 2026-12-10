@@ -7,6 +7,7 @@ import {
   PLATFORMS,
   STAGES,
   STYLE_PACKS,
+  parsePluginRegistrySource,
 } from '@inkcube/contract'
 
 const projectId = z.string().trim().min(1).max(200)
@@ -166,14 +167,10 @@ const appSettings = z.object({
     .trim()
     .min(1)
     .max(2048)
-    .refine((value) => {
-      try {
-        const url = new URL(value)
-        return url.protocol === 'http:' || url.protocol === 'https:'
-      } catch {
-        return false
-      }
-    }, '插件市场地址必须是 http(s) URL'),
+    .refine(
+      (value) => parsePluginRegistrySource(value) !== undefined,
+      '插件源必须是 github-topic:<topic>、off 或 http(s) 索引 URL',
+    ),
   devMode: z.boolean(),
   backupRetention: z.number().int().min(1).max(50),
   chapterBudgetCents: z.number().int().min(1).max(100_000_000),
@@ -265,7 +262,6 @@ const noArgs = new Set<string>([
   IPC_CHANNELS.pluginsRuntime,
   IPC_CHANNELS.pluginsContributions,
   IPC_CHANNELS.pluginsInstall,
-  IPC_CHANNELS.pluginsMarket,
   IPC_CHANNELS.secretsStatus,
   IPC_CHANNELS.llmStatus,
   IPC_CHANNELS.llmCapabilities,
@@ -535,6 +531,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         return
       case IPC_CHANNELS.eventsSubscribe:
         exact(channel, args, [projectId, z.number().int().min(0)])
+        return
+      case IPC_CHANNELS.pluginsMarket:
+        exact(channel, args, [z.boolean().optional()])
         return
       case IPC_CHANNELS.pluginsToggle:
       case IPC_CHANNELS.pluginsReload:

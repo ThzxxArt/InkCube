@@ -3,8 +3,11 @@ import {
   compareVersions,
   InkError,
   PLUGIN_KINDS,
+  normalizeRepositoryUrl,
+  sameRepository,
   type MarketPlugin,
   type PluginKind,
+  type PluginManifest,
 } from '@inkcube/contract'
 
 export interface MarketFetchOptions {
@@ -191,4 +194,55 @@ export function verifyMarketArtifact(data: Buffer, checksum?: string): boolean {
   if (!checksum.startsWith('sha256:')) return false
   const actual = createHash('sha256').update(data).digest('hex')
   return checksum === `sha256:${actual}`
+}
+
+/**
+ * 市场条目与插件包内清单必须指向同一个插件。
+ *
+ * 只校验索引/元数据里的归档 SHA256 不够：同一个仓库可以上传一个“清单 id
+ * 完全不同”的包，从而覆盖别的插件。GitHub 来源还要求 `repository` 与发现
+ * 仓库一致，防止另一个仓库用同名 id 抢占升级。
+ */
+export function assertMarketManifestMatches(entry: MarketPlugin, manifest: PluginManifest): void {
+  if (entry.id !== manifest.id) {
+    throw new InkError(
+      'INK_PLUGIN_INCOMPATIBLE',
+      `插件包清单 id ${manifest.id} 与市场条目 ${entry.id} 不一致`,
+    )
+  }
+  if (entry.version !== manifest.version) {
+    throw new InkError(
+      'INK_PLUGIN_INCOMPATIBLE',
+      `插件包版本 ${manifest.version} 与市场条目 ${entry.version} 不一致`,
+    )
+  }
+  if (entry.repository) {
+    if (!manifest.repository || !sameRepository(entry.repository, manifest.repository)) {
+      throw new InkError(
+        'INK_PLUGIN_SIGNATURE_INVALID',
+        `插件包仓库 ${manifest.repository ?? '未声明'} 与市场来源 ${
+          normalizeRepositoryUrl(entry.repository) ?? entry.repository
+        } 不一致`,
+      )
+    }
+    return
+  }
+  if (entry.source === 'github') {
+    throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', 'GitHub 插件包必须在清单声明 repository')
+  }
+}
+
+/** 市场条目声明了仓库时，升级必须来自已安装版本声明的同一仓库，防止同名 id 跨仓库接管。 */
+export function assertMarketUpdateRepository(
+  entry: MarketPlugin,
+  installedRepository: string | undefined,
+): void {
+  if (!entry.repository) return
+  if (installedRepository && sameRepository(entry.repository, installedRepository)) return
+  throw new InkError(
+    'INK_PLUGIN_SIGNATURE_INVALID',
+    `已安装插件来自 ${installedRepository ?? '未声明仓库'}，与市场来源 ${
+      entry.repository ?? '未声明仓库'
+    } 不一致；请先卸载再安装`,
+  )
 }

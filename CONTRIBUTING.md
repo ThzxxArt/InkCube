@@ -64,8 +64,9 @@ pnpm check:schema
 
 - 插件清单必须是 `plugin.yaml`，字段见规则书 §12.1。
 - 权限取最小集；`net` / `fs.write` 必须在 README 写明理由。
-- 上架前跑 `pnpm check:contract`，并确保装卸 3 轮零残留。
+- 上架前跑 `pnpm check:contract` / `pnpm plugin:validate <dir> --strict`，并确保装卸 3 轮零残留。
 - 插件 id 规范：`ink-plugin-<slug>`。
+- GitHub 市场发布：仓库添加 topic `inkcube-plugin`，用 `pnpm plugin:release` 生成 Release 资产；完整流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
 ## 7. PR 检查清单
 
