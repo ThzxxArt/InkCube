@@ -587,6 +587,19 @@ export interface QualityRow {
   costCents?: number
 }
 
+/** 人工 P5 修订前的评分/阻断基线，用于 PG-08 回归判定与稿件台展示。 */
+export interface ReviewRevisionInfo {
+  /** 修订前总评分；没有旧评审时为 null。 */
+  previousScore: number | null
+  /** 当前评审总分相对修订前的变化；无法比较时为 null。 */
+  scoreDelta: number | null
+  /** 本次修订新增的 blocker 码（已排除修订前就存在的同码问题）。 */
+  newBlockerCodes: string[]
+  /** 修订是否触及修订前 blocker 的正文锚点；没有带锚点的旧 blocker 时为 null。 */
+  touchedIssueAnchors: boolean | null
+  capturedAt: string
+}
+
 export interface ReviewDetail {
   chapterNo: number
   total: number
@@ -607,6 +620,8 @@ export interface ReviewDetail {
   modelTotal?: number | null
   /** 未达标的可读原因，直接展示给作者。 */
   blockingReasons?: string[]
+  /** 本次修订相对修订前基线的变化；没有修订基线时省略。 */
+  revision?: ReviewRevisionInfo
 }
 
 export interface TraceRunSummary {

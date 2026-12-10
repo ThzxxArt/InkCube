@@ -1449,6 +1449,30 @@ onBeforeUnmount(() => {
             <p v-if="reviewDetail.reviewedAt" class="panel-note">
               评审于 {{ reviewDetail.reviewedAt.replace('T', ' ').slice(0, 16) }}
             </p>
+            <p
+              v-if="
+                !reviewDetail.stale &&
+                reviewDetail.revision &&
+                reviewDetail.revision.previousScore !== null
+              "
+              class="review-score-hint"
+              :class="{
+                danger:
+                  (reviewDetail.revision.scoreDelta ?? 0) < 0 ||
+                  reviewDetail.revision.newBlockerCodes.length > 0 ||
+                  reviewDetail.revision.touchedIssueAnchors === false,
+              }"
+            >
+              修订前 {{ reviewDetail.revision.previousScore }} 分 → 当前
+              {{ reviewDetail.total }} 分<template v-if="reviewDetail.revision.scoreDelta !== null"
+                >（{{ reviewDetail.revision.scoreDelta >= 0 ? '+' : ''
+                }}{{ reviewDetail.revision.scoreDelta }}）</template
+              ><template v-if="reviewDetail.revision.newBlockerCodes.length">
+                · 新增 blocker {{ reviewDetail.revision.newBlockerCodes.join('、') }}</template
+              ><template v-if="reviewDetail.revision.touchedIssueAnchors === false">
+                · 未触及原问题段落</template
+              >
+            </p>
             <p v-if="reviewDetail.stale" class="review-score-hint">
               当前正文与评分快照不一致；以下分数只代表上一版正文，请重新评审 P4。
             </p>

@@ -223,6 +223,8 @@ export class ChapterStageService {
     const current = this.workspace.readChapter(root, chapterNo)
     if (current.text === text) return current
     const snapshot = this.workspace.saveDraft(root, chapterNo, text, 'agent:drafter', 'revise')
+    // saveDraft 会清空旧评分；立刻用修订前正文与旧评审重建 PG-08 基线。
+    this.workspace.captureRevisionBaseline(root, chapterNo, current.text, text)
     this.workspace.incrementRevisionRound(root, chapterNo)
     this.workspace.markStage(root, chapterNo, 'P5')
     return snapshot

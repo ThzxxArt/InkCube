@@ -121,12 +121,14 @@ export class NightRunService {
             const previous = result
             attempts += 1
             result = await runChapter(chapterNo, attempts)
-            // 分数已达标、阻断码却连续两轮完全一致：继续修订只是在烧钱，
+            // 分数已达标但阻断码连续两轮完全一致：继续修订只是在烧钱，
             // 明确停下并保留可读原因，让人工处理字数/结构等硬约束。
+            // 前置门控直接失败（scoreAvailable=false）或分数没有提升时同理。
             if (
-              result.score >= options.minScore &&
-              result.gatePass === false &&
-              sameBlocking(previous.blockingCodes, result.blockingCodes)
+              sameBlocking(previous.blockingCodes, result.blockingCodes) &&
+              (result.scoreAvailable === false ||
+                result.score >= options.minScore ||
+                result.score <= previous.score)
             ) {
               break
             }

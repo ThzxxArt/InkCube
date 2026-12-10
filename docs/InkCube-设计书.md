@@ -261,6 +261,7 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - **保存状态**：未保存 / 保存中 / 已保存 / 失败；`Ctrl+S` 立即保存；切换章节或离开页面前先落盘，失败时阻止离开并给出明确提示。
 - **批注锚点**：门控与评审的每条 issue 带 `anchor{paragraph, offsetFrom, offsetTo, quote}`，点击即定位高亮；正文改动后锚点失配显示"锚点失效（正文已变更）"，不静默移动。
 - **修订 diff**：AI 修订以建议模式呈现（红删绿增，逐段接受/拒绝），拒绝即回退该段并记录理由。
+- **修订回归提示**：接受 P5 修订后，评审卡显示“修订前 N 分 → 当前 M 分（±Δ）”；新增 blocker 与“未触及原问题段落”直接标红，P4 复审同时执行 P5 回归门控（PG-08）。
 - 顶部条：字数（引擎口径）、目标区间、本章状态、版本下拉（当前/历史）、"与上次归档对比"。
 - 禁止在已归档章上直接编辑：进入只读 + 提示"需先重开（P3）"。
 
@@ -422,4 +423,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.38 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.39 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

@@ -227,12 +227,18 @@ const fixtures: Fixture[] = [
   fixture('PG-08', '通过', 'pass'),
   fixture('PG-08', '人工修订超过 3 轮仍可通过', 'pass', (c) => {
     c.rounds = 8
+    c.previousScore = 120
+    c.previousBlockingCodes = ['R-P-01']
+    c.revisionTouchedIssueAnchors = true
+    if (c.review)
+      c.review.issues = [{ code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } }]
   }),
   fixture('PG-08', '分数倒退', 'blocking', (c) => {
     c.previousScore = 200
   }),
   fixture('PG-08', '新 blocker', 'blocking', (c) => {
     c.previousScore = 120
+    c.previousBlockingCodes = ['R-P-02']
     if (c.review)
       c.review.issues = [{ code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } }]
   }),
@@ -355,6 +361,22 @@ describe('15 门控 × 4 夹具', () => {
       }
     })
   }
+
+  it('PG-08 只改无关段落时阻断，旧 blocker 有锚点且被改到时放行', () => {
+    const untouched = baseContext('P5')
+    untouched.previousScore = 120
+    untouched.previousBlockingCodes = []
+    untouched.revisionTouchedIssueAnchors = false
+    expect(
+      evaluateGate('PG-08', untouched).some((finding) => finding.severity === 'blocking'),
+    ).toBe(true)
+    const touched = baseContext('P5')
+    touched.previousScore = 120
+    touched.previousBlockingCodes = ['R-P-01']
+    touched.revisionTouchedIssueAnchors = true
+    touched.review!.issues = [{ code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } }]
+    expect(evaluateGate('PG-08', touched)).toEqual([])
+  })
 
   it('evaluateGates 聚合全部门控并返回 rulepackVersion', () => {
     const report = evaluateGates(baseContext())

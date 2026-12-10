@@ -238,6 +238,68 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 修订后复审触发 PG-08 分数回归，并保留修订前基线', async () => {
+    const { service, root, project } = setup()
+    try {
+      const original = service.readChapter(root, 1)
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        subjectHash: original.contentHash,
+      })
+      service.markStage(root, 1, 'P4')
+      const stages = new ChapterStageService(service)
+      await stages.revise(root, project, 1, fakeModel({ revise: `${DRAFT}\n\n新增的修订段。` }))
+      const lowerScores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, Math.max(1, dimension.max - 2)]),
+      )
+      const result = await stages.review(
+        root,
+        project,
+        1,
+        fakeModel({ review: { ...reviewPayload, scores: lowerScores } }),
+      )
+      expect(result.report.pass).toBe(false)
+      expect(result.report.blocking.some((finding) => finding.gate === 'PG-08')).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P5')
+      const detail = service.reviewDetail(root, 1)
+      expect(detail?.revision?.previousScore).toBe(150)
+      expect(detail?.revision?.scoreDelta).toBeLessThan(-5)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P5 只改无关段落时复审提示未触及原 blocker 锚点', async () => {
+    const { service, root } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      // setup 的评审 blocker 没有锚点；补一条带锚点的旧问题后重新应用修订。
+      const chapter = service.readChapter(root, 1)
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        subjectHash: chapter.contentHash,
+        issues: [
+          {
+            code: 'R-P-01',
+            severity: 'blocking',
+            message: '钩子不足',
+            anchor: { quote: QUOTE },
+          },
+        ],
+      })
+      service.markStage(root, 1, 'P4')
+      stages.applyRevision(root, 1, `${DRAFT}\n\n只在结尾补了一句无关的话。`)
+      const baseline = service.readRevisionBaseline(root, 1)
+      expect(baseline?.touchedIssueAnchors).toBe(false)
+      expect(baseline?.blockingCodes).toEqual(['R-P-01'])
+      // 普通保存再次改动正文后，旧基线必须失效，避免下一次复审误用旧评分。
+      service.saveDraft(root, 1, `${DRAFT}\n\n再一次普通编辑。`)
+      expect(service.readRevisionBaseline(root, 1)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5 接受无改动正文不消耗修订轮次', () => {
     const { service, root } = setup()
     try {

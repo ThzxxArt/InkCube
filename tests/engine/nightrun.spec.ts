@@ -127,6 +127,38 @@ describe('night run', () => {
     }
   })
 
+  it('前置门控连续同一组阻断时停止空转', async () => {
+    const { night, close } = setup()
+    try {
+      const attempts: number[] = []
+      const report = await night.run(
+        { ...options, chapters: 1, autoRevise: true, maxReviseRounds: 4, onError: 'skip' },
+        async (_no, attempt) => {
+          attempts.push(attempt)
+          return {
+            score: 0,
+            words: 900,
+            rejected: 1,
+            costCents: 1,
+            scorePassed: false,
+            scoreAvailable: false,
+            gatePass: false,
+            blockingCodes: ['R-W-14'],
+          }
+        },
+      )
+      expect(attempts).toEqual([1, 2])
+      expect(report.records[0]).toMatchObject({
+        status: 'skipped',
+        scoreAvailable: false,
+        blockingCodes: ['R-W-14'],
+        attempts: 2,
+      })
+    } finally {
+      close()
+    }
+  })
+
   it('异常章节按实际累计成本结算，而不是固定 0', async () => {
     const { night, cost, close } = setup()
     try {

@@ -111,6 +111,10 @@ export interface GateContext {
   ledger?: LedgerSnapshot
   prevChapterText?: string
   previousScore?: number
+  /** 修订前已经存在的 blocker 码；用于区分“旧问题未修完”与“本次新增 blocker”。 */
+  previousBlockingCodes?: string[]
+  /** 修订是否触及修订前 blocker 的正文锚点；null/undefined 表示无可比对锚点。 */
+  revisionTouchedIssueAnchors?: boolean | null
   rounds?: number
   maxReviseRounds?: number
   stylePack?: StylePackId
@@ -441,13 +445,21 @@ function gate08(context: GateContext): GateFinding[] {
     }
   }
   const newBlockers = review?.issues?.filter((issue) => issue.severity === 'blocking') ?? []
-  if (newBlockers.length > 0 && context.previousScore !== undefined) {
+  // 修订前就存在的 blocker 不算“新增”；但若没有基线（旧数据/单门控夹具），
+  // 保持原有保守语义，任何 blocker 都阻断，避免假绿。
+  const introducedBlockers =
+    context.previousBlockingCodes === undefined
+      ? newBlockers
+      : newBlockers.filter((issue) => !context.previousBlockingCodes?.includes(issue.code))
+  if (introducedBlockers.length > 0 && context.previousScore !== undefined) {
     findings.push(
       finding(
         'PG-08',
         'INK_GATE_BLOCKED',
         'blocking',
-        `修订后仍有 ${newBlockers.length} 个 blocker`,
+        `修订后新增 ${introducedBlockers.length} 个 blocker：${introducedBlockers
+          .map((issue) => issue.code)
+          .join('、')}`,
       ),
     )
   }
@@ -455,6 +467,17 @@ function gate08(context: GateContext): GateFinding[] {
     if (issue.anchor?.quote && !context.text.includes(issue.anchor.quote)) {
       findings.push(finding('PG-08', 'INK_GATE_BLOCKED', 'blocking', '修订锚点不在正文中'))
     }
+  }
+  // 只改无关段落、完全不碰原 blocker 锚点，视为“改别处应付”。
+  if (context.revisionTouchedIssueAnchors === false) {
+    findings.push(
+      finding(
+        'PG-08',
+        'INK_GATE_BLOCKED',
+        'blocking',
+        '修订未触及原 blocker 的正文锚点；请针对问题段落修改',
+      ),
+    )
   }
   return findings
 }

@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.39] - 2026-12-10
+
+### Added
+
+- **修订回归基线**：P5 每次落盘修订正文时保存 `state/revision-baseline-NNN.json`（修订前评分、blocker 码、带锚点的旧问题、修订后正文 hash）；普通保存会失效基线，避免复用旧分数。
+- **PG-08 真正生效**：人工 P5 后点“P4 复审”自动补跑 P5 门控；P8/P9 定稿复用同一基线，拦截分数倒退 >5、新增 blocker 与“只改无关段落、未触及原 blocker 锚点”。
+- **稿件台修订对比**：评审卡显示“修订前 N 分 → 当前 M 分（±Δ）”，新增 blocker 与未触及原问题段落标红。
+
+### Fixed
+
+- **人工修订绕过 PG-08**：此前 `saveDraft` 会清空 `pipeline_state.score`，人工修订后复审只跑 P4，分数回归/新增 blocker/锚点相交检查都无法触发；现在由独立基线恢复判定。
+- **旧 blocker 误判为新增**：PG-08 现在按 blocker 码集合差判定，只阻断本轮新增的问题；旧问题未修完仍由 P4/P6 原有门控处理。
+- **自动修订空转**：夜航与整章生成在阻断码连续两轮相同且分数未提升（或前置门控直接失败）时停止重试，保留草稿供人工处理，避免继续消耗预算。
+
+### Tests
+
+- 测试基线：**755 个 Vitest / 87 文件**；覆盖率语句 95.29% / 分支 89.37% / 函数 97.37% / 行 96.55%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：PG-08 旧 blocker/新增 blocker/锚点相交夹具、人工 P5 复审回归、基线失效、夜航前置门控空转止损。
+
 ## [0.1.38] - 2026-12-10
 
 ### Added
@@ -1136,7 +1155,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.38...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.39...HEAD
+[0.1.39]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.39
 [0.1.38]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.38
 [0.1.37]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.37
 [0.1.36]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.36

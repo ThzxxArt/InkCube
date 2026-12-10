@@ -1806,6 +1806,10 @@ kbd {
   color: var(--ink-ok);
 }
 
+.review-score-hint.danger {
+  color: var(--ink-danger);
+}
+
 .review-score-reasons {
   padding-left: 16px;
 }

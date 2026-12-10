@@ -130,6 +130,24 @@ export interface RevisionRoundStats {
   total: number
 }
 
+/**
+ * 修订前基线：正文变更会清空 pipeline_state.score，必须单独保存旧评分与
+ * 旧 blocker，才能让 PG-08 在人工/自动修订后继续做回归判定。
+ */
+export interface RevisionBaseline {
+  schema: 'inkcube/revision-baseline@1'
+  chapter: number
+  /** 修订后正文 hash；正文再次变化时该基线失效。 */
+  subjectHash: string
+  /** 修订前评分；没有旧评审时为空。 */
+  score: number | null
+  /** 修订前已经存在的 blocker 码。 */
+  blockingCodes: string[]
+  /** 修订是否触及旧 blocker 的正文锚点；无带锚点的旧 blocker 时为 null。 */
+  touchedIssueAnchors: boolean | null
+  capturedAt: string
+}
+
 export interface AgentProfile {
   id: string
   title: string
@@ -921,6 +939,9 @@ export class WorkspaceService {
       })
     })
     this.invalidateDerivedArtifacts(root, chapterNo)
+    // 正文一旦变化，上一轮修订基线就不再对应当前稿；applyRevision 会在
+    // 保存成功后重新写入基线。
+    this.clearRevisionBaseline(root, chapterNo)
     return this.readChapter(root, chapterNo)
   }
 
@@ -1385,6 +1406,92 @@ export class WorkspaceService {
     return auto
   }
 
+  /**
+   * 在修订真正落盘后记录修订前基线。调用方必须传入修订前正文，
+   * 因为 saveDraft 已经把旧正文覆盖，无法再从磁盘反推被改动的段落。
+   */
+  captureRevisionBaseline(
+    rootPathInput: string,
+    chapterNo: number,
+    beforeText: string,
+    afterText: string,
+  ): RevisionBaseline | null {
+    const { root } = this.handleFor(rootPathInput)
+    const rawReview = this.readReview(root, chapterNo)
+    if (!rawReview) return null
+    const review = this.reviewDetail(root, chapterNo)
+    const issues = Array.isArray(rawReview.issues) ? rawReview.issues : []
+    const blocking = issues
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .filter((item) => item.severity === 'blocking')
+    const blockingCodes = [
+      ...new Set(blocking.map((item) => String(item.code ?? '').trim()).filter(Boolean)),
+    ]
+    const anchors = blocking
+      .map((item) => {
+        const anchor = item.anchor
+        if (!anchor || typeof anchor !== 'object') return ''
+        return String((anchor as { quote?: unknown }).quote ?? '').trim()
+      })
+      .filter((quote) => quote.length > 0)
+    let touchedIssueAnchors: boolean | null = null
+    if (anchors.length > 0 && beforeText.trim() && afterText.trim()) {
+      const changed = diffParagraphs(beforeText, afterText).filter((hunk) => hunk.changed)
+      touchedIssueAnchors = anchors.some((quote) =>
+        changed.some(
+          (hunk) =>
+            hunk.before.some((paragraph) => paragraph.includes(quote)) ||
+            hunk.after.some((paragraph) => paragraph.includes(quote)),
+        ),
+      )
+    }
+    const baseline: RevisionBaseline = {
+      schema: 'inkcube/revision-baseline@1',
+      chapter: chapterNo,
+      subjectHash: sha256(afterText),
+      score: review?.total ?? null,
+      blockingCodes,
+      touchedIssueAnchors,
+      capturedAt: new Date().toISOString(),
+    }
+    this.writeYaml(root, 'state', `revision-baseline-${padded(chapterNo)}.json`, {
+      ...baseline,
+    })
+    return baseline
+  }
+
+  readRevisionBaseline(rootPathInput: string, chapterNo: number): RevisionBaseline | null {
+    const { root } = this.handleFor(rootPathInput)
+    const raw = readYamlObject(join(root, 'state', `revision-baseline-${padded(chapterNo)}.json`))
+    if (!raw || raw.schema !== 'inkcube/revision-baseline@1') return null
+    const subjectHash = typeof raw.subjectHash === 'string' ? raw.subjectHash : ''
+    if (!subjectHash) return null
+    return {
+      schema: 'inkcube/revision-baseline@1',
+      chapter: chapterNo,
+      subjectHash,
+      score: typeof raw.score === 'number' && Number.isFinite(raw.score) ? raw.score : null,
+      blockingCodes: Array.isArray(raw.blockingCodes)
+        ? [...new Set(raw.blockingCodes.map(String).filter(Boolean))]
+        : [],
+      touchedIssueAnchors:
+        raw.touchedIssueAnchors === true || raw.touchedIssueAnchors === false
+          ? raw.touchedIssueAnchors
+          : null,
+      capturedAt: typeof raw.capturedAt === 'string' ? raw.capturedAt : '',
+    }
+  }
+
+  clearRevisionBaseline(rootPathInput: string, chapterNo: number): void {
+    const { root } = this.handleFor(rootPathInput)
+    for (const target of [
+      join(root, 'state', `revision-baseline-${padded(chapterNo)}.json`),
+      join(root, 'state', `revision-baseline-${padded(chapterNo)}.json.bak`),
+    ]) {
+      rmSync(target, { force: true })
+    }
+  }
+
   private writeRevisionRoundStats(
     rootPathInput: string,
     chapterNo: number,
@@ -1700,6 +1807,9 @@ export class WorkspaceService {
     if (to === 'P3') {
       rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
     }
+    if (to === 'P3' || to === 'idle' || to === 'done') {
+      this.clearRevisionBaseline(root, chapterNo)
+    }
     return { stage: to, updatedAt: new Date(now).toISOString() }
   }
 
@@ -1903,8 +2013,14 @@ export class WorkspaceService {
         'SELECT score, blocking_count FROM pipeline_state WHERE project_id = ? AND chapter_no = ?',
       )
       .get(handle.id, chapterNo) as { score: number | null; blocking_count: number } | undefined
-    const previousScore = previousRow?.score ?? chapter.score ?? undefined
     const revisionStats = this.revisionRoundStats(root, chapterNo)
+    const baseline = this.readRevisionBaseline(root, chapterNo)
+    const baselineFresh = Boolean(baseline && baseline.subjectHash === subjectHash)
+    // 修订落盘时 saveDraft 会清空 pipeline_state.score；有基线时必须以修订前
+    // 评分为准，否则 PG-08 的“倒退 >5 分”永远不会触发。
+    const previousScore = baselineFresh
+      ? (baseline?.score ?? undefined)
+      : (previousRow?.score ?? chapter.score ?? undefined)
     const rounds = revisionStats.manual
     const artifacts = this.gateArtifacts(root, chapterNo, subjectHash)
     const journal = (
@@ -1958,6 +2074,12 @@ export class WorkspaceService {
       ledger,
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       previousScore,
+      ...(baselineFresh
+        ? {
+            previousBlockingCodes: baseline?.blockingCodes ?? [],
+            revisionTouchedIssueAnchors: baseline?.touchedIssueAnchors ?? null,
+          }
+        : {}),
       rounds,
       stylePack: project.stylePack,
       styleStrict: readYamlObject(join(root, 'state', 'style-gate.yaml'))?.strict === true,
@@ -1985,6 +2107,10 @@ export class WorkspaceService {
         : stage === 'P8'
           ? [...contentStages, 'P6', 'P7', 'P8']
           : [stage]
+    // 人工 P5 修订后点“P4 复审”时，必须补跑 P5 回归门控；否则
+    // saveDraft 清空旧分数后，PG-08 永远看不到修订前基线。
+    const reviewAfterRevision = stage === 'P4' && currentStage === 'P5' && revisionStats.total > 0
+    if (reviewAfterRevision && !gateStages.includes('P5')) gateStages.unshift('P5')
     const reports = gateStages.map((gateStage) =>
       evaluateGates({ ...gateContext, stage: gateStage }),
     )
@@ -3119,6 +3245,35 @@ export class WorkspaceService {
     const stale = Boolean(subjectHash && chapter.contentHash && subjectHash !== chapter.contentHash)
     const modelValues = raw.modelScores ? normalizeValues(raw.modelScores) : values
     const modelTotal = computeScore(chapterNo, modelValues).total
+    const baseline = this.readRevisionBaseline(root, chapterNo)
+    const revisionFresh = Boolean(
+      baseline && chapter.contentHash && baseline.subjectHash === chapter.contentHash,
+    )
+    const currentBlockingCodes = Array.isArray(raw.issues)
+      ? [
+          ...new Set(
+            raw.issues
+              .filter(
+                (item): item is Record<string, unknown> =>
+                  Boolean(item) && typeof item === 'object' && item.severity === 'blocking',
+              )
+              .map((item) => String(item.code ?? '').trim())
+              .filter(Boolean),
+          ),
+        ]
+      : []
+    const revision =
+      revisionFresh && baseline && !stale
+        ? {
+            previousScore: baseline.score,
+            scoreDelta: baseline.score === null ? null : score.total - baseline.score,
+            newBlockerCodes: currentBlockingCodes.filter(
+              (code) => !baseline.blockingCodes.includes(code),
+            ),
+            touchedIssueAnchors: baseline.touchedIssueAnchors,
+            capturedAt: baseline.capturedAt,
+          }
+        : undefined
     const blockingReasons: string[] = []
     if (score.total < settings.minScore) {
       blockingReasons.push(`总分 ${score.total} < ${settings.minScore}`)
@@ -3155,6 +3310,7 @@ export class WorkspaceService {
       issueCount: Array.isArray(raw.issues) ? raw.issues.length : 0,
       modelTotal,
       blockingReasons,
+      ...(revision ? { revision } : {}),
     }
   }
 
@@ -3183,6 +3339,7 @@ export class WorkspaceService {
     })
     this.traceTx(handle, handle.id, chapterNo, receipt)
     this.markStage(root, chapterNo, 'done')
+    this.clearRevisionBaseline(root, chapterNo)
     if (!receipt.idempotent) this.maybeCreateCheckpoint(root, chapterNo)
     return receipt
   }
@@ -3262,6 +3419,7 @@ export class WorkspaceService {
       review.total ?? chapter.score ?? undefined,
     )
     this.markStage(root, chapterNo, 'done')
+    this.clearRevisionBaseline(root, chapterNo)
     return receipt
   }
 

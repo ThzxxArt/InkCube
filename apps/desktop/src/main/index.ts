@@ -3131,12 +3131,16 @@ async function generateChapter(
             : 'score-below-threshold'
       if (
         sameBlocking(previous.blockingCodes, outcome.blockingCodes) &&
-        (outcome.scorePassed || outcome.scoreAvailable === false)
+        (outcome.scorePassed || outcome.scoreAvailable === false || outcome.score <= previous.score)
       ) {
         stopReason = 'no-progress'
         const label =
-          outcome.scoreAvailable === false ? 'P3/P5 前置门控' : `分数 ${outcome.score} 已达标`
-        const message = `${label}的阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
+          outcome.scoreAvailable === false
+            ? 'P3/P5 前置门控'
+            : outcome.scorePassed
+              ? `分数 ${outcome.score} 已达标`
+              : `分数 ${outcome.score} 未提升`
+        const message = `${label}且阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
         sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
         activity.stage(message)
         break

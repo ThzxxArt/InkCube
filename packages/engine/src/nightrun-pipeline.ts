@@ -479,6 +479,12 @@ export class NightChapterPipeline {
     }
     // 自动修订与人工 P5 分开计数，稿件台才能显示“自动几轮 / 人工几轮”。
     if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
+    // 修订前基线必须在最终稿落定后写：保存草稿会先清空旧基线。
+    if (input.attempt > 1 && currentDraftText) {
+      this.workspace.captureRevisionBaseline(root, chapterNo, currentDraftText, draft)
+    }
+    const revisionBaseline =
+      input.attempt > 1 ? this.workspace.readRevisionBaseline(root, chapterNo) : null
     const subjectHash = createHash('sha256').update(draft).digest('hex')
     // 自动修订产物的阶段必须是 P5；继续写成 P3 会让重载/取消后的状态与事件不一致。
     const draftStage = input.attempt > 1 ? 'P5' : 'P3'
@@ -502,6 +508,13 @@ export class NightChapterPipeline {
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       ledger: this.workspace.ledgerSnapshot(root),
       subjectHash,
+      ...(revisionBaseline
+        ? {
+            previousScore: revisionBaseline.score ?? undefined,
+            previousBlockingCodes: revisionBaseline.blockingCodes,
+            revisionTouchedIssueAnchors: revisionBaseline.touchedIssueAnchors,
+          }
+        : {}),
     }
     const draftStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5'] : ['P3']
     const draftReports = draftStages.map((gateStage) => ({
@@ -645,6 +658,13 @@ export class NightChapterPipeline {
       minScore: settings.minScore,
       rulepackVersion: RULEPACK_VERSION,
       subjectHash,
+      ...(revisionBaseline
+        ? {
+            previousScore: revisionBaseline.score ?? undefined,
+            previousBlockingCodes: revisionBaseline.blockingCodes,
+            revisionTouchedIssueAnchors: revisionBaseline.touchedIssueAnchors,
+          }
+        : {}),
       externalGates: this.workspace.pluginGateDefinitions(),
     }
     const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
@@ -966,8 +986,11 @@ export class NightChapterPipeline {
     stopIfRequested()
 
     const previousScore =
-      input.attempt > 1 && previousReview && typeof previousReview.total === 'number'
-        ? previousReview.total
+      input.attempt > 1
+        ? (revisionBaseline?.score ??
+          (previousReview && typeof previousReview.total === 'number'
+            ? previousReview.total
+            : undefined))
         : undefined
 
     mark('P9', 'running', '终检与归档')
@@ -1022,6 +1045,12 @@ export class NightChapterPipeline {
         prevChapterText:
           chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
         previousScore,
+        ...(revisionBaseline
+          ? {
+              previousBlockingCodes: revisionBaseline.blockingCodes,
+              revisionTouchedIssueAnchors: revisionBaseline.touchedIssueAnchors,
+            }
+          : {}),
         rounds: input.attempt - 1,
         stylePack: project.stylePack,
         styleStrict: this.workspace.styleStrict(root),
