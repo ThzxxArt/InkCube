@@ -442,6 +442,33 @@ describe('15 门控 × 4 夹具', () => {
     expect(evaluateGate('PG-05', context)).toEqual([])
   })
 
+  it('严格模式下 R-S-03/04 等词表启发式仍为 advisory', () => {
+    const context = baseContext('P3')
+    context.stylePack = 'cold-suspense'
+    context.styleStrict = true
+    context.text = `# 第1章 雾\n\n${'他慢慢收回手。'.repeat(30)}`
+    const report = evaluateGate('PG-14', context)
+    expect(report.some((item) => item.code === 'R-S-03')).toBe(true)
+    expect(report.find((item) => item.code === 'R-S-03')?.severity).toBe('advisory')
+  })
+
+  it('PG-05 只要节拍目标/阻力/转折任一可定位就算覆盖', () => {
+    const context = baseContext('P5')
+    context.plan = {
+      ...context.plan!,
+      beats: context.plan!.beats!.map((beat, index) =>
+        index === 0
+          ? {
+              goal: '完全改写的目标短语',
+              obstacle: '管事老刁拦住了路',
+              turn: '沈砚做出选择',
+            }
+          : beat,
+      ),
+    }
+    expect(evaluateGate('PG-05', context)).toEqual([])
+  })
+
   it('PG-14 在 P5 修订稿上继续生效', () => {
     const context = baseContext('P5')
     context.stylePack = 'cold-suspense'

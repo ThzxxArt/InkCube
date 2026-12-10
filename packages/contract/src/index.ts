@@ -414,6 +414,22 @@ export interface ChapterGenerateReport {
 }
 
 /**
+ * 主进程保留的本章最近一次生成状态。
+ *
+ * 页面切换会卸载 ManuscriptView；只把自动修订记录放在组件内会导致
+ * “轨迹台 → 稿件台”后面板消失。这里由主进程持有快照，渲染层重新挂载时回读。
+ */
+export interface ChapterGenerationState {
+  chapterNo: number
+  running: boolean
+  progress: string
+  log: string[]
+  attempts: ChapterGenerateAttempt[]
+  stopReason: ChapterGenerateStopReason | null
+  updatedAt: string
+}
+
+/**
  * 模型实时活动事件。
  *
  * 长任务里单次模型调用可能持续数分钟；只发“阶段开始”会让界面长时间静止。
@@ -1786,6 +1802,7 @@ export const IPC_CHANNELS = {
   chapterSaveDraft: 'ink:chapter:save-draft',
   chapterGenerate: 'ink:chapter:generate',
   chapterGenerateProgress: 'ink:chapter:generate-progress',
+  chapterGenerationState: 'ink:chapter:generation-state',
   modelActivity: 'ink:model:activity',
   dataChanged: 'ink:data:changed',
   pipelineProgress: 'ink:pipeline:progress',
@@ -1931,6 +1948,8 @@ export interface InkBridge {
       chapterNo: number,
       request: ChapterGenerateRequest,
     ): Promise<ChapterGenerateReport>
+    /** 本章最近一次生成的进度/尝试快照；页面切换后仍可恢复自动修订面板。 */
+    generation(projectId: string, chapterNo: number): Promise<ChapterGenerationState | null>
     onGenerateProgress(listener: (message: string) => void): () => void
     revise(
       projectId: string,

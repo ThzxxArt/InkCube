@@ -23,11 +23,13 @@ import {
   createAnthropicCompatibleProvider,
   createDeepSeekProvider,
   createOpenAICompatibleProvider,
+  createOpenCodeProvider,
+  type OpenCodeFamily,
   type ProviderAuthOptions,
   type ProviderTransport,
 } from '@inkcube/providers'
 
-export type HeadlessProviderId = 'deepseek' | 'openai' | 'anthropic'
+export type HeadlessProviderId = 'deepseek' | 'openai' | 'anthropic' | 'opencode'
 export type HeadlessAuth = 'bearer' | 'api-key' | 'x-api-key' | 'none'
 
 export interface HeadlessPrice {
@@ -43,6 +45,10 @@ export interface HeadlessModelOptions {
   apiKey: string
   /** OpenAI / DeepSeek 的接口族；Anthropic 固定 Messages */
   apiMode?: 'chat' | 'responses'
+  /** OpenCode Go 的接口族；缺省 openai */
+  opencodeFamily?: OpenCodeFamily
+  /** OpenCode Go 稳定会话头；缺省由 provider 实例生成 */
+  sessionId?: string
   apiVersion?: string
   auth?: HeadlessAuth
   maxTokensField?: 'max_tokens' | 'max_completion_tokens'
@@ -179,6 +185,14 @@ export function createHeadlessProvider(options: HeadlessModelOptions): ProviderT
       return createAnthropicCompatibleProvider({
         ...common,
         apiVersion: options.apiVersion ?? '2026-10-21',
+      })
+    case 'opencode':
+      return createOpenCodeProvider({
+        ...common,
+        family: options.opencodeFamily ?? 'openai',
+        ...(options.sessionId?.trim() ? { sessionId: options.sessionId.trim() } : {}),
+        apiVersion: options.apiVersion ?? '2026-10-21',
+        maxTokensField: options.maxTokensField ?? 'max_tokens',
       })
   }
 }

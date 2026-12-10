@@ -293,6 +293,7 @@ const projectIdFirst = new Set<string>([
 
 const projectChapterSecond = new Set<string>([
   IPC_CHANNELS.chapterRead,
+  IPC_CHANNELS.chapterGenerationState,
   IPC_CHANNELS.chapterRevisions,
   IPC_CHANNELS.chapterCompare,
   IPC_CHANNELS.chapterIssues,

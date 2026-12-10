@@ -7,6 +7,7 @@ import type { ModelActivity } from '@inkcube/contract'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSyncStore } from '@/stores/sync'
+import { friendlyError } from '@/utils/errors'
 import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
@@ -17,6 +18,7 @@ const step = ref(0)
 const title = ref('雾港档案')
 const author = ref('')
 const tags = ref<string[]>([])
+const tagLimit = 12
 const genre = ref<Genre>('悬疑')
 const platform = ref<Platform>('fanqie')
 const targetAudience = ref('男频读者')
@@ -184,8 +186,28 @@ async function finish(): Promise<void> {
     step.value = 0
     return
   }
+  const cleanedTags = [...new Set(tags.value.map((tag) => tag.trim()).filter(Boolean))]
+  if (cleanedTags.length > tagLimit) {
+    error.value = `作品标签最多 ${tagLimit} 个，当前 ${cleanedTags.length} 个`
+    step.value = 0
+    return
+  }
+  const tooLongTag = cleanedTags.find((tag) => [...tag].length > 32)
+  if (tooLongTag) {
+    error.value = `单个作品标签不能超过 32 字：${tooLongTag.slice(0, 20)}…`
+    step.value = 0
+    return
+  }
+  const minWords = Math.max(1, Math.round(wordsMin.value ?? 2600))
+  const maxWords = Math.max(2, Math.round(wordsMax.value ?? 3400))
+  if (minWords >= maxWords) {
+    error.value = '单章最少字数必须小于最多字数'
+    step.value = 4
+    return
+  }
   creating.value = true
   error.value = null
+  modelActivity.value = null
   let id = createdProjectId.value
   try {
     if (!id) {
@@ -197,13 +219,13 @@ async function finish(): Promise<void> {
           platform: platform.value,
           stylePack: stylePack.value,
           totalChapters: Math.max(1, Math.round(chapters.value ?? 120)),
-          wordsMin: Math.max(1, Math.round(wordsMin.value ?? 2600)),
-          wordsMax: Math.max(2, Math.round(wordsMax.value ?? 3400)),
+          wordsMin: minWords,
+          wordsMax: maxWords,
           budgetCents: Math.round((budget.value ?? 30) * 100),
           rootPath: rootPath.value,
           meta: {
             author: author.value.trim(),
-            tags: [...tags.value],
+            tags: cleanedTags,
             premise: premise.value.trim(),
             sellingPoint: sellingPoint.value.trim(),
             targetAudience: targetAudience.value,
@@ -239,7 +261,7 @@ async function finish(): Promise<void> {
           referenceWorks: referenceWorks.value.length ? [...referenceWorks.value] : undefined,
           forbidden: forbidden.value.length ? [...forbidden.value] : undefined,
           notes: notes.value.trim() || undefined,
-          tags: tags.value.length ? [...tags.value] : undefined,
+          tags: cleanedTags.length ? cleanedTags : undefined,
         })
         generated.value = true
         progress.value = `蓝图完成：${report.volumes} 卷 / ${report.chapters} 张章卡 / ${report.entities} 个实体`
@@ -252,7 +274,7 @@ async function finish(): Promise<void> {
     }
     void router.push(`/p/${id}/command`)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = friendlyError(cause)
     progress.value = ''
   } finally {
     unsubscribe?.()
@@ -348,7 +370,8 @@ onBeforeUnmount(() => {
                 ><n-select v-model:value="updateCadence" :options="cadenceOptions" filterable tag
               /></label>
               <label class="field wizard-span-2"
-                ><span>作品标签</span
+                ><span
+                  >作品标签 <em class="ink-muted">已添加 {{ tags.length }}/{{ tagLimit }}</em></span
                 ><n-select
                   v-model:value="tags"
                   multiple
@@ -451,7 +474,7 @@ onBeforeUnmount(() => {
                 <n-checkbox v-model:checked="styleConfirmed" />
               </label>
               <label class="switch-row wizard-span-2">
-                <span>严格模式：风格偏差 ≥3 项或单项极端时升为 blocking</span>
+                <span>严格模式：句长/对话/短句/段长 ≥3 项或句长极端时升为 blocking</span>
                 <n-switch v-model:value="strictStyle" :disabled="stylePack === 'none'" />
               </label>
             </div>
@@ -551,7 +574,7 @@ onBeforeUnmount(() => {
             <span class="ink-chip">{{ platformLabel }}</span>
             <span class="ink-chip">{{ targetAudience || '未定受众' }}</span>
             <span class="ink-chip">{{ styleLabel }}</span>
-            <span v-for="tag in tags.slice(0, 4)" :key="tag" class="ink-chip">{{ tag }}</span>
+            <span v-for="tag in tags" :key="tag" class="ink-chip">{{ tag }}</span>
           </div>
           <dl class="wizard-preview-stats">
             <div>

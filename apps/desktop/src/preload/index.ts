@@ -51,6 +51,8 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterSaveDraft, projectId, chapterNo, text),
     generate: (projectId, chapterNo, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterGenerate, projectId, chapterNo, request),
+    generation: (projectId, chapterNo) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterGenerationState, projectId, chapterNo),
     onGenerateProgress: (listener) => {
       const handler = (_event: unknown, message: string): void => listener(message)
       ipcRenderer.on(IPC_CHANNELS.chapterGenerateProgress, handler)

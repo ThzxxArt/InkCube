@@ -209,6 +209,52 @@ watch([stylePack, projectId], () => {
       <p v-else class="panel-note">{{ error || '正在加载风格包目标…' }}</p>
     </section>
 
+    <details class="panel style-formula-panel">
+      <summary>指标口径（R-S-01..08）</summary>
+      <div class="compliance-explain-grid">
+        <article>
+          <h3>R-S-01 平均句长</h3>
+          <p>
+            正文字符数 ÷ 句数；按 <code>。！？!?</code> 切分，排除标题行。偏低合并短句，偏高拆长句。
+          </p>
+        </article>
+        <article>
+          <h3>R-S-02 对话占比</h3>
+          <p>引号内字符数 ÷ 总字符数；支持 <code>“”</code>、<code>""</code>、<code>「」</code>。</p>
+        </article>
+        <article>
+          <h3>R-S-03 成语/四字格密度</h3>
+          <p>
+            高频成语词表命中 + AABB / ABAC / ABCB / ABCC / AABC 四字结构，按每千字归一化；
+            不再统计字面词“成语/四字”。这是近似统计，严格模式不据此 blocking。
+          </p>
+        </article>
+        <article>
+          <h3>R-S-04 修辞密度</h3>
+          <p>
+            <code>仿佛 / 如同 / 宛如 / 犹如 / 好似 / 恰似 / 似的 / 像</code>
+            的出现次数 ÷ 千字。
+          </p>
+        </article>
+        <article>
+          <h3>R-S-07 短句率</h3>
+          <p>长度 ≤ 8 字的句子数 ÷ 总句数。</p>
+        </article>
+        <article>
+          <h3>R-S-08 段长中位</h3>
+          <p>非标题、非转场段落的字符数中位数；偶数段取中间两段平均值。</p>
+        </article>
+        <article>
+          <h3>严格模式</h3>
+          <p>
+            R-S 默认 advisory；严格模式下句长/对话/短句/段长命中 ≥3 项，或命中 R-S-01 即升
+            blocking。成语/修辞/感官等词表启发式保持 advisory，避免普通四字短语误伤。P4
+            仍会先评分，风格阻断不再跳过评审。
+          </p>
+        </article>
+      </div>
+    </details>
+
     <section class="panel">
       <div class="panel-head">
         <h2>逐章风格偏差</h2>

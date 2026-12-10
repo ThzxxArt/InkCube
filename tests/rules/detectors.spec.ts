@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectAll } from '@inkcube/rules'
+import { detectAll, idiomDensity, styleMetricValues } from '@inkcube/rules'
 import type { DetectionContext } from '@inkcube/rules'
 
 const title = '# 第1章 测试\n\n'
@@ -287,6 +287,22 @@ describe('67 条机检码逐码夹具', () => {
     ]) {
       expect(found.has(code), code).toBe(true)
     }
+  })
+
+  it('R-S-03 统计真实成语/四字格，而不是字面词“成语/四字”', () => {
+    const plain = `${title}${'他走进雾里。'.repeat(30)}`
+    const idiomatic = `${title}${'他不寒而栗，码头密密麻麻全是人影。'.repeat(10)}`
+    expect(idiomDensity(plain)).toBe(0)
+    expect(idiomDensity(idiomatic)).toBeGreaterThan(1)
+    expect(idiomDensity(`${title}这里写着成语两个字。`)).toBe(0)
+  })
+
+  it('风格指标使用真实中位段长与短句率', () => {
+    const text = `${title}短句。也很短。这是一个明显更长的句子，用来拉高平均句长。\n\n第二段。\n\n第三段比较长，足够形成另一个段落样本。`
+    const values = styleMetricValues(text)
+    expect(values['R-S-01']).toBeGreaterThan(0)
+    expect(values['R-S-07']).toBeGreaterThan(0)
+    expect(values['R-S-08']).toBeGreaterThan(0)
   })
 
   it('干净文本不产生 blocking', () => {

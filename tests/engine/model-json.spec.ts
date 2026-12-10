@@ -5,6 +5,10 @@ import { normalizeSummaryPayload, parseModelJson, repairJson } from '@inkcube/en
 describe('模型 JSON 收尾解析', () => {
   it('原样解析正常 JSON', () => {
     expect(parseModelJson('前言 {"a":1,"b":[2,3]} 后记')).toEqual({ a: 1, b: [2, 3] })
+    expect(parseModelJson('前言 [{"a":1},{"a":2}] 后记')).toEqual([{ a: 1 }, { a: 2 }])
+    expect(parseModelJson('[注意] {"a":1}')).toEqual({ a: 1 })
+    expect(parseModelJson('{"a":1}\n参考[1]')).toEqual({ a: 1 })
+    expect(parseModelJson('[{"a":1}]\n参考}')).toEqual([{ a: 1 }])
   })
 
   it('删除闭括号前的尾逗号', () => {

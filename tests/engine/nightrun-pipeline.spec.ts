@@ -102,10 +102,15 @@ function fakeModel(overrides: Record<string, unknown> = {}): NightModel {
       const payload =
         overrides[request.purpose] ??
         (
-          { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
-            string,
-            unknown
-          >
+          {
+            plan,
+            draft: DRAFT,
+            revise: DRAFT,
+            review,
+            summary,
+            semantic,
+            ledger: ledgerDelta,
+          } as Record<string, unknown>
         )[request.purpose]
       return {
         text: typeof payload === 'string' ? payload : JSON.stringify(payload),
@@ -372,6 +377,36 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('严格风格偏差不跳过 P4：先评分，再以风格阻断归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.confirmStyle(root, true)
+      let reviewCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'review') reviewCalls += 1
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(reviewCalls).toBe(1)
+      expect(outcome.scoreAvailable).toBe(true)
+      expect(outcome.score).toBeGreaterThan(0)
+      expect(outcome.archived).toBe(false)
+      expect(outcome.gatePass).toBe(false)
+      expect(outcome.blockingCodes).toEqual(expect.arrayContaining(['R-S-01']))
+      expect(service.readReview(root, 1)?.total).toBeTypeOf('number')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P3')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('桌面端全流程：语义 P6 / 账本 P7 / 终审 P8 产物真实落盘', async () => {
     const { service, root, project } = setup()
     try {
@@ -575,10 +610,15 @@ describe('night chapter pipeline', () => {
           purposes.push(request.purpose)
           const payload =
             (
-              { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
-                string,
-                unknown
-              >
+              {
+                plan,
+                draft: DRAFT,
+                revise: DRAFT,
+                review,
+                summary,
+                semantic,
+                ledger: ledgerDelta,
+              } as Record<string, unknown>
             )[request.purpose] ?? plan
           return {
             text: typeof payload === 'string' ? payload : JSON.stringify(payload),
@@ -619,10 +659,15 @@ describe('night chapter pipeline', () => {
           purposes.push(request.purpose)
           const payload =
             (
-              { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
-                string,
-                unknown
-              >
+              {
+                plan,
+                draft: DRAFT,
+                revise: DRAFT,
+                review,
+                summary,
+                semantic,
+                ledger: ledgerDelta,
+              } as Record<string, unknown>
             )[request.purpose] ?? plan
           return {
             text: typeof payload === 'string' ? payload : JSON.stringify(payload),
@@ -919,6 +964,93 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('段落数超过 80 时先做结构修复，再进入 P4', async () => {
+    const { service, root, project } = setup()
+    try {
+      const shortPlan = { ...plan, wordTarget: { min: 250, max: 400 } }
+      const crowded = `# 第1章 雾\n\n${Array.from({ length: 100 }, () => '短段。').join('\n\n')}`
+      const repaired = `# 第1章 雾\n\n${Array.from(
+        { length: 20 },
+        (_, index) => `第${index + 1}段动作。目标${(index % 5) + 1}推进。`,
+      ).join('\n\n')}\n\n……\n\n章末钩子：账本最后。`
+      let reviewCalls = 0
+      let repairCalls = 0
+      const base = fakeModel({ draft: crowded })
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'review') reviewCalls += 1
+          if (request.purpose === 'draft' && request.prompt.includes('段落数必须回到 12–80')) {
+            repairCalls += 1
+            return { text: repaired, costCents: 1 }
+          }
+          return base.complete(request)
+        },
+      }
+      const progress: string[] = []
+      await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model,
+          plan: shortPlan,
+          onProgress: (message) => progress.push(message),
+        },
+        service.projectSettings(root),
+      )
+      expect(repairCalls).toBe(1)
+      expect(reviewCalls).toBe(1)
+      expect(progress.some((message) => message.includes('字数/结构修复'))).toBe(true)
+      expect(countChars(service.readChapter(root, 1).text)).toBeLessThanOrEqual(400)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('结构修复不能以把 3000 字压成 300 字为代价', async () => {
+    const { service, root, project } = setup()
+    try {
+      const longPlan = { ...plan, wordTarget: { min: 2600, max: 3400 } }
+      const settings = {
+        ...service.projectSettings(root),
+        wordsMin: 2600,
+        wordsMax: 3400,
+      }
+      const crowded = `# 第1章 雾\n\n${Array.from(
+        { length: 100 },
+        (_, index) => `第${index + 1}段：${'雾'.repeat(25)}。`,
+      ).join('\n\n')}`
+      const shrunken = `# 第1章 雾\n\n${Array.from(
+        { length: 20 },
+        (_, index) => `第${index + 1}段：短。`,
+      ).join('\n\n')}`
+      let reviewCalls = 0
+      const base = fakeModel({ draft: crowded })
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'review') reviewCalls += 1
+          if (request.prompt.includes('段落数必须回到 12–80')) {
+            return { text: shrunken, costCents: 1 }
+          }
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model, plan: longPlan },
+        settings,
+      )
+      expect(reviewCalls).toBe(0)
+      expect(outcome.scoreAvailable).toBe(false)
+      expect(outcome.words).toBeGreaterThanOrEqual(2500)
+      expect(outcome.blockingCodes).toContain('R-W-14')
+      expect(countChars(service.readChapter(root, 1).text)).toBeGreaterThanOrEqual(2500)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('正文首部重复纯文本标题会被清理', async () => {
     const { service, root, project } = setup()
     try {
@@ -972,7 +1104,8 @@ describe('night chapter pipeline', () => {
       const base = fakeModel()
       const capturing: NightModel = {
         async complete(request) {
-          if (request.purpose === 'draft') draftPrompt = request.prompt
+          if (request.purpose === 'draft' || request.purpose === 'revise')
+            draftPrompt = request.prompt
           return base.complete(request)
         },
       }

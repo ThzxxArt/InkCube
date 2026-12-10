@@ -478,6 +478,7 @@ export function codesByGroup(group: RuleCodeGroup): RuleCodeDefinition[] {
 export * from './detectors.js'
 export * from './guidance.js'
 export * from './rulepack-runtime.js'
+export * from './style-metrics.js'
 
 export interface RulepackIntegrity {
   dimensions: number

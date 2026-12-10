@@ -1,6 +1,7 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
+import { styleMetricValues } from './style-metrics.js'
 
 export interface LedgerEntitySnapshot {
   name: string
@@ -783,20 +784,7 @@ function detectStyle(text: string, context: DetectionContext): DetectionFinding[
   const targets = context.styleTargets ?? STYLE_TARGETS[pack]
   if (!targets) return []
   const out: DetectionFinding[] = []
-  const words = sentences(text)
-  const chars = countChars(text)
-  const metrics: Record<string, number> = {
-    'R-S-01': words.length === 0 ? 0 : chars / words.length,
-    'R-S-02': chars === 0 ? 0 : countQuotedChars(text) / chars,
-    'R-S-03': ratio(text, '成语') + ratio(text, '四字'),
-    'R-S-04': ratio(text, '像') + ratio(text, '仿佛') + ratio(text, '如同'),
-    'R-S-07':
-      words.filter((sentence) => countChars(sentence) <= 8).length / Math.max(1, words.length),
-    'R-S-08':
-      paragraphs(text)
-        .map(countChars)
-        .sort((a, b) => a - b)[Math.floor(paragraphs(text).length / 2)] ?? 0,
-  }
+  const metrics = styleMetricValues(text)
   for (const [code, [min, max]] of Object.entries(targets)) {
     const value = metrics[code]
     if (value === undefined) continue
@@ -809,12 +797,6 @@ function detectStyle(text: string, context: DetectionContext): DetectionFinding[
   if (sensory < 3) out.push(finding('R-S-05', '感官通道偏科'))
   if (text.includes('雅') && text.includes('俗')) out.push(finding('R-S-06', '雅俗层级需核对'))
   return out
-}
-
-function countQuotedChars(text: string): number {
-  let total = 0
-  for (const match of text.matchAll(/[“"「](.*?)[”"」]/gu)) total += countChars(match[1] ?? '')
-  return total
 }
 
 const DETECTORS = [

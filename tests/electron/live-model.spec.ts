@@ -232,6 +232,15 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
                   status: string
                 }>
                 issues(projectId: string, chapterNo: number): Promise<unknown[]>
+                generation(
+                  projectId: string,
+                  chapterNo: number,
+                ): Promise<{
+                  running: boolean
+                  attempts: unknown[]
+                  stopReason: string | null
+                  log: string[]
+                } | null>
               }
               pipeline: {
                 status(projectId: string, chapterNo: number): Promise<{ stage: string }>
@@ -328,6 +337,7 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
           quality: await ink.quality.list(project.id),
           detail: await ink.quality.detail(project.id, 1),
           issues: await ink.chapter.issues(project.id, 1),
+          generation: await ink.chapter.generation(project.id, 1),
         }
       },
       { baseUrl: `http://127.0.0.1:${port}/v1`, projectRoot: rootPath },
@@ -344,6 +354,9 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
     expect(
       result.issues.every((issue) => (issue as { severity?: string }).severity !== 'blocking'),
     ).toBe(true)
+    expect(result.generation?.running).toBe(false)
+    expect(result.generation?.attempts.length).toBeGreaterThanOrEqual(1)
+    expect(result.generation?.stopReason).toBe('archived')
     // 模型活动必须真的从主进程流到渲染层：有阶段、有正文增量、有结束。
     expect(result.activities.some((activity) => activity.kind === 'stage')).toBe(true)
     expect(result.activities.some((activity) => activity.stage?.includes('撰写正文'))).toBe(true)
@@ -368,6 +381,17 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
         (event) => event.channel === 'ink:chapter:generate' && event.projectId === result.projectId,
       ),
     ).toBe(true)
+
+    // 页面切换后自动修订记录必须从主进程快照恢复，而不是只剩空面板标题。
+    await page.evaluate((projectId) => {
+      location.hash = `#/p/${projectId}/trace`
+    }, result.projectId)
+    await page.waitForFunction(() => location.hash.includes('/trace'))
+    await page.evaluate((projectId) => {
+      location.hash = `#/p/${projectId}/manuscript/1`
+    }, result.projectId)
+    await page.waitForSelector('.generation-attempts', { timeout: 30_000 })
+    await expect(page.locator('.generation-attempts')).toContainText('自动修订记录')
   } finally {
     try {
       await app.close()

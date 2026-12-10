@@ -565,9 +565,7 @@ onMounted(() => {
               章<template v-if="project.author"> · {{ project.author }}</template>
             </p>
             <p v-if="project.tags?.length" class="project-tag-row">
-              <span v-for="tag in project.tags.slice(0, 4)" :key="tag" class="ink-chip">{{
-                tag
-              }}</span>
+              <span v-for="tag in project.tags" :key="tag" class="ink-chip">{{ tag }}</span>
             </p>
             <n-progress
               type="line"

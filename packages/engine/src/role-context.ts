@@ -11,6 +11,7 @@ import {
   SEMANTIC_CHECKS,
   type LedgerSnapshot,
   type NarrativeRule,
+  type StyleMetricMeasurement,
 } from '@inkcube/rules'
 import { assembleContext, jsonBlock, type ContextBlock, type ContextMetaV2 } from './context.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
@@ -45,6 +46,8 @@ export interface RoleContextInput {
   priorGateIssues?: Array<{ code: string; message: string; gate?: string }>
   semanticIssues?: Array<Record<string, unknown>>
   styleTargets?: Record<string, [number, number]>
+  /** P5 修订时当前正文的风格实测值；用于把“偏离”变成可执行的改法。 */
+  styleAudit?: StyleMetricMeasurement[]
   /** 蓝图/开书等角色需要的作者偏好。 */
   authorPreferences?: string
   previousBlueprint?: BlueprintDocument | null
@@ -58,6 +61,16 @@ export interface RoleRequestOptions {
   attempt?: number
   /** 人工修订模式：即便没有 attempt 编号，也需要把当前正文带入。 */
   revise?: boolean
+  /**
+   * 蓝图 P2 的批量章卡模式。单章生成不传；批量模式必须覆盖 system 里的
+   * 单章 JSON 契约，否则模型会按单章对象返回，导致“恰好 N 个”解析失败。
+   */
+  planBatch?: {
+    startNo: number
+    endNo: number
+    count: number
+    missing?: number[]
+  }
 }
 
 export interface RoleRequest {
@@ -299,7 +312,18 @@ export function systemPromptFor(
           ? ledgerSystemContract(rules)
           : summarySystemContract(rules),
       ].join('\n')
-    case 'outliner':
+    case 'outliner': {
+      const batch = options.planBatch
+      const batchMode = Boolean(batch && batch.count > 1)
+      const batchNos = batch?.missing?.length
+        ? batch.missing
+        : batch
+          ? Array.from(
+              { length: batch.endNo - batch.startNo + 1 },
+              (_, index) => batch.startNo + index,
+            )
+          : [1]
+      const batchExampleNo = batchNos[0] ?? 1
       return [
         common,
         '',
@@ -308,12 +332,18 @@ export function systemPromptFor(
         '',
         '## 输出契约',
         '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
-        '{"title":"章节名（不含第N章）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":0,"max":0}}',
+        batchMode
+          ? `{"plans":[{"no":${batchExampleNo},"title":"章节名（不含第N章）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":0,"max":0}}]}`
+          : '{"title":"章节名（不含第N章）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":0,"max":0}}',
+        batchMode
+          ? `- 本批必须恰好 ${batch?.count ?? 0} 个章卡；plans 数组的 no 必须覆盖 ${batchNos.join('、')}，不得少、不得多、不得嵌套。`
+          : '- 只输出一个章卡对象，不要包成数组。',
         '- beats 恰好 5 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。',
         '- hook 是 8–24 字、可直接放在章末的短句，不得写成剧情摘要。',
         `- wordTarget 使用 ${input.settings.wordsMin}–${input.settings.wordsMax}，不得自行放大。`,
         '- 章卡必须承接前章 handoff、未闭合线索和账本活跃伏笔；不得重复近 5 章桥段。',
       ].join('\n')
+    }
     case 'worldsmith':
       return [
         common,
@@ -715,6 +745,27 @@ function revisionInstructions(input: RoleContextInput): string {
             : `当前字数在门控容差内但不在目标区间；修订后应回到 ${target.min}–${target.max} 字。`
     parts.push(
       `### 字数硬约束\n- 目标 ${target.min}–${target.max} 字，门控允许 ${inspection.allowedMin}–${inspection.allowedMax} 字（±${inspection.tolerance}）。\n- 当前 ${inspection.chars} 字。${direction}`,
+    )
+  }
+  parts.push(
+    '### 修订边界\n- 这是定向修订，不是重写；只改 blocker 涉及的句子与段落。\n- 保留原章全部已发生事实、人物关系、地点、物品归属、时间线与章末钩子。\n- 保留章卡 5–8 个节拍的目标、阻力与转折；不得为了修文风删改主线结果。\n- 未涉及段落尽量逐字保留，严禁新增未发生事件。',
+  )
+  if (input.styleAudit?.length) {
+    const advice: Record<string, string> = {
+      'R-S-01': '句长偏低时合并相邻短句，偏高时拆开长句；保持语义不变。',
+      'R-S-02': '对话占比偏低时增加有信息量的对白，偏高时压缩寒暄与重复问答。',
+      'R-S-03': '四字格偏低时用自然成语替换口水表达，偏高时删掉堆砌。',
+      'R-S-04': '修辞偏低时在关键动作或环境处补比喻，偏高时删掉炫技比喻。',
+      'R-S-07': '短句率偏低时把长句拆成有节奏的短句，偏高时合并碎片句。',
+      'R-S-08': '段长中位偏低时合并碎片段，偏高时按动作/视线/对话切开。',
+    }
+    parts.push(
+      `### 当前文风实测（只调整表达与节奏，不改变剧情事实）\n${input.styleAudit
+        .map(
+          (item) =>
+            `- ${item.code} ${item.label}：当前 ${item.value.toFixed(2)}，目标 ${item.min}–${item.max}（${item.pass ? '已达标' : '未达标'}）。${item.pass ? '保持，不要为改而改。' : (advice[item.code] ?? '')}`,
+        )
+        .join('\n')}`,
     )
   }
   const machineHits = Array.isArray((input.machine as { hits?: unknown })?.hits)

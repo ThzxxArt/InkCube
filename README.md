@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-767%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.29%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.41-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-785%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.20%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.42-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.41**：核心链路可验证性——新增 headless CLI `init` / `generate`，无 UI 跑完整 P0–P9（单章/多章、流式/非流式、思考开关与 low/high/max effort、DeepSeek/OpenAI/Anthropic 接口族）；修复“非流式设置在提供进度回调时被静默改成 SSE”的 Provider 语义 bug；真实 DeepSeek 实测把执笔温度从 1.4 降到 1.0，消除关闭思考时的尾部乱码与超写。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.42**：开书与严格模式稳定性——P2 批量章卡改为显式 `{"plans":[...]}` 契约，支持少给/坏 JSON 只补缺失章并逐章兜底；`R-S-03` 不再统计字面词“成语/四字”，改为真实成语词表 + 四字结构；严格风格偏差不再跳过 P4，而是先评分再阻断；P3/P5 在轨迹台与门控记录中严格区分；P5 修订携带当前文风实测值与章卡边界，避免为修文风丢节拍。另修复开书 8 个标签只显示 4 个、自动修订面板切页消失、插件面板空标题与弹框按钮贴正文等问题。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -328,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（767 个 / 88 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（785 个 / 89 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -339,7 +339,8 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
 | `pnpm check:contract` | 插件清单 / 内置市场目录 / 资源契约 |
 | `pnpm check:plugins` | 正式插件 / 开发示例 / 市场示例包校验 |
-| `pnpm check:providers` | 真实 Provider 场景矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 384K 输出上限（需真实 Key，默认不进 CI） |
+| `pnpm check:providers` | 真实 Provider 场景矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 可配置输出上限（需真实 Key，默认不进 CI；支持 OpenCode Go） |
+| `pnpm check:onboarding` | 真实开书回归：P1 蓝图 + P2 批量章卡、8 标签、严格模式（需 OpenCode/InkCube Key，默认不进 CI） |
 | `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:sign` / `plugin:release` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / ed25519 清单签名 / 生成 GitHub Release 资产 / `.inkpkg` 打包 |
 | `pnpm check:scale` | 600 章夹具性能基准 |
 | `pnpm cli --help` | Headless CLI：init / generate / lint / count / schema / export / import / report / bundle / restore / submission |
@@ -349,6 +350,8 @@ pnpm dev                # 启动 Electron + Vue 工作台
 ```bash
 pnpm cli init ./my-book --title 雾港档案 --genre 悬疑 --style cold-suspense
 pnpm cli generate ./my-book --provider deepseek --model deepseek-flash --stream --thinking on --effort max
+pnpm cli generate ./my-book --provider opencode --opencode-family openai \
+  --model deepseek-v4.1-flash --stream --thinking on --effort max
 pnpm cli lint chapters/chapter-001.md
 pnpm cli count chapters/chapter-001.md
 pnpm cli export ./my-book -o book.epub
@@ -358,11 +361,14 @@ pnpm cli restore book.inkproject -o ./restored-book
 pnpm cli submission ./my-book -o submission.zip --synopsis synopsis.txt --tags 悬疑,群像,民俗
 ```
 
-`generate` 默认从第一个未完成章开始，支持 `--chapters N` 连续生成、`--max-revise-rounds 0–5` 自动修订、`--stream` 切换 SSE、`--thinking auto|off|on|adaptive` 与 `--effort low|high|max`；密钥只从 `DEEPSEEK_API_KEY` / `INKCUBE_LLM_API_KEY` 或 `--api-key-env` 指定变量读取，不接受命令行明文。真实矩阵：
+`generate` 默认从第一个未完成章开始，支持 `--chapters N` 连续生成、`--max-revise-rounds 0–5` 自动修订、`--stream` 切换 SSE、`--thinking auto|off|on|adaptive` 与 `--effort low|high|max`；Provider 支持 `deepseek` / `openai` / `anthropic` / `opencode`。密钥只从环境变量读取（`DEEPSEEK_API_KEY`、`OPENCODE_API_KEY`、`INKCUBE_LLM_API_KEY` 或 `--api-key-env` 指定变量），不接受命令行明文。真实矩阵：
 
 ```bash
 DEEPSEEK_API_KEY=... pnpm check:providers
-DEEPSEEK_API_KEY=... pnpm check:providers -- --json
+OPENCODE_API_KEY=... INKCUBE_MATRIX_PROVIDER=opencode \
+  INKCUBE_MATRIX_MODEL=deepseek-v4.1-flash INKCUBE_MATRIX_MAX_TOKENS=128000 \
+  pnpm check:providers
+OPENCODE_API_KEY=... pnpm check:onboarding
 ```
 
 ---
@@ -405,8 +411,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **767 个测试 / 88 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.29%** / 分支 **89.41%** / 函数 **97.30%** / 行 **96.54%** |
+| Vitest | **785 个测试 / 89 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.20%** / 分支 **89.25%** / 函数 **97.37%** / 行 **96.54%** |
 | Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
 | Electron | **5 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -421,6 +427,17 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
   --config playwright.electron.config.ts tests/electron/real-deepseek.spec.ts
 # 可选：DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
+
+**v0.1.42 开书流程与严格模式稳定性（2026-12-10）：**
+
+- **P2 批量章卡**：system 输出契约按批量模式切换为 `{"plans":[...]}`；解析器接受少给、多给、数组根与单章对象，只补缺失章；批量 3 次仍缺时逐章单章兜底。真实 P1→P2 以 3 张章卡、8 个标签、严格模式一次通过。
+- **风格口径**：`R-S-03` 真实统计高频成语 + AABB/ABAC/ABCB/ABCC/AABC 四字结构；`R-S-08` 使用真实中位段长；P5 修订收到当前各项实测值与逐项改法。
+- **严格模式不跳过 P4**：风格阻断仍会在评审后阻断归档，但用户先看到 P4 分数与 issue；P3/P5 分别写入自己的门控与轨迹阶段，不再全部显示 P3。
+- **字数/结构修复**：段落数 12–80、单段 ≤260 字、至少 2 个场景纳入 P3 修复；修复稿按“结构优先、字数其次”接受，避免 3000 字被拆成 100 段后永远进不了 P4。
+- **开书 UI**：作品标签预览与书架显示全部标签（上限 12），弹框操作区增加分隔与间距，插件面板无贡献点时隐藏，有贡献点时可直接进入插件视图。
+- **自动修订记录**：由主进程保留本章最近一次生成快照，轨迹台→稿件台切页后仍能恢复尝试记录与日志。
+- **OpenCode Go CLI**：新增 `--provider opencode --opencode-family openai|openai-responses|anthropic`；真实矩阵 `deepseek-v4.1-flash` 27/27 通过（1M 上下文 / 128K 输出 / 流式与非流式 / 思考 off/low/high/max）。
+- **真实归档**：OpenCode Go 第 3 章 `stream/on/low` 关闭严格模式后 **116.5 分 / 2759 字 / 1 次尝试 / 52 分钱** 完成 P0–P9 归档；严格模式版本同样给出 111 分与 R-S-01/R-S-08 阻断，保留草稿。
 
 **v0.1.41 Headless 生成与 Provider 全场景（2026-12-10）：**
 
@@ -462,7 +479,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.41** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek 项目完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.42** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端与开书链路验证；M3/M4 持续演进中。
 
 ---
 

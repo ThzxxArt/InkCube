@@ -8,6 +8,7 @@
 import {
   createAnthropicCompatibleProvider,
   createDeepSeekProvider,
+  createOpenCodeProvider,
   type CompletionRequest,
   type CompletionResponse,
   type ProviderTransport,
@@ -36,16 +37,32 @@ interface MatrixResult {
 }
 
 const apiKey =
-  process.env['DEEPSEEK_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
+  process.env['DEEPSEEK_API_KEY']?.trim() ||
+  process.env['OPENCODE_API_KEY']?.trim() ||
+  process.env['INKCUBE_LLM_API_KEY']?.trim() ||
+  ''
 if (!apiKey) {
-  process.stderr.write('缺少 DEEPSEEK_API_KEY / INKCUBE_LLM_API_KEY；跳过真实矩阵\n')
+  process.stderr.write(
+    '缺少 DEEPSEEK_API_KEY / OPENCODE_API_KEY / INKCUBE_LLM_API_KEY；跳过真实矩阵\n',
+  )
   process.exit(2)
 }
 
+const matrixProvider =
+  process.env['INKCUBE_MATRIX_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
 const model = process.env['INKCUBE_MATRIX_MODEL']?.trim() || 'deepseek-flash'
-const baseUrl = process.env['INKCUBE_MATRIX_BASE']?.trim() || 'https://api.deepseek.com'
+const baseUrl =
+  process.env['INKCUBE_MATRIX_BASE']?.trim() ||
+  (matrixProvider === 'opencode'
+    ? 'https://opencode.ai/inference/go/openai/v1'
+    : 'https://api.deepseek.com')
 const anthropicBase =
-  process.env['INKCUBE_MATRIX_ANTHROPIC_BASE']?.trim() || 'https://api.deepseek.com/anthropic'
+  process.env['INKCUBE_MATRIX_ANTHROPIC_BASE']?.trim() ||
+  (matrixProvider === 'opencode'
+    ? 'https://opencode.ai/inference/go/anthropic/v1'
+    : 'https://api.deepseek.com/anthropic')
+const maxTokensProbe = Number(process.env['INKCUBE_MATRIX_MAX_TOKENS'] ?? 393_216)
+const sessionId = process.env['INKCUBE_MATRIX_SESSION']?.trim()
 const jsonOutput = process.argv.includes('--json')
 
 const scenarios: Scenario[] = []
@@ -64,9 +81,9 @@ for (const stream of [false, true]) {
   }
 }
 scenarios.push({
-  id: 'off/384k-max-tokens/stream',
+  id: `off/${Math.round(maxTokensProbe / 1000)}k-max-tokens/stream`,
   stream: true,
-  maxTokens: 393_216,
+  maxTokens: maxTokensProbe,
   thinking: { mode: 'off', effort: 'none', budgetTokens: null, display: 'summarized' },
 })
 
@@ -147,19 +164,50 @@ async function main(): Promise<number> {
       retryDelayMs: 200,
     },
   }
-  const families: Array<[string, ProviderTransport]> = [
-    ['deepseek-chat', createDeepSeekProvider({ ...common, baseUrl, mode: 'chat' })],
-    ['deepseek-responses', createDeepSeekProvider({ ...common, baseUrl, mode: 'responses' })],
-    [
-      'anthropic-messages',
-      createAnthropicCompatibleProvider({
-        ...common,
-        baseUrl: anthropicBase,
-        apiVersion: '2026-10-21',
-        authScheme: 'bearer',
-      }),
-    ],
-  ]
+  const families: Array<[string, ProviderTransport]> =
+    matrixProvider === 'opencode'
+      ? [
+          [
+            'opencode-chat',
+            createOpenCodeProvider({
+              ...common,
+              baseUrl,
+              family: 'openai',
+              ...(sessionId ? { sessionId } : {}),
+            }),
+          ],
+          [
+            'opencode-responses',
+            createOpenCodeProvider({
+              ...common,
+              baseUrl,
+              family: 'openai-responses',
+              ...(sessionId ? { sessionId } : {}),
+            }),
+          ],
+          [
+            'opencode-anthropic',
+            createOpenCodeProvider({
+              ...common,
+              baseUrl: anthropicBase,
+              family: 'anthropic',
+              ...(sessionId ? { sessionId } : {}),
+            }),
+          ],
+        ]
+      : [
+          ['deepseek-chat', createDeepSeekProvider({ ...common, baseUrl, mode: 'chat' })],
+          ['deepseek-responses', createDeepSeekProvider({ ...common, baseUrl, mode: 'responses' })],
+          [
+            'anthropic-messages',
+            createAnthropicCompatibleProvider({
+              ...common,
+              baseUrl: anthropicBase,
+              apiVersion: '2026-10-21',
+              authScheme: 'bearer',
+            }),
+          ],
+        ]
   const results: MatrixResult[] = []
   for (const [family, provider] of families) {
     results.push(...(await runFamily(family, provider)))

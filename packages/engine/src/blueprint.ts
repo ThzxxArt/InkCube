@@ -142,60 +142,111 @@ export class BlueprintPipeline {
     })
 
     // 一次性生成几十张章卡时，模型容易在长 JSON 中间写坏一个括号，导致整批作废。
-    // 按批生成：每批 6 张，单批解析失败只重试该批，避免 30 章项目被一个字符拖垮。
+    // 按批生成：每批 6 张；解析失败或数量不足时只补缺失章，最后再逐章兜底。
     const PLAN_BATCH = 6
     const plans: PlannedChapter[] = []
     for (let startNo = 1; startNo <= chapterCount; startNo += PLAN_BATCH) {
       const endNo = Math.min(chapterCount, startNo + PLAN_BATCH - 1)
-      const expected = endNo - startNo + 1
+      const expectedNos = Array.from({ length: endNo - startNo + 1 }, (_, index) => startNo + index)
       progress(`P2：生成章卡 ${startNo}–${endNo}/${chapterCount}`)
-      let batchPlans: PlannedChapter[] | null = null
+      const found = new Map<number, PlannedChapter>()
       let lastError: unknown = null
-      for (let attempt = 1; attempt <= 2 && !batchPlans; attempt += 1) {
+      for (let attempt = 1; attempt <= 3 && found.size < expectedNos.length; attempt += 1) {
+        // 每个批次独立记录错误，避免上一批的可恢复错误污染本批失败信息。
+        lastError = null
+        const missing = expectedNos.filter((no) => !found.has(no))
         const plansRequest = buildRoleRequest(
           'outliner',
           {
             project,
-            chapterNo: startNo,
+            chapterNo: missing[0] ?? startNo,
             settings,
             blueprint,
-            extraBlocks: [
-              {
-                id: 'plan_batch',
-                kind: 'extra',
-                priority: 2,
-                required: true,
-                content: `本批生成第 ${startNo}–${endNo} 章章卡，共 ${expected} 章；no 必须从 ${startNo} 连续到 ${endNo}。`,
-              },
-            ],
+            extraBlocks: [planBatchBlock(startNo, endNo, missing, settings)],
           },
-          { reservedOut: Math.min(16000, expected * 900) },
+          {
+            reservedOut: plansReservedTokens(missing.length),
+            planBatch: { startNo, endNo, count: missing.length, missing },
+          },
         )
         const plansResponse = await model.complete({
           purpose: 'plans',
           system: plansRequest.system,
           prompt: plansRequest.prompt,
-          maxTokens: Math.min(16000, expected * 900),
+          maxTokens: plansReservedTokens(missing.length),
           temperature: 0.9,
           contextMeta: plansRequest.contextMeta,
-          budget: { chapterCount: expected },
+          budget: { chapterCount: missing.length },
         })
         costCents += plansResponse.costCents
         try {
-          batchPlans = parsePlans(plansResponse.text, expected, startNo, settings)
+          const parsed = parsePlansLoose(plansResponse.text, missing, settings)
+          for (const plan of parsed.plans) found.set(plan.no, plan)
+          lastError =
+            parsed.rejected.length > 0
+              ? new InkError(
+                  'INK_SCHEMA_FIELD_MISSING',
+                  `章卡缺少第 ${parsed.rejected.join('、')} 章`,
+                )
+              : lastError
         } catch (error) {
           lastError = error
-          if (attempt < 2) {
-            progress(`P2：第 ${startNo}–${endNo} 章章卡解析失败，重试本批`)
+        }
+        if (found.size < expectedNos.length && attempt < 3) {
+          const missingNow = expectedNos.filter((no) => !found.has(no))
+          progress(`P2：第 ${missingNow.join('、')} 章章卡缺失或解析失败，重试本批`)
+        }
+      }
+
+      // 批量契约仍失败时，逐章单章补生成。单章模式复用同一 outliner 角色，
+      // 但 system 输出契约会切成单对象，避免“批量 wrapper 缺失”反复失败。
+      for (const no of expectedNos.filter((value) => !found.has(value))) {
+        for (let attempt = 1; attempt <= 2 && !found.has(no); attempt += 1) {
+          if (attempt === 1) progress(`P2：第 ${no} 章章卡改为单章补生成`)
+          const request = buildRoleRequest(
+            'outliner',
+            {
+              project,
+              chapterNo: no,
+              settings,
+              blueprint,
+              extraBlocks: [planBatchBlock(no, no, [no], settings)],
+            },
+            {
+              reservedOut: plansReservedTokens(1),
+              planBatch: { startNo: no, endNo: no, count: 1 },
+            },
+          )
+          const response = await model.complete({
+            purpose: 'plans',
+            system: request.system,
+            prompt: request.prompt,
+            maxTokens: plansReservedTokens(1),
+            temperature: 0.9,
+            contextMeta: request.contextMeta,
+            budget: { chapterCount: 1 },
+          })
+          costCents += response.costCents
+          try {
+            const parsed = parsePlansLoose(response.text, [no], settings)
+            const plan = parsed.plans[0]
+            if (plan) found.set(no, plan)
+            else lastError = new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章章卡字段不完整`)
+          } catch (error) {
+            lastError = error
           }
         }
       }
-      if (!batchPlans) {
-        throw lastError instanceof Error
-          ? lastError
-          : new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${startNo}–${endNo} 章章卡生成失败`)
+
+      const missing = expectedNos.filter((no) => !found.has(no))
+      if (missing.length > 0) {
+        const detail = lastError instanceof Error ? `：${lastError.message}` : ''
+        throw new InkError(
+          'INK_SCHEMA_PARSE_FAILED',
+          `第 ${missing.join('、')} 章章卡生成失败，已重试批量与单章模式${detail}`,
+        )
       }
-      plans.push(...batchPlans)
+      for (const no of expectedNos) plans.push(found.get(no)!)
     }
     for (const plan of plans) {
       const { no, ...chapterPlan } = plan
@@ -392,73 +443,180 @@ function parseBlueprint(text: string): BlueprintPayload {
   }
 }
 
-function parsePlans(
-  text: string,
-  chapterCount: number,
+function planBatchBlock(
   startNo: number,
+  endNo: number,
+  missing: number[],
   settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
-): PlannedChapter[] {
-  const raw = extractJson(text) as { plans?: unknown }
-  if (!Array.isArray(raw.plans) || raw.plans.length !== chapterCount) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', `章卡必须恰好 ${chapterCount} 个`)
-  }
-  const defaultTarget = { min: settings.wordsMin, max: settings.wordsMax }
-  return raw.plans.map((item, index) => {
-    if (!item || typeof item !== 'object') {
-      throw new InkError('INK_SCHEMA_PARSE_FAILED', `第 ${startNo + index} 个章卡不是对象`)
-    }
-    const plan = item as Record<string, unknown>
-    const no = Number(plan.no ?? startNo + index)
-    if (no !== startNo + index) {
-      throw new InkError('INK_SCHEMA_FIELD_MISSING', `章卡 no 必须从 ${startNo} 连续`)
-    }
-    if (typeof plan.title !== 'string' || !plan.title.trim()) {
-      throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章缺 title`)
-    }
-    const beats = Array.isArray(plan.beats)
-      ? plan.beats.map((beat) => {
-          const value = beat as Record<string, unknown>
-          return {
-            goal: String(value.goal ?? '').trim(),
-            obstacle: String(value.obstacle ?? '').trim(),
-            turn: String(value.turn ?? '').trim(),
-          }
-        })
-      : []
-    if (
-      beats.length < 5 ||
-      beats.length > 8 ||
-      beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)
-    ) {
-      throw new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章节拍必须 5–8 个且字段完整`)
-    }
-    const rawTarget =
-      plan.wordTarget && typeof plan.wordTarget === 'object'
-        ? {
-            min: Number((plan.wordTarget as { min?: unknown }).min),
-            max: Number((plan.wordTarget as { max?: unknown }).max),
-          }
-        : null
-    const wordTarget =
-      rawTarget &&
-      Number.isInteger(rawTarget.min) &&
-      Number.isInteger(rawTarget.max) &&
-      rawTarget.min >= settings.wordsMin &&
-      rawTarget.max <= settings.wordsMax &&
-      rawTarget.min < rawTarget.max
-        ? rawTarget
-        : defaultTarget
+): {
+  id: string
+  kind: 'extra'
+  priority: number
+  required: boolean
+  content: string
+} {
+  if (missing.length <= 1) {
     return {
-      no,
-      title: plan.title.trim(),
-      pov: String(plan.pov ?? '').trim(),
-      goal: String(plan.goal ?? '').trim(),
-      obstacle: String(plan.obstacle ?? '').trim(),
-      hook: String(plan.hook ?? '').trim(),
-      beats,
-      wordTarget,
+      id: 'plan_batch',
+      kind: 'extra',
+      priority: 0,
+      required: true,
+      content: [
+        `只生成第 ${missing[0] ?? startNo} 章一张章卡，按 system 的单章对象输出。`,
+        `题名、pov、goal、obstacle、hook 与 5 个节拍必须完整；wordTarget 使用 ${settings.wordsMin}–${settings.wordsMax}。`,
+        '不要输出 plans 数组，不要输出解释或 Markdown 代码围栏。',
+      ].join('\n'),
     }
-  })
+  }
+  return {
+    id: 'plan_batch',
+    kind: 'extra',
+    priority: 0,
+    required: true,
+    content: [
+      `本批生成第 ${startNo}–${endNo} 章章卡，共 ${missing.length} 章；只补以下章号：${missing.join('、')}。`,
+      '必须只输出 JSON 对象 {"plans":[...]}，plans 长度必须恰好等于缺失章数。',
+      '每个 plan 必须包含 no、title、pov、goal、obstacle、beats、hook、wordTarget；no 必须与缺失章号一一对应。',
+      'beats 恰好 5 个，每个 beat 的 goal/obstacle/turn 都必须非空。',
+      `wordTarget 使用 ${settings.wordsMin}–${settings.wordsMax}。不要输出单章对象，不要输出解释或 Markdown 代码围栏。`,
+    ].join('\n'),
+  }
+}
+
+function plansReservedTokens(count: number): number {
+  return Math.min(32_000, 2_400 + Math.max(1, count) * 1_200)
+}
+
+/**
+ * 宽松解析批量章卡。
+ *
+ * 真实模型偶尔会少给/多给一张、把 plans 直接写成数组、或在批量模式返回单章
+ * 对象。这里只采纳字段完整且章号在预期范围内的章卡，缺失章由调用方补生成；
+ * 不再用一个“恰好 N 个”的判断废掉整批。
+ */
+function parsePlansLoose(
+  text: string,
+  expectedNos: number[],
+  settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+): { plans: PlannedChapter[]; rejected: number[] } {
+  const raw = extractJson(text)
+  const items = (() => {
+    if (Array.isArray(raw)) return raw
+    if (raw && typeof raw === 'object' && Array.isArray((raw as { plans?: unknown }).plans)) {
+      return (raw as { plans: unknown[] }).plans
+    }
+    if (raw && typeof raw === 'object' && looksLikePlan(raw)) return [raw]
+    return null
+  })()
+  if (!items) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', '章卡输出既不是 plans 数组，也不是单章对象')
+  }
+  if (items.length === 0) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 plans 为空')
+  }
+  const remaining = new Set(expectedNos)
+  // 只有候选数量恰好等于预期数量时，才允许“没有 no 就按顺序赋值”。
+  // 单章兜底时若模型返回 1–4 章整段数组，绝不能把第 1 章内容当成第 4 章。
+  const allowPositional = items.length === expectedNos.length
+  const plans: PlannedChapter[] = []
+  for (const item of items) {
+    const candidate = normalizePlanCandidate(item, settings)
+    if (!candidate) continue
+    let no = candidate.no
+    if (no === undefined) {
+      if (!allowPositional) continue
+      no = expectedNos.find((value) => remaining.has(value))
+    }
+    if (no === undefined || !remaining.has(no)) continue
+    remaining.delete(no)
+    const { no: _ignored, ...plan } = candidate
+    plans.push({ ...plan, no })
+  }
+  plans.sort((left, right) => left.no - right.no)
+  return { plans, rejected: [...remaining].sort((left, right) => left - right) }
+}
+
+function looksLikePlan(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return typeof record.title === 'string' && Array.isArray(record.beats)
+}
+
+function parsePlanNo(value: unknown): number | null | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (!text) return undefined
+    if (/^\d+$/u.test(text)) {
+      const parsed = Number(text)
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+    }
+    const chapter = /^第?\s*(\d+)\s*章?$/u.exec(text)
+    if (chapter?.[1]) {
+      const parsed = Number(chapter[1])
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+    }
+  }
+  return null
+}
+
+function normalizePlanCandidate(
+  item: unknown,
+  settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+): (Omit<PlannedChapter, 'no'> & { no?: number }) | null {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+  const plan = item as Record<string, unknown>
+  const title = typeof plan.title === 'string' ? plan.title.trim() : ''
+  if (!title) return null
+  const beats = Array.isArray(plan.beats)
+    ? plan.beats
+        .filter(
+          (beat): beat is Record<string, unknown> => Boolean(beat) && typeof beat === 'object',
+        )
+        .map((beat) => ({
+          goal: String(beat.goal ?? '').trim(),
+          obstacle: String(beat.obstacle ?? '').trim(),
+          turn: String(beat.turn ?? '').trim(),
+        }))
+    : []
+  if (
+    beats.length < 5 ||
+    beats.length > 8 ||
+    beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)
+  ) {
+    return null
+  }
+  const no = parsePlanNo(plan.no)
+  if (no === null) return null
+  const rawTarget =
+    plan.wordTarget && typeof plan.wordTarget === 'object'
+      ? {
+          min: Number((plan.wordTarget as { min?: unknown }).min),
+          max: Number((plan.wordTarget as { max?: unknown }).max),
+        }
+      : null
+  const wordTarget =
+    rawTarget &&
+    Number.isInteger(rawTarget.min) &&
+    Number.isInteger(rawTarget.max) &&
+    rawTarget.min >= settings.wordsMin &&
+    rawTarget.max <= settings.wordsMax &&
+    rawTarget.min < rawTarget.max
+      ? rawTarget
+      : { min: settings.wordsMin, max: settings.wordsMax }
+  return {
+    ...(no !== undefined ? { no } : {}),
+    title,
+    pov: String(plan.pov ?? '').trim(),
+    goal: String(plan.goal ?? '').trim(),
+    obstacle: String(plan.obstacle ?? '').trim(),
+    hook: String(plan.hook ?? '').trim(),
+    beats,
+    wordTarget,
+  }
 }
 
 function extractJson(text: string): unknown {

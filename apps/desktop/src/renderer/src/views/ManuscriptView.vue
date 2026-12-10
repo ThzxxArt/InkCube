@@ -33,13 +33,14 @@ import PluginSlot from '@/components/PluginSlot.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useChapterStore } from '@/stores/chapter'
 import { useGateStore } from '@/stores/gates'
-import { usePluginStore } from '@/stores/plugins'
+import { contributionAppliesToStyle, usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
 import { entityKindClass } from '@/utils/entity-kind'
+import { friendlyError } from '@/utils/errors'
 
 const message = useMessage()
 const route = useRoute()
@@ -117,6 +118,9 @@ const runningPipeline = computed(() => {
   return running[0] ?? null
 })
 let unsubscribeActivity: (() => void) | undefined
+let generationPoll: ReturnType<typeof setInterval> | undefined
+let generationStateToken = 0
+const generationStateRunning = ref(false)
 const stageBusy = ref<'review' | 'revise' | 'check' | 'semantic' | 'ledger' | 'finalize' | ''>('')
 const stageMessage = ref('')
 const stageRunning = computed(
@@ -181,6 +185,11 @@ const saveState = ref<'saved' | 'saving' | 'error'>('saved')
 const saveError = ref('')
 const editorRef = ref<{ scrollToQuote(quote: string): boolean } | null>(null)
 const editorProviders = computed(() => pluginStore.forSlot('editor.provider'))
+const manuscriptPluginEntries = computed(() =>
+  pluginStore
+    .forSlot('manuscript.right.tab')
+    .filter((entry) => contributionAppliesToStyle(entry, projectStore.activeProject?.stylePack)),
+)
 const plainEditor = ref(false)
 const revisionOptions = computed(() =>
   revisions.value.map((revision) => ({
@@ -813,25 +822,78 @@ async function finalize(): Promise<void> {
   }
 }
 
+/**
+ * 自动修订记录由主进程保留，页面切换后回读。
+ * 之前记录只存在组件内，去轨迹台再回来就只剩空面板标题。
+ */
+async function loadGenerationState(): Promise<void> {
+  const targetProject = projectId.value
+  const targetChapter = chapterNo.value
+  if (!targetProject || !window.ink?.chapter.generation) return
+  const token = ++generationStateToken
+  try {
+    const state = await window.ink.chapter.generation(targetProject, targetChapter)
+    // 快速切章/轮询乱序时，旧响应不能覆盖当前章状态。
+    if (
+      token !== generationStateToken ||
+      projectId.value !== targetProject ||
+      chapterNo.value !== targetChapter
+    ) {
+      return
+    }
+    if (!state) {
+      generationStateRunning.value = false
+      return
+    }
+    generationStateRunning.value = state.running
+    generationProgress.value = state.progress
+    generationLog.value = state.log
+    generationAttempts.value = state.attempts
+    generationStopReason.value = state.stopReason
+    if (state.running) generationProgress.value ||= '流程运行中…'
+  } catch {
+    // 读取失败不阻塞稿件台；下一次轮询或重新生成会恢复。
+    if (token === generationStateToken) generationStateRunning.value = false
+  }
+}
+
+function syncGenerationPolling(): void {
+  if (generationPoll) {
+    clearInterval(generationPoll)
+    generationPoll = undefined
+  }
+  if (!pipelineRunning.value && !generating.value && !generationStateRunning.value) return
+  generationPoll = setInterval(() => void loadGenerationState(), 2000)
+}
+
 async function generate(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value || isDone.value) return
   if (!(await saveIfDirty())) return
+  const runProjectId = projectId.value
+  const runChapterNo = chapterNo.value
+  const isCurrentRun = (): boolean =>
+    projectId.value === runProjectId && chapterNo.value === runChapterNo
   generating.value = true
+  generationStateRunning.value = true
   generationProgress.value = '准备生成…'
   generationLog.value = []
   generationAttempts.value = []
   generationStopReason.value = null
   modelActivity.value = null
   const unsubscribe = window.ink.chapter.onGenerateProgress((progress) => {
+    // 切到别的章后，旧章进度继续写面板会污染新章；只接受发起章的事件。
+    if (!isCurrentRun()) return
     generationProgress.value = progress
     generationLog.value = [...generationLog.value.slice(-7), progress]
   })
   try {
-    const report = await window.ink.chapter.generate(projectId.value, chapterNo.value, {
+    const report = await window.ink.chapter.generate(runProjectId, runChapterNo, {
       minScore: projectStore.detail?.minScore ?? 120,
       autoRevise: true,
     })
-    await chapterStore.load(projectId.value, chapterNo.value)
+    // 生成期间可能已切章：旧章结果由主进程快照保存，不能覆盖当前章正文。
+    if (!isCurrentRun()) return
+    await chapterStore.load(runProjectId, runChapterNo)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
@@ -852,7 +914,9 @@ async function generate(): Promise<void> {
             : `分数 ${report.score} 未达标；请查看 P4 评分与批注`,
     )
   } catch (error) {
-    const messageText = error instanceof Error ? error.message : String(error)
+    // 旧章失败消息不能弹到已经切过去的新章；主进程快照会在回到旧章时恢复。
+    if (!isCurrentRun()) return
+    const messageText = friendlyError(error)
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
       /abort|中止|INK_RUN_CANCELLED/u.test(messageText)
@@ -977,13 +1041,21 @@ onMounted(async () => {
   await chapterStore.load(projectId.value, chapterNo.value)
   if (chapterStore.current?.text) text.value = chapterStore.current.text
   await refreshAncillary()
+  await loadGenerationState()
   ready.value = true
   await nextTick()
+  syncGenerationPolling()
   focusGateQuery()
   if (route.query.review === '1' && !isDone.value) {
     void review()
     consumeReviewQuery()
   }
+})
+
+watch([pipelineRunning, generating, generationStateRunning], ([running], [previousRunning]) => {
+  // 流程刚结束时再回读一次，避免最后一次轮询停在终态之前。
+  if (!running && previousRunning) void loadGenerationState()
+  syncGenerationPolling()
 })
 
 watch(
@@ -1020,6 +1092,8 @@ watch(
 
     ready.value = false
     generating.value = false
+    generationStateToken += 1
+    generationStateRunning.value = false
     stageBusy.value = ''
     stageMessage.value = ''
     plan.value = null
@@ -1044,8 +1118,10 @@ watch(
     await chapterStore.load(nextProject, nextChapter)
     text.value = chapterStore.current?.text ?? ''
     await refreshAncillary()
+    await loadGenerationState()
     ready.value = true
     await nextTick()
+    syncGenerationPolling()
     focusGateQuery()
   },
 )
@@ -1107,6 +1183,10 @@ onBeforeRouteLeave(async () => saveBeforeChapterChange())
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShortcut)
   unsubscribeActivity?.()
+  if (generationPoll) {
+    clearInterval(generationPoll)
+    generationPoll = undefined
+  }
   // 离开页面前把尚未落盘的输入立即保存，避免 800ms 防抖窗口丢稿。
   if (ready.value && canEdit.value && projectId.value) {
     const current = chapterStore.current?.text ?? ''
@@ -1538,9 +1618,12 @@ onBeforeUnmount(() => {
           暂无门控问题；提交 P4/P6 后这里会显示全部阻塞与建议项。
         </p>
         <div class="panel-note">正文改动后锚点失配会显示“锚点失效”，不静默移动。</div>
-        <div class="manuscript-plugin-tabs">
-          <div class="panel-head"><h2>插件面板</h2></div>
-          <plugin-slot slot="manuscript.right.tab" variant="cards" compact />
+        <div v-if="manuscriptPluginEntries.length" class="manuscript-plugin-tabs">
+          <div class="panel-head">
+            <h2>插件面板</h2>
+            <span class="ink-muted">由插件提供，点击打开审计视图或说明</span>
+          </div>
+          <plugin-slot slot="manuscript.right.tab" variant="cards" compact open="view" />
         </div>
         <div v-if="showDiff" class="diff-box">
           <div class="panel-head"><h2>与已保存版本的 diff</h2></div>

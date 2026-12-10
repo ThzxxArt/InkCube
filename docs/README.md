@@ -1,6 +1,6 @@
 # InkCube 文档导航
 
-> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-10** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.41 实现对齐
+> 文档基线：**v1.0.0** ｜ 最近修订：**2026-12-10** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.42 实现对齐
 
 ## 先读哪一本
 
@@ -44,7 +44,7 @@
 | 归档事务 | 七步：staging → validate → backup → pending → rename → readback → committed |
 | UI 插槽 | 16 个（规则书 §12.4 为唯一权威） |
 | 智能体 | 8 角色 |
-| Headless 入口 | `inkcube init` / `generate`；与桌面同一 P0–P9 / 门控 / 账本；支持流式、非流式、思考与 effort |
+| Headless 入口 | `inkcube init` / `generate`；与桌面同一 P0–P9 / 门控 / 账本；支持 DeepSeek / OpenAI / Anthropic / OpenCode、流式、非流式、思考与 effort |
 | 需求规模 | 100 FR（M 89 / S 11）、41 NFR、7 DR、14 AC、16 条工程 ADR |
 
 ## 治理

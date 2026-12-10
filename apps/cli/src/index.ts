@@ -59,10 +59,11 @@ init 选项:
 generate 选项:
   --chapter <n>                  起始章号（默认第一个未完成章）
   --chapters <n>                 本次生成章数（默认 1）
-  --provider <id>                deepseek | openai | anthropic（默认 deepseek）
+  --provider <id>                deepseek | openai | anthropic | opencode（默认 deepseek）
   --base-url <url>               模型端点；缺省按 provider 官方地址
   --models-url <url>             显式模型目录 URL（可选）
   --api-mode <mode>              chat | responses（OpenAI/DeepSeek，默认 chat）
+  --opencode-family <family>     openai | openai-responses | anthropic（默认 openai）
   --api-version <text>           Anthropic-Version（默认 2026-10-21）
   --auth <scheme>                bearer | api-key | x-api-key | none（缺省按 provider）
   --api-key-env <name>           从哪个环境变量读取 Key；不提供 --api-key，避免进程列表泄露
@@ -199,17 +200,24 @@ const REASONING_EFFORTS: readonly LlmReasoningEffort[] = [
   'xhigh',
   'max',
 ]
-const PROVIDERS: readonly HeadlessProviderId[] = ['deepseek', 'openai', 'anthropic']
+const PROVIDERS: readonly HeadlessProviderId[] = ['deepseek', 'openai', 'anthropic', 'opencode']
 const AUTH_SCHEMES: readonly HeadlessAuth[] = ['bearer', 'api-key', 'x-api-key', 'none']
 
 function defaultBaseUrl(provider: HeadlessProviderId): string {
   if (provider === 'deepseek') return 'https://api.deepseek.com'
   if (provider === 'openai') return 'https://api.openai.com/v1'
+  if (provider === 'opencode') return 'https://opencode.ai/inference/go/openai/v1'
   return 'https://api.anthropic.com/v1'
 }
 
 function defaultAuth(provider: HeadlessProviderId): HeadlessAuth {
   return provider === 'anthropic' ? 'x-api-key' : 'bearer'
+}
+
+function openCodeBaseUrl(family: 'openai' | 'openai-responses' | 'anthropic'): string {
+  return family === 'anthropic'
+    ? 'https://opencode.ai/inference/go/anthropic/v1'
+    : 'https://opencode.ai/inference/go/openai/v1'
 }
 
 function apiKeyFromEnv(envName: string | undefined, provider: HeadlessProviderId): string {
@@ -219,6 +227,7 @@ function apiKeyFromEnv(envName: string | undefined, provider: HeadlessProviderId
   const generic = process.env['INKCUBE_LLM_API_KEY']?.trim()
   if (generic) return generic
   if (provider === 'deepseek') return process.env['DEEPSEEK_API_KEY']?.trim() ?? ''
+  if (provider === 'opencode') return process.env['OPENCODE_API_KEY']?.trim() ?? ''
   return ''
 }
 
@@ -295,6 +304,7 @@ async function main(): Promise<number> {
       'base-url': { type: 'string' },
       'models-url': { type: 'string' },
       'api-mode': { type: 'string' },
+      'opencode-family': { type: 'string' },
       'api-version': { type: 'string' },
       auth: { type: 'string' },
       'api-key-env': { type: 'string' },
@@ -360,6 +370,12 @@ async function main(): Promise<number> {
       if (!root) throw new Error('缺少项目目录')
       const provider = oneOf(values.provider, PROVIDERS, 'deepseek', 'Provider')
       const auth = oneOf(values.auth, AUTH_SCHEMES, defaultAuth(provider), '认证方式')
+      const opencodeFamily = oneOf(
+        values['opencode-family'],
+        ['openai', 'openai-responses', 'anthropic'] as const,
+        'openai',
+        'OpenCode 接口族',
+      )
       const model = values.model?.trim() || 'deepseek-flash'
       const reviewerModel = values['reviewer-model']?.trim() || model
       const thinkingMode = oneOf(values.thinking, THINKING_MODES, 'auto', '思考模式')
@@ -367,16 +383,31 @@ async function main(): Promise<number> {
       const apiKey = auth === 'none' ? '' : apiKeyFromEnv(values['api-key-env'], provider)
       if (auth !== 'none' && !apiKey) {
         throw new Error(
-          `未找到 API Key：请设置 ${values['api-key-env']?.trim() || (provider === 'deepseek' ? 'INKCUBE_LLM_API_KEY 或 DEEPSEEK_API_KEY' : 'INKCUBE_LLM_API_KEY')} 环境变量`,
+          `未找到 API Key：请设置 ${
+            values['api-key-env']?.trim() ||
+            (provider === 'deepseek'
+              ? 'INKCUBE_LLM_API_KEY 或 DEEPSEEK_API_KEY'
+              : provider === 'opencode'
+                ? 'INKCUBE_LLM_API_KEY 或 OPENCODE_API_KEY'
+                : 'INKCUBE_LLM_API_KEY')
+          } 环境变量`,
         )
       }
       const price = defaultPrice(model)
       const result = await generateHeadless(root, {
         provider,
-        baseUrl: values['base-url']?.trim() || defaultBaseUrl(provider),
+        baseUrl:
+          values['base-url']?.trim() ||
+          (provider === 'opencode' ? openCodeBaseUrl(opencodeFamily) : defaultBaseUrl(provider)),
         ...(values['models-url']?.trim() ? { modelsUrl: values['models-url'].trim() } : {}),
         apiKey,
-        apiMode: oneOf(values['api-mode'], ['chat', 'responses'] as const, 'chat', '接口族'),
+        apiMode:
+          provider === 'opencode'
+            ? opencodeFamily === 'openai-responses'
+              ? 'responses'
+              : 'chat'
+            : oneOf(values['api-mode'], ['chat', 'responses'] as const, 'chat', '接口族'),
+        ...(provider === 'opencode' ? { opencodeFamily } : {}),
         apiVersion: values['api-version']?.trim() || '2026-10-21',
         auth,
         model,

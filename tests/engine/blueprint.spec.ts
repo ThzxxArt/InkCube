@@ -184,6 +184,119 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('批量章卡少给时只补缺失章，不废掉整批', async () => {
+    const { service, root, project } = setup()
+    try {
+      let plansCalls = 0
+      const model: BlueprintModel = {
+        async complete(request) {
+          if (request.purpose === 'blueprint') {
+            return { text: JSON.stringify(blueprint), costCents: 7 }
+          }
+          plansCalls += 1
+          return {
+            text: JSON.stringify({
+              plans: plansCalls === 1 ? [plan(1), plan(2)] : [plan(3)],
+            }),
+            costCents: 7,
+          }
+        },
+      }
+      const progress: string[] = []
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        { chapterCount: 3, onProgress: (message) => progress.push(message) },
+      )
+      expect(report.chapters).toBe(3)
+      expect(service.outline(root).map((row) => row.chapterNo)).toEqual([1, 2, 3])
+      expect(plansCalls).toBe(2)
+      expect(progress.some((message) => message.includes('重试本批'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('章卡 no 不是正整数时拒绝，不能静默装到别的章号', async () => {
+    const { service, root, project } = setup()
+    try {
+      await expect(
+        new BlueprintPipeline(service).generate(
+          root,
+          project,
+          service.projectSettings(root),
+          fakeModel({
+            plans: {
+              plans: [
+                { ...plan(1), no: 'abc' },
+                { ...plan(2), no: 1.5 },
+                { ...plan(3), no: '第3章' },
+              ],
+            },
+          }),
+          { chapterCount: 3 },
+        ),
+      ).rejects.toThrow(InkError)
+      expect(service.outline(root)).toHaveLength(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('批量章卡直接返回根数组也能解析', async () => {
+    const { service, root, project } = setup()
+    try {
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel({ plans: [plan(1), plan(2), plan(3)] }),
+        { chapterCount: 3 },
+      )
+      expect(report.chapters).toBe(3)
+      expect(service.outline(root).map((row) => row.chapterNo)).toEqual([1, 2, 3])
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('批量契约持续缺章时逐章兜底补生成', async () => {
+    const { service, root, project } = setup()
+    try {
+      let plansCalls = 0
+      const model: BlueprintModel = {
+        async complete(request) {
+          if (request.purpose === 'blueprint') {
+            return { text: JSON.stringify(blueprint), costCents: 7 }
+          }
+          plansCalls += 1
+          // 前三轮批量/缺失重试都只返回 1、2 章；第四轮单章兜底才返回第 3 章。
+          if (plansCalls >= 4) {
+            return { text: JSON.stringify(plan(3)), costCents: 7 }
+          }
+          return {
+            text: JSON.stringify({ plans: [plan(1), plan(2)] }),
+            costCents: 7,
+          }
+        },
+      }
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        { chapterCount: 3 },
+      )
+      expect(report.chapters).toBe(3)
+      expect(service.outline(root).map((row) => row.chapterNo)).toEqual([1, 2, 3])
+      expect(plansCalls).toBe(4)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('G-B 可读取/保存蓝图，重生成保留作者修改', async () => {
     const { service, root, project } = setup()
     try {

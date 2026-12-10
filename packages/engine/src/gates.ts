@@ -353,8 +353,12 @@ function gate05(context: GateContext): GateFinding[] {
   // P2 还没有正文：覆盖率/钩子落地属于 P5 的检查，不能拿空正文判 P2 失败。
   if (context.stage === 'P2') return findings
   if (beats.length > 0) {
-    const covered = beats.filter(
-      (beat) => beat.goal && matchesPlanPhrase(context.text, beat.goal),
+    // 与 detectPlot 的 R-P-05 口径一致：一个节拍只要目标/阻力/转折任一
+    // 能在正文中定位，就算被覆盖。只认 goal 会把“改写但推进完整”的修订误杀。
+    const covered = beats.filter((beat) =>
+      [beat.goal, beat.obstacle, beat.turn].some(
+        (item) => item.trim().length > 0 && matchesPlanPhrase(context.text, item),
+      ),
     ).length
     if (covered / beats.length < 0.8) {
       findings.push(
@@ -649,13 +653,18 @@ function gate14(context: GateContext): GateFinding[] {
       finding: finding('PG-14', item.code, 'advisory', item.message),
       code: item.code,
     }))
-  if (
+  // R-S-03/04/05/06 是词表/结构启发式，容易把普通四字短语或比喻词算进来；
+  // 严格模式只用可稳定量化的句长/对话/短句/段长决定 blocking。
+  const blockingCapable = new Set(['R-S-01', 'R-S-02', 'R-S-07', 'R-S-08'])
+  const candidates = findings.filter((item) => blockingCapable.has(item.code))
+  const escalate =
     context.styleStrict &&
-    (findings.length >= 3 || findings.some((item) => item.code === 'R-S-01'))
-  ) {
-    return findings.map((item) => ({ ...item.finding, severity: 'blocking' as const }))
-  }
-  return findings.map((item) => item.finding)
+    (candidates.length >= 3 || candidates.some((item) => item.code === 'R-S-01'))
+  return findings.map((item) =>
+    item.finding.gate === 'PG-14' && escalate && blockingCapable.has(item.code)
+      ? { ...item.finding, severity: 'blocking' as const }
+      : item.finding,
+  )
 }
 
 /** 只允许评审官复核叙事/语言启发式；格式、连续性、合规与评分规则不可覆盖。 */

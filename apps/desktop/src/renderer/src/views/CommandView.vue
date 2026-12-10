@@ -20,6 +20,7 @@ import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSyncStore } from '@/stores/sync'
+import { friendlyError } from '@/utils/errors'
 import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
@@ -269,7 +270,7 @@ async function saveBlueprint(): Promise<void> {
     blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
     message.success('蓝图已保存；G-B digest 已更新，需要重新确认')
   } catch (error) {
-    blueprintError.value = error instanceof Error ? error.message : String(error)
+    blueprintError.value = friendlyError(error)
   } finally {
     blueprintSaving.value = false
   }

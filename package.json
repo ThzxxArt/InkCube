@@ -1,6 +1,6 @@
 {
   "name": "inkcube",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "description": "InkCube（墨方）— 一个「一切皆插件」的 AI 多智能体长篇小说创作桌面应用",
   "private": true,
   "type": "module",
@@ -46,6 +46,7 @@
     "check:contract": "tsx scripts/check-contract.ts",
     "check:plugins": "tsx scripts/plugin.ts check-all",
     "check:providers": "tsx scripts/check-provider-matrix.ts",
+    "check:onboarding": "tsx scripts/check-onboarding-flow.ts",
     "check:scale": "tsx scripts/check-scale.ts",
     "plugin:validate": "tsx scripts/plugin.ts validate",
     "plugin:checksum": "tsx scripts/plugin.ts checksum",

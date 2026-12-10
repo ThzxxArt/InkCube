@@ -2964,6 +2964,13 @@ kbd {
   margin-bottom: 0;
 }
 
+/* 弹框底部操作区与正文之间必须有明确分隔；版本/蓝图等弹框此前按钮贴正文。 */
+.n-modal > .n-card-content > .page-actions {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink-line);
+}
+
 .entity-modal {
   width: min(720px, calc(100vw - 32px)) !important;
 }
@@ -4467,6 +4474,18 @@ html {
 
 .compliance-codes {
   margin: 8px 0;
+}
+
+.style-formula-panel > summary {
+  cursor: pointer;
+  font-family: var(--ink-font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-text-1);
+}
+
+.style-formula-panel[open] > summary {
+  margin-bottom: 12px;
 }
 
 .style-target-grid {

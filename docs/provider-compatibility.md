@@ -1,6 +1,6 @@
 # Provider 真实接口实测矩阵
 
-> 实测日期：2026-12-05
+> 实测日期：2026-12-05（OpenCode Go / DeepSeek 补充实测：2026-12-10）
 > 测试网关：`https://apihub.agnes-ai.com/v1`
 > 测试模型：`agnes-3.0-flash`、`agnes-2.5-flash`
 > 密钥仅用于本次实测，不写入仓库、日志或截图。
@@ -313,3 +313,54 @@ DEEPSEEK_API_KEY=... pnpm check:providers
 - 以上只代表 `deepseek-flash` 在实测日的行为；不同章节、题材与推理强度会有评分波动。
 - `pnpm check:providers` 需要真实付费 Key，默认不进入 CI；无 Key 时返回退出码 2 并提示跳过。
 - 密钥只进入进程环境变量，不写入仓库、项目、`llm.json`、轨迹、测试输出或矩阵报告。
+
+## 12. v0.1.42 OpenCode Go 全场景与开书回归（2026-12-10）
+
+### 12.1 真实矩阵
+
+测试模型：`deepseek-v4.1-flash`（OpenCode Go 目录返回 1,000,000 上下文 / 384,000 输出；本版按爸爸的配置以 **128,000 输出上限**验证）。入口：
+
+```bash
+OPENCODE_API_KEY=... \
+INKCUBE_MATRIX_PROVIDER=opencode \
+INKCUBE_MATRIX_MODEL=deepseek-v4.1-flash \
+INKCUBE_MATRIX_MAX_TOKENS=128000 \
+pnpm check:providers
+```
+
+矩阵覆盖 OpenCode Chat / OpenCode Responses / OpenCode Anthropic × 流式/非流式 × 思考 off / on(low/high/max) + 每族一次 128K `max_tokens`，共 **27 个场景全部通过**：
+
+- 所有请求都带稳定 `x-opencode-session`；缺失时网关返回 `MissingSessionID`（400）；
+- 非流式在提供 `onDelta` 时仍发送 `stream:false`，只回放 1 次聚合正文增量；
+- 流式真实收到 reasoning/text 增量；
+- 关闭思考时 reasoning 与 reasoningTokens 均为 0；
+- OpenCode Anthropic 的流式 usage 可能不返回 input tokens，成本会按 0 输入保守记录；这是上游行为。
+
+### 12.2 真实开书 P1→P2
+
+`pnpm check:onboarding`，参数对齐爸爸的真实开书：
+
+- 悬疑 / 番茄 / 冷硬悬疑 / 严格模式；
+- 600 章、2200–3200 字、7 个作品标签（上限 12）；
+- 3 张章卡、6 卷；
+- `stream / thinking on / effort max`。
+
+结果：约 **253 秒**完成 P1 蓝图 + P2 三张章卡；`plans` 一次返回 3 个，章卡标题与 5 个节拍完整；7 个标签全部保留；G-B 停在待确认。此前同参数会因“章卡必须恰好 3 个”失败，本版已修复。
+
+### 12.3 真实 P0–P9
+
+| 场景 | 结果 |
+| --- | --- |
+| 第 1 章 `stream / on / max`，门槛 110 | P3 → P4 **122** → 严格风格阻断，保留草稿 |
+| 第 2 章 `stream / on / max`，门槛 110 | P3 结构修复 → P4 119.5 → P5 修订 → P4 复审；新增 N-02 blocker 被 PG-08 阻断 |
+| 第 3 章 `stream / on / low`，门槛 90 | P4 **111** 分达标；严格模式以 R-S-01/R-S-08 阻断，保留草稿 |
+| 第 3 章关闭严格模式后复跑，门槛 90 | **116.5 分 / 2759 字 / 1 次尝试 / 52 分钱归档**，完整 P0–P9 落盘 |
+
+阶段轨迹已能区分 `P3` 初稿、`P4` 评审、`P5` 修订与复审；严格风格阻断不会再让 P4 消失。
+
+### 12.4 边界
+
+- `deepseek-v4.1-flash` 的 reasoning 长度很大（单次初稿可输出 8 万+ token），一次 3000 字章节的 P0–P9 在 `effort max` 下可能需要 **20–40 分钟**；这是推理成本，不是进程卡死。
+- 低 effort / 关闭思考可显著缩短反馈时间，适合功能回归；发布前质量验证仍建议至少跑一章 max。
+- 网关模型目录可能显示 384K 输出；InkCube 以设置页/能力表的实际覆盖值为准，本次按 128K 验证。
+- OpenCode Go 的 `x-opencode-session` 是必需头，CLI、桌面与矩阵脚本都会自动携带；手写 curl 时必须显式发送。

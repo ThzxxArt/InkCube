@@ -47,6 +47,7 @@ import {
   type ChapterArchiveComparison,
   type ChapterGenerateAttempt,
   type ChapterGenerateReport,
+  type ChapterGenerationState,
   type ChapterGenerateRequest,
   type ChapterGenerateStopReason,
   type ChapterFinalizeReport,
@@ -218,6 +219,56 @@ const activeAbortControllers = new Map<string, AbortController>()
 const activeOperationControllers = new Map<string, AbortController>()
 /** 协作式中止请求：先登记，等当前阶段落盘后在阶段边界停下。 */
 const cancelRequests = new Set<string>()
+/**
+ * 本章最近一次生成快照。页面切换会卸载稿件台，组件内状态会丢；
+ * 主进程保留一份，重新挂载时通过 IPC 回读，自动修订面板不再消失。
+ */
+const chapterGenerationStates = new Map<string, ChapterGenerationState>()
+const CHAPTER_GENERATION_STATE_LIMIT = 200
+const CHAPTER_GENERATION_LOG_LIMIT = 40
+
+function chapterGenerationKey(projectId: string, chapterNo: number): string {
+  return `${projectId}:${chapterNo}`
+}
+
+function updateChapterGenerationState(
+  projectId: string,
+  chapterNo: number,
+  patch: Partial<Omit<ChapterGenerationState, 'chapterNo' | 'updatedAt'>>,
+): ChapterGenerationState {
+  const key = chapterGenerationKey(projectId, chapterNo)
+  const previous = chapterGenerationStates.get(key)
+  const log = patch.log ?? previous?.log ?? []
+  const next: ChapterGenerationState = {
+    chapterNo,
+    running: patch.running ?? previous?.running ?? false,
+    progress: patch.progress ?? previous?.progress ?? '',
+    log: log.slice(-CHAPTER_GENERATION_LOG_LIMIT),
+    attempts: patch.attempts ?? previous?.attempts ?? [],
+    stopReason: patch.stopReason === undefined ? (previous?.stopReason ?? null) : patch.stopReason,
+    updatedAt: new Date().toISOString(),
+  }
+  chapterGenerationStates.delete(key)
+  chapterGenerationStates.set(key, next)
+  while (chapterGenerationStates.size > CHAPTER_GENERATION_STATE_LIMIT) {
+    const oldest = chapterGenerationStates.keys().next().value
+    if (oldest === undefined) break
+    chapterGenerationStates.delete(oldest)
+  }
+  return next
+}
+
+function appendChapterGenerationLog(
+  projectId: string,
+  chapterNo: number,
+  message: string,
+): ChapterGenerationState {
+  const previous = chapterGenerationStates.get(chapterGenerationKey(projectId, chapterNo))
+  return updateChapterGenerationState(projectId, chapterNo, {
+    progress: message,
+    log: [...(previous?.log ?? []), message],
+  })
+}
 const LEGACY_SECRET_REF = 'keychain://inkcube/deepseek'
 const MAX_PLUGIN_ARCHIVE_BYTES = 50 * 1024 * 1024
 const MAX_PLUGIN_EXTRACTED_BYTES = 200 * 1024 * 1024
@@ -2939,6 +2990,18 @@ async function generateChapter(
   let lastStage: PipelineStage = 'P0'
   activeOperationControllers.set(operationKey, operation)
   cancelRequests.delete(operationKey)
+  updateChapterGenerationState(projectId, chapterNo, {
+    running: true,
+    progress: '准备生成…',
+    log: ['准备生成…'],
+    attempts: [],
+    stopReason: null,
+  })
+  const reportProgress = (message: string): void => {
+    sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
+    activity.stage(message)
+    appendChapterGenerationLog(projectId, chapterNo, message)
+  }
   try {
     const root = rootFor(projectId)
     clearCheckpointForUnattended(root)
@@ -3055,8 +3118,13 @@ async function generateChapter(
           ? '已归档'
           : `阻断 ${result.report.blocking.length} 项${codes.length ? `（${codes.join('、')}）` : ''}`
       }`
-      sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, summary)
-      activity.stage(summary)
+      reportProgress(summary)
+      updateChapterGenerationState(projectId, chapterNo, {
+        running: true,
+        attempts: [...attempts],
+        progress: summary,
+        log: chapterGenerationStates.get(chapterGenerationKey(projectId, chapterNo))?.log ?? [],
+      })
       // 每轮结束即刷新稿件台：P4 分数、阻断原因和章卡不必等整个自动修订结束。
       broadcastDataChanged('ink:chapter:attempt', [projectId, chapterNo], result)
     }
@@ -3072,10 +3140,7 @@ async function generateChapter(
         syncLedger: true,
         onStage,
         shouldStop: () => cancelRequests.has(operationKey),
-        onProgress: (message) => {
-          sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
-          activity.stage(message)
-        },
+        onProgress: reportProgress,
       },
       { ...settings, minScore },
     )
@@ -3096,8 +3161,7 @@ async function generateChapter(
       attempt += 1
       currentAttempt = attempt
       const nextMessage = `第 ${attempt} 次尝试：带着上一轮评审、机检扣分与门控阻断重新生成`
-      sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, nextMessage)
-      activity.stage(nextMessage)
+      reportProgress(nextMessage)
       outcome = await pipeline.run(
         root,
         {
@@ -3110,10 +3174,7 @@ async function generateChapter(
           syncLedger: true,
           onStage,
           shouldStop: () => cancelRequests.has(operationKey),
-          onProgress: (message) => {
-            sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
-            activity.stage(message)
-          },
+          onProgress: reportProgress,
         },
         { ...settings, minScore },
       )
@@ -3141,8 +3202,7 @@ async function generateChapter(
               ? `分数 ${outcome.score} 已达标`
               : `分数 ${outcome.score} 未提升`
         const message = `${label}且阻断项连续两轮相同（${outcome.blockingCodes.join('、')}）；自动修订已停止，请人工处理`
-        sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
-        activity.stage(message)
+        reportProgress(message)
         break
       }
       if (attempt >= maxAttempts) {
@@ -3166,6 +3226,17 @@ async function generateChapter(
                 : '分数未达标'
           }）· ${outcome.report.blocking.length} 个阻断项`,
     )
+    const finalProgress = outcome.archived
+      ? `已归档 · ${outcome.score} 分`
+      : outcome.scoreAvailable === false
+        ? `未归档 · 未进入 P4 评分（P3/P5 前置门控阻断）/ ${outcome.report.blocking.length} 个阻断项`
+        : `未归档 · ${outcome.score} 分（${outcome.scorePassed ? '分数已达标' : '分数未达标'}）/ ${outcome.report.blocking.length} 个阻断项`
+    updateChapterGenerationState(projectId, chapterNo, {
+      running: false,
+      progress: finalProgress,
+      attempts: [...attempts],
+      stopReason,
+    })
     return {
       chapterNo,
       score: outcome.score,
@@ -3188,6 +3259,15 @@ async function generateChapter(
       (error instanceof InkError && error.code === 'INK_RUN_CANCELLED') || operation.signal.aborted
     if (cancelled) activity.end(`已中止（${lastStage}）`)
     else activity.fail(message)
+    const failureMessage = cancelled ? `已中止（${lastStage}）` : message
+    updateChapterGenerationState(projectId, chapterNo, {
+      running: false,
+      progress: failureMessage,
+      log: [
+        ...(chapterGenerationStates.get(chapterGenerationKey(projectId, chapterNo))?.log ?? []),
+        failureMessage,
+      ],
+    })
     sendPipelineProgress({
       projectId,
       chapterNo,
@@ -4112,6 +4192,11 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterGenerate,
     (_event, projectId: string, chapterNo: number, request: ChapterGenerateRequest) =>
       generateChapter(projectId, chapterNo, request),
+  )
+  handle(
+    IPC_CHANNELS.chapterGenerationState,
+    (_event, projectId: string, chapterNo: number) =>
+      chapterGenerationStates.get(chapterGenerationKey(projectId, chapterNo)) ?? null,
   )
   handle(
     IPC_CHANNELS.chapterRevise,

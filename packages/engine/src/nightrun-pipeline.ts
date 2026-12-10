@@ -14,6 +14,7 @@ import {
   SCORE_DIMENSIONS,
   computeScore,
   countChars,
+  countParagraphs,
   formatChapterHeading,
   inspectWordCount,
   isPassingScore,
@@ -24,6 +25,7 @@ import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
+import { measureStyleMetrics } from '@inkcube/rules'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
 import type { ModelBudgetHint } from './model-budget.js'
@@ -371,6 +373,38 @@ export class NightChapterPipeline {
         semanticIssues,
         priorGateIssues,
         styleTargets: this.workspace.styleTargets(project.stylePack),
+        ...(input.attempt > 1 && currentDraftText
+          ? {
+              // 只把可稳定量化的指标交给修订模型；R-S-03/04 等词表启发式
+              // 容易让模型为了“凑数”删改正常四字短语，不进入定向修订提示。
+              styleAudit: measureStyleMetrics(
+                currentDraftText,
+                this.workspace.styleTargets(project.stylePack),
+              ).filter((item) => ['R-S-01', 'R-S-02', 'R-S-07', 'R-S-08'].includes(item.code)),
+            }
+          : {}),
+        ...(input.attempt > 1
+          ? {
+              extraBlocks: [
+                {
+                  id: 'revision_bounds',
+                  kind: 'issues' as const,
+                  priority: 0,
+                  required: true,
+                  content: [
+                    `这是第 ${chapterNo} 章的定向修订，不是重写。必须保留原章已发生事实、人物关系、地点、物品归属、时间线与章末钩子。`,
+                    '章卡节拍（修订后正文必须仍能逐条对上，不得删改主线结果）：',
+                    ...plan.beats.map(
+                      (beat, index) =>
+                        `- B${index + 1} 目标：${beat.goal}；阻力：${beat.obstacle}；转折：${beat.turn}`,
+                    ),
+                    `- 章末钩子：${plan.hook || '（章卡未提供，保留原章末钩子）'}`,
+                    '只改 blocker 涉及的句子与段落；未涉及的段落尽量逐字保留。严禁新增未发生事件来“修文风”。',
+                  ].join('\n'),
+                },
+              ],
+            }
+          : {}),
       },
       {
         attempt: input.attempt,
@@ -379,7 +413,7 @@ export class NightChapterPipeline {
       },
     )
     const draftResponse = await model.complete({
-      purpose: 'draft',
+      purpose: input.attempt > 1 ? 'revise' : 'draft',
       chapterNo,
       modelRole: 'drafter',
       temperature: 1.0,
@@ -399,22 +433,45 @@ export class NightChapterPipeline {
       input.attempt > 1 ? 'revise' : 'draft',
     )
     let draftWords = inspectWordCount(draft, wordTarget)
+    let draftStructure = inspectDraftStructure(draft)
     const originalDraft = draft
-    // 真实模型会无视“700–1000 字”的提示写到 1200+。P3 字数不达标时
-    // 最多做三轮定向长度修复；超过目标时收紧 token 上限，避免“修复”继续扩写。
-    if (draftWords.gateState !== 'ok') {
+    // 真实模型会无视字数提示，也会把 3000 字拆成 100 个短段。P3 同时修复
+    // 字数和结构（段落数/长段/转场）；否则 PG-03 会在 P4 前反复挡住同一篇稿子。
+    if (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0) {
       const repairNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
       for (
         let repairRound = 1;
-        repairRound <= 3 && draftWords.gateState !== 'ok';
+        repairRound <= 3 && (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0);
         repairRound += 1
       ) {
         const currentWords = draftWords
+        const currentStructure = draftStructure
         const overTarget = currentWords.chars > wordTarget.max
         const repairBudget = overTarget
           ? Math.max(600, Math.ceil(wordTarget.max * 0.85))
           : Math.max(900, Math.ceil(wordTarget.min * 1.2))
         const repairMaxTokens = Math.min(input.maxOutputTokens ?? 16_000, repairBudget)
+        const hints: string[] = []
+        if (currentWords.gateState === 'over') {
+          hints.push(
+            `删除重复解释、无效描写与同义反复，压缩 ${currentWords.chars - wordTarget.max} 字以上。`,
+          )
+        } else if (currentWords.gateState === 'under') {
+          hints.push(
+            `补足场景动作、对话、感官细节与因果衔接，至少补 ${wordTarget.min - currentWords.chars} 字。`,
+          )
+        }
+        if (currentStructure.paragraphs > 80) {
+          hints.push(`当前 ${currentStructure.paragraphs} 段，超过 80 段；合并相邻碎片段。`)
+        } else if (currentStructure.paragraphs < 12) {
+          hints.push(`当前 ${currentStructure.paragraphs} 段，少于 12 段；按动作/视线/对话拆分。`)
+        }
+        if (currentStructure.longParagraph) {
+          hints.push('存在超过 260 字的单段；按动作、视线或对话切换拆开。')
+        }
+        if (currentStructure.sceneSeparators < 2) {
+          hints.push('场景转场不足；用单独一行“……”增加至少一次转场。')
+        }
         const repairRequest = buildRoleRequest(
           'drafter',
           {
@@ -427,9 +484,9 @@ export class NightChapterPipeline {
             ledger: this.workspace.ledgerSnapshot(root),
             ...repairNarrative,
             currentText: draft,
-            review: null,
-            semanticIssues: [],
-            priorGateIssues: [],
+            review: previousReview,
+            semanticIssues,
+            priorGateIssues,
             styleTargets: this.workspace.styleTargets(project.stylePack),
             extraBlocks: [
               {
@@ -437,18 +494,14 @@ export class NightChapterPipeline {
                 kind: 'issues' as const,
                 priority: 0,
                 required: true,
-                content: `只做字数修复，不要重写剧情。当前 ${currentWords.chars} 字；必须输出 ${wordTarget.min}–${wordTarget.max} 字（门控允许 ${currentWords.allowedMin}–${currentWords.allowedMax}）。硬上限：不得超过 ${currentWords.allowedMax} 字，宁可少 50 字，也不要超 1 字。${
-                  currentWords.chars > wordTarget.max
-                    ? `删除重复解释、无效描写与同义反复，压缩 ${currentWords.chars - wordTarget.max} 字以上。`
-                    : `补足场景动作、对话、感官细节与因果衔接，至少补 ${wordTarget.min - currentWords.chars} 字。`
-                }保留章卡节拍、关键转折、章末钩子和所有已发生事实；输出完整正文，不要只输出补丁。`,
+                content: `只做字数与结构修复，不要重写剧情，不要改变人物、地点、物品与时间线。当前 ${currentWords.chars} 字 / ${currentStructure.paragraphs} 段；必须输出 ${wordTarget.min}–${wordTarget.max} 字（门控允许 ${currentWords.allowedMin}–${currentWords.allowedMax}），段落数必须回到 12–80。硬上限：不得超过 ${currentWords.allowedMax} 字，宁可少 50 字，也不要超 1 字。${hints.join(' ')}保留章卡节拍、关键转折、章末钩子和所有已发生事实；输出完整正文，不要只输出补丁。`,
               },
             ],
           },
           { revise: true, contextTokens: input.contextTokens, reservedOut: repairMaxTokens },
         )
         progress(
-          `第 ${chapterNo} 章：字数修复第 ${repairRound}/2 轮（当前 ${currentWords.chars} 字，目标 ${wordTarget.min}–${wordTarget.max}）`,
+          `第 ${chapterNo} 章：字数/结构修复第 ${repairRound}/3 轮（当前 ${currentWords.chars} 字 / ${currentStructure.paragraphs} 段，目标 ${wordTarget.min}–${wordTarget.max}）`,
         )
         try {
           const repairResponse = await model.complete({
@@ -466,15 +519,18 @@ export class NightChapterPipeline {
           const repaired = normalizeDraft(repairResponse.text, chapterNo, plan.title)
           if (!repaired.trim() || repaired === draft) break
           const repairedWords = inspectWordCount(repaired, wordTarget)
-          // 修复稿必须真的更接近目标；否则保留当前最佳稿，让门控给出可读阻断。
-          if (repairedWords.gateState === 'ok' || repairedWords.distance < currentWords.distance) {
+          const repairedStructure = inspectDraftStructure(repaired)
+          // 修复稿必须整体更接近可门控状态：先减少结构问题，再看字数距离。
+          // 只修字数却把段落数改坏，或只合并段落却严重超写，都不能收。
+          if (repairIsBetter(repairedWords, repairedStructure, currentWords, currentStructure)) {
             draft = repaired
             draftWords = repairedWords
+            draftStructure = repairedStructure
           }
         } catch (error) {
           // 修复调用失败不应丢掉已经落盘的原稿；继续走门控，让用户看到真实原因。
           progress(
-            `第 ${chapterNo} 章：字数修复失败，保留当前最佳稿（${
+            `第 ${chapterNo} 章：字数/结构修复失败，保留当前最佳稿（${
               error instanceof Error ? error.message : String(error)
             }）`,
           )
@@ -524,31 +580,33 @@ export class NightChapterPipeline {
           }
         : {}),
     }
-    const draftStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5'] : ['P3']
-    const draftReports = draftStages.map((gateStage) => ({
-      stage: gateStage,
-      report: this.gate(root, chapterNo, { ...draftGateContext, stage: gateStage }),
-    }))
-    const draftFindings = dedupeFindings(draftReports.flatMap((entry) => entry.report.blocking))
-    if (draftFindings.length > 0) {
-      const failedDraftStage = draftReports.find((entry) => !entry.report.pass)?.stage ?? draftStage
+    const draftStageForGate: PipelineStage = input.attempt > 1 ? 'P5' : 'P3'
+    const draftReport = this.gate(root, chapterNo, {
+      ...draftGateContext,
+      stage: draftStageForGate,
+    })
+    const draftFindings = dedupeFindings(draftReport.blocking)
+    // 风格偏差不抢占 P4：严格模式下 PG-14 仍会在 P4 之后阻断归档，但必须
+    // 先让评审官给出分数与 issue，否则用户只看到“P3 失败 → P5 重修”的黑箱。
+    const contentFindings = draftFindings.filter((finding) => finding.gate !== 'PG-14')
+    if (contentFindings.length > 0) {
       const report: GateReport = {
         pass: false,
-        blocking: draftFindings,
-        advisory: dedupeFindings(draftReports.flatMap((entry) => entry.report.advisory)),
+        blocking: contentFindings,
+        advisory: draftReport.advisory,
         evaluatedAt: new Date().toISOString(),
         rulepackVersion: RULEPACK_VERSION,
       }
-      this.workspace.recordGateReport(root, chapterNo, failedDraftStage, report, {
+      this.workspace.recordGateReport(root, chapterNo, draftStageForGate, report, {
         score: 0,
-        pipelineStage: failedDraftStage,
+        pipelineStage: draftStageForGate,
       })
-      mark(failedDraftStage, 'failed', `前置阻断 ${draftFindings.length} 项`)
-      this.workspace.markStage(root, chapterNo, failedDraftStage)
+      mark(draftStageForGate, 'failed', `前置阻断 ${contentFindings.length} 项`)
+      this.workspace.markStage(root, chapterNo, draftStageForGate)
       return {
         score: 0,
         words: countChars(draft),
-        rejected: draftFindings.length,
+        rejected: contentFindings.length,
         costCents: spentCents,
         gatePass: false,
         archived: false,
@@ -556,7 +614,7 @@ export class NightChapterPipeline {
         title: plan.title,
         scorePassed: false,
         scoreAvailable: false,
-        blockingCodes: draftFindings.map((finding) => finding.code),
+        blockingCodes: contentFindings.map((finding) => finding.code),
       }
     }
     stopIfRequested()
@@ -675,7 +733,7 @@ export class NightChapterPipeline {
         : {}),
       externalGates: this.workspace.pluginGateDefinitions(),
     }
-    const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P3', 'P5', 'P4'] : ['P3', 'P4']
+    const preflightStages: PipelineStage[] = input.attempt > 1 ? ['P5', 'P4'] : ['P3', 'P4']
     const preflightReports = preflightStages.map((stage) => ({
       stage,
       report: this.gate(root, chapterNo, { ...preflightContext, stage }),
@@ -711,10 +769,12 @@ export class NightChapterPipeline {
       evaluatedAt: new Date().toISOString(),
       rulepackVersion: RULEPACK_VERSION,
     }
+    // 每个阶段写自己的 pipelineStage；之前全部写成 failedStage，会让轨迹台
+    // 在 P5 修订时把记录显示成 P3，用户无法区分“初稿失败”和“修订失败”。
     for (const entry of preflightReports) {
       this.workspace.recordGateReport(root, chapterNo, entry.stage, entry.report, {
         score: score.total,
-        pipelineStage: failedStage,
+        pipelineStage: entry.stage,
       })
     }
     this.workspace.recordGateReport(root, chapterNo, failedStage, aggregateReport, {
@@ -1005,7 +1065,7 @@ export class NightChapterPipeline {
     const artifacts = this.workspace.gateArtifacts(root, chapterNo, subjectHash)
     const gateStages: PipelineStage[] =
       input.attempt > 1
-        ? ['P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']
+        ? ['P5', 'P4', 'P6', 'P7', 'P8', 'P9']
         : ['P3', 'P4', 'P6', 'P7', 'P8', 'P9']
     const blocking: GateReport['blocking'] = []
     const advisory: GateReport['advisory'] = []
@@ -1188,6 +1248,50 @@ export class NightChapterPipeline {
       return null
     }
   }
+}
+
+interface DraftStructureInspection {
+  paragraphs: number
+  longParagraph: boolean
+  sceneSeparators: number
+  issues: string[]
+}
+
+function inspectDraftStructure(text: string): DraftStructureInspection {
+  const paragraphs = countParagraphs(text)
+  const longParagraph = text.split(/\n\s*\n/u).some((paragraph) => countChars(paragraph) > 260)
+  const sceneSeparators = text.split(/\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/gu).length
+  const issues: string[] = []
+  if (paragraphs < 12) issues.push(`段落数 ${paragraphs} < 12`)
+  if (paragraphs > 80) issues.push(`段落数 ${paragraphs} > 80`)
+  if (longParagraph) issues.push('存在超过 260 字的单段')
+  if (sceneSeparators < 2) issues.push('场景转场不足 2')
+  return { paragraphs, longParagraph, sceneSeparators, issues }
+}
+
+function repairIsBetter(
+  nextWords: ReturnType<typeof inspectWordCount>,
+  nextStructure: DraftStructureInspection,
+  currentWords: ReturnType<typeof inspectWordCount>,
+  currentStructure: DraftStructureInspection,
+): boolean {
+  if (nextStructure.issues.length !== currentStructure.issues.length) {
+    if (nextStructure.issues.length > currentStructure.issues.length) return false
+    // 结构改善不能以严重牺牲字数为代价：81 段/3000 字修成 20 段/300 字
+    // 虽然段落数达标，但正文已经不可归档，必须保留原稿继续下一轮。
+    const allowedRegression = Math.max(100, Math.ceil(currentWords.max * 0.05))
+    if (
+      nextWords.gateState !== 'ok' &&
+      (currentWords.gateState === 'ok' ||
+        nextWords.distance > currentWords.distance + allowedRegression)
+    ) {
+      return false
+    }
+    return true
+  }
+  if (nextWords.gateState === 'ok' && currentWords.gateState !== 'ok') return true
+  if (currentWords.gateState === 'ok' && nextWords.gateState !== 'ok') return false
+  return nextWords.distance < currentWords.distance
 }
 
 function dedupeFindings(items: GateFinding[]): GateFinding[] {
