@@ -318,7 +318,7 @@ DEEPSEEK_API_KEY=... pnpm check:providers
 
 ### 12.1 真实矩阵
 
-测试模型：`deepseek-v4.1-flash`（OpenCode Go 目录返回 1,000,000 上下文 / 384,000 输出；本版按爸爸的配置以 **128,000 输出上限**验证）。入口：
+测试模型：`deepseek-v4.1-flash`（OpenCode Go 目录返回 1,000,000 上下文 / 384,000 输出；本版按项目配置以 **128,000 输出上限**验证）。入口：
 
 ```bash
 OPENCODE_API_KEY=... \
@@ -338,7 +338,7 @@ pnpm check:providers
 
 ### 12.2 真实开书 P1→P2
 
-`pnpm check:onboarding`，参数对齐爸爸的真实开书：
+`pnpm check:onboarding`，参数对齐真实开书场景：
 
 - 悬疑 / 番茄 / 冷硬悬疑 / 严格模式；
 - 600 章、2200–3200 字、7 个作品标签（上限 12）；
