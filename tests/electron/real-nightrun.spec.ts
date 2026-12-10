@@ -4,8 +4,15 @@ import { join } from 'node:path'
 import { _electron as electron, type Page } from 'playwright'
 import { expect, test } from '@playwright/test'
 import type { InkBridge, LlmSaveRequest } from '@inkcube/contract'
+import {
+  deepseekScenarioLabel,
+  deepseekSettings as buildDeepseekSettings,
+  deepseekTestConfig,
+} from './deepseek-settings.js'
 
 const apiKey = process.env['DEEPSEEK_API_KEY']?.trim()
+const config = deepseekTestConfig()
+const scenario = deepseekScenarioLabel(config)
 
 /**
  * 真实 DeepSeek 夜航回归：仅在显式提供 DEEPSEEK_API_KEY 时运行。
@@ -13,33 +20,7 @@ const apiKey = process.env['DEEPSEEK_API_KEY']?.trim()
  */
 test.skip(!apiKey, '未设置 DEEPSEEK_API_KEY，跳过真实夜航回归')
 
-const deepseekSettings: LlmSaveRequest = {
-  provider: 'deepseek',
-  baseUrl: 'https://api.deepseek.com',
-  modelsUrl: '',
-  apiVersion: '2026-10-21',
-  openaiMode: 'chat',
-  opencodeFamily: 'openai',
-  models: { drafter: 'deepseek-flash', reviewer: 'deepseek-flash' },
-  maxTokensField: 'max_tokens',
-  stream: true,
-  thinking: {
-    mode: 'auto',
-    effort: 'low',
-    budgetTokens: null,
-    display: 'summarized',
-  },
-  limits: { drafter: null, reviewer: null },
-  auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
-  headers: {},
-  request: {
-    timeoutMs: 900_000,
-    catalogTimeoutMs: 30_000,
-    maxRetries: 2,
-    retryDelayMs: 800,
-  },
-  modelOverrides: [],
-}
+const deepseekSettings: LlmSaveRequest = buildDeepseekSettings(config)
 
 async function launchApp(userData: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
@@ -113,6 +94,11 @@ test('真实 DeepSeek 夜航：连续 3 章生成与归档', async () => {
     console.warn(
       '[real-nightrun]',
       JSON.stringify({
+        scenario,
+        family: config.family,
+        stream: config.stream,
+        thinking: config.thinkingMode,
+        effort: config.effort,
         completed: result.report.completed,
         skipped: result.report.skipped,
         paused: result.report.paused,
@@ -242,6 +228,11 @@ test('真实 DeepSeek 夜航：中断第 3 章后从未完成章续跑', async (
     console.warn(
       '[real-nightrun-resume]',
       JSON.stringify({
+        scenario,
+        family: config.family,
+        stream: config.stream,
+        thinking: config.thinkingMode,
+        effort: config.effort,
         requested: result.requested,
         interrupted: {
           completed: result.firstReport.completed,

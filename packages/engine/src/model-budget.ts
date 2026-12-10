@@ -111,7 +111,11 @@ export function visibleOutputBudget(input: ModelBudgetInput): number {
       break
   }
 
-  const dynamic = clamp(Math.ceil(visible), 1200, 52_000)
+  const dynamic = clamp(
+    Math.ceil(visible),
+    input.purpose === 'draft' || input.purpose === 'revise' ? 600 : 1200,
+    52_000,
+  )
   // 调用方的 maxTokens 作为下限，避免旧调用点传了更大的值却被新公式压低。
   return Math.max(dynamic, Math.ceil(requested))
 }

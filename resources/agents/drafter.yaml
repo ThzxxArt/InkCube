@@ -4,7 +4,7 @@ title: 执笔
 modelRole: drafter
 brief: briefs/P3.yaml
 allowedTools: [ledger.read, worldbook.read, summary.read, chapter.write]
-temperature: 1.4
+temperature: 1.0
 maxOutputTokens: 256000
 budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 1500000 }
 outputSchema: schemas/agent.json

@@ -36,9 +36,10 @@ describe('workspace service', () => {
     writeFileSync(join(resources, 'agents/broken.yaml'), 'temperature: [', 'utf8')
     const broken = new WorkspaceService(join(base, 'shelf.json'), { resourcesDir: resources })
     try {
+      // 1.4 在 DeepSeek 关闭思考时实测会退化成乱码；执笔温度固定为 1.0。
       expect(service.agentProfile('drafter')).toMatchObject({
         id: 'drafter',
-        temperature: 1.4,
+        temperature: 1.0,
         maxOutputTokens: 256000,
       })
       expect(service.agentProfile('continuity')?.temperature).toBe(0.2)

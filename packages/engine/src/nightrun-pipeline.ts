@@ -344,9 +344,11 @@ export class NightChapterPipeline {
     const currentDraftText =
       input.attempt > 1 ? this.workspace.readChapter(root, chapterNo).text : undefined
     // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
+    // 短章还需额外收紧：1000 字目标给 1600 token，模型很容易写到 1600+ 字，
+    // 之后的“压缩”修复反而没有可压缩空间。正文上限按目标字数的 0.9 倍 token 估算。
     const draftMaxTokens = Math.min(
       input.maxOutputTokens ?? 16_000,
-      Math.max(1000, Math.ceil(wordTarget.max * 0.95)),
+      Math.max(600, Math.ceil(wordTarget.max * 0.9)),
     )
     const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
     const draftRequest = buildRoleRequest(
@@ -380,7 +382,7 @@ export class NightChapterPipeline {
       purpose: 'draft',
       chapterNo,
       modelRole: 'drafter',
-      temperature: 1.4,
+      temperature: 1.0,
       maxTokens: draftMaxTokens,
       budget: { wordTargetMax: plan.wordTarget.max },
       system: draftRequest.system,
@@ -399,19 +401,20 @@ export class NightChapterPipeline {
     let draftWords = inspectWordCount(draft, wordTarget)
     const originalDraft = draft
     // 真实模型会无视“700–1000 字”的提示写到 1200+。P3 字数不达标时
-    // 最多做两轮定向长度修复；第二轮用于吸收“压缩过头/仍然超长”的常见情况。
+    // 最多做三轮定向长度修复；超过目标时收紧 token 上限，避免“修复”继续扩写。
     if (draftWords.gateState !== 'ok') {
-      const repairMaxTokens = Math.min(
-        input.maxOutputTokens ?? 16_000,
-        Math.max(1600, Math.ceil(wordTarget.max * 1.25)),
-      )
       const repairNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
       for (
         let repairRound = 1;
-        repairRound <= 2 && draftWords.gateState !== 'ok';
+        repairRound <= 3 && draftWords.gateState !== 'ok';
         repairRound += 1
       ) {
         const currentWords = draftWords
+        const overTarget = currentWords.chars > wordTarget.max
+        const repairBudget = overTarget
+          ? Math.max(600, Math.ceil(wordTarget.max * 0.85))
+          : Math.max(900, Math.ceil(wordTarget.min * 1.2))
+        const repairMaxTokens = Math.min(input.maxOutputTokens ?? 16_000, repairBudget)
         const repairRequest = buildRoleRequest(
           'drafter',
           {
@@ -434,7 +437,7 @@ export class NightChapterPipeline {
                 kind: 'issues' as const,
                 priority: 0,
                 required: true,
-                content: `只做字数修复，不要重写剧情。当前 ${currentWords.chars} 字；必须输出 ${wordTarget.min}–${wordTarget.max} 字（门控允许 ${currentWords.allowedMin}–${currentWords.allowedMax}）。${
+                content: `只做字数修复，不要重写剧情。当前 ${currentWords.chars} 字；必须输出 ${wordTarget.min}–${wordTarget.max} 字（门控允许 ${currentWords.allowedMin}–${currentWords.allowedMax}）。硬上限：不得超过 ${currentWords.allowedMax} 字，宁可少 50 字，也不要超 1 字。${
                   currentWords.chars > wordTarget.max
                     ? `删除重复解释、无效描写与同义反复，压缩 ${currentWords.chars - wordTarget.max} 字以上。`
                     : `补足场景动作、对话、感官细节与因果衔接，至少补 ${wordTarget.min - currentWords.chars} 字。`

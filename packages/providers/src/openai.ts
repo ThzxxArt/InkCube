@@ -5,6 +5,7 @@ import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
+  useStreamingTransport,
   type BaseProviderOptions,
   type CompletionRequest,
   type CompletionResponse,
@@ -146,7 +147,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   private async completeChat(request: CompletionRequest): Promise<CompletionResponse> {
-    const stream = request.stream === true || request.onDelta !== undefined
+    const stream = useStreamingTransport(request)
     const body: Record<string, unknown> = {
       model: request.model,
       messages: request.messages,
@@ -191,17 +192,20 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const choice = payload.choices?.[0]
     const text = choice?.message?.content ?? ''
+    const reasoning = choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? undefined
     if (!text.trim()) {
       throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', {
         finishReason: choice?.finish_reason ?? null,
-        reasoningChars: (choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? '')
-          .length,
+        reasoningChars: (reasoning ?? '').length,
         usage: payload.usage ? mapChatUsage(payload.usage) : null,
       })
     }
+    // 非流式也回放一次聚合增量，界面不需要区分 transport 就能显示完成内容。
+    if (reasoning) request.onDelta?.({ type: 'reasoning', text: reasoning })
+    request.onDelta?.({ type: 'text', text })
     return {
       text,
-      reasoning: choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? undefined,
+      reasoning,
       finishReason: choice?.finish_reason ?? null,
       usage: payload.usage ? mapChatUsage(payload.usage) : undefined,
     }
@@ -247,7 +251,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   }
 
   private async completeResponses(request: CompletionRequest): Promise<CompletionResponse> {
-    const stream = request.stream === true || request.onDelta !== undefined
+    const stream = useStreamingTransport(request)
     const body: Record<string, unknown> = {
       model: request.model,
       input: request.messages.map((message) => ({
@@ -291,7 +295,10 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     await this.assertOk(response)
     if (stream) return this.readResponsesStream(response, request)
     const payload = (await response.json()) as ResponsesPayload
-    return parseResponsesPayload(payload)
+    const parsed = parseResponsesPayload(payload)
+    if (parsed.reasoning) request.onDelta?.({ type: 'reasoning', text: parsed.reasoning })
+    request.onDelta?.({ type: 'text', text: parsed.text })
+    return parsed
   }
 
   private async readResponsesStream(

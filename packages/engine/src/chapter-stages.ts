@@ -177,7 +177,7 @@ export class ChapterStageService {
             }))
         : []
     const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
-    const maxTokens = Math.min(16_000, Math.max(1200, target.max))
+    const maxTokens = Math.min(16_000, Math.max(600, Math.ceil(target.max * 0.9)))
     const machine =
       review.machine && typeof review.machine === 'object'
         ? (review.machine as Record<string, unknown>)

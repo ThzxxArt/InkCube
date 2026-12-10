@@ -278,6 +278,91 @@ describe('OpenAI-compatible provider', () => {
     expect(body.temperature).toBeUndefined()
   })
 
+  it('显式 stream=false 时即使提供 onDelta 也走非流式，并回放一次聚合增量', async () => {
+    const chatBodies: Array<Record<string, unknown>> = []
+    const chatDeltas: string[] = []
+    const chat = new OpenAICompatibleProvider({
+      apiKey: 'sk',
+      baseUrl: 'https://x/v1',
+      style: 'deepseek',
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return json({
+          choices: [
+            {
+              message: { content: '非流式正文', reasoning_content: '非流式推理' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 },
+        })
+      }) as typeof fetch,
+    })
+    const chatResult = await chat.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+      onDelta: (delta) => chatDeltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(chatResult).toMatchObject({ text: '非流式正文', reasoning: '非流式推理' })
+    expect(chatBodies[0]?.stream).toBe(false)
+    expect(chatBodies[0]?.stream_options).toBeUndefined()
+    expect(chatDeltas).toEqual(['reasoning:非流式推理', 'text:非流式正文'])
+
+    const responsesBodies: Array<Record<string, unknown>> = []
+    const responsesDeltas: string[] = []
+    const responses = new OpenAICompatibleProvider({
+      apiKey: 'sk',
+      baseUrl: 'https://x/v1',
+      mode: 'responses',
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        responsesBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return json({
+          status: 'completed',
+          output: [
+            { type: 'reasoning', summary: [{ type: 'summary_text', text: '推理块' }] },
+            { type: 'message', content: [{ type: 'output_text', text: '响应正文' }] },
+          ],
+          usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+        })
+      }) as typeof fetch,
+    })
+    await responses.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+      onDelta: (delta) => responsesDeltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(responsesBodies[0]?.stream).toBe(false)
+    expect(responsesDeltas).toEqual(['reasoning:推理块', 'text:响应正文'])
+
+    const anthropicBodies: Array<Record<string, unknown>> = []
+    const anthropicDeltas: string[] = []
+    const anthropic = new AnthropicCompatibleProvider({
+      apiKey: 'sk',
+      baseUrl: 'https://x/v1',
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        anthropicBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return json({
+          content: [
+            { type: 'thinking', thinking: ' Anthropic 推理' },
+            { type: 'text', text: 'Anthropic 正文' },
+          ],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 6, output_tokens: 5 },
+        })
+      }) as typeof fetch,
+    })
+    await anthropic.complete({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+      onDelta: (delta) => anthropicDeltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(anthropicBodies[0]?.stream).toBe(false)
+    expect(anthropicDeltas).toEqual(['reasoning: Anthropic 推理', 'text:Anthropic 正文'])
+  })
+
   it('Responses 流式 reasoning_text / output_text / completed', async () => {
     const calls: Call[] = []
     const provider = new OpenAICompatibleProvider({

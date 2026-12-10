@@ -17,7 +17,7 @@ export interface CompletionRequest {
   temperature?: number
   maxTokens?: number
   signal?: AbortSignal
-  /** 使用 SSE；未提供 onDelta 时也会完整聚合后返回 */
+  /** 使用 SSE；显式 false 时即使提供 onDelta 也必须走非流式。 */
   stream?: boolean
   /** 思考/推理控制；auto 表示不发送，交给提供商默认值 */
   thinking?: LlmThinkingSettings
@@ -95,6 +95,16 @@ export interface SseEvent {
 
 export function trimBaseUrl(value: string): string {
   return value.replace(/\/+$/u, '')
+}
+
+/**
+ * 只有显式 stream=false 才保证非流式。
+ * 兼容旧调用：stream 缺省且提供 onDelta 时仍视为流式。
+ */
+export function useStreamingTransport(
+  request: Pick<CompletionRequest, 'stream' | 'onDelta'>,
+): boolean {
+  return request.stream ?? request.onDelta !== undefined
 }
 
 export function modelIds(payload: unknown): string[] {

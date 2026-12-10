@@ -4,21 +4,25 @@ import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
 import type { InkBridge } from '@inkcube/contract'
+import { deepseekScenarioLabel, deepseekSettings, deepseekTestConfig } from './deepseek-settings.js'
 
 const apiKey = process.env['DEEPSEEK_API_KEY']?.trim()
-const testModel = process.env['DEEPSEEK_TEST_MODEL']?.trim() || 'deepseek-flash'
-const testEffort = (process.env['DEEPSEEK_TEST_EFFORT']?.trim() || 'low') as
-  'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-const testMinScore = Number(process.env['DEEPSEEK_TEST_MIN_SCORE'] ?? 90)
-const testAutoRevise = process.env['DEEPSEEK_TEST_AUTO_REVISE'] !== '0'
+const config = deepseekTestConfig()
+const settings = deepseekSettings(config)
+const testModel = config.model
+const testEffort = config.effort
+const testMinScore = config.minScore
+const testAutoRevise = config.autoRevise
+const scenario = deepseekScenarioLabel(config)
 
 /**
  * 真实 DeepSeek 回归：仅在显式提供 DEEPSEEK_API_KEY 时运行。
  * 密钥只进入主进程环境变量，不写入项目、llm.json、轨迹或测试输出。
+ * 可用 DEEPSEEK_TEST_FAMILY / _STREAM / _THINKING / _EFFORT 覆盖接口族与思考场景。
  */
 test.skip(!apiKey, '未设置 DEEPSEEK_API_KEY，跳过真实模型回归')
 
-test('真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成', async () => {
+test(`真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成（${scenario}）`, async () => {
   test.setTimeout(15 * 60_000)
   const userData = mkdtempSync(join(tmpdir(), 'inkcube-deepseek-'))
   const rootPath = join(userData, 'book')
@@ -42,7 +46,7 @@ test('真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成', async () =
     const page = await app.firstWindow({ timeout: 60_000 })
     await page.waitForSelector('.app-shell')
     const result = await page.evaluate(
-      async ({ projectRoot, model, effort, minScore, autoRevise }) => {
+      async ({ projectRoot, minScore, autoRevise, llmSettings }) => {
         const ink = (globalThis as unknown as { ink: InkBridge }).ink
         const project = await ink.project.create({
           title: '真实模型回归',
@@ -56,33 +60,7 @@ test('真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成', async () =
           rootPath: projectRoot,
         })
         await ink.project.confirmStyle(project.id)
-        await ink.llm.save({
-          provider: 'deepseek',
-          baseUrl: 'https://api.deepseek.com',
-          modelsUrl: '',
-          apiVersion: '2026-10-21',
-          openaiMode: 'chat',
-          opencodeFamily: 'openai',
-          models: { drafter: model, reviewer: model },
-          maxTokensField: 'max_tokens',
-          stream: true,
-          thinking: {
-            mode: 'auto',
-            effort,
-            budgetTokens: null,
-            display: 'summarized',
-          },
-          limits: { drafter: null, reviewer: null },
-          auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
-          headers: {},
-          request: {
-            timeoutMs: 900_000,
-            catalogTimeoutMs: 30_000,
-            maxRetries: 2,
-            retryDelayMs: 800,
-          },
-          modelOverrides: [],
-        })
+        await ink.llm.save(llmSettings)
         const llmTest = await ink.llm.test()
         const stages: Array<{ stage: string; status: string; message?: string; attempt?: number }> =
           []
@@ -114,16 +92,19 @@ test('真实 DeepSeek：目录/补全/流式 + P0–P9 单章生成', async () =
       },
       {
         projectRoot: rootPath,
-        model: testModel,
-        effort: testEffort,
         minScore: testMinScore,
         autoRevise: testAutoRevise,
+        llmSettings: settings,
       },
     )
 
     console.warn(
       '[real-deepseek]',
       JSON.stringify({
+        scenario,
+        family: config.family,
+        stream: config.stream,
+        thinking: config.thinkingMode,
         model: testModel,
         effort: testEffort,
         minScore: testMinScore,

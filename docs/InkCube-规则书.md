@@ -262,6 +262,7 @@ digest: 'sha256:...'
 - **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；场景数 ≥ 2；单段 ≤ 260 字。
 - **判定**：`machine`（口径见 §11.1）。
 - **不通过示例**：目标 2600–3400，实数 1820（差 780 > 170 容差）。
+- **0.1.41 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；超长时最多 3 轮“只做字数修复”的定向调用，修复输出必须落在门控允许区间内。真实模型仍超长时按本门控阻断，不静默截断正文。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-W-14`）。
 - **豁免**：不可豁免（字数即商业约束）；夜航可配"补齐"策略而非豁免。
 
@@ -996,7 +997,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.40 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.40 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
+> **0.1.41 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.41 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 

@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-10（0.1.40 锁文件复核） |
+| 版本核对日 | 2026-12-10（0.1.41 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.40 锁文件）
+## 2. 技术选型与版本矩阵（0.1.41 锁文件）
 
-> 下表只列 **0.1.40 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.41 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -90,12 +90,12 @@
   - `config/models.yaml` 声明"能力表"（context、maxOutput、supportsTools、supportsJson、supportsThinking、pricePerMTokIn/Out、cacheHitPrice）；
   - 设置页“刷新模型目录 / 测试连接”会做 `GET /models`（若可用）+ 一次极短补全探测，写入 `<userData>/model-capabilities.json`；
   - 启动只读取已保存快照与本地 `models.yaml`，不会自动发起探测；任务书与预算按快照/配置裁剪。
-- 温度默认值按任务类型（创作 1.3–1.5 / 结构化提取 0.0–0.3 / 数据分析 1.0），以 `agents/*.yaml` 显式声明。
+- 温度默认值按任务类型（创作 0.8–1.0 / 结构化提取 0.0–0.3 / 数据分析 1.0），以 `agents/*.yaml` 显式声明。0.1.41 真实 DeepSeek 回归发现：关闭思考时使用 1.4 会让 `deepseek-flash` 在长文尾部退化成乱码并超写，因此执笔温度固定为 **1.0**；需要更高随机性时必须在真实模型上重新验证。
 - KV Cache 友好：任务书采用**稳定前缀 + 可变后缀**（system → 书级蓝图 → 风格包 → 卷纲 → 近 5 章摘要 → 本章任务），前缀按 hash 复用，命中率进成本账本。
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.40 实现）
+## 3. 进程与运行时拓扑（0.1.41 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -186,7 +186,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.40 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.41 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -279,7 +279,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.40 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
+> **0.1.41 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -321,7 +321,7 @@ trust:
   checksum: 'sha256:...'
 ```
 
-> 示例里的 `$project` 在 0.1.40 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
+> 示例里的 `$project` 在 0.1.41 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
 
 ### 5.3 生命周期与故障策略
 
@@ -334,7 +334,7 @@ trust:
 | reload | 手动重载 / 开发模式文件监听 | 局部重载；连续 3 次失败降级为"禁用并告警" |
 | unload | 发送 `dispose`，逆序执行 disposer；runtime 超时/失败时按 `pluginId` 兜底清理注册表 | 超时 5s 强杀子进程并清理插件行与 UI 贡献点 |
 
-**当前监护边界**：0.1.40 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
+**当前监护边界**：0.1.41 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
 
 ### 5.4 插件市场（Registry）
 
@@ -390,6 +390,8 @@ interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'
 ```
 
 **不变量**：未携带 `tools` 时 `reasoning_content` 只进轨迹、不回灌 messages；携带 `tools` 时必须完整回灌，否则 DeepSeek 会返回 400。每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
+
+**Transport 语义（0.1.41）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
 
 ### 6.2 `ctx.tools` — 工具注册表
 
@@ -523,6 +525,23 @@ buildRoleRequest(role, input, options) => {
 - 修订（P5）必须携带当前章正文，不允许只带 issue 让模型凭空重写；
 - P4 评审在调用模型前先计算机检分，作为只读事实块交给评审官。
 
+### 6.7 Headless CLI（0.1.41）
+
+`apps/cli` 复用与桌面相同的 `WorkspaceService`、`NightChapterPipeline`、门控、成本与轨迹，不另写一套“简化生成”逻辑：
+
+```bash
+inkcube init ./book --title 雾港档案 --genre 悬疑 --style cold-suspense
+inkcube generate ./book --provider deepseek --model deepseek-flash \
+  --stream --thinking on --effort max --chapters 3 --max-revise-rounds 3
+```
+
+- `init`：创建项目目录、SQLite、规则包绑定，并写入 G-A 风格确认；`--strict` 透传 PG-14。
+- `generate`：默认从第一个未完成章开始，`--chapters N` 连续生成；`--max-revise-rounds 0–5` 控制自动修订；`--stream` 切换 SSE；`--thinking auto|off|on|adaptive` 与 `--effort` 控制推理。
+- Provider：`deepseek`（Chat/Responses）、`openai`（Chat/Responses）、`anthropic`（Messages）；Base URL、认证方式、上下文与最大输出可显式覆盖，默认 DeepSeek 为 1,048,576 / 393,216。
+- 安全：CLI **不接受** `--api-key` 明文，只从 `INKCUBE_LLM_API_KEY`、`DEEPSEEK_API_KEY`（仅 DeepSeek provider）或 `--api-key-env` 指定的环境变量读取；不写入项目、`llm.json`、轨迹或输出。
+- 成本与审计：每次模型调用写 `run` / `run_event` / `cost_ledger`；预算耗尽、G-B/G-C 未确认与门控失败都按桌面同语义停止，不降级归档。
+- 退出码：全部请求章归档为 `0`；挂起/跳过/门控失败为 `1`，JSON 输出含每章分数、字数、成本、阻断码与 `stopReason` 可行动原因。
+
 ---
 
 ## 7. 多智能体运行时
@@ -535,7 +554,7 @@ buildRoleRequest(role, input, options) => {
   modelRole: drafter
   brief: briefs/P3.yaml
   allowedTools: ['ledger.read', 'worldbook.read', 'summary.read', 'chapter.write']
-  temperature: 1.4
+  temperature: 1.0
   maxOutputTokens: 256000
   budget: { maxCallsPerChapter: 10, maxTokensPerChapter: 1500000 }
   outputSchema: schemas/agent.json
@@ -997,7 +1016,7 @@ type Scope =
 
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
-- **0.1.40 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
+- **0.1.41 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
 - **0.1.31 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。
@@ -1080,6 +1099,8 @@ type Scope =
 | 规则包编译与反例集 | vitest + 真实文本 | 67 码逐条命中、正例零 blocking 误杀 | 新增规则必须附反例 |
 | 服务契约 | vitest（内存 store + mock llm） | 每个 Service 方法至少 1 正 2 负 | CI 必过 |
 | 流水线全流程（headless） | vitest 集成 | 建项目 → P0…P9 → 归档/导出，零 UI | CI 必过 |
+| Headless CLI 生成 | vitest + 本地兼容模型 HTTP | `init` → 非流式/流式 `generate` → 归档、成本、轨迹落库 | CI 必过 |
+| Provider 场景矩阵 | 真实 Key + `check:providers` | 3 接口族 × 流式/非流式 × off/low/high/max + 384K 上限 | 发布前手工（付费 Key） |
 | 崩溃/事务 | journal 恢复夹具 | complete / untouched / partial 分类与备份恢复 | CI 必过（故障注入 200 次为 NFR 目标） |
 | 插件契约 | `check:contract` + `check:plugins` | 官方 20 个示例插件全部可装载/卸载无残留 | CI 必过 |
 | UI 组件 | Vitest 组件/纯函数测试 + Playwright 视觉快照 | 五区关键组件与交互 | CI |

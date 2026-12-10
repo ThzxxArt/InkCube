@@ -71,6 +71,9 @@ importers:
       '@inkcube/export':
         specifier: workspace:*
         version: link:../../packages/export
+      '@inkcube/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       '@inkcube/rules':
         specifier: workspace:*
         version: link:../../packages/rules

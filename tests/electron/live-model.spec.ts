@@ -377,3 +377,138 @@ test('真实 IPC 主链：本地兼容模型完成 P0–P9 生成归档', async 
     }
   }
 })
+
+test('真实 IPC 主链：非流式设置不会被 onDelta 静默改成 SSE', async () => {
+  const streams: boolean[] = []
+  const server = createServer((request, response) => {
+    if (request.method !== 'POST') {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      const payload = JSON.parse(body) as ChatPayload & { stream?: boolean }
+      streams.push(payload.stream === true)
+      const system = payload.messages?.find((message) => message.role === 'system')?.content ?? ''
+      const content = replyFor(system)
+      if (payload.stream === true) {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 } })}\n\n`,
+        )
+        response.end('data: [DONE]\n\n')
+        return
+      }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          choices: [{ message: { content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 },
+        }),
+      )
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const userData = mkdtempSync(join(tmpdir(), 'inkcube-live-nonstream-'))
+  const rootPath = join(userData, 'book')
+  const app = await electron.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-gpu-compositing',
+      '--disable-dev-shm-usage',
+      `--user-data-dir=${userData}`,
+      join(process.cwd(), 'tests/electron/wrapper'),
+    ],
+    chromiumSandbox: false,
+    env: {
+      ...process.env,
+      INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+    },
+  })
+  try {
+    const page = await app.firstWindow({ timeout: 60_000 })
+    await page.waitForSelector('.app-shell')
+    const result = await page.evaluate(
+      async ({ baseUrl, projectRoot }) => {
+        const ink = (
+          globalThis as unknown as {
+            ink: {
+              project: {
+                create(input: unknown): Promise<{ id: string }>
+                confirmStyle(id: string): Promise<unknown>
+              }
+              llm: { save(request: unknown): Promise<unknown> }
+              chapter: {
+                generate(
+                  projectId: string,
+                  chapterNo: number,
+                  request: unknown,
+                ): Promise<{ archived: boolean; score: number }>
+              }
+              pipeline: { status(projectId: string, chapterNo: number): Promise<{ stage: string }> }
+              cost: { summary(projectId: string): Promise<{ projectCents: number }> }
+            }
+          }
+        ).ink
+        const project = await ink.project.create({
+          title: '非流式主链',
+          genre: '悬疑',
+          platform: 'fanqie',
+          stylePack: 'cold-suspense',
+          totalChapters: 3,
+          wordsMin: 100,
+          wordsMax: 1000,
+          budgetCents: 1000,
+          rootPath: projectRoot,
+        })
+        await ink.project.confirmStyle(project.id)
+        await ink.llm.save({
+          provider: 'openai',
+          baseUrl,
+          apiVersion: '2026-10-21',
+          openaiMode: 'chat',
+          opencodeFamily: 'openai',
+          models: { drafter: 'fake-model', reviewer: 'fake-model' },
+          maxTokensField: 'max_tokens',
+          stream: false,
+          thinking: {
+            mode: 'off',
+            effort: 'none',
+            budgetTokens: null,
+            display: 'summarized',
+          },
+          limits: { drafter: null, reviewer: null },
+          apiKey: 'sk-local-fake-12345678',
+        })
+        const report = await ink.chapter.generate(project.id, 1, {
+          minScore: 90,
+          autoRevise: false,
+        })
+        return {
+          report,
+          status: await ink.pipeline.status(project.id, 1),
+          cost: await ink.cost.summary(project.id),
+        }
+      },
+      { baseUrl: `http://127.0.0.1:${port}/v1`, projectRoot: rootPath },
+    )
+    expect(result.report.archived).toBe(true)
+    expect(result.status.stage).toBe('done')
+    expect(result.cost.projectCents).toBeGreaterThan(0)
+    expect(streams.length).toBeGreaterThanOrEqual(5)
+    expect(streams.every((value) => value === false)).toBe(true)
+  } finally {
+    try {
+      await app.close()
+    } finally {
+      server.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  }
+})

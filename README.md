@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-759%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.28%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.40-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-767%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.29%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.41-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.40**：核心流水线正确性修复——P4 评审标出的 blocking issue 现在会真正阻断晋级与归档，不能“121 分但角色知识边界越界还归档”；自动修订复用首次章卡，不再每轮重生成 P2。真实 DeepSeek `deepseek-flash` / 1M 上下文 / 384K 输出 / max 推理强度下完成 3 轮自动修订收敛并归档。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.41**：核心链路可验证性——新增 headless CLI `init` / `generate`，无 UI 跑完整 P0–P9（单章/多章、流式/非流式、思考开关与 low/high/max effort、DeepSeek/OpenAI/Anthropic 接口族）；修复“非流式设置在提供进度回调时被静默改成 SSE”的 Provider 语义 bug；真实 DeepSeek 实测把执笔温度从 1.4 降到 1.0，消除关闭思考时的尾部乱码与超写。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -116,6 +116,8 @@
 - **项目切换不串书**：顶栏切换器保留当前区块并重载新项目数据；详情、质量、轨迹请求带令牌，旧响应不会覆盖新项目；稿件台切书前先把草稿写回原书。
 - **跨项目日预算**：每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核。
 - **协作式中止**：单章生成第一次点中止只登记请求，当前 P 阶段完成并落盘后在阶段边界停下；再次点击才强制中止。P9 归档一旦开始会完成，避免半归档。
+- **Headless 生成**：`inkcube generate` 复用同一套 `NightChapterPipeline` 与门控，无 UI 跑 P0–P9；成本、轨迹、账本与归档结果仍写入同一项目，适合 CI、批量脚本与真实模型回归。
+- **Provider transport 语义**：显式 `stream:false` 时即使提供进度回调也保持非流式，完成后回放一次聚合增量；只有显式 `stream:true` 或未指定 transport 的旧调用才走 SSE。
 
 ## 界面一览
 
@@ -234,7 +236,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.40 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.41 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -293,6 +295,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 
 - 模型清单来自实时 `GET /models`，解析上下文、输出上限、价格与 reasoning effort；缺失能力才回退本地模型表。价格统一为人民币元/百万 tokens：DeepSeek 使用官方高峰价（闲时减半），Provider 目录美元价按 1 USD = 7.2 CNY 折算。
 - 执笔/评审模型可分别覆盖上下文长度与最大输出 token；覆盖值用于任务书装配、请求上限与轨迹回放。
+- `stream` 是严格契约：显式非流式不会因为进度回调改走 SSE；非流式完成后回放一次聚合增量。执笔温度固定 1.0，避免 DeepSeek 关闭思考时的高温退化。
 - 设置页“测试连接”会真实读取 `/models`，并各发一次最小非流式/流式补全。
 - API Key 优先写系统钥匙串（safeStorage）；safeStorage 不可用时回退进程内存、不落盘，也支持 `INKCUBE_LLM_API_KEY` / `DEEPSEEK_API_KEY` 环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
 
@@ -325,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（759 个 / 87 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（767 个 / 88 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -336,13 +339,16 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm check:schema` | 内存 SQLite 执行迁移，校验 26 表 / 5 索引 |
 | `pnpm check:contract` | 插件清单 / 内置市场目录 / 资源契约 |
 | `pnpm check:plugins` | 正式插件 / 开发示例 / 市场示例包校验 |
+| `pnpm check:providers` | 真实 Provider 场景矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 384K 输出上限（需真实 Key，默认不进 CI） |
 | `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:sign` / `plugin:release` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / ed25519 清单签名 / 生成 GitHub Release 资产 / `.inkpkg` 打包 |
 | `pnpm check:scale` | 600 章夹具性能基准 |
-| `pnpm cli --help` | Headless CLI：lint / count / schema / export / import / report / bundle / restore / submission |
+| `pnpm cli --help` | Headless CLI：init / generate / lint / count / schema / export / import / report / bundle / restore / submission |
 
 ### Headless CLI
 
 ```bash
+pnpm cli init ./my-book --title 雾港档案 --genre 悬疑 --style cold-suspense
+pnpm cli generate ./my-book --provider deepseek --model deepseek-flash --stream --thinking on --effort max
 pnpm cli lint chapters/chapter-001.md
 pnpm cli count chapters/chapter-001.md
 pnpm cli export ./my-book -o book.epub
@@ -350,6 +356,13 @@ pnpm cli report ./my-book -o report.md
 pnpm cli bundle ./my-book -o book.inkproject
 pnpm cli restore book.inkproject -o ./restored-book
 pnpm cli submission ./my-book -o submission.zip --synopsis synopsis.txt --tags 悬疑,群像,民俗
+```
+
+`generate` 默认从第一个未完成章开始，支持 `--chapters N` 连续生成、`--max-revise-rounds 0–5` 自动修订、`--stream` 切换 SSE、`--thinking auto|off|on|adaptive` 与 `--effort low|high|max`；密钥只从 `DEEPSEEK_API_KEY` / `INKCUBE_LLM_API_KEY` 或 `--api-key-env` 指定变量读取，不接受命令行明文。真实矩阵：
+
+```bash
+DEEPSEEK_API_KEY=... pnpm check:providers
+DEEPSEEK_API_KEY=... pnpm check:providers -- --json
 ```
 
 ---
@@ -392,20 +405,30 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **759 个测试 / 87 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.28%** / 分支 **89.39%** / 函数 **97.30%** / 行 **96.54%** |
+| Vitest | **767 个测试 / 88 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.29%** / 分支 **89.41%** / 函数 **97.30%** / 行 **96.54%** |
 | Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
-| Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
+| Electron | **5 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.40 P4 评审阻断与章卡稳定（2026-12-10）：**
+真实模型回归（付费 Key 只在进程环境变量）：
 
-- **P4 blocker 门控**：评审 `blocking` issue 逐项转成 PG-07 blocking finding，保留规则码/消息/锚点；P4、P8、P9 都复评，不能带 blocker 归档。
-- **评审详情同步**：`reviewDetail.pass` 与 `blockingReasons` 反映未被 `machineOverrides` 复核的 blocker。
-- **自动修订固定章卡**：优先复用已有 `plans/chNNN.chapter.yaml`，不再每轮重生成 P2，避免节拍/钩子/字数目标漂移。
-- **真实模型回归**：真实 DeepSeek max 推理强度 + 自动修订用同一张章卡从 117 分收敛到 121 分并归档。
+```bash
+DEEPSEEK_API_KEY=... pnpm check:providers
+DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
+  --config playwright.electron.config.ts tests/electron/real-deepseek.spec.ts
+# 可选：DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
+```
+
+**v0.1.41 Headless 生成与 Provider 全场景（2026-12-10）：**
+
+- **Headless CLI**：`inkcube init` 创建项目并确认 G-A；`inkcube generate` 无 UI 跑 P0–P9，支持单章/多章、自动修订、流式/非流式、思考 auto/off/on/adaptive、low/high/max effort 与 DeepSeek/OpenAI/Anthropic 接口族。
+- **非流式语义修复**：显式 `stream:false` 时即使提供进度回调也保持非流式；完成后回放一次聚合正文增量，不再“设置非流式、实际偷偷走 SSE”。
+- **执笔温度**：真实 DeepSeek 关闭思考时 1.4 会退化成尾部乱码并超写；执笔温度降到 1.0，同一请求恢复连贯。
+- **短章预算**：正文/修订预算不再强制 1200 token 下限，长度修复最多 3 轮，并要求不得超过门控上限。
+- **真实矩阵**：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 384K 输出上限共 27 个场景全部通过；真实 P0–P9 在 Chat 流式 max、Chat 非流式 high、Responses 流式 max、Anthropic Messages 流式 max 下完成归档。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -439,7 +462,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.40** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.41** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek 项目完成端到端验证；M3/M4 持续演进中。
 
 ---
 

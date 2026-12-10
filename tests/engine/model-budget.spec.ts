@@ -156,6 +156,25 @@ describe('动态模型输出预算', () => {
     expect(cappedByOne.reasoningTokens).toBe(0)
   })
 
+  it('短章正文预算可低于 1200，不再诱导模型超写', () => {
+    const shortDraft = computeModelBudget({
+      purpose: 'draft',
+      wordTargetMax: 1000,
+      requestedTokens: 900,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(shortDraft.visibleTokens).toBe(1050)
+    expect(shortDraft.totalTokens).toBe(1050)
+    const shortPlan = computeModelBudget({
+      purpose: 'plan',
+      wordTargetMax: 1000,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(shortPlan.totalTokens).toBe(1200)
+  })
+
   it('调用方预算作为下限，Agent/模型上限只做天花板', () => {
     const requested = computeModelBudget({
       purpose: 'plan',

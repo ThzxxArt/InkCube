@@ -259,3 +259,57 @@ DeepSeek 的真实模型对象形如：
 - `llm.status.configured` 为 true；
 - 单章生成、夜航、开书蓝图均可直接调用本地端点；
 - 旧 Key 保留在钥匙串，切回 Bearer / api-key 时仍可用。
+
+## 11. v0.1.41 全场景矩阵与温度修复（2026-12-10）
+
+### 11.1 真实矩阵
+
+测试模型：`deepseek-flash`（1,048,576 上下文 / 393,216 最大输出）；测试端点：`https://api.deepseek.com` 与 `https://api.deepseek.com/anthropic`。入口：
+
+```bash
+DEEPSEEK_API_KEY=... pnpm check:providers
+```
+
+矩阵覆盖 3 个接口族（DeepSeek Chat / DeepSeek Responses / Anthropic Messages）× 流式/非流式 × 思考关闭 / 开启（low、high、max）+ 每族一次 `max_tokens = 393216`，共 **27 个场景全部通过**：
+
+- 非流式请求在提供 `onDelta` 时仍发送 `stream:false`，只回放 1 次聚合正文增量；
+- 流式请求真实收到 `reasoning` / `text` 增量；
+- 思考关闭时 `reasoning` 与 `reasoningTokens` 均为 0；
+- 思考开启时 low/high/max 均可返回正文；短提示下模型可能主动不思考（`reasoningTokens=0`），不能把“没有 reasoning”误判为协议失败；
+- 384K `max_tokens` 被三个接口族接受。
+
+### 11.2 真实 P0–P9 场景
+
+通过 `inkcube init` + `inkcube generate`（与桌面同一 `NightChapterPipeline`）实测：
+
+| 接口族 | transport | thinking | 门槛 | 结果 |
+| --- | --- | --- | --- | --- |
+| DeepSeek Chat | 流式 | max | 120 | 第 1 章 123 分（2 次尝试）、第 2 章 122 分（3 次尝试）归档 |
+| DeepSeek Chat | 非流式 | off | 120 | 119.5 分，P4 阻断（差 0.5） |
+| DeepSeek Chat | 流式 | low | 120 | 110 分，P4 阻断 |
+| DeepSeek Chat | 流式 | high | 120 | 118 分，P4 阻断 |
+| DeepSeek Chat | 非流式 | high | 110 | 112.5 分归档 |
+| DeepSeek Responses | 流式 | max | 110 | 115 分归档 |
+| Anthropic Messages | 流式 | max | 110 | 116 分归档 |
+
+桌面 Electron 真实主链（同一 `createNightModel` / 门控 / 归档事务）：`chat / stream / on / max`，门槛 110 时 111.5 分归档（2 次尝试，约 14.5 分钟，1,048,576 上下文 / 393,216 输出）；同一配置门槛 120 时 113.5 分被 PG-07 阻断并保留草稿。CLI 与桌面使用同一套预算、成本、轨迹与归档语义。
+
+结论：**协议层全场景可用；质量门槛仍按真实评分裁决**。`deepseek-flash` 在 low/high 推理强度下可能达不到 120，这不是 transport 失败；夜航/CLI 会保留草稿并给出分数与阻断码，不会降级归档。
+
+### 11.3 执笔温度 1.4 → 1.0
+
+同一请求、同一模型、关闭思考，只改 temperature：
+
+| temperature | finishReason | 字数 | 结果 |
+| ---: | --- | ---: | --- |
+| 1.4 | length | 1352 | 尾部退化成连续乱码，且超写 |
+| 1.0 | stop | 848 | 连贯，章末钩子完整 |
+| 0.8 | stop | 1001 | 连贯，结构完整 |
+
+因此 `resources/agents/drafter.yaml` 与夜航默认执笔温度改为 **1.0**；这是真实模型质量修复，不改变门控阈值。关闭思考时 Provider 仍会发送 temperature，开启思考时按各 Provider 规则省略。
+
+### 11.4 边界
+
+- 以上只代表 `deepseek-flash` 在实测日的行为；不同章节、题材与推理强度会有评分波动。
+- `pnpm check:providers` 需要真实付费 Key，默认不进入 CI；无 Key 时返回退出码 2 并提示跳过。
+- 密钥只进入进程环境变量，不写入仓库、项目、`llm.json`、轨迹、测试输出或矩阵报告。

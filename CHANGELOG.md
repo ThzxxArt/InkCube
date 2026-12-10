@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.41] - 2026-12-10
+
+### Added
+
+- **Headless CLI 生成**：新增 `inkcube init` 与 `inkcube generate`，复用桌面同一套 `WorkspaceService` / `NightChapterPipeline` / 门控 / 成本 / 轨迹，无 UI 跑完整 P0–P9。支持单章/多章、`--max-revise-rounds 0–5` 自动修订、流式/非流式、`--thinking auto|off|on|adaptive`、`--effort low|high|max`，以及 DeepSeek Chat/Responses、OpenAI Chat/Responses、Anthropic Messages。
+- **Provider 场景矩阵**：新增 `pnpm check:providers`，覆盖 3 接口族 × 流式/非流式 × 思考 off/low/high/max + 384K 输出上限共 27 个真实场景；需要付费 Key，默认不进入 CI。
+- **真实模型回归参数化**：`DEEPSEEK_TEST_FAMILY` / `_STREAM` / `_THINKING` / `_EFFORT` / `_REVIEWER_MODEL` / `_MAX_REVISE_ROUNDS` 可覆盖接口族、transport、思考与自动修订轮数。
+- **非流式 Electron 回归**：本地兼容模型新增“非流式设置不会被 onDelta 静默改成 SSE”用例。
+
+### Fixed
+
+- **非流式被静默改成 SSE**：Provider 原先用 `request.stream === true || request.onDelta !== undefined` 判断 transport，桌面设置非流式时仍会因进度回调走 SSE。现在显式 `stream:false` 一律非流式，并在完成后回放一次聚合 reasoning/text 增量；只有 `stream:true` 或旧调用未指定 transport 且提供 `onDelta` 时才走 SSE。
+- **执笔温度退化**：真实验证发现 `deepseek-flash` 关闭思考时 temperature 1.4 会在长文尾部退化成连续乱码并超写；执笔温度改为 **1.0**，同一请求恢复连贯（1.0：848 字 stop；0.8：1001 字 stop）。
+- **短章输出预算**：正文/修订预算不再强制 1200 token 下限；超长修复最多 3 轮，修复输出必须落在门控允许区间，仍超长则按 PG-03 阻断，不静默截断。
+
+### Tests
+
+- 测试基线：**767 个 Vitest / 88 文件**；覆盖率语句 95.29% / 分支 89.41% / 函数 97.30% / 行 96.54%；Chromium E2E **71 个**；真实 Electron **5 个 + 3 个真实模型 opt-in**。
+- 真实 DeepSeek `deepseek-flash`（1,048,576 上下文 / 393,216 输出）矩阵：**27/27 通过**。
+- 真实 P0–P9：Chat 流式 max 123 / 122 分归档；Chat 非流式 high（门槛 110）112.5 分归档；Responses 流式 max（门槛 110）115 分归档；Anthropic Messages 流式 max（门槛 110）116 分归档；桌面 Electron 流式 max（门槛 110）111.5 分归档；Chat 非流式 off 119.5、流式 low 110、流式 high 118 被 120 门槛阻断，均保留草稿与阻断码。
+
 ## [0.1.40] - 2026-12-10
 
 ### Added
@@ -1175,7 +1196,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.40...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.41...HEAD
+[0.1.41]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.41
 [0.1.40]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.40
 [0.1.39]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.39
 [0.1.38]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.38

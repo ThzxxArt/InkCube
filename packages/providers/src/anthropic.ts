@@ -5,6 +5,7 @@ import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
+  useStreamingTransport,
   type BaseProviderOptions,
   type ChatMessage,
   type CompletionRequest,
@@ -136,7 +137,7 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       .filter((message) => message.role !== 'system')
       .map((message: ChatMessage) => ({ role: message.role, content: message.content }))
     const budget = thinkingBudget(request.thinking)
-    const stream = request.stream === true || request.onDelta !== undefined
+    const stream = useStreamingTransport(request)
     const body: Record<string, unknown> = {
       model: request.model,
       max_tokens: Math.max(request.maxTokens ?? 4096, budget ? budget + 1024 : 0),
@@ -179,13 +180,16 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const payload = (await response.json()) as AnthropicPayload
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const text = textFromContent(payload.content)
+    const reasoning = reasoningFromContent(payload.content)
     const usage = anthropicUsage(payload.usage)
     if (!text.trim()) {
       throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', { usage: usage ?? null })
     }
+    if (reasoning) request.onDelta?.({ type: 'reasoning', text: reasoning })
+    request.onDelta?.({ type: 'text', text })
     return {
       text,
-      reasoning: reasoningFromContent(payload.content),
+      reasoning,
       finishReason: payload.stop_reason ?? null,
       usage,
     }

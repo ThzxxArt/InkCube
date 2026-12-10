@@ -1,6 +1,6 @@
 # 第三方插件开发、打包与 GitHub 发布
 
-> 适用版本：InkCube `0.1.40` ｜ 插件 API：`inkcube/v1` ｜ 市场协议：`inkcube/plugin-release@1`
+> 适用版本：InkCube `0.1.41` ｜ 插件 API：`inkcube/v1` ｜ 市场协议：`inkcube/plugin-release@1`
 
 本文是第三方插件作者的完整手册：从本地开发、校验、签名、打包，到用 GitHub topic `inkcube-plugin` 发布、被发现、安装、升级与卸载。
 
@@ -106,7 +106,7 @@ GitHub / 自定义索引不可达、超时、返回结构错误，或 GitHub top
 
 - Node.js **≥ 24.9**
 - pnpm **≥ 11**
-- InkCube **≥ 0.1.40**（使用 0.1.40 SDK 新能力时，宿主版本必须满足插件 `engines.inkcube`）
+- InkCube **≥ 0.1.41**（使用 0.1.41 SDK 新能力时，宿主版本必须满足插件 `engines.inkcube`）
 
 ### 2.2 推荐目录
 
@@ -186,7 +186,7 @@ repository: 'https://github.com/example/inkcube-plugin-dialogue'
 author: { name: 林深, url: 'https://github.com/example' }
 license: MIT
 engines:
-  inkcube: '>=0.1.40 <2.0.0'
+  inkcube: '>=0.1.41 <2.0.0'
   node: '>=24.9.0'
 entry:
   host: ./src/index.ts
@@ -372,7 +372,7 @@ export default definePlugin({
 - 不得注册同名 blocking 门控绕过审查；
 - 日志不得输出正文片段超过 200 字。
 
-### 4.4 SDK 运行时契约（0.1.40+）
+### 4.4 SDK 运行时契约（0.1.41+）
 
 - `definePlugin` / `defineTool` / `defineAgent` / `defineGate` / `defineStage` / `defineUi` 会在模块加载时校验字段；非法定义直接抛错，不会进入 `apply`。
 - 入口 `definePlugin` 的 `id` / `name` / `version` 必须与 `plugin.yaml` 一致；不一致时沙箱与非沙箱装载都会拒绝。
@@ -522,7 +522,7 @@ pnpm plugin:pack /path/to/my-plugin /tmp/my-plugin.inkpkg --strict
   "kinds": ["gate"],
   "permissions": {},
   "license": "MIT",
-  "engines": { "inkcube": ">=0.1.40 <2.0.0", "node": ">=24.9.0" },
+  "engines": { "inkcube": ">=0.1.41 <2.0.0", "node": ">=24.9.0" },
   "category": "写作辅助",
   "tags": ["对话", "节奏"],
   "homepage": "https://github.com/alice/inkcube-plugin-dialogue",
@@ -614,7 +614,7 @@ jobs:
         with:
           repository: ThzxxArt/InkCube
           path: .inkcube
-          ref: v0.1.40
+          ref: v0.1.41
 
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -729,7 +729,7 @@ jobs:
       "kinds": ["gate"],
       "permissions": {},
       "license": "MIT",
-      "engines": { "inkcube": ">=0.1.40 <2.0.0", "node": ">=24.9.0" },
+      "engines": { "inkcube": ">=0.1.41 <2.0.0", "node": ">=24.9.0" },
       "checksum": "sha256:<整个 .inkpkg>",
       "downloadUrl": "https://example.com/packages/ink-plugin-dialogue-rhythm-0.1.0.inkpkg",
       "repository": "https://github.com/alice/inkcube-plugin-dialogue",
@@ -834,5 +834,5 @@ jobs:
 - 插件 API：`inkcube/v1`
 - 市场元数据：`inkcube/plugin-release@1`
 - 内置 JSON 索引：`inkcube/registry@1`（可选）
-- InkCube `0.1.40` 不改变 `.inkproject`、规则包 `1.0.0`、数据库 schema v2。
+- InkCube `0.1.41` 不改变 `.inkproject`、规则包 `1.0.0`、数据库 schema v2。
 - 旧 `https://plugins.inkcube.app/index/v1.json` 设置会自动迁移；不需要手动清空配置。

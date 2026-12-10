@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { RULEPACK_VERSION } from '@inkcube/contract'
+import { GENRES, PLATFORMS, RULEPACK_VERSION, STYLE_PACKS } from '@inkcube/contract'
+import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { readProjectExport } from '@inkcube/engine'
 import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
@@ -12,6 +13,8 @@ import { splitManuscript, WorkspaceService } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
+import { defaultPrice, generateHeadless, initHeadlessProject } from './headless.js'
+import type { HeadlessAuth, HeadlessProviderId } from './headless.js'
 
 function appVersion(): string {
   try {
@@ -30,6 +33,8 @@ const HELP = `InkCube CLI (headless)
   inkcube schema                 校验 SQLite 迁移（26 表 / 5 索引 / 8 账本）
   inkcube lint <file>            对章节 Markdown 跑确定性机检
   inkcube count <file>           按规则书 §11.1 统计字数
+  inkcube init <dir>             初始化一个可写项目（G-A 风格确认）
+  inkcube generate <dir>         Headless 生成 P0–P9（支持单章/多章、流式/非流式、思考与 effort）
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
   inkcube import <file>          预览既有稿切分（--commit 落盘）
   inkcube submission <root>      生成平台投稿包（13 项自查）
@@ -38,6 +43,44 @@ const HELP = `InkCube CLI (headless)
   inkcube restore <bundle>       还原 .inkproject 到新目录
   inkcube rules                  输出规则包概览
   inkcube version                输出版本
+
+init 选项:
+  --title <text>                 书名（默认目录名）
+  --genre <text>                 题材（默认 悬疑）
+  --platform <id>                fanqie | qidian | qimao | jinjiang | none（默认 fanqie）
+  --style <id>                   风格包（默认 cold-suspense；none 表示不指定）
+  --chapters <n>                 目标章数（默认 12）
+  --words-min <n>                单章最少字数（默认 700）
+  --words-max <n>                单章最多字数（默认 1000）
+  --budget <yuan>                项目预算（元，默认 30）
+  --author <text>                作者笔名
+  --strict                       风格包 strict（R-S 可升 blocking）
+
+generate 选项:
+  --chapter <n>                  起始章号（默认第一个未完成章）
+  --chapters <n>                 本次生成章数（默认 1）
+  --provider <id>                deepseek | openai | anthropic（默认 deepseek）
+  --base-url <url>               模型端点；缺省按 provider 官方地址
+  --models-url <url>             显式模型目录 URL（可选）
+  --api-mode <mode>              chat | responses（OpenAI/DeepSeek，默认 chat）
+  --api-version <text>           Anthropic-Version（默认 2026-10-21）
+  --auth <scheme>                bearer | api-key | x-api-key | none（缺省按 provider）
+  --api-key-env <name>           从哪个环境变量读取 Key；不提供 --api-key，避免进程列表泄露
+  --model <id>                   执笔模型（默认 deepseek-flash）
+  --reviewer-model <id>          评审模型（默认同执笔模型）
+  --stream                       使用 SSE；缺省为非流式
+  --thinking <mode>              auto | off | on | adaptive（默认 auto）
+  --effort <level>               default | none | minimal | low | medium | high | xhigh | max
+  --budget-tokens <n>            Anthropic 手动思考预算（可选）
+  --context <n>                  上下文 token（默认 1048576）
+  --max-output <n>               最大输出 token（默认 393216）
+  --min-score <n>                评分门槛（默认项目设置）
+  --max-revise-rounds <n>        自动修订轮数 0–5（默认 0）
+  --budget <yuan>                本次运行预算（元；默认项目剩余预算）
+  --price-in/--price-out/--price-cache <cny>  每百万 token 价格（缺省按模型内置表）
+  --max-retries <n>              瞬时错误重试次数（默认 2）
+  --timeout <ms>                 单次请求响应头超时（默认 900000）
+  --shelf <path>                 书架索引路径（默认 ~/.inkcube/cli-shelf.json 或 INKCUBE_CLI_SHELF）
 
 export 选项:
   -o, --out <file>               输出文件；目录则按书名生成
@@ -102,6 +145,83 @@ function resolveOutPath(out: string | undefined, format: ExportFormat, title: st
   return out
 }
 
+function intOption(
+  value: string | undefined,
+  label: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value === '') return fallback
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${label} 必须是 ${min}–${max} 的整数`)
+  }
+  return parsed
+}
+
+function numberOption(
+  value: string | undefined,
+  label: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value === '') return fallback
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${label} 必须在 ${min}–${max} 之间`)
+  }
+  return parsed
+}
+
+function oneOf<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback: T,
+  label: string,
+): T {
+  if (value === undefined || value === '') return fallback
+  if (!allowed.includes(value as T)) {
+    throw new Error(`${label} 非法：${value}；可选 ${allowed.join(' / ')}`)
+  }
+  return value as T
+}
+
+const THINKING_MODES: readonly LlmThinkingMode[] = ['auto', 'off', 'on', 'adaptive']
+const REASONING_EFFORTS: readonly LlmReasoningEffort[] = [
+  'default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]
+const PROVIDERS: readonly HeadlessProviderId[] = ['deepseek', 'openai', 'anthropic']
+const AUTH_SCHEMES: readonly HeadlessAuth[] = ['bearer', 'api-key', 'x-api-key', 'none']
+
+function defaultBaseUrl(provider: HeadlessProviderId): string {
+  if (provider === 'deepseek') return 'https://api.deepseek.com'
+  if (provider === 'openai') return 'https://api.openai.com/v1'
+  return 'https://api.anthropic.com/v1'
+}
+
+function defaultAuth(provider: HeadlessProviderId): HeadlessAuth {
+  return provider === 'anthropic' ? 'x-api-key' : 'bearer'
+}
+
+function apiKeyFromEnv(envName: string | undefined, provider: HeadlessProviderId): string {
+  if (envName?.trim()) {
+    return process.env[envName.trim()]?.trim() ?? ''
+  }
+  const generic = process.env['INKCUBE_LLM_API_KEY']?.trim()
+  if (generic) return generic
+  if (provider === 'deepseek') return process.env['DEEPSEEK_API_KEY']?.trim() ?? ''
+  return ''
+}
+
 async function exportProject(
   root: string,
   out: string | undefined,
@@ -160,6 +280,39 @@ async function main(): Promise<number> {
       commit: { type: 'boolean', default: false },
       'chapter-regex': { type: 'string' },
       'no-preamble': { type: 'boolean', default: false },
+      title: { type: 'string' },
+      genre: { type: 'string' },
+      platform: { type: 'string' },
+      style: { type: 'string' },
+      chapters: { type: 'string' },
+      'words-min': { type: 'string' },
+      'words-max': { type: 'string' },
+      budget: { type: 'string' },
+      author: { type: 'string' },
+      strict: { type: 'boolean', default: false },
+      chapter: { type: 'string' },
+      provider: { type: 'string' },
+      'base-url': { type: 'string' },
+      'models-url': { type: 'string' },
+      'api-mode': { type: 'string' },
+      'api-version': { type: 'string' },
+      auth: { type: 'string' },
+      'api-key-env': { type: 'string' },
+      model: { type: 'string' },
+      'reviewer-model': { type: 'string' },
+      stream: { type: 'boolean', default: false },
+      thinking: { type: 'string' },
+      effort: { type: 'string' },
+      'budget-tokens': { type: 'string' },
+      context: { type: 'string' },
+      'max-output': { type: 'string' },
+      'max-revise-rounds': { type: 'string' },
+      'price-in': { type: 'string' },
+      'price-out': { type: 'string' },
+      'price-cache': { type: 'string' },
+      'max-retries': { type: 'string' },
+      timeout: { type: 'string' },
+      shelf: { type: 'string' },
     },
     allowPositionals: true,
   })
@@ -174,6 +327,120 @@ async function main(): Promise<number> {
     case 'version':
       process.stdout.write(`inkcube ${appVersion()} (rulepack ${RULEPACK_VERSION})\n`)
       return 0
+    case 'init': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      const genre = oneOf(values.genre, GENRES, '悬疑', '题材')
+      const platform = oneOf(values.platform, PLATFORMS, 'fanqie', '平台')
+      const stylePack = oneOf(values.style, STYLE_PACKS, 'cold-suspense', '风格包')
+      const result = initHeadlessProject({
+        rootPath: root,
+        title: values.title?.trim() || basename(root),
+        genre,
+        platform,
+        stylePack,
+        totalChapters: intOption(values.chapters, '目标章数', 12, 1, 2000),
+        wordsMin: intOption(values['words-min'], '单章最少字数', 700, 1, 60_000),
+        wordsMax: intOption(values['words-max'], '单章最多字数', 1000, 1, 60_000),
+        budgetCents: Math.round(numberOption(values.budget, '项目预算', 30, 0.01, 1_000_000) * 100),
+        ...(values.author?.trim() ? { author: values.author.trim() } : {}),
+        strict: values.strict === true,
+        ...(values.shelf?.trim() ? { shelfPath: values.shelf.trim() } : {}),
+      })
+      if (values.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      else {
+        process.stdout.write(
+          `已创建 ${result.title} → ${result.rootPath}\n风格包 ${result.stylePack}（G-A 已确认${result.strict ? '，strict' : ''}）\n`,
+        )
+      }
+      return 0
+    }
+    case 'generate': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      const provider = oneOf(values.provider, PROVIDERS, 'deepseek', 'Provider')
+      const auth = oneOf(values.auth, AUTH_SCHEMES, defaultAuth(provider), '认证方式')
+      const model = values.model?.trim() || 'deepseek-flash'
+      const reviewerModel = values['reviewer-model']?.trim() || model
+      const thinkingMode = oneOf(values.thinking, THINKING_MODES, 'auto', '思考模式')
+      const effort = oneOf(values.effort, REASONING_EFFORTS, 'default', '推理强度')
+      const apiKey = auth === 'none' ? '' : apiKeyFromEnv(values['api-key-env'], provider)
+      if (auth !== 'none' && !apiKey) {
+        throw new Error(
+          `未找到 API Key：请设置 ${values['api-key-env']?.trim() || (provider === 'deepseek' ? 'INKCUBE_LLM_API_KEY 或 DEEPSEEK_API_KEY' : 'INKCUBE_LLM_API_KEY')} 环境变量`,
+        )
+      }
+      const price = defaultPrice(model)
+      const result = await generateHeadless(root, {
+        provider,
+        baseUrl: values['base-url']?.trim() || defaultBaseUrl(provider),
+        ...(values['models-url']?.trim() ? { modelsUrl: values['models-url'].trim() } : {}),
+        apiKey,
+        apiMode: oneOf(values['api-mode'], ['chat', 'responses'] as const, 'chat', '接口族'),
+        apiVersion: values['api-version']?.trim() || '2026-10-21',
+        auth,
+        model,
+        reviewerModel,
+        stream: values.stream === true,
+        ...(values.shelf?.trim() ? { shelfPath: values.shelf.trim() } : {}),
+        thinking: {
+          mode: thinkingMode,
+          effort,
+          budgetTokens:
+            values['budget-tokens'] !== undefined
+              ? intOption(values['budget-tokens'], '思考预算', 0, 1024, 1_000_000)
+              : null,
+          display: 'summarized',
+        },
+        context: intOption(values.context, '上下文', 1_048_576, 1, 10_000_000),
+        maxOutput: intOption(values['max-output'], '最大输出', 393_216, 1, 10_000_000),
+        price: {
+          inputPerMTok: numberOption(values['price-in'], '输入价格', price.inputPerMTok, 0, 1e6),
+          outputPerMTok: numberOption(values['price-out'], '输出价格', price.outputPerMTok, 0, 1e6),
+          cacheHitPerMTok: numberOption(
+            values['price-cache'],
+            '缓存价格',
+            price.cacheHitPerMTok,
+            0,
+            1e6,
+          ),
+        },
+        maxRetries: intOption(values['max-retries'], '重试次数', 2, 0, 5),
+        timeoutMs: intOption(values.timeout, '请求超时', 900_000, 5000, 3_600_000),
+        ...(values.chapter !== undefined
+          ? { chapter: intOption(values.chapter, '起始章号', 1, 1, 100_000) }
+          : {}),
+        chapters: intOption(values.chapters, '生成章数', 1, 1, 2000),
+        ...(values.budget !== undefined
+          ? {
+              budgetCents: Math.round(numberOption(values.budget, '运行预算', 30, 0.01, 1e6) * 100),
+            }
+          : {}),
+        ...(values['min-score'] !== undefined
+          ? { minScore: intOption(values['min-score'], '评分门槛', 120, 90, 140) }
+          : {}),
+        maxReviseRounds: intOption(values['max-revise-rounds'], '自动修订轮数', 0, 0, 5),
+        onProgress: (message) => {
+          if (!values.json) process.stderr.write(`${message}\n`)
+        },
+      })
+      if (values.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      } else {
+        for (const record of result.records) {
+          const label =
+            record.status === 'done' ? '已归档' : record.status === 'paused' ? '已挂起' : '已跳过'
+          process.stdout.write(
+            `第 ${record.chapterNo} 章 ${label} · ${record.score} 分 · ${record.words} 字 · ¥${(record.costCents / 100).toFixed(2)}\n`,
+          )
+        }
+        process.stdout.write(
+          `完成 ${result.completed}/${result.chaptersRequested} 章 · 本次 ¥${(result.costCents / 100).toFixed(2)} · 项目累计 ¥${(result.projectCostCents / 100).toFixed(2)}\n`,
+        )
+        if (result.error) process.stderr.write(`${result.error}\n`)
+      }
+      return result.completed === result.chaptersRequested && !result.paused ? 0 : 1
+    }
     case 'rules': {
       assertRulepackIntegrity()
       const report = inspectRulepackIntegrity()
