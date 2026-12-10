@@ -21,12 +21,13 @@ describe('plugin runtime context', () => {
     }
     const secrets = new InMemorySecretStore()
     secrets.set('keychain://demo', 'value')
+    let fetchInit: RequestInit | undefined
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async (url: string | URL) =>
-          new Response(String(url).endsWith('/json') ? '{"ok":true}' : 'net-ok'),
-      ),
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        fetchInit = init
+        return new Response(String(url).endsWith('/json') ? '{"ok":true}' : 'net-ok')
+      }),
     )
     let disposed = 0
     let invoked: unknown
@@ -42,7 +43,7 @@ describe('plugin runtime context', () => {
       {
         fs: { read: ['$project/**'], write: ['$project/outline/**'] },
         net: ['api.deepseek.com'],
-        secrets: ['keychain://demo'],
+        secrets: ['keychain://demo', 'keychain://missing'],
         ui: { slots: ['drawer.cards'] },
       },
       ['tool', 'stage', 'ui'],
@@ -84,7 +85,24 @@ describe('plugin runtime context', () => {
           expect(await ctx.fs.readJson('$project/outline/config.json')).toEqual({ demo: true })
           expect(await ctx.net.fetchText('https://api.deepseek.com')).toBe('net-ok')
           expect(await ctx.net.fetchJson('https://api.deepseek.com/json')).toEqual({ ok: true })
+          expect(
+            await ctx.net.fetchText('https://api.deepseek.com/secure', {
+              method: 'POST',
+              headers: { 'X-Demo': '1' },
+              body: 'payload',
+              secretRef: 'keychain://demo',
+              secretPrefix: 'Bearer ',
+            }),
+          ).toBe('net-ok')
+          expect(fetchInit?.method).toBe('POST')
+          expect(fetchInit?.body).toBe('payload')
+          expect(fetchInit?.headers).toMatchObject({
+            'X-Demo': '1',
+            Authorization: 'Bearer value',
+          })
           expect(ctx.secrets.get('keychain://demo').redacted).toBe(true)
+          expect(await ctx.secrets.has('keychain://demo')).toBe(true)
+          expect(await ctx.secrets.has('keychain://missing')).toBe(false)
           const invalid = await ctx.invokeTool(
             'ctx.tool',
             { ok: false },

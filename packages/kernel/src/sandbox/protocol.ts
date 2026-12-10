@@ -36,7 +36,7 @@ export interface SandboxContributions {
 }
 
 export type SandboxPermissionMethod =
-  'readFile' | 'writeFile' | 'exists' | 'fetchText' | 'getSecret' | 'invokeTool'
+  'readFile' | 'writeFile' | 'exists' | 'fetchText' | 'getSecret' | 'hasSecret' | 'invokeTool'
 
 export type SandboxToChild =
   | {
@@ -84,6 +84,7 @@ export const SANDBOX_PERMISSION_METHODS = [
   'exists',
   'fetchText',
   'getSecret',
+  'hasSecret',
   'invokeTool',
 ] as const satisfies readonly SandboxPermissionMethod[]
 

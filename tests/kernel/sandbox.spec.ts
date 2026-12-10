@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PluginRuntimeInfo } from '@inkcube/contract'
-import { Context, PluginLoader, createLogger } from '@inkcube/kernel'
+import { Context, InMemorySecretStore, PluginLoader, createLogger } from '@inkcube/kernel'
 import { manifest, tempProject } from './helpers.js'
 
 function sandboxLoader(
@@ -128,6 +128,72 @@ describe('sandbox plugin host', () => {
       },
     })
     await loader.unload('ink-plugin-sandbox-json')
+    loader.assertNoResidue()
+  })
+
+  it('沙箱 net 请求选项与宿主密钥代填', async () => {
+    const root = tempProject()
+    const secrets = new InMemorySecretStore()
+    secrets.set('keychain://demo', 'secret')
+    let captured: RequestInit | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        captured = init
+        return new Response('secure-ok')
+      }),
+    )
+    const entry = join(root, 'secure.ts')
+    writeFileSync(
+      entry,
+      `export default {
+        async apply(ctx) {
+          const hasDemo = await ctx.secrets.has('keychain://demo')
+          const hasMissing = await ctx.secrets.has('keychain://missing')
+          const text = await ctx.net.fetchText('https://api.deepseek.com/secure', {
+            method: 'POST',
+            body: 'payload',
+            secretRef: 'keychain://demo',
+            secretHeader: 'X-Api-Key',
+            secretPrefix: 'Bearer ',
+          })
+          ctx.registerTool({
+            name: 'sandbox.secure',
+            title: 'Secure',
+            description: 'secure fetch',
+            scopes: [],
+            async handler() { return { ok: true, value: { hasDemo, hasMissing, text } } },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const loader = new PluginLoader({
+      cordis: new Context(),
+      projectRoot: root,
+      logger: createLogger('error'),
+      secrets,
+    })
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-secure', {
+        net: ['api.deepseek.com'],
+        secrets: ['keychain://demo', 'keychain://missing'],
+      }),
+      entry,
+    )
+    expect(info.status).toBe('active')
+    const tool = loader.getRegistry().getTool('sandbox.secure')
+    expect(await tool?.handler({}, { projectId: 'p1', traceId: 't1' })).toEqual({
+      ok: true,
+      value: { hasDemo: true, hasMissing: false, text: 'secure-ok' },
+    })
+    expect(captured).toMatchObject({
+      method: 'POST',
+      body: 'payload',
+      headers: { 'X-Api-Key': 'Bearer secret' },
+      redirect: 'manual',
+    })
+    await loader.unload('ink-plugin-sandbox-secure')
     loader.assertNoResidue()
   })
 

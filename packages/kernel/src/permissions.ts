@@ -17,6 +17,118 @@ import type {
   PluginManifest,
   PluginPermissions,
 } from '@inkcube/contract'
+import type { NetRequestOptions } from '@inkcube/sdk'
+
+const NET_METHODS = new Set<NonNullable<NetRequestOptions['method']>>([
+  'GET',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'HEAD',
+])
+const MAX_NET_BODY_BYTES = 1024 * 1024
+const MAX_NET_HEADERS = 20
+const MAX_HEADER_NAME = 100
+const MAX_HEADER_VALUE = 2000
+const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/u
+
+interface NormalizedNetOptions {
+  method: NonNullable<NetRequestOptions['method']>
+  headers: Record<string, string>
+  body?: string
+  secretRef?: string
+  secretHeader: string
+  secretPrefix: string
+}
+
+function normalizeNetOptions(raw: unknown): NormalizedNetOptions {
+  if (raw === undefined || raw === null) {
+    return { method: 'GET', headers: {}, secretHeader: 'Authorization', secretPrefix: '' }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InkError('INK_PERMISSION_DENIED', '网络请求参数必须是对象')
+  }
+  const record = raw as Record<string, unknown>
+  const rawMethod = record['method']
+  if (rawMethod !== undefined && typeof rawMethod !== 'string') {
+    throw new InkError('INK_PERMISSION_DENIED', 'HTTP 方法必须是字符串')
+  }
+  const method = typeof rawMethod === 'string' ? rawMethod.toUpperCase() : 'GET'
+  if (!NET_METHODS.has(method as NormalizedNetOptions['method'])) {
+    throw new InkError('INK_PERMISSION_DENIED', `不支持的 HTTP 方法：${method}`)
+  }
+  const body = record['body']
+  if (body !== undefined && typeof body !== 'string') {
+    throw new InkError('INK_PERMISSION_DENIED', '网络请求体必须是字符串')
+  }
+  if (typeof body === 'string' && Buffer.byteLength(body, 'utf8') > MAX_NET_BODY_BYTES) {
+    throw new InkError('INK_PERMISSION_DENIED', '网络请求体超过 1MB 上限')
+  }
+  if ((method === 'GET' || method === 'HEAD') && body !== undefined) {
+    throw new InkError('INK_PERMISSION_DENIED', `${method} 请求不能携带请求体`)
+  }
+  const headers: Record<string, string> = {}
+  if (record['headers'] !== undefined) {
+    if (
+      !record['headers'] ||
+      typeof record['headers'] !== 'object' ||
+      Array.isArray(record['headers'])
+    ) {
+      throw new InkError('INK_PERMISSION_DENIED', '网络请求头必须是对象')
+    }
+    const entries = Object.entries(record['headers'] as Record<string, unknown>)
+    if (entries.length > MAX_NET_HEADERS) {
+      throw new InkError('INK_PERMISSION_DENIED', `网络请求头超过 ${MAX_NET_HEADERS} 项上限`)
+    }
+    for (const [name, value] of entries) {
+      if (
+        name.length > MAX_HEADER_NAME ||
+        !HEADER_NAME_RE.test(name) ||
+        typeof value !== 'string' ||
+        value.length > MAX_HEADER_VALUE ||
+        value.includes('\r') ||
+        value.includes('\n')
+      ) {
+        throw new InkError('INK_PERMISSION_DENIED', `非法网络请求头：${name}`)
+      }
+      headers[name] = value
+    }
+  }
+  const secretRef = record['secretRef']
+  if (
+    secretRef !== undefined &&
+    (typeof secretRef !== 'string' || !secretRef.trim() || secretRef.length > 500)
+  ) {
+    throw new InkError('INK_PERMISSION_DENIED', 'secretRef 必须是非空字符串且不超过 500 字符')
+  }
+  if (record['secretHeader'] !== undefined && typeof record['secretHeader'] !== 'string') {
+    throw new InkError('INK_PERMISSION_DENIED', 'secretHeader 必须是字符串')
+  }
+  const secretHeader =
+    record['secretHeader'] === undefined ? 'Authorization' : (record['secretHeader'] as string)
+  if (secretHeader && !HEADER_NAME_RE.test(secretHeader)) {
+    throw new InkError('INK_PERMISSION_DENIED', `非法密钥头名称：${secretHeader}`)
+  }
+  const secretPrefix = record['secretPrefix']
+  if (
+    secretPrefix !== undefined &&
+    (typeof secretPrefix !== 'string' ||
+      secretPrefix.length > 100 ||
+      secretPrefix.includes('\r') ||
+      secretPrefix.includes('\n'))
+  ) {
+    throw new InkError('INK_PERMISSION_DENIED', 'secretPrefix 非法')
+  }
+  return {
+    method: method as NormalizedNetOptions['method'],
+    headers,
+    ...(typeof body === 'string' ? { body } : {}),
+    ...(typeof secretRef === 'string' ? { secretRef: secretRef.trim() } : {}),
+    secretHeader,
+    secretPrefix: typeof secretPrefix === 'string' ? secretPrefix : '',
+  }
+}
 
 export interface AuditSink {
   record(entry: PluginAuditEntry): void
@@ -38,6 +150,7 @@ export interface SecretHandle {
 export interface SecretStore {
   getHandle(ref: string): SecretHandle
   getValue(ref: string): string
+  has(ref: string): boolean
 }
 
 export class InMemorySecretStore implements SecretStore {
@@ -56,6 +169,10 @@ export class InMemorySecretStore implements SecretStore {
     const value = this.values.get(ref)
     if (value === undefined) throw new InkError('INK_PERMISSION_DENIED', `密钥不存在：${ref}`)
     return value
+  }
+
+  has(ref: string): boolean {
+    return this.values.has(ref)
   }
 }
 
@@ -397,14 +514,32 @@ export class PermissionBroker {
     })
   }
 
-  async fetchText(url: string): Promise<string> {
+  async fetchText(url: string, options?: NetRequestOptions): Promise<string> {
     return this.trackAsync('net', url, async () => {
       this.netGuard.assertUrl(url)
+      const normalized = normalizeNetOptions(options)
+      const headers = { ...normalized.headers }
+      if (normalized.secretRef) {
+        if (!normalized.secretHeader) {
+          throw new InkError('INK_PERMISSION_DENIED', '使用 secretRef 时必须指定密钥头名称')
+        }
+        for (const key of Object.keys(headers)) {
+          if (key.toLowerCase() === normalized.secretHeader.toLowerCase()) delete headers[key]
+        }
+        const secretValue = `${normalized.secretPrefix}${this.resolveSecret(normalized.secretRef)}`
+        if (Buffer.byteLength(secretValue, 'utf8') > 8 * 1024) {
+          throw new InkError('INK_PERMISSION_DENIED', '密钥请求头超过 8KB 上限')
+        }
+        headers[normalized.secretHeader] = secretValue
+      }
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs)
       timer.unref?.()
       try {
         const response = await this.fetchImpl(url, {
+          method: normalized.method,
+          headers,
+          ...(normalized.body !== undefined ? { body: normalized.body } : {}),
           signal: controller.signal,
           // 不自动跟随重定向：白名单域名不能 302 到内网或未授权域名。
           redirect: 'manual',
@@ -422,6 +557,20 @@ export class PermissionBroker {
       } finally {
         clearTimeout(timer)
       }
+    })
+  }
+
+  private resolveSecret(ref: string): string {
+    return this.track('secrets:read', ref, () => {
+      this.permissions.assert(`secrets:read:${ref}`)
+      return this.secrets.getValue(ref)
+    })
+  }
+
+  hasSecret(ref: string): boolean {
+    return this.track('secrets:read', ref, () => {
+      this.permissions.assert(`secrets:read:${ref}`)
+      return this.secrets.has(ref)
     })
   }
 

@@ -12,6 +12,8 @@ describe('secret service (SET-02)', () => {
       redacted: true,
     })
     expect(service.getValue('keychain://inkcube/deepseek')).toBe('sk-1234567890abcd')
+    expect(service.has('keychain://inkcube/deepseek')).toBe(true)
+    expect(service.has('keychain://missing')).toBe(false)
     expect(service.redacted('keychain://inkcube/deepseek')).toBe('****abcd')
     service.delete('keychain://inkcube/deepseek')
     expect(() => service.getHandle('keychain://inkcube/deepseek')).toThrow(InkError)

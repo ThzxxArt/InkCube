@@ -172,6 +172,59 @@ describe('permissions', () => {
     expect(audit.entries[1]?.result).toBe('denied')
   })
 
+  it('PermissionBroker 支持请求方法/请求头/请求体与密钥代填', async () => {
+    const root = tempProject()
+    const audit = new MemoryAuditSink()
+    const secrets = new InMemorySecretStore()
+    secrets.set('keychain://inkcube/demo', 'secret-value')
+    let captured: RequestInit | undefined
+    const broker = new PermissionBroker({
+      manifest: manifest('ink-plugin-broker-03', {
+        net: ['api.deepseek.com'],
+        secrets: ['keychain://inkcube/demo', 'keychain://missing'],
+      }),
+      projectRoot: root,
+      audit,
+      secrets,
+      fetchImpl: (async (_url: string | URL, init?: RequestInit) => {
+        captured = init
+        return new Response('ok')
+      }) as typeof fetch,
+    })
+    expect(
+      await broker.fetchText('https://api.deepseek.com/secure', {
+        method: 'POST',
+        headers: { 'X-Demo': '1' },
+        body: 'payload',
+        secretRef: 'keychain://inkcube/demo',
+        secretPrefix: 'Bearer ',
+      }),
+    ).toBe('ok')
+    expect(captured).toMatchObject({
+      method: 'POST',
+      body: 'payload',
+      headers: { 'X-Demo': '1', Authorization: 'Bearer secret-value' },
+      redirect: 'manual',
+    })
+    expect(audit.entries.every((entry) => entry.result === 'allowed')).toBe(true)
+    await expect(
+      broker.fetchText('https://api.deepseek.com/secure', {
+        secretRef: 'keychain://missing',
+      }),
+    ).rejects.toThrow(InkError)
+    await expect(
+      broker.fetchText('https://api.deepseek.com/secure', {
+        method: 'GET',
+        body: 'not allowed',
+      }),
+    ).rejects.toThrow(InkError)
+    await expect(
+      broker.fetchText('https://api.deepseek.com/secure', {
+        headers: { 'X-Bad': 'a\r\nb' },
+      }),
+    ).rejects.toThrow(InkError)
+  })
+
   it('PathGuard 支持 $plugin 根', () => {
     const project = tempProject()
     const plugin = tempProject()

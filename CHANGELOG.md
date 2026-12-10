@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.37] - 2026-12-10
+
+### Added
+
+- **网络请求选项**：`ctx.net.fetchText/fetchJson` 支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`；请求体上限 1MB、请求头最多 20 个。
+- **宿主密钥代填**：`secretRef` 由宿主从密钥库读取并填入请求头，插件只拿到响应；密钥读取单独写 `secrets:read` 审计。
+- **`ctx.secrets.has(ref)`**：沙箱与非沙箱统一检查“已授权且密钥存在”，只返回布尔值。
+
+### Fixed
+
+- **需要认证的插件 API 不可用**：之前 `ctx.net.fetchText` 只能 GET 且不能附加头；现在支持 POST/PUT/PATCH/DELETE/HEAD、请求头与请求体。
+- **沙箱密钥存在性不可查**：`ctx.secrets.get` 只做 scope 检查；新增 `has` 与宿主 `hasSecret` RPC，避免插件误判密钥可用。
+- **请求头注入面**：宿主校验方法、头名称、CRLF、头数量、请求体大小与 secret 前缀，非法请求在发出前拒绝。
+
+### Tests
+
+- 测试基线：**748 个 Vitest / 87 文件**；覆盖率语句 95.28% / 分支 89.37% / 函数 97.40% / 行 96.52%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：网络方法/头/体、密钥代填、`secrets.has`、请求头注入拒绝、沙箱 `hasSecret`/`fetchText` 选项。
+
 ## [0.1.36] - 2026-12-10
 
 ### Added
@@ -1098,7 +1117,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.36...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.37...HEAD
+[0.1.37]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.37
 [0.1.36]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.36
 [0.1.35]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.35
 [0.1.34]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.34

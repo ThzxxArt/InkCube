@@ -2,6 +2,7 @@ import type { PluginManifest, UiSlot } from '@inkcube/contract'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
+  NetRequestOptions,
   PluginContext,
   StageDefinitionLike,
   ToolContext,
@@ -78,9 +79,12 @@ export class SandboxContext implements PluginContext {
 
   get net(): PluginContext['net'] {
     return {
-      fetchText: async (url) => String(await this.request('fetchText', [url])),
-      fetchJson: async <T>(url: string): Promise<T> =>
-        JSON.parse(String(await this.request('fetchText', [url]))) as T,
+      fetchText: async (url, options) =>
+        String(await this.request('fetchText', options === undefined ? [url] : [url, options])),
+      fetchJson: async <T>(url: string, options?: NetRequestOptions): Promise<T> =>
+        JSON.parse(
+          String(await this.request('fetchText', options === undefined ? [url] : [url, options])),
+        ) as T,
     }
   }
 
@@ -91,6 +95,12 @@ export class SandboxContext implements PluginContext {
           throw new Error(`未授权密钥：${ref}`)
         }
         return { ref, redacted: true }
+      },
+      has: async (ref) => {
+        if (!this.scopes.includes(`secrets:read:${ref}`)) {
+          throw new Error(`未授权密钥：${ref}`)
+        }
+        return Boolean(await this.request('hasSecret', [ref]))
       },
     }
   }

@@ -16,6 +16,20 @@ import {
   validateUiContribution,
 } from '../validation.js'
 
+export type NetRequestMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
+
+export interface NetRequestOptions {
+  method?: NetRequestMethod
+  headers?: Record<string, string>
+  body?: string
+  /** 宿主代填的密钥引用；插件永远不会拿到明文。 */
+  secretRef?: string
+  /** 密钥头名称，默认 Authorization。 */
+  secretHeader?: string
+  /** 密钥值前缀，例如 `Bearer `；默认空字符串。 */
+  secretPrefix?: string
+}
+
 export interface PluginContext<TConfig = unknown> {
   readonly pluginId: string
   readonly manifest: PluginManifest
@@ -28,11 +42,13 @@ export interface PluginContext<TConfig = unknown> {
     writeJson(path: string, value: unknown, space?: number): Promise<void>
   }
   readonly net: {
-    fetchText(url: string): Promise<string>
-    fetchJson<T = unknown>(url: string): Promise<T>
+    fetchText(url: string, options?: NetRequestOptions): Promise<string>
+    fetchJson<T = unknown>(url: string, options?: NetRequestOptions): Promise<T>
   }
   readonly secrets: {
     get(ref: string): { readonly ref: string; readonly redacted: true }
+    /** 检查引用是否已授权且密钥真实存在；只返回布尔值，不返回明文。 */
+    has(ref: string): Promise<boolean>
   }
   readonly pluginConfig: TConfig
   effect(execute: () => void | (() => void)): void

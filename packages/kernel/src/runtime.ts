@@ -6,6 +6,7 @@ import { assertPluginDefinitionMatchesManifest } from '@inkcube/sdk'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
+  NetRequestOptions,
   PluginContext,
   StageDefinitionLike,
   ToolDefinition,
@@ -58,15 +59,16 @@ export class PluginContextImpl implements PluginContext {
 
   get net(): PluginContext['net'] {
     return {
-      fetchText: (url) => this.broker.fetchText(url),
-      fetchJson: async <T>(url: string): Promise<T> =>
-        JSON.parse(await this.broker.fetchText(url)) as T,
+      fetchText: (url, options?: NetRequestOptions) => this.broker.fetchText(url, options),
+      fetchJson: async <T>(url: string, options?: NetRequestOptions): Promise<T> =>
+        JSON.parse(await this.broker.fetchText(url, options)) as T,
     }
   }
 
   get secrets(): PluginContext['secrets'] {
     return {
       get: (ref) => this.broker.getSecret(ref),
+      has: async (ref) => this.broker.hasSecret(ref),
     }
   }
 

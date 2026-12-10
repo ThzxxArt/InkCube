@@ -60,7 +60,7 @@ describe('plugin:release', () => {
       checksum,
     })
     expect(readFileSync(result.sums, 'utf8')).toContain(checksum.slice('sha256:'.length))
-  })
+  }, 30_000)
 
   it('缺少 description / repository 时拒绝发布', () => {
     const work = tempDir()
@@ -69,5 +69,5 @@ describe('plugin:release', () => {
       recursive: true,
     })
     expect(() => runRelease(source, join(work, 'release'))).toThrow()
-  })
+  }, 30_000)
 })

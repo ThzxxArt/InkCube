@@ -100,6 +100,10 @@ export class SecretService implements SecretStore {
     return value
   }
 
+  has(ref: string): boolean {
+    return Boolean(this.adapter.get(ref))
+  }
+
   set(ref: string, value: string): void {
     if (!ref.startsWith('keychain://')) {
       throw new InkError('INK_PROJECT_INVALID_FIELD', `密钥引用必须以 keychain:// 开头：${ref}`)

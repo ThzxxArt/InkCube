@@ -92,16 +92,39 @@ describe('sandbox context', () => {
     context.resolvePermission(fetchJsonMessage.id, true, '{"ok":true}')
     expect(await fetchJson).toEqual({ ok: true })
 
+    const fetchWithOptions = context.net.fetchText('https://api.deepseek.com/secure', {
+      method: 'POST',
+      headers: { 'X-Demo': '1' },
+      body: 'payload',
+    })
+    const fetchOptionsMessage = sent.at(-1)
+    if (fetchOptionsMessage?.type !== 'permission') throw new Error('expected permission message')
+    expect(fetchOptionsMessage.args[1]).toEqual({
+      method: 'POST',
+      headers: { 'X-Demo': '1' },
+      body: 'payload',
+    })
+    context.resolvePermission(fetchOptionsMessage.id, true, 'ok')
+    expect(await fetchWithOptions).toBe('ok')
+
+    const hasSecret = context.secrets.has('keychain://demo')
+    const hasSecretMessage = sent.at(-1)
+    if (hasSecretMessage?.type !== 'permission') throw new Error('expected permission message')
+    expect(hasSecretMessage.method).toBe('hasSecret')
+    context.resolvePermission(hasSecretMessage.id, true, true)
+    expect(await hasSecret).toBe(true)
+
     context.resolvePermission('unknown', true)
   })
 
-  it('密钥句柄与未授权密钥', () => {
+  it('密钥句柄、存在性与未授权密钥', async () => {
     const { context } = makeContext()
     expect(context.secrets.get('keychain://demo')).toEqual({
       ref: 'keychain://demo',
       redacted: true,
     })
     expect(() => context.secrets.get('other')).toThrow()
+    await expect(context.secrets.has('other')).rejects.toThrow('未授权')
   })
 
   it('effect 逆序释放，register 各贡献点，log 发送', async () => {

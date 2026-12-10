@@ -14,7 +14,7 @@ import {
 import type { ContributionRegistry } from '../registry.js'
 import type { AuditSink, SecretStore } from '../permissions.js'
 import { PermissionBroker } from '../permissions.js'
-import type { ToolContext, ToolResult } from '@inkcube/sdk'
+import type { ToolContext, ToolResult, NetRequestOptions } from '@inkcube/sdk'
 
 export interface SandboxRuntimeOptions {
   projectRoot: string
@@ -416,8 +416,13 @@ export class SandboxRuntime {
         this.broker.writeFile(requiredString(0), requiredString(1))
         value = true
       } else if (method === 'exists') value = this.broker.exists(requiredString(0))
-      else if (method === 'fetchText') value = await this.broker.fetchText(requiredString(0))
+      else if (method === 'fetchText')
+        value = await this.broker.fetchText(
+          requiredString(0),
+          args[1] as NetRequestOptions | undefined,
+        )
       else if (method === 'getSecret') value = this.broker.getSecret(requiredString(0))
+      else if (method === 'hasSecret') value = this.broker.hasSecret(requiredString(0))
       else if (method === 'invokeTool') {
         const name = requiredString(0)
         const tool = this.registry.getTool(name)
