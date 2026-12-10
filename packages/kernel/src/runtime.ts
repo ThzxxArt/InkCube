@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import { InkError } from '@inkcube/contract'
 import type { PermissionScope, PluginManifest, PluginRuntimeInfo } from '@inkcube/contract'
+import { assertPluginDefinitionMatchesManifest } from '@inkcube/sdk'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
@@ -11,6 +12,7 @@ import type {
   ToolResult,
 } from '@inkcube/sdk'
 import type { Logger } from 'pino'
+import { frozenClone } from './immutable.js'
 import { PermissionBroker, type AuditSink, type SecretStore } from './permissions.js'
 import type { ContributionRegistry } from './registry.js'
 
@@ -19,14 +21,18 @@ export interface PluginModule {
 }
 
 export class PluginContextImpl implements PluginContext {
+  readonly manifest: PluginManifest
+
   constructor(
     private readonly cordis: Context,
     private readonly registry: ContributionRegistry,
     private readonly broker: PermissionBroker,
-    readonly manifest: PluginManifest,
+    manifest: PluginManifest,
     private readonly logger: Logger,
     private readonly config: unknown,
-  ) {}
+  ) {
+    this.manifest = frozenClone(manifest)
+  }
 
   get pluginId(): string {
     return this.manifest.id
@@ -66,7 +72,15 @@ export class PluginContextImpl implements PluginContext {
   }
 
   log(message: string, fields?: Record<string, unknown>): void {
-    this.logger.info({ plugin: this.manifest.id, ...fields }, message)
+    this.logger.info({ ...fields, plugin: this.manifest.id }, message)
+  }
+
+  warn(message: string, fields?: Record<string, unknown>): void {
+    this.logger.warn({ ...fields, plugin: this.manifest.id }, message)
+  }
+
+  error(message: string, fields?: Record<string, unknown>): void {
+    this.logger.error({ ...fields, plugin: this.manifest.id }, message)
   }
 
   registerTool(tool: ToolDefinition): void {
@@ -121,6 +135,29 @@ export class PluginContextImpl implements PluginContext {
         error: { code: 'INK_TOOL_NOT_FOUND', message: `工具不存在：${name}`, hint: '检查注册' },
       }
     }
+    if (tool.validate) {
+      try {
+        if (!tool.validate(args)) {
+          return {
+            ok: false,
+            error: {
+              code: 'INK_SCHEMA_FIELD_MISSING',
+              message: `工具参数不符合 schema：${name}`,
+              hint: '修正参数后重试',
+            },
+          }
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_SCHEMA_FIELD_MISSING',
+            message: error instanceof Error ? error.message : String(error),
+            hint: '修正参数后重试',
+          },
+        }
+      }
+    }
     return tool.handler(args, ctx)
   }
 }
@@ -161,6 +198,7 @@ export class PluginRuntime {
     options: PluginRuntimeOptions,
     config?: unknown,
   ): Promise<PluginRuntime> {
+    assertPluginDefinitionMatchesManifest(module, manifest)
     const broker = new PermissionBroker({
       manifest,
       projectRoot: options.projectRoot,

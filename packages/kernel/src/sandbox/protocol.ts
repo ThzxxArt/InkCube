@@ -35,7 +35,8 @@ export interface SandboxContributions {
   ui: UiMetadata[]
 }
 
-export type SandboxPermissionMethod = 'readFile' | 'writeFile' | 'fetchText' | 'getSecret'
+export type SandboxPermissionMethod =
+  'readFile' | 'writeFile' | 'fetchText' | 'getSecret' | 'invokeTool'
 
 export type SandboxToChild =
   | {
@@ -82,6 +83,7 @@ export const SANDBOX_PERMISSION_METHODS = [
   'writeFile',
   'fetchText',
   'getSecret',
+  'invokeTool',
 ] as const satisfies readonly SandboxPermissionMethod[]
 
 const identifierSchema = z.string().min(1).max(200)
@@ -240,8 +242,8 @@ const toolResultSchema = z
 export function normalizeSandboxToolResult(raw: unknown): ToolResult {
   const parsed = toolResultSchema.safeParse(raw)
   if (parsed.success) {
-    if (parsed.data.ok) return parsed.data as ToolResult
-    if (parsed.data.error) return parsed.data as ToolResult
+    if (parsed.data.ok === true && !parsed.data.error) return parsed.data as ToolResult
+    if (parsed.data.ok === false && parsed.data.error) return parsed.data as ToolResult
   }
   return {
     ok: false,

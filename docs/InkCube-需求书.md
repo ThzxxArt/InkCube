@@ -243,8 +243,8 @@
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
 | FR-PLG-01 | 系统**必须**支持 8 类贡献点插件：`provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui/exporter/theme`；`plugin.yaml` 的 `kind` 枚举为 10 个独立取值（`ui`/`exporter`/`theme` 分列，合并计为 1 类） | M | 架构书 §5.1、规则书 §12.1 |
-| FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化 | M | §5.2 |
-| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED` | M | §5.3 |
+| FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化；入口 `definePlugin` 的 `id/name/version` **必须**与清单一致 | M | §5.2 |
+| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED`；SDK `define*` **必须**做运行时校验，`ctx.manifest/permissions` **必须**冻结，工具 `validate` 失败返回 `INK_SCHEMA_FIELD_MISSING` | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
 | FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；包内清单 `id` / `version` / `repository` **必须**与市场条目一致；可选 ed25519 清单签名**必须**验签并钉住 keyId；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.34 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.35 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

@@ -53,6 +53,7 @@ export class SandboxRuntime {
     private readonly projectRoot: string,
     child: ChildProcess,
     broker: PermissionBroker,
+    private readonly registry: ContributionRegistry,
     logger: Logger,
     private readonly onStatusChange?: (info: PluginRuntimeInfo) => void,
     private readonly invokeTimeoutMs = 5000,
@@ -166,6 +167,7 @@ export class SandboxRuntime {
       options.projectRoot,
       child,
       broker,
+      options.registry,
       options.logger,
       options.onStatusChange,
       options.invokeTimeoutMs ?? 5000,
@@ -415,7 +417,73 @@ export class SandboxRuntime {
         value = true
       } else if (method === 'fetchText') value = await this.broker.fetchText(requiredString(0))
       else if (method === 'getSecret') value = this.broker.getSecret(requiredString(0))
-      else throw new InkError('INK_PERMISSION_DENIED', `未知权限请求：${method}`)
+      else if (method === 'invokeTool') {
+        const name = requiredString(0)
+        const tool = this.registry.getTool(name)
+        if (!tool) {
+          value = {
+            ok: false,
+            error: {
+              code: 'INK_TOOL_NOT_FOUND',
+              message: `工具不存在：${name}`,
+              hint: '检查注册',
+            },
+          }
+        } else {
+          const toolContext = args[2]
+          if (!toolContext || typeof toolContext !== 'object' || Array.isArray(toolContext)) {
+            value = {
+              ok: false,
+              error: {
+                code: 'INK_SCHEMA_FIELD_MISSING',
+                message: '工具上下文必须是对象',
+                hint: '传入 projectId / traceId',
+              },
+            }
+          } else {
+            const record = toolContext as Record<string, unknown>
+            if (
+              typeof record['projectId'] !== 'string' ||
+              typeof record['traceId'] !== 'string' ||
+              (record['chapterNo'] !== undefined &&
+                (typeof record['chapterNo'] !== 'number' || !Number.isInteger(record['chapterNo'])))
+            ) {
+              value = {
+                ok: false,
+                error: {
+                  code: 'INK_SCHEMA_FIELD_MISSING',
+                  message: '工具上下文缺少 projectId / traceId',
+                  hint: '传入合法 ToolContext',
+                },
+              }
+            } else {
+              let valid = true
+              let invalidMessage = `工具参数不符合 schema：${name}`
+              if (tool.validate) {
+                try {
+                  valid = tool.validate(args[1])
+                } catch (error) {
+                  valid = false
+                  invalidMessage =
+                    error instanceof Error ? error.message : `工具参数不符合 schema：${name}`
+                }
+              }
+              value = valid
+                ? normalizeSandboxToolResult(
+                    await tool.handler(args[1], toolContext as ToolContext),
+                  )
+                : {
+                    ok: false,
+                    error: {
+                      code: 'INK_SCHEMA_FIELD_MISSING',
+                      message: invalidMessage,
+                      hint: '修正参数后重试',
+                    },
+                  }
+            }
+          }
+        }
+      } else throw new InkError('INK_PERMISSION_DENIED', `未知权限请求：${method}`)
       this.send({ type: 'permission-result', id, ok: true, value })
     } catch (error) {
       this.send({

@@ -7,7 +7,7 @@ import {
   defineTool,
   defineUi,
 } from '@inkcube/sdk'
-import type { ToolDefinition } from '@inkcube/sdk'
+import type { PluginDefinition, ToolDefinition } from '@inkcube/sdk'
 
 const tool: ToolDefinition = {
   name: 'demo',
@@ -64,5 +64,61 @@ describe('plugin SDK', () => {
     expect(defineStage(stage)).toBe(stage)
     const ui = { id: 'u', title: 'U', component: {} }
     expect(defineUi(ui)).toBe(ui)
+  })
+
+  it('definePlugin 拒绝空名称、非法版本、未知 kind 与缺失 apply', () => {
+    const base: PluginDefinition = {
+      id: 'ink-plugin-sdk-validation',
+      name: 'SDK',
+      version: '0.1.0',
+      kinds: ['tool'],
+      apply() {},
+    }
+    expect(() => definePlugin({ ...base, name: '' })).toThrow('plugin.name')
+    expect(() => definePlugin({ ...base, version: 'latest' })).toThrow('semver')
+    expect(() => definePlugin({ ...base, kinds: [] })).toThrow('plugin.kinds')
+    expect(() => definePlugin({ ...base, kinds: ['unknown' as never] })).toThrow('未知值')
+    expect(() => definePlugin({ ...base, apply: undefined as never })).toThrow('plugin.apply')
+  })
+
+  it('defineTool 拒绝重复/缺失字段与非法 validate', () => {
+    expect(() => defineTool({ ...tool, name: '' })).toThrow('tool.name')
+    expect(() => defineTool({ ...tool, scopes: undefined as never })).toThrow('tool.scopes')
+    expect(() => defineTool({ ...tool, handler: undefined as never })).toThrow('tool.handler')
+    expect(() => defineTool({ ...tool, validate: true as never })).toThrow('tool.validate')
+  })
+
+  it('defineAgent / defineGate / defineStage / defineUi 拒绝越界定义', () => {
+    const agent = {
+      id: 'drafter',
+      title: '执笔',
+      modelRole: 'drafter',
+      allowedTools: [],
+      temperature: 1,
+      maxOutputTokens: 100,
+      budget: { maxCallsPerChapter: 1, maxTokensPerChapter: 100 },
+    }
+    expect(() => defineAgent({ ...agent, temperature: 3 })).toThrow('agent.temperature')
+    expect(() => defineAgent({ ...agent, maxOutputTokens: -1 })).toThrow('agent.maxOutputTokens')
+    expect(() => defineAgent({ ...agent, budget: { maxCallsPerChapter: -1 } as never })).toThrow(
+      'agent.budget.maxCallsPerChapter',
+    )
+    const gate = {
+      id: 'XG-demo' as const,
+      title: 'G',
+      severity: 'advisory' as const,
+      order: 1,
+      appliesTo: ['P3' as const],
+    }
+    expect(() => defineGate({ ...gate, id: 'PG-01' as never })).toThrow('XG-')
+    expect(() => defineGate({ ...gate, severity: 'fatal' as never })).toThrow('gate.severity')
+    expect(() =>
+      defineGate({ ...gate, rules: [{ code: 'R-X-01', message: 'x', kind: 'bad' as never }] }),
+    ).toThrow('gate.rules[].kind')
+    const stage = { id: 'P2.5', title: 'S', after: 'P2' as const, produces: [] }
+    expect(() => defineStage({ ...stage, produces: undefined as never })).toThrow('stage.produces')
+    const ui = { id: 'u', title: 'U', component: {} }
+    expect(() => defineUi({ ...ui, data: { bad: {} as never } })).toThrow('ui.data.bad')
+    expect(() => defineUi({ ...ui, tokens: { '--x': 1 as never } })).toThrow('ui.tokens.--x')
   })
 })

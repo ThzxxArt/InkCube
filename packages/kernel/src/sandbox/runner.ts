@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url'
-import type { PluginContext } from '@inkcube/sdk'
+import { assertPluginDefinitionMatchesManifest, type PluginContext } from '@inkcube/sdk'
 import { SandboxContext } from './context.js'
 import type { SandboxToChild, SandboxToParent } from './protocol.js'
 
@@ -26,6 +26,7 @@ async function init(message: Extract<SandboxToChild, { type: 'init' }>): Promise
           ? { apply: module.apply }
           : undefined
     if (!pluginModule) throw new Error('入口未导出 apply')
+    assertPluginDefinitionMatchesManifest(pluginModule, message.manifest)
 
     context = new SandboxContext(message.manifest, message.scopes, message.config, send)
     await pluginModule.apply(context, message.config)

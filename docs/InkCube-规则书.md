@@ -975,6 +975,8 @@ countChars(text):
 
 **清单完整性**：已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名的 `keyId`；启动时摘要或 keyId 变化会拒绝装载并要求重新安装。签名载荷为“去掉 `trust` 字段后的稳定键序 JSON”。未签名插件仍受摘要与权限审批保护，但完整供应链信任链（发布者公钥目录/强制签名）尚未启用，见 `docs/deviations.md` #9。
 
+**SDK 定义校验**：`definePlugin` / `defineTool` / `defineAgent` / `defineGate` / `defineStage` / `defineUi` 在模块加载时校验必填字段、id/版本/kind、handler、预算、规则与 UI data；入口 `definePlugin` 的 `id` / `name` / `version` 必须与 `plugin.yaml` 一致。不一致或非法定义在装载阶段直接失败，不进入贡献点注册。
+
 **GitHub 市场绑定**：通过 `inkcube-plugin` topic 安装时，发现仓库、Release 元数据 `inkplugin.json.repository` 与包内清单 `repository` 必须一致；包内清单 `id` / `version` 必须与市场条目一致。任一不一致拒绝安装，防止同仓库上传另一个插件 id 或跨仓库同名 id 抢占升级。未声明 `repository` 的 GitHub 条目或插件包不得进入市场安装路径。
 
 **可选生态元数据**：`description`（≤200 字）、`category`（≤40 字）、`tags`（≤12 个）、`homepage`、`repository`。这些字段不参与权限编译、门控判定或运行时装载；本地安装缺失时仍可保持可安装、可启用。例外：通过 GitHub 市场发现/安装时，`repository` 是**必填**，且必须与发现仓库和 `inkplugin.json.repository` 一致；`description` 缺失时市场列表回退仓库描述，`plugin:release` 则要求清单显式声明。
@@ -992,7 +994,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.32 运行时边界**：SDK 当前只暴露 `fs` / `net` / `secrets` 代理与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；权限 scope 冻结，插件不能修改 `ctx.permissions` 自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.32 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
+> **0.1.35 运行时边界**：SDK 暴露 `fs` / `net` / `secrets` 代理、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.35 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
@@ -1005,6 +1007,9 @@ countChars(text):
 7. **不得**在日志中输出用户正文片段超过 200 字（隐私）。
 8. **不得**绕过 `SandboxContext` 直接向宿主发送 `ready` 贡献点；宿主会重新校验 `kind`、UI 授权与数量上限，非法消息按插件失败处理。
 9. **必须**让工具 `handler` 返回合法 `ToolResult`；非法结构会被归一化为 `INK_PLUGIN_CRASHED`，调用方不会收到原始对象。
+10. **必须**让 `ToolDefinition.validate` 与 handler 接受同一参数形状；声明后宿主/沙箱会在 handler 前执行，失败返回 `INK_SCHEMA_FIELD_MISSING`。
+11. **不得**依赖修改 `ctx.manifest` / `ctx.permissions` 改变权限或 kind；两者是冻结快照，修改会抛错。
+12. **不得**重复注册同名工具或同 slot 同 id 的 UI 贡献点；SDK 会在 `apply` 阶段立即失败。
 
 ### 12.4 UI 插槽白名单
 
@@ -1032,6 +1037,8 @@ countChars(text):
 ### 12.5 审核清单（上架前）
 
 - [ ] `plugin.yaml` 全字段通过 schema。
+- [ ] 入口 `definePlugin` 的 `id/name/version` 与清单一致；`defineTool/Agent/Gate/Stage/Ui` 通过 SDK 运行时校验。
+- [ ] 工具声明 `validate` 时与 handler 参数一致；跨插件 `ctx.invokeTool` 目标工具存在。
 - [ ] 权限为最小集，`net` 与 `fs.write` 有书面理由。
 - [ ] `trust.packageChecksum` 已校验；如提供 `trust.signature` / `publicKey`，验签通过且 keyId 与公钥一致；未签名插件来源必须人工可信。
 - [ ] GitHub 发布：公开仓库带 topic `inkcube-plugin`，非 fork / archived / disabled；`plugin.yaml.repository` 等于发现仓库；tag 为 `v<version>` 且 Release 非 draft / prerelease。

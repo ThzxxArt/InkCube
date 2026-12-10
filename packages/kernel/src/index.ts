@@ -7,6 +7,7 @@ import { ContributionRegistry } from './registry.js'
 import type { AuditSink, SecretStore } from './permissions.js'
 
 export * from './manifest.js'
+export * from './immutable.js'
 export * from './permissions.js'
 export * from './config.js'
 export * from './models.js'

@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-10（0.1.34 锁文件复核） |
+| 版本核对日 | 2026-12-10（0.1.35 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.34 锁文件）
+## 2. 技术选型与版本矩阵（0.1.35 锁文件）
 
-> 下表只列 **0.1.34 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.35 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.34 实现）
+## 3. 进程与运行时拓扑（0.1.35 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -186,7 +186,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.34 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.35 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -279,18 +279,18 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.34 实现边界**：SDK 的 `PluginContext` 只提供 `fs` / `net` / `secrets` / `effect` / `log` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
+> **0.1.35 实现边界**：SDK 的 `PluginContext` 提供 `fs` / `net` / `secrets` / `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
 | `provider:llm` | `ctx.llm.register(adapter)` | DeepSeek / 本地 Ollama / 兼容代理 | 是（需至少 1 个） |
 | `provider:store` | `ctx.store` | SQLite / 内存（测试）/ 只读副本 | 是（需 1 个） |
-| `tool` | `ctx.tools.register(tool)` | `chapter.write`、`search.grep`、`web.research` | 是 |
-| `agent` | `ctx.agents.define(agent)` | 策划 / 世界观 / 执笔 / 评审 / 连续性 / 总编 | 是 |
-| `stage` | `ctx.pipeline.addStage(stage)` | 自定义 P2.5"历史考据" | 是 |
-| `gate` | `ctx.gates.add(gate)` | 违规词、平台政策、历史考据 | advisory 可加；blocking 目标上需签名包，当前未强制 |
+| `tool` | `ctx.registerTool(tool)` | `chapter.write`、`search.grep`、`web.research` | 是 |
+| `agent` | `ctx.registerAgent(agent)` | 策划 / 世界观 / 执笔 / 评审 / 连续性 / 总编 | 是 |
+| `stage` | `ctx.registerStage(stage)` | 自定义 P2.5"历史考据" | 是 |
+| `gate` | `ctx.registerGate(gate)` | 违规词、平台政策、历史考据 | advisory 可加；blocking 目标上需签名包，当前未强制 |
 | `rulepack` | `ctx.rules.load(pack)` | 中文标点、去 AI 味、平台规则 | 是 |
-| `ui` / `exporter` / `theme` | `ctx.ui.register(slot, comp)` / `ctx.export.register` | 章节卡视图、EPUB、纸墨主题 | 是 |
+| `ui` / `exporter` / `theme` | `ctx.registerUi(slot, contribution)` / `ctx.export.register` | 章节卡视图、EPUB、纸墨主题 | 是 |
 
 ### 5.2 插件清单（`plugin.yaml`，权威元数据）
 
@@ -321,20 +321,20 @@ trust:
   checksum: 'sha256:...'
 ```
 
-> 示例里的 `$project` 在 0.1.34 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
+> 示例里的 `$project` 在 0.1.35 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
 
 ### 5.3 生命周期与故障策略
 
 | 阶段 | 行为 | 失败处理 |
 | --- | --- | --- |
 | resolve | 解析入口、校验 `engines`、入口/包 checksum 与可选 ed25519 签名 | 拒绝安装并给出 `INK_PLUGIN_INCOMPATIBLE` / `INK_PLUGIN_SIGNATURE_INVALID` |
-| validate | manifest 结构与权限清单合法性；`config.schema` 文件当前不执行 | 拒绝启动，列出字段路径 |
+| validate | manifest 结构与权限清单合法性；入口 `define*` 运行时校验与 `definePlugin` 身份一致性；`config.schema` 文件当前不执行 | 拒绝启动，列出字段路径 / 不一致项 |
 | load | 在沙箱子进程创建 `SandboxContext`，注册宿主代理 | 崩溃/启动超时则标记 `failed`，其余插件继续 |
 | active | 贡献点生效 | 抛错或子进程退出 → 回收该插件全部贡献点 |
 | reload | 手动重载 / 开发模式文件监听 | 局部重载；连续 3 次失败降级为"禁用并告警" |
 | unload | 发送 `dispose`，逆序执行 disposer；runtime 超时/失败时按 `pluginId` 兜底清理注册表 | 超时 5s 强杀子进程并清理插件行与 UI 贡献点 |
 
-**当前监护边界**：0.1.32 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
+**当前监护边界**：0.1.35 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
 
 ### 5.4 插件市场（Registry）
 
@@ -994,7 +994,7 @@ type Scope =
 
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
-- **0.1.34 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，插件不能通过修改权限数组自我提权。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
+- **0.1.35 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
 - **0.1.31 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。

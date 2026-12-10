@@ -15,6 +15,7 @@ import type {
   SandboxToParent,
   UiMetadata,
 } from './protocol.js'
+import { frozenClone } from '../immutable.js'
 
 interface PermissionRequest {
   resolve(value: unknown): void
@@ -22,7 +23,8 @@ interface PermissionRequest {
 }
 
 export class SandboxContext implements PluginContext {
-  readonly toolHandlers = new Map<string, ToolDefinition['handler']>()
+  readonly manifest: PluginManifest
+  readonly toolHandlers = new Map<string, ToolDefinition>()
   readonly contributions: SandboxContributions = {
     tools: [],
     agents: [],
@@ -30,17 +32,22 @@ export class SandboxContext implements PluginContext {
     stages: [],
     ui: [],
   }
+  private readonly scopes: readonly string[]
   private readonly disposers: Array<() => void> = []
+  private readonly uiKeys = new Set<string>()
   private readonly permissionRequests = new Map<string, PermissionRequest>()
   private permissionSeq = 0
 
   constructor(
-    readonly manifest: PluginManifest,
-    private readonly scopes: string[],
+    manifest: PluginManifest,
+    scopes: string[],
     private readonly config: unknown,
     private readonly send: (message: SandboxToParent) => void,
     private readonly requestTimeoutMs = 15_000,
-  ) {}
+  ) {
+    this.manifest = frozenClone(manifest)
+    this.scopes = Object.freeze([...scopes])
+  }
 
   get pluginId(): string {
     return this.manifest.id
@@ -86,12 +93,35 @@ export class SandboxContext implements PluginContext {
   }
 
   log(message: string, fields?: Record<string, unknown>): void {
-    this.send({ type: 'log', level: 'info', message, fields })
+    this.sendLog('info', message, fields)
+  }
+
+  warn(message: string, fields?: Record<string, unknown>): void {
+    this.sendLog('warn', message, fields)
+  }
+
+  error(message: string, fields?: Record<string, unknown>): void {
+    this.sendLog('error', message, fields)
+  }
+
+  private sendLog(
+    level: 'info' | 'warn' | 'error',
+    message: string,
+    fields?: Record<string, unknown>,
+  ): void {
+    try {
+      this.send({ type: 'log', level, message, fields })
+    } catch {
+      // 插件卸载或 IPC 已断开时日志不能反过来打断业务清理。
+    }
   }
 
   registerTool(tool: ToolDefinition): void {
     this.assertKind('tool')
-    this.toolHandlers.set(tool.name, tool.handler)
+    if (this.toolHandlers.has(tool.name)) {
+      throw new Error(`工具重复注册：${tool.name}`)
+    }
+    this.toolHandlers.set(tool.name, tool)
     this.contributions.tools.push({
       name: tool.name,
       title: tool.title,
@@ -129,6 +159,9 @@ export class SandboxContext implements PluginContext {
       throw new Error('插件清单 kind 未声明 ui/theme，拒绝注册 UI 插槽')
     }
     this.assertUiSlot(slot)
+    const key = `${slot}:${contribution.id}`
+    if (this.uiKeys.has(key)) throw new Error(`UI 贡献点重复：${key}`)
+    this.uiKeys.add(key)
     const metadata: UiMetadata = {
       slot,
       id: contribution.id,
@@ -149,18 +182,52 @@ export class SandboxContext implements PluginContext {
   }
 
   async invokeTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
-    const handler = this.toolHandlers.get(name)
-    if (!handler) {
+    const local = this.toolHandlers.get(name)
+    if (local) return this.runTool(local, args, ctx)
+    // 沙箱内只能看到本插件注册的工具；跨插件调用必须回到宿主注册表。
+    return (await this.request('invokeTool', [name, args, ctx])) as ToolResult
+  }
+
+  async invoke(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+    const tool = this.toolHandlers.get(name)
+    if (!tool) {
       return {
         ok: false,
         error: { code: 'INK_TOOL_NOT_FOUND', message: `工具不存在：${name}`, hint: '检查注册' },
       }
     }
-    return handler(args, ctx)
+    return this.runTool(tool, args, ctx)
   }
 
-  async invoke(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
-    return this.invokeTool(name, args, ctx)
+  private async runTool(
+    tool: ToolDefinition,
+    args: unknown,
+    ctx: ToolContext,
+  ): Promise<ToolResult> {
+    if (tool.validate) {
+      try {
+        if (!tool.validate(args)) {
+          return {
+            ok: false,
+            error: {
+              code: 'INK_SCHEMA_FIELD_MISSING',
+              message: `工具参数不符合 schema：${tool.name}`,
+              hint: '修正参数后重试',
+            },
+          }
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_SCHEMA_FIELD_MISSING',
+            message: error instanceof Error ? error.message : String(error),
+            hint: '修正参数后重试',
+          },
+        }
+      }
+    }
+    return tool.handler(args, ctx)
   }
 
   resolvePermission(id: string, ok: boolean, value?: unknown, error?: string): void {
@@ -172,9 +239,23 @@ export class SandboxContext implements PluginContext {
   }
 
   dispose(): void {
-    for (const disposer of [...this.disposers].reverse()) disposer()
+    for (const disposer of [...this.disposers].reverse()) {
+      try {
+        disposer()
+      } catch (error) {
+        this.error(
+          `插件 effect 清理失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
     this.disposers.length = 0
     this.toolHandlers.clear()
+    this.uiKeys.clear()
+    this.contributions.tools.length = 0
+    this.contributions.agents.length = 0
+    this.contributions.gates.length = 0
+    this.contributions.stages.length = 0
+    this.contributions.ui.length = 0
     for (const pending of this.permissionRequests.values()) {
       pending.reject(new Error('插件已卸载'))
     }

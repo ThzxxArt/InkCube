@@ -7,6 +7,14 @@ import type {
   Stage,
   UiSlot,
 } from '@inkcube/contract'
+import {
+  validateAgentDefinition,
+  validateGateDefinition,
+  validatePluginDefinition,
+  validateStageDefinition,
+  validateToolDefinition,
+  validateUiContribution,
+} from '../validation.js'
 
 export interface PluginContext {
   readonly pluginId: string
@@ -25,6 +33,8 @@ export interface PluginContext {
   readonly pluginConfig: unknown
   effect(execute: () => void | (() => void)): void
   log(message: string, fields?: Record<string, unknown>): void
+  warn(message: string, fields?: Record<string, unknown>): void
+  error(message: string, fields?: Record<string, unknown>): void
   registerTool(tool: ToolDefinition): void
   registerAgent(agent: AgentDefinitionLike): void
   registerGate(gate: GateDefinitionLike): void
@@ -117,28 +127,33 @@ export interface UiContribution {
 }
 
 export function definePlugin(definition: PluginDefinition): PluginDefinition {
-  if (!/^ink-plugin-[a-z0-9-]{2,40}$/.test(definition.id)) {
-    throw new Error(`插件 id 不合规：${definition.id}（应为 ink-plugin-<slug>）`)
-  }
+  validatePluginDefinition(definition)
   return definition
 }
 
 export function defineTool(tool: ToolDefinition): ToolDefinition {
+  validateToolDefinition(tool)
   return tool
 }
 
 export function defineAgent(agent: AgentDefinitionLike): AgentDefinitionLike {
+  validateAgentDefinition(agent)
   return agent
 }
 
 export function defineGate(gate: GateDefinitionLike): GateDefinitionLike {
+  validateGateDefinition(gate)
   return gate
 }
 
 export function defineStage(stage: StageDefinitionLike): StageDefinitionLike {
+  validateStageDefinition(stage)
   return stage
 }
 
 export function defineUi(contribution: UiContribution): UiContribution {
+  validateUiContribution(contribution)
   return contribution
 }
+
+export { assertPluginDefinitionMatchesManifest } from '../validation.js'

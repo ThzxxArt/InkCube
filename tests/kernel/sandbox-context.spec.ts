@@ -34,6 +34,10 @@ describe('sandbox context', () => {
     expect(context.pluginId).toBe('ink-plugin-context-01')
     expect(context.pluginConfig).toEqual({ demo: true })
     expect(context.permissions).toContain('net:api.deepseek.com')
+    expect(Object.isFrozen(context.manifest)).toBe(true)
+    expect(Object.isFrozen(context.manifest.permissions)).toBe(true)
+    expect(Object.isFrozen(context.permissions)).toBe(true)
+    expect(() => (context.manifest.kind as string[]).push('tool')).toThrow()
   })
 
   it('fs / net 通过权限 RPC，成功与失败', async () => {
@@ -138,11 +142,21 @@ describe('sandbox context', () => {
     expect(
       await context.invoke('sandbox.context.tool', {}, { projectId: 'p', traceId: 't' }),
     ).toEqual({ ok: true, value: 'v' })
-    expect(await context.invokeTool('missing', {}, { projectId: 'p', traceId: 't' })).toMatchObject(
-      {
-        ok: false,
-      },
-    )
+    expect(await context.invoke('missing', {}, { projectId: 'p', traceId: 't' })).toMatchObject({
+      ok: false,
+    })
+
+    const remote = context.invokeTool('remote.tool', { x: 1 }, { projectId: 'p', traceId: 't' })
+    const remoteMessage = sent.at(-1)
+    if (remoteMessage?.type !== 'permission') throw new Error('expected permission message')
+    expect(remoteMessage.method).toBe('invokeTool')
+    context.resolvePermission(remoteMessage.id, true, { ok: true, value: 'remote' })
+    expect(await remote).toEqual({ ok: true, value: 'remote' })
+
+    context.warn('warn-log')
+    context.error('error-log')
+    expect(sent.some((message) => message.type === 'log' && message.level === 'warn')).toBe(true)
+    expect(sent.some((message) => message.type === 'log' && message.level === 'error')).toBe(true)
 
     context.dispose()
     expect(order).toEqual([1])
@@ -196,6 +210,71 @@ describe('sandbox context', () => {
     await expect(pending).rejects.toThrow('插件已卸载')
   })
 
+  it('工具 validate 生效，重复工具与重复 UI 拒绝注册', async () => {
+    const { context } = makeContext()
+    context.registerTool({
+      name: 'sandbox.validated',
+      title: 'Validated',
+      description: 'validated',
+      scopes: [],
+      validate: (args) => (args as { ok?: boolean }).ok === true,
+      async handler() {
+        return { ok: true, value: 'validated' }
+      },
+    })
+    const rejected = await context.invoke(
+      'sandbox.validated',
+      { ok: false },
+      { projectId: 'p', traceId: 't' },
+    )
+    expect(rejected).toMatchObject({
+      ok: false,
+      error: { code: 'INK_SCHEMA_FIELD_MISSING' },
+    })
+    expect(
+      await context.invoke('sandbox.validated', { ok: true }, { projectId: 'p', traceId: 't' }),
+    ).toEqual({ ok: true, value: 'validated' })
+    expect(() =>
+      context.registerTool({
+        name: 'sandbox.validated',
+        title: 'Duplicate',
+        description: 'duplicate',
+        scopes: [],
+        async handler() {
+          return { ok: true }
+        },
+      }),
+    ).toThrow('工具重复注册')
+
+    context.registerUi('drawer.cards', { id: 'duplicate-ui', title: 'U', component: {} })
+    expect(() =>
+      context.registerUi('drawer.cards', { id: 'duplicate-ui', title: 'U', component: {} }),
+    ).toThrow('UI 贡献点重复')
+  })
+
+  it('effect disposer 抛错不会中断后续清理', () => {
+    const { context } = makeContext()
+    const order: string[] = []
+    context.effect(() => () => order.push('first'))
+    context.effect(() => () => {
+      throw new Error('disposer boom')
+    })
+    context.registerTool({
+      name: 'sandbox.cleanup',
+      title: 'Cleanup',
+      description: 'cleanup',
+      scopes: [],
+      async handler() {
+        return { ok: true }
+      },
+    })
+    context.dispose()
+    // disposer 逆序执行：抛错的那个先跑，前面的仍然要执行。
+    expect(order).toEqual(['first'])
+    expect(context.toolHandlers.size).toBe(0)
+    expect(context.contributions.tools).toHaveLength(0)
+  })
+
   it('工具结果协议归一化拒绝非法返回', () => {
     expect(normalizeSandboxToolResult(null)).toMatchObject({
       ok: false,
@@ -212,6 +291,16 @@ describe('sandbox context', () => {
       }),
     ).toEqual({ ok: false, error: { code: 'INK_DEMO', message: 'demo', hint: 'hint' } })
     expect(normalizeSandboxToolResult({ ok: true, value: 1 })).toEqual({ ok: true, value: 1 })
+    expect(
+      normalizeSandboxToolResult({
+        ok: true,
+        error: { code: 'INK_DEMO', message: 'demo', hint: 'hint' },
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'INK_PLUGIN_CRASHED' } })
+    expect(normalizeSandboxToolResult({ ok: false, value: 1 })).toMatchObject({
+      ok: false,
+      error: { code: 'INK_PLUGIN_CRASHED' },
+    })
   })
 
   it('清单 kind 未声明的贡献点拒绝注册', () => {

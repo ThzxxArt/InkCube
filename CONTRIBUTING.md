@@ -63,6 +63,7 @@ pnpm check:schema
 ## 6. 插件贡献
 
 - 插件清单必须是 `plugin.yaml`，字段见规则书 §12.1。
+- 入口 `definePlugin` 的 `id/name/version` 必须与清单一致；`defineTool/Agent/Gate/Stage/Ui` 必须通过 SDK 运行时校验。
 - 权限取最小集；`net` / `fs.write` 必须在 README 写明理由。
 - 上架前跑 `pnpm check:contract` / `pnpm plugin:validate <dir> --strict`，并确保装卸 3 轮零残留。
 - 插件 id 规范：`ink-plugin-<slug>`。

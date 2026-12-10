@@ -57,6 +57,98 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('入口 definePlugin 身份与 plugin.yaml 不一致时拒绝装载', async () => {
+    const root = tempProject()
+    const entry = join(root, 'mismatch.ts')
+    writeFileSync(
+      entry,
+      `export default {
+        id: 'ink-plugin-sandbox-other',
+        name: 'Other',
+        version: '9.9.9',
+        kinds: ['tool'],
+        apply() {},
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(manifest('ink-plugin-sandbox-mismatch'), entry)
+    expect(info.status).toBe('failed')
+    expect(info.error).toContain('不一致')
+    await loader.unload('ink-plugin-sandbox-mismatch')
+    loader.assertNoResidue()
+  })
+
+  it('沙箱插件可以通过 ctx.invokeTool 调用其它插件工具', async () => {
+    const root = tempProject()
+    const providerEntry = join(root, 'provider.ts')
+    writeFileSync(
+      providerEntry,
+      `export default {
+        apply(ctx) {
+          ctx.registerTool({
+            name: 'sandbox.provider',
+            title: 'Provider',
+            description: 'provider',
+            scopes: [],
+            async handler(args) { return { ok: true, value: args } },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const consumerEntry = join(root, 'consumer.ts')
+    writeFileSync(
+      consumerEntry,
+      `export default {
+        async apply(ctx) {
+          const result = await ctx.invokeTool(
+            'sandbox.provider',
+            { from: 'consumer' },
+            { projectId: 'p1', traceId: 't1' },
+          )
+          const missing = await ctx.invokeTool(
+            'sandbox.missing',
+            {},
+            { projectId: 'p1', traceId: 't1' },
+          )
+          const badContext = await ctx.invokeTool('sandbox.provider', {}, {})
+          ctx.registerTool({
+            name: 'sandbox.consumer',
+            title: 'Consumer',
+            description: 'consumer',
+            scopes: [],
+            async handler() { return { ok: true, value: { result, missing, badContext } } },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const provider = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-provider'),
+      providerEntry,
+    )
+    expect(provider.status).toBe('active')
+    const consumer = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-consumer'),
+      consumerEntry,
+    )
+    expect(consumer.status).toBe('active')
+    const tool = loader.getRegistry().getTool('sandbox.consumer')
+    expect(await tool?.handler({}, { projectId: 'p1', traceId: 't1' })).toMatchObject({
+      ok: true,
+      value: {
+        result: { ok: true, value: { from: 'consumer' } },
+        missing: { ok: false, error: { code: 'INK_TOOL_NOT_FOUND' } },
+        badContext: { ok: false, error: { code: 'INK_SCHEMA_FIELD_MISSING' } },
+      },
+    })
+    await loader.unload('ink-plugin-sandbox-consumer')
+    await loader.unload('ink-plugin-sandbox-provider')
+    loader.assertNoResidue()
+  })
+
   it('沙箱子进程不继承宿主敏感环境变量', async () => {
     const root = tempProject()
     const entry = join(root, 'env.ts')
@@ -113,7 +205,7 @@ describe('sandbox plugin host', () => {
     const loader = sandboxLoader(root)
     const info = await loader.installSandboxed(manifest('ink-plugin-sandbox-dup'), entry)
     expect(info.status).toBe('failed')
-    expect(info.error).toContain('贡献点重复')
+    expect(info.error).toContain('工具重复注册')
     await loader.unload('ink-plugin-sandbox-dup')
     loader.assertNoResidue()
   })
@@ -611,6 +703,12 @@ describe('sandbox plugin host', () => {
     const runtime = internals.plugins.get('ink-plugin-sandbox-08')?.runtime
     await runtime?.handlePermission('1', 'getSecret', ['keychain://missing'])
     await runtime?.handlePermission('2', 'unknown', [])
+    await runtime?.handlePermission('3', 'invokeTool', [
+      'missing.tool',
+      {},
+      { projectId: 'p1', traceId: 't1' },
+    ])
+    await runtime?.handlePermission('4', 'invokeTool', ['missing.tool', {}, { projectId: 1 }])
     await runtime?.dispose(10)
     await loader.unload('ink-plugin-sandbox-08')
     expect(loader.list()).toHaveLength(0)

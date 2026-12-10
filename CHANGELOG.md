@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.35] - 2026-12-10
+
+### Added
+
+- **SDK 运行时校验**：新增 `packages/sdk/validation.js`，`definePlugin/Tool/Agent/Gate/Stage/Ui` 在模块加载时校验 id、版本、kind、handler、预算、规则与 UI data；TypeScript 与纯 JS 运行时共享同一套规则。
+- **入口身份校验**：`definePlugin` 的 `id/name/version` 必须与 `plugin.yaml` 一致，沙箱与非沙箱装载都会拒绝不一致入口。
+- **`ctx.warn()` / `ctx.error()`**：SDK 新增 warn/error 日志级别；`ctx.log` 继续作为 info。
+- **跨插件 `ctx.invokeTool`**：沙箱插件通过宿主 RPC 调用其它已注册插件的工具，找不到时返回 `INK_TOOL_NOT_FOUND`。
+- **`ToolDefinition.validate` 生效**：沙箱外部调用、插件内调用与非沙箱调用都会先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`。
+
+### Fixed
+
+- **沙箱 `invokeTool` 只能调用本插件工具**：之前跨插件工具直接返回“不存在”，现在走宿主注册表。
+- **`validate` 被沙箱丢弃**：工具声明了 `validate` 但宿主注册时只保留 handler；现在在子进程执行前校验。
+- **重复工具静默覆盖**：同一插件重复注册同名工具会覆盖本地 handler，随后宿主注册失败；现在 `apply` 阶段立即报错。
+- **重复 UI 贡献点晚失败**：同 slot 同 id 的 UI 贡献点现在注册时立即拒绝。
+- **disposer 抛错中断清理**：一个 effect 清理抛错不再阻断后续 disposer 与工具表清空。
+- **日志归属可伪造**：非沙箱 `ctx.log(..., { plugin: 'other' })` 不再覆盖宿主注入的插件 ID。
+- **矛盾工具结果**：`{ ok: true, error }`、`{ ok: false }` 等结果统一归一化为 `INK_PLUGIN_CRASHED`。
+
+### Security
+
+- **`ctx.manifest` 深冻结**：清单经 `structuredClone` + 深冻结；插件不能修改 `kind` 绕过注册检查，也不能修改 `permissions` 扩大 PermissionBroker 白名单。沙箱 `ctx.permissions` 同样冻结。
+
+### Tests
+
+- 测试基线：**744 个 Vitest / 87 文件**；覆盖率语句 95.39% / 分支 89.44% / 函数 97.37% / 行 96.65%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：SDK 定义校验、入口身份不一致、工具 validate、跨插件 invokeTool、重复工具/UI、disposer 异常清理、日志归属、矛盾 ToolResult、冻结 manifest。
+
 ## [0.1.34] - 2026-12-10
 
 ### Added
@@ -1050,7 +1079,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.34...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.35...HEAD
+[0.1.35]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.35
 [0.1.34]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.34
 [0.1.33]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.33
 [0.1.32]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.32
