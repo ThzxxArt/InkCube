@@ -261,9 +261,14 @@ export class NightChapterPipeline {
     progress(`第 ${chapterNo} 章：生成章卡`)
     mark('P2', 'running', '生成章卡')
     let plan: ChapterPlan
+    const existingPlan = input.plan ? null : this.workspace.readChapterPlan(root, chapterNo)
     if (input.plan) {
       plan = normalizePlan(input.plan, settings)
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
+    } else if (existingPlan) {
+      // 自动修订必须沿用首次生成的章卡。否则每轮 P2 重生成会让节拍、
+      // 钩子和字数目标持续漂移，P4 评分与 PG-05/PG-08 无法收敛。
+      plan = normalizePlan(existingPlan, settings)
     } else {
       const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
       const request = buildRoleRequest(

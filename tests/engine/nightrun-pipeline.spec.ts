@@ -566,6 +566,50 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('自动修订复用首次生成的章卡，不重新调用 P2', async () => {
+    const { service, root, project } = setup()
+    try {
+      const purposes: string[] = []
+      const model: NightModel = {
+        async complete(request) {
+          purposes.push(request.purpose)
+          const payload =
+            (
+              { plan, draft: DRAFT, review, summary, semantic, ledger: ledgerDelta } as Record<
+                string,
+                unknown
+              >
+            )[request.purpose] ?? plan
+          return {
+            text: typeof payload === 'string' ? payload : JSON.stringify(payload),
+            costCents: 3,
+          }
+        },
+      }
+      const pipeline = new NightChapterPipeline(service)
+      const first = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(first.archived).toBe(true)
+      expect(purposes).toContain('plan')
+      expect(service.readChapterPlan(root, 1)?.title).toBe(plan.title)
+
+      purposes.length = 0
+      const second = await pipeline.run(
+        root,
+        { project, chapterNo: 1, attempt: 2, model },
+        service.projectSettings(root),
+      )
+      expect(second.archived).toBe(true)
+      expect(purposes).not.toContain('plan')
+      expect(service.readChapterPlan(root, 1)?.title).toBe(plan.title)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('已有章卡时跳过 P2 模型调用', async () => {
     const { service, root, project } = setup()
     try {
@@ -999,6 +1043,41 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P4 评审 blocking issue 阻止夜航归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            review: {
+              ...review,
+              issues: [
+                {
+                  code: 'N-02',
+                  severity: 'blocking',
+                  message: '角色知识边界越界',
+                  anchor: { quote: QUOTE },
+                },
+              ],
+            },
+          }),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(false)
+      expect(outcome.gatePass).toBe(false)
+      expect(outcome.blockingCodes).toContain('N-02')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
+      expect(service.readChapter(root, 1).status).not.toBe('done')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('可选章卡字段、issue 默认值和 fenced 正文都可处理', async () => {
     const { service, root, project } = setup()
     try {
@@ -1016,7 +1095,7 @@ describe('night chapter pipeline', () => {
             review: {
               scores: review.scores,
               issues: [
-                { code: 'R-P-01', severity: 'blocking', anchor: { quote: QUOTE } },
+                { code: 'R-P-01', severity: 'advisory', anchor: { quote: QUOTE } },
                 { code: 'R-L-09', message: '普通问题' },
                 { code: 'R-C-01', severity: 'report', anchor: { note: 'no quote' } },
               ],

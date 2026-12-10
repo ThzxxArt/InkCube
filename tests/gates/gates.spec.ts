@@ -362,6 +362,31 @@ describe('15 门控 × 4 夹具', () => {
     })
   }
 
+  it('PG-07 把评审 blocking issue 当作 P4 阻断，误报复核后放行', () => {
+    const blocked = baseContext('P4')
+    blocked.review!.issues = [
+      { code: 'N-02', severity: 'blocking', message: '角色知识边界越界', anchor: { quote: QUOTE } },
+    ]
+    const findings = evaluateGate('PG-07', blocked)
+    expect(
+      findings.some(
+        (finding) =>
+          finding.code === 'N-02' &&
+          finding.severity === 'blocking' &&
+          finding.anchor?.quote === QUOTE,
+      ),
+    ).toBe(true)
+
+    const overridden = baseContext('P4')
+    overridden.review!.issues = [
+      { code: 'R-P-01', severity: 'blocking', message: '机检误报', anchor: { quote: QUOTE } },
+    ]
+    overridden.review!.machineOverrides = [
+      { code: 'R-P-01', reason: '人工核对确认误报', quote: QUOTE },
+    ]
+    expect(evaluateGate('PG-07', overridden)).toEqual([])
+  })
+
   it('PG-08 只改无关段落时阻断，旧 blocker 有锚点且被改到时放行', () => {
     const untouched = baseContext('P5')
     untouched.previousScore = 120

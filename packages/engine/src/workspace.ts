@@ -3249,6 +3249,7 @@ export class WorkspaceService {
     const revisionFresh = Boolean(
       baseline && chapter.contentHash && baseline.subjectHash === chapter.contentHash,
     )
+    const overrides = reviewOverrideCodes(raw, chapter.text)
     const currentBlockingCodes = Array.isArray(raw.issues)
       ? [
           ...new Set(
@@ -3258,7 +3259,7 @@ export class WorkspaceService {
                   Boolean(item) && typeof item === 'object' && item.severity === 'blocking',
               )
               .map((item) => String(item.code ?? '').trim())
-              .filter(Boolean),
+              .filter((code) => code.length > 0 && !overrides.has(code)),
           ),
         ]
       : []
@@ -3283,6 +3284,11 @@ export class WorkspaceService {
       if (dimension.source !== 'machine' && (score.dimensions[dimension.id] ?? 0) <= 0) {
         blockingReasons.push(`维度 ${dimension.id} ${dimension.name} 为 0（视为未评）`)
       }
+    }
+    if (currentBlockingCodes.length > 0) {
+      blockingReasons.push(
+        `评审仍有 ${currentBlockingCodes.length} 个 blocker：${currentBlockingCodes.join('、')}`,
+      )
     }
     let reviewedAt: string | null = typeof raw.reviewedAt === 'string' ? raw.reviewedAt : null
     if (!reviewedAt) {

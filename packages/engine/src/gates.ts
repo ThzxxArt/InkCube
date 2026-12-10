@@ -11,6 +11,7 @@ import {
   computeScore,
   countChars,
   countParagraphs,
+  createAnchor,
   inspectWordCount,
   validWordTarget,
 } from '@inkcube/domain'
@@ -421,6 +422,28 @@ function gate07(context: GateContext): GateFinding[] {
         finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', `维度 ${dimension.id} 为 0`),
       )
     }
+  }
+  // P4 的评审 issue 不是“仅供参考”：severity=blocking 必须阻止 P4 通过并进入 P5。
+  // 真实模型曾出现分数 121 但 N-02 角色知识边界越界仍归档的情况，根源就是这里漏判。
+  const overridden = machineOverrideCodes(review, context.text)
+  const reviewBlockers = (review.issues ?? []).filter(
+    (issue) =>
+      issue.severity === 'blocking' &&
+      typeof issue.code === 'string' &&
+      issue.code.length > 0 &&
+      !overridden.has(issue.code),
+  )
+  for (const issue of reviewBlockers) {
+    const quote = issue.anchor?.quote?.trim() ?? ''
+    const anchor = quote ? createAnchor(context.text, quote) : null
+    findings.push({
+      gate: 'PG-07',
+      code: issue.code,
+      severity: 'blocking',
+      message: issue.message?.trim() || `评审阻断：${issue.code}`,
+      ...(anchor ? { anchor } : {}),
+      fixHint: '按评审意见完成 P5 修订后重新评审',
+    })
   }
   return findings
 }

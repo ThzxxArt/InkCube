@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-755%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.29%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.39-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-759%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.28%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.40-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.39**：核心写作流程增强——P5 修订现在记录独立回归基线，人工复审与 P8/P9 定稿都会执行 PG-08：分数倒退、新增 blocker、只改无关段落都会被拦截；稿件台显示修订前后分数。夜航与整章生成在阻断码连续相同且分数未提升时停止空转。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.40**：核心流水线正确性修复——P4 评审标出的 blocking issue 现在会真正阻断晋级与归档，不能“121 分但角色知识边界越界还归档”；自动修订复用首次章卡，不再每轮重生成 P2。真实 DeepSeek `deepseek-flash` / 1M 上下文 / 384K 输出 / max 推理强度下完成 3 轮自动修订收敛并归档。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -107,8 +107,9 @@
 - **运行中章节优先**：底部栏与门控灯带按“正在生成的章节”取状态，而不是当前路由停留的旧章；稿件台在当前章已归档且下一章开写时自动跟随（有未保存修改时不打断）。
 - **流式活动面板**：`ink:model:activity` 推送思考/正文字符数、正文尾部预览与已用时长；呼吸灯、扫描进度条和本地计时器保证模型短暂静默时界面仍在动。
 - **兜底轮询**：阶段运行中 5 秒兜底刷新，空闲 20 秒；推送是主路径，轮询只做断线保险。
-- **自动修订可配**：设置页可调 0–5 轮，总尝试次数 = 轮数 + 1；人工 P5 修订不设硬上限，稿件台分别显示人工/自动修订轮数。自动修订在阻断码连续两轮相同且分数未提升时停止空转。
+- **自动修订可配**：设置页可调 0–5 轮，总尝试次数 = 轮数 + 1；人工 P5 修订不设硬上限，稿件台分别显示人工/自动修订轮数。自动修订在阻断码连续两轮相同且分数未提升时停止空转，并复用首次章卡，不每轮重生成 P2。
 - **修订回归基线**：P5 落盘时记录修订前评分、blocker 码与问题锚点；人工 P4 复审自动补跑 PG-08，P8/P9 定稿复用同一基线，拦截分数倒退、新增 blocker 与“只改无关段落”。
+- **P4 评审 blocker 门控**：评审标出的 `blocking` issue 不再只是批注，会转成 PG-07 阻断 P4/P8/P9；实测中“121 分但 N-02 角色知识边界越界”将无法归档。
 - **可选无人值守**：开启后自动通过 G-B 蓝图确认与 G-C 归档抽查，配合“生成这一章/夜航”即可不逐阶段人工点击；闸门失败仍会停下，不会无限重试。
 - **项目级写锁**：整章生成、人工阶段、夜航、蓝图按 `projectId` 互斥，不同项目可并行；A 书后台运行时 B 书仍可保存与生成。单章任务只锁本章，其他章节仍可存草稿；插件安装/导出全部等全局写操作仍要求无运行任务。
 - **运行任务快照**：主进程 `runtime.snapshot` 暴露后台章节/阶段/蓝图/夜航；窗口重载、项目切换后顶栏、书架、切换器与夜航面板恢复状态，并可直接中止。
@@ -233,7 +234,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.39 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.40 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -324,7 +325,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（755 个 / 87 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（759 个 / 87 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -391,20 +392,20 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **755 个测试 / 87 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.29%** / 分支 **89.37%** / 函数 **97.37%** / 行 **96.55%** |
+| Vitest | **759 个测试 / 87 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.28%** / 分支 **89.39%** / 函数 **97.30%** / 行 **96.54%** |
 | Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.39 P5 修订回归控制（2026-12-10）：**
+**v0.1.40 P4 评审阻断与章卡稳定（2026-12-10）：**
 
-- **修订基线**：P5 每次落盘保存修订前评分、blocker 码与问题锚点；普通保存使基线失效，避免旧分数污染下一轮。
-- **PG-08 生效**：人工 P4 复审自动补跑 P5 门控，P8/P9 复用同一基线；分数倒退 >5、新增 blocker、未触及原问题段落都会阻断。
-- **稿件台对比**：评审卡显示“修订前 N 分 → 当前 M 分（±Δ）”，新增 blocker 与未触及锚点标红。
-- **空转止损**：夜航/整章生成在阻断码连续两轮相同且分数未提升时停止重试，保留草稿。
+- **P4 blocker 门控**：评审 `blocking` issue 逐项转成 PG-07 blocking finding，保留规则码/消息/锚点；P4、P8、P9 都复评，不能带 blocker 归档。
+- **评审详情同步**：`reviewDetail.pass` 与 `blockingReasons` 反映未被 `machineOverrides` 复核的 blocker。
+- **自动修订固定章卡**：优先复用已有 `plans/chNNN.chapter.yaml`，不再每轮重生成 P2，避免节拍/钩子/字数目标漂移。
+- **真实模型回归**：真实 DeepSeek max 推理强度 + 自动修订用同一张章卡从 117 分收敛到 121 分并归档。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -438,7 +439,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.39** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.40** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

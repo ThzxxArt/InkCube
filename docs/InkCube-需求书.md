@@ -160,7 +160,7 @@
 | FR-PIPE-04 | 归档**必须**走七步事务（staging→validate→backup→pending→rename→readback→committed）；任一步失败**必须**回滚到 `pending` 前状态；每 N 章（默认 10）归档后**必须**停在 **G-C** 等待人工"一键通过"或"抽查"（设置中可关闭 G-C） | M | 架构书 §8.3、设计书 §6.4 |
 | FR-PIPE-05 | 应用启动**必须**扫描 journal：`pending` 无 `committed` 者分类 `complete`/`untouched`/`partial`；`partial` **必须**用备份回滚并标 `needsHumanReview` | M | §8.3 |
 | FR-PIPE-06 | 预算耗尽**必须**立即挂起并保存可续跑断点，**不得**降级质量继续生成 | M | §7.3 |
-| FR-PIPE-07 | 人工 P5 修订**不设硬轮次上限**，轮数只用于显示/审计；自动修订轮次由 `autoReviseRounds`（0–5）控制，超限停止自动重试并保留草稿；P5 **必须**记录修订前评分、blocker 码与锚点基线，并保留分数回归、新增 blocker 与“未触及原问题段落”检查；自动修订连续两轮阻断码相同且分数未提升时**必须**停止空转 | M | §8.4 |
+| FR-PIPE-07 | 人工 P5 修订**不设硬轮次上限**，轮数只用于显示/审计；自动修订轮次由 `autoReviseRounds`（0–5）控制，超限停止自动重试并保留草稿；自动修订**必须**复用首次生成的章卡，不得每轮重生成 P2；P5 **必须**记录修订前评分、blocker 码与锚点基线，并保留分数回归、新增 blocker 与“未触及原问题段落”检查；自动修订连续两轮阻断码相同且分数未提升时**必须**停止空转 | M | §8.4 |
 | FR-PIPE-08 | 已归档章**必须**只读；要修改必须先"重开"（回 P3）并走 **G-D**（原因必填，写 journal） | M | §7.3 设计书 |
 | FR-PIPE-09 | 任务书提交时**必须**校验 digest（`briefTemplate + rulepackVersion + stylePack + projectSeed`），不匹配返回 `INK_BRIEF_STALE` 并禁止提交 | M | §8.4 |
 | FR-PIPE-10 | 引擎**应当**支持 headless 模式（无 UI）跑完整 P0–P9，供 CI 与批量脚本使用 | S | §16 |
@@ -178,7 +178,7 @@
 | FR-GATE-04 | 门控结果**必须**落 `gate_result` 表（含 `rulepack_version`），并提供"求值快照"供轨迹台查看 | M | §9.2 |
 | FR-GATE-05 | 用户**应当**能对 `advisory` 项做单条豁免（`exemptions`），豁免必须写理由并计入审计 | S | 规则书 §9.4 |
 | FR-GATE-06 | 系统**必须**实现 15 维 / 150 分评分，其中 5 维（`R-W-08/10/13/14/15`，共 29 分）**必须**由机器计算，模型自评不得覆盖机检结论 | M | 规则书 §5 |
-| FR-GATE-07 | 评分门槛 `minScore` 默认 120，可由项目覆盖；门槛判定**必须**同时检查"总分 ≥ 门槛"与"A 组 ≥ 60/90" | M | 规则书 §5.5 |
+| FR-GATE-07 | 评分门槛 `minScore` 默认 120，可由项目覆盖；门槛判定**必须**同时检查"总分 ≥ 门槛"、"A 组 ≥ 60/90"与"评审 issues 中未被 machineOverrides 复核的 blocking 项为 0" | M | 规则书 §5.5、§4 PG-07 |
 | FR-GATE-08 | 评审输出**必须**含 3 段"阅读证明"（逐字引用原文 ≥ 12 字），缺失判 `INK_PROOF_MISSING` | M | 规则书 §5.4 |
 | FR-GATE-09 | 插件**可以**注册 `advisory` 门控；`blocking` 门控**必须**来自签名包（本地开发需 `--unsafe-dev`）。当前实现尚未强制签名校验，见 `docs/deviations.md` #7 | M | §5.1 |
 | FR-GATE-10 | 门控灯带**必须**展示 15 条门控的实时状态与计数，点击定位到首个阻塞项 | M | §7.2 设计书 |
@@ -267,7 +267,7 @@
 | FR-AGT-05 | Agent Loop **必须**有终止条件：产物满足契约 / `maxSteps`（默认 12）/ 预算耗尽 / 用户中止 | M | §7.2 |
 | FR-AGT-06 | 工具调用**必须**先过 schema 校验与权限校验；参数非法回灌错误但不计入重试上限 | M | §7.3 |
 | FR-AGT-07 | 夜航**必须**支持参数：章数上限（面板默认 5，来自 `DEFAULT_NIGHT_RUN_CHAPTERS`）、预算上限（默认 8 元，来自 `DEFAULT_NIGHT_RUN_BUDGET_CENTS`）、质量下限（默认 120）、是否自动修订、异常策略（挂起/跳过） | M | §6.3 设计书 |
-| FR-AGT-08 | 夜航**不得**跳过门控；PG-07 未达标**不得**自动归档；预算耗尽**必须**挂起而非降级；G-B/G-C 未确认时**必须**在模型调用前停止 | M | §6.3 |
+| FR-AGT-08 | 夜航**不得**跳过门控；PG-07 分数未达标或仍有未解决评审 blocker **不得**自动归档；预算耗尽**必须**挂起而非降级；G-B/G-C 未确认时**必须**在模型调用前停止 | M | §6.3 |
 | FR-AGT-09 | 夜航结束**必须**产出日报（每章得分/字数/被拒次数/花费），未达标章标黄待人工 | M | §6.3 |
 | FR-AGT-10 | 同项目 pipeline **必须**互斥（桌面实现为 `ProjectOperationLocks`）；跨项目并发上限 `min(4, cores/2)` 为规划目标，当前未设全局并发队列 | M | §7.2 |
 
@@ -409,7 +409,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.39 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.40 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

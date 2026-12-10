@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.40] - 2026-12-10
+
+### Added
+
+- **P4 评审 blocker 门控**：评审 `review.issues` 中 `severity=blocking` 且未被 `machineOverrides` 复核的项，逐项转成 PG-07 blocking finding（保留规则码、消息与可定位锚点）；P4 复审、P8 定稿与 P9 归档都会重跑，不能带 blocker 归档。
+- **评审详情同步**：`ReviewDetail.pass` 与 `blockingReasons` 现在包含未解决的评审 blocker，稿件台/质量台不再显示“分数达标”却实际不可晋级。
+- **真实模型回归参数化**：`real-deepseek` 支持 `DEEPSEEK_TEST_MODEL` / `DEEPSEEK_TEST_EFFORT` / `DEEPSEEK_TEST_MIN_SCORE` / `DEEPSEEK_TEST_AUTO_REVISE`，可在真实付费模型上验证 effort=max 与自动修订收敛。
+
+### Fixed
+
+- **评审 blocker 被忽略**：真实 DeepSeek max 推理实测出现“121 分但 N-02 角色知识边界越界仍归档”；现在评审 blocking issue 会阻断晋级与归档。
+- **自动修订章卡漂移**：自动修订每轮重新生成 P2，章节标题/节拍/钩子/字数目标持续变化，导致 P4 分数无法收敛；现在优先复用已有 `plans/chNNN.chapter.yaml`，不再重复调用 P2。
+- **真实模型回归断言**：未归档时允许 preflight-blocked 的 0 分结果，但要求存在 blocker 或明确 stopReason，覆盖“门控失败但不静默”的语义。
+
+### Tests
+
+- 测试基线：**759 个 Vitest / 87 文件**；覆盖率语句 95.28% / 分支 89.39% / 函数 97.30% / 行 96.54%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 真实 DeepSeek `deepseek-flash`（1M 上下文 / 384K 输出 / max 推理强度 / 自动修订）实测：P4 首轮 117 分 → 自动修订 3 轮 → 121 分归档，章卡标题全程稳定。
+- 新增：PG-07 评审 blocker 与 machineOverride、夜航 P4 阻断、章卡复用、真实模型断言。
+
 ## [0.1.39] - 2026-12-10
 
 ### Added
@@ -1155,7 +1175,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.39...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.40...HEAD
+[0.1.40]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.40
 [0.1.39]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.39
 [0.1.38]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.38
 [0.1.37]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.37

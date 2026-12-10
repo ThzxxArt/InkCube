@@ -181,7 +181,7 @@ function setup() {
   )
   service.saveReview(root, 1, {
     scores,
-    issues: [{ code: 'R-P-01', severity: 'blocking', message: '钩子不足' }],
+    issues: [{ code: 'R-P-01', severity: 'advisory', message: '钩子不足' }],
     proofs: [
       { kind: 'opening', quote: QUOTE },
       { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
@@ -233,6 +233,38 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       service.markStage(root, 1, 'P4')
       expect(() => new ChapterStageService(service).check(root, 1)).not.toThrow()
       expect(service.readChapter(root, 1).status).toBe('P6')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P4 评审 blocking issue 不得推进阶段，评审详情同步判失败', async () => {
+    const { service, root, project } = setup()
+    try {
+      const result = await new ChapterStageService(service).review(
+        root,
+        project,
+        1,
+        fakeModel({
+          review: {
+            ...reviewPayload,
+            issues: [
+              {
+                code: 'N-02',
+                severity: 'blocking',
+                message: '角色知识边界越界',
+                anchor: { quote: QUOTE },
+              },
+            ],
+          },
+        }),
+      )
+      expect(result.report.pass).toBe(false)
+      expect(result.report.blocking.some((finding) => finding.code === 'N-02')).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).not.toBe('P4')
+      const detail = service.reviewDetail(root, 1)
+      expect(detail?.pass).toBe(false)
+      expect(detail?.blockingReasons?.some((reason) => reason.includes('N-02'))).toBe(true)
     } finally {
       service.closeAll()
     }
