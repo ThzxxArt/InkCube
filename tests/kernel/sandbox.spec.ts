@@ -239,11 +239,13 @@ describe('sandbox plugin host', () => {
       entry,
       undefined,
       {
-        timeoutMs: 5000,
+        timeoutMs: 10_000,
       },
     )
     expect(info.status).toBe('failed')
-    expect(Date.now() - started).toBeLessThan(2000)
+    // 子进程启动在满载 macOS/Windows CI 上可能达到数秒；阈值仍明显小于
+    // timeoutMs，证明是“提前退出立即失败”而不是等到启动超时。
+    expect(Date.now() - started).toBeLessThan(5000)
     await loader.unload('ink-plugin-sandbox-early-exit')
     loader.assertNoResidue()
   })

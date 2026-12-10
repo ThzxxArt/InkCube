@@ -29,6 +29,7 @@
 
 - 测试基线：**735 个 Vitest / 87 文件**；覆盖率语句 95.50% / 分支 89.57% / 函数 97.42% / 行 96.76%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
 - 新增：GitHub topic 发现、Release 元数据解析、仓库/版本/ID 绑定、超时与限额错误、旧设置迁移、`off` 与自定义索引、`plugin:release`。
+- CI 稳定性：沙箱“ready 前正常退出”用例改为 `timeoutMs=10s`、耗时断言 `<5s`，避免满载 macOS runner 把 3.3s 的启动误判为未立即失败。
 - 真实 GitHub API 冒烟：`topic:inkcube-plugin` 可命中当前公开仓库；无 `inkplugin.json` 的仓库按 404 跳过。
 
 ## [0.1.33] - 2026-12-09
