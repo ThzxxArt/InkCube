@@ -147,13 +147,15 @@ describe('permissions', () => {
 
     broker.writeFile('$project/outline/audit.txt', 'hello')
     expect(broker.readFile('$project/outline/audit.txt')).toBe('hello')
+    expect(broker.exists('$project/outline/audit.txt')).toBe(true)
+    expect(broker.exists('$project/outline/missing.txt')).toBe(false)
     expect((await broker.fetchText('https://api.deepseek.com')).length).toBe(2)
     expect(broker.getSecret('keychain://inkcube/demo')).toEqual({
       ref: 'keychain://inkcube/demo',
       redacted: true,
     })
     expect(audit.entries.every((entry) => entry.result === 'allowed')).toBe(true)
-    expect(audit.entries.length).toBe(4)
+    expect(audit.entries.length).toBe(6)
   })
 
   it('PermissionBroker 拒绝并审计 denied', () => {
@@ -165,7 +167,9 @@ describe('permissions', () => {
       audit,
     })
     expect(() => broker.readFile('$project/secret.txt')).toThrow(InkError)
+    expect(() => broker.exists('$project/secret.txt')).toThrow(InkError)
     expect(audit.entries[0]?.result).toBe('denied')
+    expect(audit.entries[1]?.result).toBe('denied')
   })
 
   it('PathGuard 支持 $plugin 根', () => {

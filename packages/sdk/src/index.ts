@@ -16,21 +16,25 @@ import {
   validateUiContribution,
 } from '../validation.js'
 
-export interface PluginContext {
+export interface PluginContext<TConfig = unknown> {
   readonly pluginId: string
   readonly manifest: PluginManifest
   readonly permissions: readonly PermissionScope[]
   readonly fs: {
     readFile(path: string): Promise<string>
     writeFile(path: string, content: string): Promise<void>
+    exists(path: string): Promise<boolean>
+    readJson<T = unknown>(path: string): Promise<T>
+    writeJson(path: string, value: unknown, space?: number): Promise<void>
   }
   readonly net: {
     fetchText(url: string): Promise<string>
+    fetchJson<T = unknown>(url: string): Promise<T>
   }
   readonly secrets: {
     get(ref: string): { readonly ref: string; readonly redacted: true }
   }
-  readonly pluginConfig: unknown
+  readonly pluginConfig: TConfig
   effect(execute: () => void | (() => void)): void
   log(message: string, fields?: Record<string, unknown>): void
   warn(message: string, fields?: Record<string, unknown>): void
@@ -43,12 +47,12 @@ export interface PluginContext {
   invokeTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult>
 }
 
-export interface PluginDefinition {
+export interface PluginDefinition<TConfig = unknown> {
   id: string
   name: string
   version: string
   kinds: PluginKind[]
-  apply(ctx: PluginContext, config?: unknown): void | Promise<void>
+  apply(ctx: PluginContext<TConfig>, config?: TConfig): void | Promise<void>
 }
 
 export interface ToolDefinition {
@@ -126,7 +130,9 @@ export interface UiContribution {
   data?: Record<string, string | number | boolean | null>
 }
 
-export function definePlugin(definition: PluginDefinition): PluginDefinition {
+export function definePlugin<TConfig = unknown>(
+  definition: PluginDefinition<TConfig>,
+): PluginDefinition<TConfig> {
   validatePluginDefinition(definition)
   return definition
 }

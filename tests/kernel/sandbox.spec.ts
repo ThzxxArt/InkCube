@@ -79,6 +79,58 @@ describe('sandbox plugin host', () => {
     loader.assertNoResidue()
   })
 
+  it('沙箱 fs.exists/readJson/writeJson 与 net.fetchJson', async () => {
+    const root = tempProject()
+    mkdirSync(join(root, 'outline'), { recursive: true })
+    writeFileSync(join(root, 'outline/seed.json'), '{"seed":true}', 'utf8')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{"remote":true}')),
+    )
+    const entry = join(root, 'json.ts')
+    writeFileSync(
+      entry,
+      `export default {
+        async apply(ctx) {
+          const exists = await ctx.fs.exists('$project/outline/seed.json')
+          const seed = await ctx.fs.readJson('$project/outline/seed.json')
+          await ctx.fs.writeJson('$project/outline/out.json', { ok: true })
+          const written = await ctx.fs.readJson('$project/outline/out.json')
+          const remote = await ctx.net.fetchJson('https://api.deepseek.com/json')
+          ctx.registerTool({
+            name: 'sandbox.json',
+            title: 'JSON',
+            description: 'json helpers',
+            scopes: [],
+            async handler() { return { ok: true, value: { exists, seed, written, remote } } },
+          })
+        },
+      }`,
+      'utf8',
+    )
+    const loader = sandboxLoader(root)
+    const info = await loader.installSandboxed(
+      manifest('ink-plugin-sandbox-json', {
+        fs: { read: ['$project/outline/**'], write: ['$project/outline/**'] },
+        net: ['api.deepseek.com'],
+      }),
+      entry,
+    )
+    expect(info.status).toBe('active')
+    const tool = loader.getRegistry().getTool('sandbox.json')
+    expect(await tool?.handler({}, { projectId: 'p1', traceId: 't1' })).toEqual({
+      ok: true,
+      value: {
+        exists: true,
+        seed: { seed: true },
+        written: { ok: true },
+        remote: { remote: true },
+      },
+    })
+    await loader.unload('ink-plugin-sandbox-json')
+    loader.assertNoResidue()
+  })
+
   it('沙箱插件可以通过 ctx.invokeTool 调用其它插件工具', async () => {
     const root = tempProject()
     const providerEntry = join(root, 'provider.ts')

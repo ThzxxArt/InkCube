@@ -23,7 +23,10 @@ describe('plugin runtime context', () => {
     secrets.set('keychain://demo', 'value')
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('net-ok')),
+      vi.fn(
+        async (url: string | URL) =>
+          new Response(String(url).endsWith('/json') ? '{"ok":true}' : 'net-ok'),
+      ),
     )
     let disposed = 0
     let invoked: unknown
@@ -75,7 +78,12 @@ describe('plugin runtime context', () => {
           ctx.registerUi('drawer.cards', { id: 'ctx-card', title: 'Ctx', component: {} })
           ctx.fs.writeFile('$project/outline/out.txt', 'written')
           expect(await ctx.fs.readFile('$project/outline/out.txt')).toBe('written')
+          await ctx.fs.writeJson('$project/outline/config.json', { demo: true })
+          expect(await ctx.fs.exists('$project/outline/config.json')).toBe(true)
+          expect(await ctx.fs.exists('$project/outline/missing.json')).toBe(false)
+          expect(await ctx.fs.readJson('$project/outline/config.json')).toEqual({ demo: true })
           expect(await ctx.net.fetchText('https://api.deepseek.com')).toBe('net-ok')
+          expect(await ctx.net.fetchJson('https://api.deepseek.com/json')).toEqual({ ok: true })
           expect(ctx.secrets.get('keychain://demo').redacted).toBe(true)
           const invalid = await ctx.invokeTool(
             'ctx.tool',

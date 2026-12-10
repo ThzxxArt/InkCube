@@ -380,6 +380,13 @@ export class PermissionBroker {
     })
   }
 
+  exists(path: string): boolean {
+    return this.track('fs:read', path, () => {
+      const resolved = this.pathGuard.resolve(path, 'read')
+      return existsSync(resolved)
+    })
+  }
+
   writeFile(path: string, content: string): void {
     this.track('fs:write', path, () => {
       const resolved = this.pathGuard.resolve(path, 'write')

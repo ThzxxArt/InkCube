@@ -67,12 +67,20 @@ export class SandboxContext implements PluginContext {
       writeFile: async (path, content) => {
         await this.request('writeFile', [path, content])
       },
+      exists: async (path) => Boolean(await this.request('exists', [path])),
+      readJson: async <T>(path: string): Promise<T> =>
+        JSON.parse(String(await this.request('readFile', [path]))) as T,
+      writeJson: async (path, value, space = 2) => {
+        await this.request('writeFile', [path, JSON.stringify(value, null, space)])
+      },
     }
   }
 
   get net(): PluginContext['net'] {
     return {
       fetchText: async (url) => String(await this.request('fetchText', [url])),
+      fetchJson: async <T>(url: string): Promise<T> =>
+        JSON.parse(String(await this.request('fetchText', [url]))) as T,
     }
   }
 

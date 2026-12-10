@@ -415,7 +415,8 @@ export class SandboxRuntime {
       else if (method === 'writeFile') {
         this.broker.writeFile(requiredString(0), requiredString(1))
         value = true
-      } else if (method === 'fetchText') value = await this.broker.fetchText(requiredString(0))
+      } else if (method === 'exists') value = this.broker.exists(requiredString(0))
+      else if (method === 'fetchText') value = await this.broker.fetchText(requiredString(0))
       else if (method === 'getSecret') value = this.broker.getSecret(requiredString(0))
       else if (method === 'invokeTool') {
         const name = requiredString(0)

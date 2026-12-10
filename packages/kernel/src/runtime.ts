@@ -48,12 +48,19 @@ export class PluginContextImpl implements PluginContext {
       writeFile: async (path, content) => {
         this.broker.writeFile(path, content)
       },
+      exists: async (path) => this.broker.exists(path),
+      readJson: async <T>(path: string): Promise<T> => JSON.parse(this.broker.readFile(path)) as T,
+      writeJson: async (path, value, space = 2) => {
+        this.broker.writeFile(path, JSON.stringify(value, null, space))
+      },
     }
   }
 
   get net(): PluginContext['net'] {
     return {
       fetchText: (url) => this.broker.fetchText(url),
+      fetchJson: async <T>(url: string): Promise<T> =>
+        JSON.parse(await this.broker.fetchText(url)) as T,
     }
   }
 

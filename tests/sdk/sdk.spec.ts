@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   defineAgent,
   defineGate,
@@ -64,6 +64,20 @@ describe('plugin SDK', () => {
     expect(defineStage(stage)).toBe(stage)
     const ui = { id: 'u', title: 'U', component: {} }
     expect(defineUi(ui)).toBe(ui)
+  })
+
+  it('definePlugin 支持泛型配置类型', () => {
+    const plugin = definePlugin<{ threshold: number }>({
+      id: 'ink-plugin-sdk-config',
+      name: 'SDK Config',
+      version: '0.1.0',
+      kinds: ['tool'],
+      apply(ctx, config) {
+        expectTypeOf(ctx.pluginConfig.threshold).toBeNumber()
+        expectTypeOf(config?.threshold).toEqualTypeOf<number | undefined>()
+      },
+    })
+    expect(plugin.apply).toBeTypeOf('function')
   })
 
   it('definePlugin 拒绝空名称、非法版本、未知 kind 与缺失 apply', () => {

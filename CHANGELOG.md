@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.36] - 2026-12-10
+
+### Added
+
+- **文件 API**：`ctx.fs.exists()` / `readJson()` / `writeJson()`；`exists` 走 `fs.read` 权限与 PathGuard，沙箱新增 `exists` 权限 RPC；JSON helper 沿用原子写与白名单。
+- **网络 API**：`ctx.net.fetchJson<T>()`，复用域名白名单、15s 超时、4MB 上限与禁止自动重定向。
+- **泛型配置**：`PluginContext<TConfig>` / `PluginDefinition<TConfig>` / `definePlugin<TConfig>` 支持类型化 `ctx.pluginConfig` 与 `apply` 配置参数。
+
+### Fixed
+
+- **沙箱文件能力不完整**：之前只能 `readFile` / `writeFile`；现在 `exists` 与 JSON 读写均可在沙箱内使用，并保持相同的权限审计。
+- **JSON 处理重复代码**：插件作者不再需要手写 `JSON.parse`/`JSON.stringify`；`fetchJson` 与 `readJson` 统一解析行为。
+- **配置类型丢失**：`ctx.pluginConfig` 从 `unknown` 提升为可选泛型，减少插件内重复类型断言。
+
+### Tests
+
+- 测试基线：**746 个 Vitest / 87 文件**；覆盖率语句 95.40% / 分支 89.45% / 函数 97.39% / 行 96.65%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：`fs.exists/readJson/writeJson`、沙箱 `exists` RPC、`net.fetchJson`、泛型配置类型断言。
+
 ## [0.1.35] - 2026-12-10
 
 ### Added
@@ -1079,7 +1098,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.35...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.36...HEAD
+[0.1.36]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.36
 [0.1.35]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.35
 [0.1.34]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.34
 [0.1.33]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.33

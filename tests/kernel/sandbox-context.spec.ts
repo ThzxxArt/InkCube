@@ -66,6 +66,32 @@ describe('sandbox context', () => {
     context.resolvePermission(pending.id, false)
     await expect(fetchWithoutError).rejects.toThrow('permission denied')
 
+    const exists = context.fs.exists('$project/a.txt')
+    const existsMessage = sent.at(-1)
+    if (existsMessage?.type !== 'permission') throw new Error('expected permission message')
+    expect(existsMessage.method).toBe('exists')
+    context.resolvePermission(existsMessage.id, true, true)
+    expect(await exists).toBe(true)
+
+    const readJson = context.fs.readJson('$project/config.json')
+    const readJsonMessage = sent.at(-1)
+    if (readJsonMessage?.type !== 'permission') throw new Error('expected permission message')
+    context.resolvePermission(readJsonMessage.id, true, '{"ok":true}')
+    expect(await readJson).toEqual({ ok: true })
+
+    const writeJson = context.fs.writeJson('$project/config.json', { ok: true })
+    const writeJsonMessage = sent.at(-1)
+    if (writeJsonMessage?.type !== 'permission') throw new Error('expected permission message')
+    expect(writeJsonMessage.args[1]).toBe('{\n  "ok": true\n}')
+    context.resolvePermission(writeJsonMessage.id, true, true)
+    await writeJson
+
+    const fetchJson = context.net.fetchJson('https://api.deepseek.com/json')
+    const fetchJsonMessage = sent.at(-1)
+    if (fetchJsonMessage?.type !== 'permission') throw new Error('expected permission message')
+    context.resolvePermission(fetchJsonMessage.id, true, '{"ok":true}')
+    expect(await fetchJson).toEqual({ ok: true })
+
     context.resolvePermission('unknown', true)
   })
 
