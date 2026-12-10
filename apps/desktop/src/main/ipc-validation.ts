@@ -171,6 +171,7 @@ const appSettings = z.object({
       (value) => parsePluginRegistrySource(value) !== undefined,
       '插件源必须是 github-topic:<topic>、off 或 http(s) 索引 URL',
     ),
+  autoCheckUpdates: z.boolean(),
   devMode: z.boolean(),
   backupRetention: z.number().int().min(1).max(50),
   chapterBudgetCents: z.number().int().min(1).max(100_000_000),
@@ -256,6 +257,7 @@ const exportRequest = z.object({
 
 const noArgs = new Set<string>([
   IPC_CHANNELS.appInfo,
+  IPC_CHANNELS.appOpenReleasePage,
   IPC_CHANNELS.runtimeSnapshot,
   IPC_CHANNELS.projectList,
   IPC_CHANNELS.pluginsList,

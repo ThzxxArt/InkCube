@@ -1232,6 +1232,8 @@ export interface AppSettings {
   autoSave: boolean
   /** 兼容旧字段名；值可为 `github-topic:<topic>`、http(s) JSON 索引或 `off`。 */
   pluginRegistryUrl: string
+  /** 启动 15 秒后自动检查更新；手动检查不受影响。 */
+  autoCheckUpdates: boolean
   devMode: boolean
   backupRetention: number
   chapterBudgetCents: number
@@ -1750,6 +1752,7 @@ export class InkError extends Error {
 export const IPC_CHANNELS = {
   appInfo: 'ink:app:info',
   appCheckUpdate: 'ink:app:check-update',
+  appOpenReleasePage: 'ink:app:open-release-page',
   runtimeSnapshot: 'ink:runtime:snapshot',
   projectList: 'ink:project:list',
   projectCreate: 'ink:project:create',
@@ -1874,6 +1877,7 @@ export interface InkBridge {
   app: {
     info(): Promise<AppInfo>
     checkUpdate(): Promise<UpdateCheckResult>
+    openReleasePage(): Promise<void>
   }
   runtime: {
     snapshot(): Promise<RuntimeSnapshot>

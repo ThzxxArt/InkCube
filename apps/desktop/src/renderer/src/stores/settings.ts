@@ -9,6 +9,7 @@ const FALLBACK: AppSettings = {
   language: 'zh-CN',
   autoSave: true,
   pluginRegistryUrl: DEFAULT_PLUGIN_REGISTRY_SOURCE,
+  autoCheckUpdates: true,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,

@@ -102,6 +102,19 @@ describe('应用设置持久化', () => {
     }
   })
 
+  it('自动检查更新可关闭且手动检查配置保留', () => {
+    const path = settingsPath()
+    const saved = saveAppSettings(path, {
+      ...DEFAULT_APP_SETTINGS,
+      autoCheckUpdates: false,
+    })
+    expect(saved.autoCheckUpdates).toBe(false)
+    expect(loadAppSettings(path).autoCheckUpdates).toBe(false)
+    expect(
+      saveAppSettings(path, { ...DEFAULT_APP_SETTINGS, autoCheckUpdates: true }).autoCheckUpdates,
+    ).toBe(true)
+  })
+
   it('主文件损坏后保存不会覆盖健康备份', () => {
     const path = settingsPath()
     const first = saveAppSettings(path, {

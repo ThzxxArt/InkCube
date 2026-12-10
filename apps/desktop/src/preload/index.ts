@@ -6,6 +6,7 @@ const api: InkBridge = {
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
     checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.appCheckUpdate),
+    openReleasePage: () => ipcRenderer.invoke(IPC_CHANNELS.appOpenReleasePage),
   },
   runtime: {
     snapshot: () => ipcRenderer.invoke(IPC_CHANNELS.runtimeSnapshot),

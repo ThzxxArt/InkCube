@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.38] - 2026-12-10
+
+### Added
+
+- **自动检查更新开关**：`AppSettings.autoCheckUpdates` 默认开启；设置页可关闭启动 15 秒后的自动检查，手动检查与托盘检查仍可用。
+- **手动发布页入口**：新增 `app.openReleasePage()` IPC，固定打开 GitHub 官方 latest Release；设置页、托盘不支持平台提示、检查失败与下载失败对话框均可一键进入下载页。
+
+### Fixed
+
+- **macOS / Linux deb 更新死路**：不再只显示“不支持自动更新”，提供对应平台安装包的手动下载入口。
+- **自动检查无法关闭**：之前只能通过环境变量禁用；现在设置持久化到 `settings.json`。
+- **更新失败无兜底**：检查更新或下载更新失败时可直接打开发布页。
+- **任意 URL 风险**：发布页 IPC 不接受参数，主进程只打开固定官方地址，避免 `file://`/自定义协议。
+
+### Tests
+
+- 测试基线：**751 个 Vitest / 87 文件**；覆盖率语句 95.28% / 分支 89.37% / 函数 97.40% / 行 96.52%；Chromium E2E **71 个**；真实 Electron 4 个 + 3 个真实模型 opt-in。
+- 新增：`autoCheckUpdates` 设置持久化、IPC 参数校验、手动发布页入口。
+
 ## [0.1.37] - 2026-12-10
 
 ### Added
@@ -1117,7 +1136,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.37...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.38...HEAD
+[0.1.38]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.38
 [0.1.37]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.37
 [0.1.36]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.36
 [0.1.35]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.35

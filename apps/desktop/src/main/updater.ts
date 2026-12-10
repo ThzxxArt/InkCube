@@ -1,5 +1,13 @@
 import type { UpdateCheckResult } from '@inkcube/contract'
 
+/** 官方手动下载页；主进程只允许打开这个固定地址。 */
+export const RELEASE_PAGE_URL = 'https://github.com/ThzxxArt/InkCube/releases/latest'
+
+/** 启动自动检查只读取设置；手动检查始终可用。 */
+export function shouldAutoCheckUpdate(settings: { autoCheckUpdates?: boolean } | null): boolean {
+  return settings?.autoCheckUpdates !== false
+}
+
 export interface UpdateSupportInput {
   packaged: boolean
   platform: NodeJS.Platform

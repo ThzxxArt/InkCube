@@ -163,7 +163,7 @@ import {
   type InkKernel,
 } from '@inkcube/kernel'
 import { createSafeStorageKeychain } from './secrets'
-import { updateResult, updateSupport } from './updater'
+import { RELEASE_PAGE_URL, shouldAutoCheckUpdate, updateResult, updateSupport } from './updater'
 import { createAppLogger, type AppLogger, type AppLogLevel } from './app-logger'
 import { securityHeaders } from '../../security-policy'
 import {
@@ -1180,6 +1180,11 @@ function brandIconPath(): string {
 
 type UpdateCheckSource = 'auto' | 'manual' | 'tray'
 
+async function openReleasePage(): Promise<void> {
+  appLog('info', 'update.release-page', { url: RELEASE_PAGE_URL })
+  await shell.openExternal(RELEASE_PAGE_URL)
+}
+
 function showMainWindow(): void {
   if (!workspace) return
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -1281,13 +1286,17 @@ async function promptDownloadUpdate(version: string): Promise<void> {
     await autoUpdater.downloadUpdate()
   } catch (error) {
     setUpdateProgress(-1)
-    await showUpdateDialog({
+    const choice = await showUpdateDialog({
       type: 'error',
       title: '下载更新失败',
       message: `无法下载 InkCube ${version}`,
-      detail: error instanceof Error ? error.message : String(error),
-      buttons: ['知道了'],
+      detail: `${error instanceof Error ? error.message : String(error)}\n\n可打开发布页手动下载。`,
+      buttons: ['打开发布页', '知道了'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
     })
+    if (choice.response === 0) await openReleasePage()
   }
 }
 
@@ -1339,12 +1348,17 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
     const message = support.message ?? '当前环境不支持自动更新'
     appLog('info', 'update.unsupported', { source, message })
     if (source === 'tray') {
-      await showUpdateDialog({
+      const result = await showUpdateDialog({
         type: 'info',
         title: '检查更新',
         message,
-        buttons: ['知道了'],
+        detail: '可打开发布页手动下载对应平台的安装包。',
+        buttons: ['打开发布页', '知道了'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
       })
+      if (result.response === 0) await openReleasePage()
     }
     return updateResult('unsupported', currentVersion, { message })
   }
@@ -1378,13 +1392,17 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
       smokeLog(`update check failed: ${message}`)
       appLog('warn', 'update.check.failed', { source, message })
       if (source === 'tray') {
-        await showUpdateDialog({
+        const choice = await showUpdateDialog({
           type: 'error',
           title: '检查更新失败',
           message: '无法连接更新源或读取更新元数据',
-          detail: message,
-          buttons: ['知道了'],
+          detail: `${message}\n\n可打开发布页手动下载。`,
+          buttons: ['打开发布页', '知道了'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
         })
+        if (choice.response === 0) await openReleasePage()
       }
       return updateResult('error', currentVersion, { message })
     } finally {
@@ -4022,6 +4040,7 @@ function registerIpc(): void {
     logLevel: appSettings.logLevel,
   }))
   handle(IPC_CHANNELS.appCheckUpdate, (): Promise<UpdateCheckResult> => checkForUpdates('manual'))
+  handle(IPC_CHANNELS.appOpenReleasePage, () => openReleasePage())
   handle(IPC_CHANNELS.runtimeSnapshot, (): RuntimeSnapshot => runtimeSnapshot())
 
   handle(IPC_CHANNELS.projectList, (): ProjectSummary[] => {
@@ -4883,9 +4902,9 @@ app
     createTray()
     smokeLog('window created')
     appLog('info', 'window.created', { tray: Boolean(tray) })
-    // 首次启动不抢首屏：等界面稳定后再检查更新；真正是否执行由 updateSupport 决定。
+    // 首次启动不抢首屏：等界面稳定后再检查更新；真正是否执行由设置与 updateSupport 决定。
     const updateTimer = setTimeout(() => {
-      void checkForUpdates('auto')
+      if (shouldAutoCheckUpdate(appSettings)) void checkForUpdates('auto')
     }, 15_000)
     updateTimer.unref?.()
 

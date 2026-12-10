@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-748%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-751%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.28%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.37-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.38-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.37**：插件 SDK 网络运行时增强——`ctx.net.fetchText/fetchJson` 支持方法/请求头/请求体与宿主密钥代填（插件拿不到明文），新增 `ctx.secrets.has()` 统一沙箱与宿主的密钥存在性检查；请求头注入、请求体上限与重定向限制继续由宿主校验。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.38**：应用更新控制增强——新增“启动后自动检查更新”开关（默认开启，手动检查不受影响）；macOS、Linux deb 等不支持原地更新的平台，以及检查/下载失败时，可一键打开官方 GitHub Release 下载页。三平台安装包由 CI 原生构建。
 
 ---
 
@@ -232,7 +232,7 @@ flowchart TB
 - **Renderer**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，只经 `window.ink` 白名单通信。
 - **Main**：窗口、密钥库、文件代理、SQLite 连接池、类型化 IPC 与权限仲裁。
 - **Engine + Cordis Kernel**：运行在主进程内，承载 `llm / tools / agents / pipeline / rules / ledger / gates / trace`；当前没有独立 Agent Host 进程。
-- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.37 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
+- **Plugin Sandbox**：插件在独立 Node 子进程（`child_process.fork`）中运行；通过 `ctx.fs` / `ctx.net` / `ctx.secrets` 的访问受权限代理约束。0.1.38 延续 0.1.28 的 IPC schema、贡献点上限、工具结果归一化、网络响应 4MB/15s 限制与卸载兜底清理；0.1.33 起支持可选 ed25519 清单验签与 keyId 钉住，0.1.35 起清单与权限快照深冻结，OS 级权限隔离仍未启用，详见 `docs/deviations.md`。
 
 **Monorepo 分层：**
 
@@ -274,6 +274,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
 | 配置层 | 桌面实际使用 `settings.json` / `llm.json` / `model-capabilities.json`；`inkcube.yml` + `patch` + `profiles` 的内核加载器仍在，桌面启动尚未接入 |
+| 应用更新 | Windows NSIS / Linux AppImage 自动更新；启动自动检查可关闭；macOS、deb、源码包与检查/下载失败可一键打开发布页 |
 
 插件清单（`plugin.yaml`）必须声明 `apiVersion`、`id`、`name`、`version`、`kind`、`engines`、`entry`；`permissions` / `config` / `trust` 可缺省并按空值归一化。清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
@@ -322,7 +323,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（748 个 / 87 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（751 个 / 87 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（71 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -389,7 +390,7 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **748 个测试 / 87 个文件**，全部通过 |
+| Vitest | **751 个测试 / 87 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.28%** / 分支 **89.37%** / 函数 **97.40%** / 行 **96.52%** |
 | Chromium E2E | **71 个**（56 交互 + 15 视觉基线） |
 | Electron | **4 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
@@ -397,12 +398,12 @@ inkcube/
 | 机检码 | **67 条**，blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
-**v0.1.37 插件 SDK 网络与密钥代填（2026-12-10）：**
+**v0.1.38 应用更新控制与手动下载（2026-12-10）：**
 
-- **网络请求选项**：`fetchText/fetchJson` 支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`；请求体 ≤1MB、请求头 ≤20 个。
-- **宿主密钥代填**：插件只拿到响应，密钥明文不进返回值/日志/导出包；密钥读取单独记 `secrets:read` 审计。
-- **`ctx.secrets.has`**：沙箱与非沙箱统一检查授权与存在性，只返回布尔值。
-- **安全边界**：域名白名单、15s 超时、4MB 响应上限、禁止自动重定向与 CRLF/头注入校验继续生效。
+- **自动检查开关**：`autoCheckUpdates` 默认开启；关闭后启动不再自动请求更新源，手动检查与托盘检查仍可用。
+- **手动发布页**：设置页、托盘不支持平台提示、检查失败与下载失败对话框均可一键打开官方 GitHub latest Release。
+- **平台边界**：Windows NSIS / Linux AppImage 继续自动下载安装；macOS、deb、源码包走手动 DMG/包下载。
+- **安全**：发布页 IPC 不接受任意 URL，只打开固定官方地址。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -436,7 +437,7 @@ inkcube/
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.37** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
+当前版本 **0.1.38** 已覆盖 M0–M2 的主要链路，并在真实 DeepSeek 项目上完成端到端验证；M3/M4 持续演进中。
 
 ---
 

@@ -524,6 +524,7 @@ export const test = base.extend({
             platform: 'linux',
           }),
           checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.30' }),
+          openReleasePage: async () => undefined,
         },
         runtime: {
           snapshot: async () => {
@@ -1479,6 +1480,7 @@ export const test = base.extend({
             language: 'zh-CN',
             autoSave: true,
             pluginRegistryUrl: 'github-topic:inkcube-plugin',
+            autoCheckUpdates: true,
             devMode: false,
             backupRetention: 5,
             chapterBudgetCents: 1500,

@@ -11,6 +11,7 @@ const validSettings = {
   language: 'zh-CN',
   autoSave: true,
   pluginRegistryUrl: 'github-topic:inkcube-plugin',
+  autoCheckUpdates: true,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,
@@ -46,6 +47,8 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.styleProfile, ['cold-suspense'])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, ['extra'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appOpenReleasePage, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appOpenReleasePage, ['extra'])).toThrow(InkError)
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.pluginsReload, ['ink-plugin-gatepack-webnovel']),
     ).not.toThrow()
@@ -81,6 +84,7 @@ describe('IPC 参数校验', () => {
           language: 'zh-CN',
           autoSave: true,
           pluginRegistryUrl: 'github-topic:inkcube-plugin',
+          autoCheckUpdates: true,
           devMode: false,
           backupRetention: 5,
           chapterBudgetCents: 1500,
@@ -103,6 +107,7 @@ describe('IPC 参数校验', () => {
           language: 'zh-CN',
           autoSave: true,
           pluginRegistryUrl: 'off',
+          autoCheckUpdates: false,
           devMode: false,
           backupRetention: 5,
           chapterBudgetCents: 1500,

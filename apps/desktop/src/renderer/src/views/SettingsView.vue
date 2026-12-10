@@ -94,6 +94,7 @@ const appSettings = ref<AppSettings>({
   language: 'zh-CN',
   autoSave: true,
   pluginRegistryUrl: DEFAULT_PLUGIN_REGISTRY_SOURCE,
+  autoCheckUpdates: true,
   devMode: false,
   backupRetention: 5,
   chapterBudgetCents: 1500,
@@ -244,6 +245,14 @@ async function diagnostic(): Promise<void> {
   try {
     const path = await window.ink?.data.diagnostic(projectId.value)
     if (path) message.success(`诊断包：${path}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function openReleasePage(): Promise<void> {
+  try {
+    await window.ink?.app.openReleasePage()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -692,10 +701,15 @@ watch(
                 运行日志写入数据目录 logs/inkcube.log（JSON Lines，2MB × 3
                 轮转），设置保存后日志级别立即生效。
               </p>
+              <div class="switch-row">
+                <span>启动后自动检查更新（手动检查不受影响）</span>
+                <n-switch v-model:value="appSettings.autoCheckUpdates" />
+              </div>
               <div class="page-actions wrap">
                 <n-button secondary :loading="checkingUpdate" @click="checkUpdate"
                   >检查更新</n-button
                 >
+                <n-button secondary @click="openReleasePage">打开发布页</n-button>
                 <span v-if="updateStatus" class="ink-muted">
                   {{
                     updateStatus.status === 'available'

@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { updateResult, updateSupport } from '../../apps/desktop/src/main/updater.js'
+import {
+  RELEASE_PAGE_URL,
+  shouldAutoCheckUpdate,
+  updateResult,
+  updateSupport,
+} from '../../apps/desktop/src/main/updater.js'
 
 describe('update support matrix', () => {
+  it('发布页是固定官方 GitHub Release 地址', () => {
+    const url = new URL(RELEASE_PAGE_URL)
+    expect(url.protocol).toBe('https:')
+    expect(url.hostname).toBe('github.com')
+    expect(url.pathname).toBe('/ThzxxArt/InkCube/releases/latest')
+  })
+
+  it('自动检查默认开启，只有显式 false 才关闭', () => {
+    expect(shouldAutoCheckUpdate(null)).toBe(true)
+    expect(shouldAutoCheckUpdate({})).toBe(true)
+    expect(shouldAutoCheckUpdate({ autoCheckUpdates: true })).toBe(true)
+    expect(shouldAutoCheckUpdate({ autoCheckUpdates: false })).toBe(false)
+  })
   it('开发态与显式关闭不检查更新', () => {
     expect(updateSupport({ packaged: false, platform: 'win32' }).supported).toBe(false)
     expect(updateSupport({ packaged: true, platform: 'win32', disabled: true }).message).toContain(
