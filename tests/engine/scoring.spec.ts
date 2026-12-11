@@ -162,6 +162,13 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     expect(semantic.dimensions['R-W-15']).toBe(0)
   })
 
+  it('真实 2000 字章节的信息密度不再长期 0 分', () => {
+    const names = Array.from({ length: 10 }, (_, index) => `人物${index}`)
+    const realistic = `${names.join('')}${'雾'.repeat(1900)}${'他走进码头。'.repeat(20)}`
+    const result = scoreMachine(realistic, { entityNames: names, genre: '悬疑' })
+    expect(result.dimensions['R-W-08']).toBeGreaterThanOrEqual(6)
+  })
+
   it('信息密度偏离档位与空文本', () => {
     const names = Array.from({ length: 18 }, (_, index) => `e${index}`)
     const dense = scoreMachine(`${names.join('')}${'x'.repeat(1000)}`, { entityNames: names })

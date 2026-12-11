@@ -1424,7 +1424,7 @@ ${[
       expect(service.pipelineStatus(root, 1)).toMatchObject({
         stage: 'P4',
         blockingCount: 0,
-        score: 145,
+        score: 147,
       })
       service.saveDraft(root, 2, text)
       service.submitStage(root, 2, 'P4', text)

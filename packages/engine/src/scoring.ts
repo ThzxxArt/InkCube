@@ -112,11 +112,18 @@ function scoreInfoDensity(
   return score
 }
 
+/**
+ * R-W-08 目标密度按“每百字”计。
+ *
+ * 旧目标 2.0–6.0 是按早期夹具估的，真实 2000–3000 字章节通常只有
+ * 0.6–1.0（10–20 个实体/事件句），导致该维度长期 0 分。这里按真实
+ * 章节标定：正常叙事 0.55–2.4；玄幻动作密度更高，悬疑略高，言情略低。
+ */
 function targetDensity(genre?: string): [number, number] {
-  if (genre === '玄幻') return [2.4, 7.2]
-  if (genre === '悬疑') return [2.2, 6.6]
-  if (genre === '言情') return [1.8, 5.4]
-  return [2, 6]
+  if (genre === '玄幻') return [0.66, 2.88]
+  if (genre === '悬疑') return [0.6, 2.64]
+  if (genre === '言情') return [0.5, 2.16]
+  return [0.55, 2.4]
 }
 
 function scoreLanguage(

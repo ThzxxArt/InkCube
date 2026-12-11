@@ -21,6 +21,7 @@ import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSyncStore } from '@/stores/sync'
 import { friendlyError } from '@/utils/errors'
+import { scoreChartDomain, scoreChartPercent } from '@/utils/score-chart'
 import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
@@ -70,7 +71,16 @@ const recentScores = computed(() =>
     .slice(-10)
     .map((row) => ({ chapterNo: row.chapterNo, score: row.score ?? 0, words: row.wordCount })),
 )
-const maxScore = computed(() => Math.max(150, ...recentScores.value.map((item) => item.score)))
+const minScore = computed(() => store.detail?.minScore ?? 120)
+const chartDomain = computed(() =>
+  scoreChartDomain(
+    recentScores.value.map((item) => item.score),
+    minScore.value,
+  ),
+)
+function chartPercent(value: number): number {
+  return scoreChartPercent(value, chartDomain.value)
+}
 const averageRecent = computed(() => {
   if (recentScores.value.length === 0) return null
   return Math.round(
@@ -78,7 +88,6 @@ const averageRecent = computed(() => {
   )
 })
 const totalWords = computed(() => store.detail?.totalWords ?? 0)
-const minScore = computed(() => store.detail?.minScore ?? 120)
 const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
 const runningEvent = computed(
   () =>
@@ -483,7 +492,7 @@ watch(
           <div class="score-plot">
             <div
               class="score-threshold"
-              :style="{ bottom: `${(minScore / maxScore) * 100}%` }"
+              :style="{ bottom: `${chartPercent(minScore)}%` }"
               :title="`评分门槛 ${minScore}`"
             >
               <span>门槛 {{ minScore }}</span>
@@ -493,7 +502,7 @@ watch(
               :key="item.chapterNo"
               type="button"
               class="score-bar"
-              :style="{ height: `${(item.score / maxScore) * 100}%` }"
+              :style="{ height: `${chartPercent(item.score)}%` }"
               :title="`第 ${item.chapterNo} 章：${item.score} 分 · ${item.words} 字`"
               @click="openChapter(item.chapterNo)"
             >

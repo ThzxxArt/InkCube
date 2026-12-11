@@ -5,7 +5,7 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-799%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-803%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.24%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
 [![Version](https://img.shields.io/badge/version-0.1.46-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
@@ -328,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（799 个 / 90 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（803 个 / 91 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（85 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -412,8 +412,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **799 个测试 / 90 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.24%** / 分支 **89.08%** / 函数 **97.45%** / 行 **96.52%** |
+| Vitest | **803 个测试 / 91 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.24%** / 分支 **89.09%** / 函数 **97.45%** / 行 **96.52%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -438,6 +438,8 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 - **升级缓存清理**：版本变化时清理 HTTP cache、`GPUCache` 与 `Code Cache`，避免升级后旧缓存导致白屏。
 - **托盘不再消失**：品牌图标缺失时回退可执行文件图标；即使渲染失败，右键菜单仍可显示窗口或退出。
 - **书架来源**：安装包不含任何项目数据；内置示例项目只在“打开示例项目”时创建到 `<userData>/samples/wugang-archive`，书架显示“示例”标签，启动日志记录项目根路径。
+- **R-W-08 校准**：信息密度目标从每百字 2.0–6.0 调整为 0.55–2.4（按题材修正），真实归档稿不再长期 0 分。
+- **指挥台门槛线**：评分图纵轴按最近分数与门槛动态缩放，章节高于门槛时门槛线落在柱子下方。
 - **测试**：新增 Electron 渲染失败兜底测试；Electron **6 通过 + 3 真实模型 opt-in**。
 
 **v0.1.45 字数区间合同与章卡保存修复（2026-12-11）：**

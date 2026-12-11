@@ -424,7 +424,7 @@ digest: 'sha256:...'
 entities  = 正文中匹配账本实体（含别名）+ 首次出现的新专名 的去重个数
 events    = 匹配"事件动词表"（走/杀/签/换/逃/失/夺…）的句子数
 density   = (entities * 1.0 + events * 0.6) / (chars / 100)     // 每百字承载量
-目标区间  = [2.0, 6.0]（题材修正：玄幻 ×1.2，悬疑 ×1.1，言情 ×0.9）
+目标区间  = [0.55, 2.4]（题材修正：玄幻 ×1.2，悬疑 ×1.1，言情 ×0.9；按真实 2000–3000 字章节标定）
 score:
   density ∈ 目标区间            → 8
   0.15 以内偏离                 → 6
@@ -762,7 +762,7 @@ thresholds:
   paragraphMax: 260
   repeatNgram: 0.06
 scores:                          # 覆盖默认权重（可空）
-  R-W-08: {max: 8, target: [2.0, 6.0]}
+  R-W-08: {max: 8, target: [0.55, 2.4]}
 codes:
   R-F-01: {severity: blocking, owner: format}
   R-L-02: {severity: blocking, owner: language}

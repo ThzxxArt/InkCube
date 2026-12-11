@@ -1555,9 +1555,13 @@ function createWindow(): void {
 
   let rendererRetries = 0
   let fallbackShown = false
+  let allowFallbackNavigation = false
   const showFallback = (reason: string): void => {
     if (fallbackShown || window.isDestroyed()) return
     fallbackShown = true
+    // 兜底页是 data: URL，必须显式放行一次；否则会被 will-navigate 的
+    // 安全拦截留在空白页。
+    allowFallbackNavigation = true
     appLog('error', 'renderer.fallback', { reason, url: window.webContents.getURL() })
     smokeLog(`renderer fallback: ${reason}`)
     void window.loadURL(rendererFailurePage(reason)).catch((error) => {
@@ -1670,6 +1674,10 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   const blockExternalNavigation = (event: Electron.Event, url: string): void => {
+    if (allowFallbackNavigation && url.startsWith('data:text/html')) {
+      allowFallbackNavigation = false
+      return
+    }
     if (isInternalAppUrl(url, window.webContents.getURL(), devServerUrl)) return
     // 不做自动 openExternal：导航可能由恶意页面/拖拽触发，避免无用户手势的外链。
     event.preventDefault()
