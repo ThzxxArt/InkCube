@@ -1485,8 +1485,9 @@ function installSecurityHeaders(): void {
 }
 
 /** 渲染进程加载失败时的兜底页：至少告诉用户日志在哪，而不是纯白屏。 */
-function rendererFailurePage(reason: string): string {
+function rendererFailureFile(reason: string): string {
   const logPath = join(app.getPath('userData'), 'logs', 'inkcube.log')
+  const file = join(app.getPath('userData'), 'renderer-failure.html')
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>InkCube · 界面加载失败</title></head><body>
 <h1>InkCube 界面加载失败</h1>
 <p>${reason.replace(/[<>&]/gu, '')}</p>
@@ -1495,7 +1496,9 @@ function rendererFailurePage(reason: string): string {
 <pre>${logPath.replace(/[<>&]/gu, '')}</pre>
 <p>也可以在设置中关闭硬件加速后重试；本次启动不会影响已保存的稿件与账本。</p>
 </body></html>`
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+  // 用本地 file:// 页面而不是 data:，避免被 CSP/导航拦截后继续白屏。
+  writeFileSync(file, html, 'utf8')
+  return file
 }
 
 async function prepareRendererCache(): Promise<void> {
@@ -1564,9 +1567,13 @@ function createWindow(): void {
     allowFallbackNavigation = true
     appLog('error', 'renderer.fallback', { reason, url: window.webContents.getURL() })
     smokeLog(`renderer fallback: ${reason}`)
-    void window.loadURL(rendererFailurePage(reason)).catch((error) => {
+    try {
+      void window.loadFile(rendererFailureFile(reason)).catch((error) => {
+        appLog('error', 'renderer.fallback.failed', { error })
+      })
+    } catch (error) {
       appLog('error', 'renderer.fallback.failed', { error })
-    })
+    }
   }
   const retryRenderer = (reason: string): void => {
     if (fallbackShown || window.isDestroyed()) return
@@ -1605,7 +1612,7 @@ function createWindow(): void {
   window.webContents.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
     if (!isMainFrame) return
     appLog('error', 'renderer.load.failed', { code, description, url: validatedURL })
-    if (validatedURL.startsWith('data:text/html')) return
+    if (validatedURL.includes('renderer-failure.html')) return
     retryRenderer(`加载失败 ${code} ${description}`)
   })
   window.webContents.on('render-process-gone', (_event, details) => {
@@ -1617,7 +1624,7 @@ function createWindow(): void {
   })
   window.webContents.on('did-finish-load', () => {
     const url = window.webContents.getURL()
-    if (url.startsWith('data:text/html')) return
+    if (url.startsWith('data:text/html') || url.includes('renderer-failure.html')) return
     setTimeout(() => {
       if (window.isDestroyed() || fallbackShown) return
       void window.webContents
@@ -1674,7 +1681,7 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   const blockExternalNavigation = (event: Electron.Event, url: string): void => {
-    if (allowFallbackNavigation && url.startsWith('data:text/html')) {
+    if (allowFallbackNavigation && (url.startsWith('file:') || url.startsWith('data:text/html'))) {
       allowFallbackNavigation = false
       return
     }
