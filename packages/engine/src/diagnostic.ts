@@ -11,6 +11,10 @@ export interface DiagnosticAppInfo {
   electron: string
   node: string
   platform: string
+  /** 内置规则包版本；诊断包用于确认门控结论对应的规则集。 */
+  rulepackVersion?: string
+  /** 当前应用支持的 SQLite schema 版本。 */
+  schemaVersion?: number
 }
 
 export interface DiagnosticInput {

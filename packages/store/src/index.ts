@@ -25,7 +25,9 @@ export interface OpenDatabaseOptions {
 }
 
 const SOURCE_MIGRATIONS_DIR = fileURLToPath(new URL('../../../migrations', import.meta.url))
-const SCHEMA_VERSION = 2
+
+/** 当前应用支持的 SQLite schema 版本；迁移与诊断信息共用这一个来源。 */
+export const SCHEMA_VERSION = 2
 
 function defaultMigrationsDir(): string {
   const resourcesPath = (process as unknown as { resourcesPath?: string }).resourcesPath

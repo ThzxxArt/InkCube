@@ -19,6 +19,15 @@ import { tempProject } from '../kernel/helpers.js'
 describe('LLM credential binding', () => {
   const saved = { ...LLM_DEFAULTS.deepseek }
 
+  it('默认请求策略使用 45 分钟长推理窗口', () => {
+    expect(LLM_DEFAULTS.deepseek.request).toMatchObject({
+      timeoutMs: 2_700_000,
+      catalogTimeoutMs: 30_000,
+      maxRetries: 2,
+      retryDelayMs: 800,
+    })
+  })
+
   it('同一端点/目录/认证方式才复用已存密钥', () => {
     expect(resolveLlmCredentialValue(saved, undefined, saved, 'sk-stored')).toBe('sk-stored')
     expect(() =>

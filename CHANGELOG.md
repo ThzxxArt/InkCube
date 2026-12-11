@@ -2,6 +2,34 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.48] - 2026-12-12
+
+### Added
+
+- **运行时版本元数据**：`AppInfo` 新增 `rulepackVersion`，由主进程直接读取 `RULEPACK_VERSION`；`migrationVersion` 改由 store 的 `SCHEMA_VERSION` 提供，不再在 IPC 处理器写死。
+- **诊断包版本快照**：`diagnostic.json` 的 `app` 段新增 `rulepackVersion` 与 `schemaVersion`，排查门控/迁移问题时能确认结论对应的规则集与数据库结构。
+- **共享请求默认值**：契约新增 `DEFAULT_LLM_REQUEST_TIMEOUT_MS`（45 分钟）、`DEFAULT_LLM_CATALOG_TIMEOUT_MS`（30 秒）、`DEFAULT_LLM_MAX_RETRIES`（2）与 `DEFAULT_LLM_RETRY_DELAY_MS`（800ms），桌面、CLI、Provider 与设置页统一消费。
+
+### Fixed
+
+- **侧栏与设置页规则包版本写死**：`App.vue` 与 `SettingsView.vue` 不再显示 `rulepack 1.0.0`，改为读取运行时 `AppInfo.rulepackVersion`；加载前显示 `—`，不会短暂展示过期版本。
+- **侧栏应用版本兜底过期**：`App.vue` 的 `appVersion` 初值从 `0.1.29` 改为空值，IPC 返回前显示 `—`，避免升级后首屏闪现旧版本。
+- **模型设置超时回退仍为 15 分钟**：`ModelSettingsPanel` 的请求超时初值与 `status.request` 缺失时的回退统一为 45 分钟（2700 秒），目录超时、重试次数与退避同步共享常量；`request.ts` 中“默认 15 分钟”的注释同步修正。
+- **严格模式说明与规则书不一致**：开书向导与设计书改为“P4 已确认且带正文定位的 R-S 偏离升为 blocking”，不再使用旧的“句长/对话/短句/段长 ≥3 项”机检口径；风格页补充“带正文引文”。
+
+### Tests
+
+- 新增契约默认请求策略、诊断包版本字段、LLM 默认请求策略与 Electron `AppInfo.rulepackVersion` 断言。
+- E2E 设置页断言侧栏与诊断区显示运行时规则包版本，模型设置请求超时显示 2700 秒。
+- 真实 OpenCode Go `deepseek-v4.1-flash`：Provider 矩阵 **27/27**；开书 `stream/on/high` 通过；风格评审 `stream/on/high` 跑偏稿 3 条可定位 R-S、严格模式 4 条 blocking、贴合稿 0 条 R-S（最后一次网关以 `length` 结束，未返回 verdict）；P0–P9 `stream/on/low` **122 分 / 1064 字 / 23 分钱归档**；非流式/off 第 2 章 118.5 分被 6 项内容门控阻断；自动修订回退场景按 `INK_SCORE_REGRESSION` 阻断。
+- 测试基线：Vitest **823 个 / 92 文件**；覆盖率语句 **95.20%** / 分支 **88.87%** / 函数 **97.38%** / 行 **96.50%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变。
+- 规则包版本保持 **1.0.4**；本版不改变门控、评分、豁免或归档语义。
+- `AppInfo` 新增必填字段 `rulepackVersion`；preload 与渲染进程随应用一起升级，无持久化格式变化。
+
 ## [0.1.47] - 2026-12-11
 
 ### Added
@@ -1367,7 +1395,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.47...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.48...HEAD
+[0.1.48]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.48
 [0.1.47]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.47
 [0.1.46]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.46
 [0.1.45]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.45

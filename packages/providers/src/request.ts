@@ -1,4 +1,4 @@
-import { InkError } from '@inkcube/contract'
+import { DEFAULT_LLM_CATALOG_TIMEOUT_MS, InkError } from '@inkcube/contract'
 import type { ProviderAuthOptions, ProviderRequestPolicy } from './types.js'
 
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429])
@@ -42,7 +42,9 @@ export async function fetchWithRetry(
   kind: 'completion' | 'catalog' = 'completion',
 ): Promise<Response> {
   const timeoutMs =
-    kind === 'catalog' ? (policy.catalogTimeoutMs ?? 30_000) : (policy.timeoutMs ?? 0)
+    kind === 'catalog'
+      ? (policy.catalogTimeoutMs ?? DEFAULT_LLM_CATALOG_TIMEOUT_MS)
+      : (policy.timeoutMs ?? 0)
   const maxRetries = Math.max(0, policy.maxRetries ?? 0)
   const baseDelay = Math.max(0, policy.retryDelayMs ?? 500)
   const externalSignal = init.signal
@@ -129,7 +131,7 @@ function retryDelay(attempt: number, baseDelay: number, response?: Response): nu
  *
  * SSE 每个推理/正文增量都会重置计时，2 分钟没有数据可以视为连接挂死；
  * 非流式响应可能在响应头返回后长时间只思考不发送正文，不能套用 2 分钟，
- * 否则 `effort=max` 的长推理会被误杀。非流式使用请求总超时（默认 15 分钟）。
+ * 否则 `effort=max` 的长推理会被误杀。非流式使用请求总超时（桌面/CLI 默认 45 分钟）。
  */
 export function responseBodyIdleTimeout(contentType: string | null, timeoutMs: number): number {
   const streaming = (contentType ?? '').toLowerCase().includes('text/event-stream')

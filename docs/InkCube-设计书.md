@@ -199,7 +199,8 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - **P2 批量章卡**：蓝图一次生成多张章卡时按批请求，system 输出契约切换为 `{"plans":[...]}`；少给/坏 JSON 只补缺失章，最后逐章兜底，不再因“数量不恰好”中断开书。
 - **结构化输出修复（0.1.47）**：P1/P2/P4/P6/P7/P8 的 JSON 缺字段、类型错误或尾逗号时，先带校验错误与上一次输出做一次定向修复；修复失败立即停，不把坏 JSON 或伪造证据写进产物。
 - **字数修复留缓冲（0.1.47）**：P3/P5 字数/结构修复要求模型先落到区间内侧（超写时压到上限的 90%，偏短时补到下限的 110%），并明确标点计入 `countChars`，避免贴着上限写导致 5% 容差反复失败。
-- **严格风格与 P4 顺序**：P3/P5 先短路字数/排版/结构硬阻断；风格 blocking 保留到 P4 评分之后聚合，严格模式仍阻断归档，但用户先看到分数与 issue。严格模式的 blocking 只使用可稳定量化的句长/对话/短句/段长；成语/修辞等词表启发式保持 advisory。P3 与 P5 的轨迹/门控阶段分开记录。
+- **严格风格与 P4 顺序**：P3/P5 先短路字数/排版/结构硬阻断；风格 blocking 保留到 P4 评分之后聚合，严格模式仍阻断归档，但用户先看到分数与 issue。严格模式的 blocking 只来自 P4 已确认且带正文定位的 R-S 偏离；机检指标只作为辅助数据，不单独生成 blocking。P3 与 P5 的轨迹/门控阶段分开记录。
+- **版本与诊断元数据（0.1.48）**：侧栏、设置页与诊断包统一读取运行时 `AppInfo.rulepackVersion` 与 store 的 `SCHEMA_VERSION`，不再写死规则包/schema 版本；模型请求默认超时、目录超时、重试次数与退避由契约常量共享，设置页缺失 `status.request` 时也回退到 45 分钟。开书向导的严格模式说明同步为“P4 已确认且带正文定位的 R-S 偏离升 blocking”。
 - 底槽常驻"下一步"卡：一句话 + 主按钮（如"领取 P3 任务书并生成初稿"）+ 复制给外部 Agent 的指令。
 - 每次 AI 提交后，右侧抽屉自动滚到"阻断项"最少的卡；无阻断时显示"可归档"。
 - 任何阶段可按 `Ctrl+Z` 语义回退到"上一阶段"（非文本撤销），弹确认并写入 journal。
@@ -430,4 +431,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.47 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.48 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

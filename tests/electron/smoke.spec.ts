@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
+import { RULEPACK_VERSION } from '@inkcube/contract'
 
 const root = process.cwd()
 
@@ -71,13 +72,24 @@ test('真实 Electron 启动、preload 桥与窗口截图', async () => {
     const info = await window.evaluate(async () => {
       const bridge = (
         globalThis as unknown as {
-          ink: { app: { info(): Promise<{ name: string; version: string }> } }
+          ink: {
+            app: {
+              info(): Promise<{
+                name: string
+                version: string
+                rulepackVersion: string
+                migrationVersion: number
+              }>
+            }
+          }
         }
       ).ink
       return bridge.app.info()
     })
     expect(info.name).toBe('InkCube')
     expect(info.version).toMatch(/^\d+\.\d+\.\d+/)
+    expect(info.rulepackVersion).toBe(RULEPACK_VERSION)
+    expect(info.migrationVersion).toBe(2)
     const runtime = await window.evaluate(async () => {
       const bridge = (
         globalThis as unknown as {

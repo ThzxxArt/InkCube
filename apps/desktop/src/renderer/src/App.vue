@@ -46,7 +46,8 @@ const runtimeStore = useRuntimeStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const ui = useUiStore()
-const appVersion = ref('0.1.29')
+const appVersion = ref('')
+const rulepackVersion = ref('')
 const stage = ref('idle')
 const cost = ref<CostSummary | null>(null)
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
@@ -441,6 +442,7 @@ onMounted(() => {
     .catch(() => undefined)
   void window.ink?.app.info().then((info) => {
     appVersion.value = info.version
+    rulepackVersion.value = info.rulepackVersion
   })
   void loadSettings().catch(() => undefined)
   window.addEventListener('keydown', onKeydown)
@@ -713,7 +715,9 @@ function onKeydown(event: KeyboardEvent): void {
               + 新建项目
             </n-button>
             <plugin-slot slot="sidebar.footer" variant="chips" compact />
-            <span class="ink-muted">v{{ appVersion }} · rulepack 1.0.0</span>
+            <span class="ink-muted"
+              >v{{ appVersion || '—' }} · rulepack {{ rulepackVersion || '—' }}</span
+            >
           </div>
         </aside>
 

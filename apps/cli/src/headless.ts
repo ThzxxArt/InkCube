@@ -1,6 +1,12 @@
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { InkError } from '@inkcube/contract'
+import {
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
+  InkError,
+} from '@inkcube/contract'
 import type {
   Genre,
   LlmThinkingSettings,
@@ -157,10 +163,10 @@ export function createHeadlessProvider(options: HeadlessModelOptions): ProviderT
   const auth = providerAuth(options.auth ?? defaultAuth(options.provider))
   const requestPolicy = {
     // 与桌面默认一致：max effort 的长推理可能超过 20 分钟。
-    timeoutMs: options.timeoutMs ?? 2_700_000,
-    catalogTimeoutMs: 30_000,
-    maxRetries: options.maxRetries ?? 2,
-    retryDelayMs: options.retryDelayMs ?? 800,
+    timeoutMs: options.timeoutMs ?? DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+    catalogTimeoutMs: DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+    maxRetries: options.maxRetries ?? DEFAULT_LLM_MAX_RETRIES,
+    retryDelayMs: options.retryDelayMs ?? DEFAULT_LLM_RETRY_DELAY_MS,
   }
   const common = {
     apiKey: options.apiKey,

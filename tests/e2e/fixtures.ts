@@ -1,8 +1,19 @@
 import { test as base, expect } from '@playwright/test'
+import { RULEPACK_VERSION } from '@inkcube/contract'
 
 export const test = base.extend({
   page: async ({ page }, use) => {
+    await page.addInitScript(
+      ({ rulepackVersion }) => {
+        ;(window as unknown as { __INKCUBE_RULEPACK_VERSION?: string }).__INKCUBE_RULEPACK_VERSION =
+          rulepackVersion
+      },
+      { rulepackVersion: RULEPACK_VERSION },
+    )
     await page.addInitScript(() => {
+      const rulepackVersion =
+        (window as unknown as { __INKCUBE_RULEPACK_VERSION?: string }).__INKCUBE_RULEPACK_VERSION ??
+        '—'
       const now = '2026-12-03T09:00:00+08:00'
       const project = {
         id: 'demo-wugang',
@@ -542,14 +553,15 @@ export const test = base.extend({
         app: {
           info: async () => ({
             name: 'InkCube',
-            version: '0.1.30',
+            version: '0.1.48',
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',
             migrationVersion: 2,
+            rulepackVersion,
             logLevel: appSettingsState.logLevel,
           }),
-          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.30' }),
+          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.48' }),
           openReleasePage: async () => undefined,
         },
         runtime: {
@@ -1671,7 +1683,7 @@ export const test = base.extend({
             auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
             headers: {},
             request: {
-              timeoutMs: 900000,
+              timeoutMs: 2700000,
               catalogTimeoutMs: 30000,
               maxRetries: 2,
               retryDelayMs: 800,

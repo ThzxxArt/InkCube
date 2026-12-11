@@ -476,3 +476,16 @@ OpenCode Go `deepseek-v4.1-flash`、1M 上下文 / 128K 输出，3 接口族 × 
 | `stream/on/max` 800–1200 字，门槛 90 | **120.5 分 / 1203 字 / 82 分钱归档** |
 | 开书 `stream/on/high`，3 章卡 | 蓝图 + 3 张章卡、8 个标签、严格模式；真实结构化输出通过 |
 | 风格评审 `stream/on/high` | 跑偏稿 4 条可定位 R-S、严格模式 5 条 blocking；贴合稿 0 条 R-S、verdict aligned（max 档矩阵与 P0–P9 已通过；连续 max 档长评审时网关可能迟迟不返回响应头） |
+
+## 17. v0.1.48 版本元数据与真实链路回归（2026-12-12）
+
+本版没有修改 Provider 协议、流式解析、思考/effort 映射或计费逻辑；只把桌面、CLI、Provider 与设置页的默认请求策略收敛到 `@inkcube/contract` 的共享常量，并让 `AppInfo`/诊断包读取运行时规则包与 schema 版本。
+
+- Provider 矩阵：OpenCode Go `deepseek-v4.1-flash`，3 接口族（OpenAI Chat / Responses / Anthropic Messages）× 流式/非流式 × 思考 off/low/high/max + 128K 输出探测，**27/27 通过**；
+- 开书 `stream/on/high`：蓝图 + 3 张章卡、8 个标签、严格模式，耗时约 152 秒；
+- 风格评审 `stream/on/high`：跑偏稿 3 条可定位 R-S、`verdict = deviates`；严格模式 4 条 blocking；贴合稿 0 条 R-S；最后一次贴合稿评审网关以 `length` 结束，未返回 `styleReview.verdict`，本轮不把缺失 verdict 当作通过；
+- 新项目 P0–P9 `stream/on/low`，900–1400 字、门槛 90：**122 分 / 1064 字 / 23 分钱归档**；
+- 同项目第 2 章非流式/off：118.5 分但被 6 项内容门控阻断，证明分数不会绕过正文/账本证据；
+- 自动修订回退场景：最终 118.5 分但较前次回落，`INK_SCORE_REGRESSION` 按 PG-08 阻断，未静默归档。
+
+结论：版本元数据改动不影响 Provider 传输与门控判定；请求默认值仍为 45 分钟总超时、30 秒目录超时、2 次重试与 800ms 退避。

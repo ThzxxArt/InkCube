@@ -76,6 +76,11 @@ test('设置：主题即时生效、数据维护与项目参数保存走真实 I
   await page.goto('/#/settings')
   await expect(page.locator('.page-header h1')).toHaveText('设置')
   await expect(page.locator('.settings-nav-item')).toHaveCount(4)
+  // 版本号来自运行时 AppInfo，而不是界面写死。
+  await expect(page.locator('.sidebar-footer')).toContainText('rulepack 1.0.4')
+  await expect(page.locator('.entity-chip-row', { hasText: 'rulepack' })).toContainText(
+    'rulepack 1.0.4',
+  )
 
   const themeRow = page.locator('.settings-section', { hasText: '外观与语言' }).locator('.field', {
     hasText: '主题',

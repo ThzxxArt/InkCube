@@ -783,6 +783,10 @@ test('设置页分区导航与模型面板', async ({ page }) => {
 test('模型设置支持本地无认证预设与能力覆盖', async ({ page }) => {
   await page.goto('/#/settings')
   await page.waitForSelector('.settings-model-panel')
+  await page.locator('.model-tabs .n-tabs-tab', { hasText: '请求与容错' }).click()
+  await expect(page.locator('.field', { hasText: '请求超时（秒）' }).locator('input')).toHaveValue(
+    '2700',
+  )
   await page.locator('.model-tabs .n-tabs-tab', { hasText: '模型目录' }).click()
   const card = page.locator('.model-card', { hasText: 'deepseek-flash' })
   await card.getByRole('button', { name: '覆盖' }).click()

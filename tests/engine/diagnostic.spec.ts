@@ -19,6 +19,8 @@ const app = {
   electron: '45.5.0',
   node: '24.9.0',
   platform: 'linux',
+  rulepackVersion: '1.0.4',
+  schemaVersion: 2,
 }
 
 function setup() {
@@ -76,6 +78,8 @@ describe('diagnostic bundle', () => {
       const report = await reportFrom(buffer)
       expect(report.schema).toBe('inkcube/diagnostic@1')
       expect(report.app.version).toBe('0.4.0')
+      expect(report.app.rulepackVersion).toBe('1.0.4')
+      expect(report.app.schemaVersion).toBe(2)
       expect(report.database?.integrity).toBe('ok')
       expect(report.database?.tables.project).toBe(1)
       expect(report.database?.recentEvents).toHaveLength(1)

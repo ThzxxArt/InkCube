@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-821%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.24%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.47-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-823%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.20%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.48-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.47**：规则包、结构化输出与长推理稳定性——规则包版本统一为 1.0.4，R-W-08 基础区间改由规则包提供；P1/P2/P4/P6/P7/P8 的 JSON 输出支持一次带校验错误的定向修复；P4 复核必须带正文引文；非流式长推理不再被 2 分钟流式空闲超时误杀；Anthropic 兼容流式正确合并输入 token。v0.1.46 的白屏恢复、托盘兜底与书架来源说明继续保留。
+> **正式发行版 · v0.1.48**：版本与诊断元数据一致性——侧栏、设置页与诊断包统一从运行时读取规则包与 schema 版本，不再写死；模型请求默认策略收敛为共享常量（45 分钟总超时 / 30 秒目录超时 / 2 次重试）；开书向导与设计书的严格模式说明对齐“P4 已确认且带正文定位的 R-S 偏离升 blocking”。v0.1.47 的规则包 1.0.4、结构化输出修复与长推理稳定性继续保留。
 
 ---
 
@@ -328,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（821 个 / 92 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（823 个 / 92 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（85 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -412,7 +412,7 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **821 个测试 / 92 个文件**，全部通过 |
+| Vitest | **823 个测试 / 92 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.20%** / 分支 **88.87%** / 函数 **97.38%** / 行 **96.50%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
@@ -431,6 +431,13 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
+
+**v0.1.48 版本与诊断元数据一致性（2026-12-12）：**
+
+- **运行时版本单一来源**：`AppInfo` 新增 `rulepackVersion`，schema 版本改由 store 的 `SCHEMA_VERSION` 提供；侧栏、设置页与诊断包不再写死 `rulepack 1.0.0` 或 `migrationVersion: 2`。
+- **请求默认值共享**：契约新增 45 分钟请求超时、30 秒目录超时、2 次重试与 800ms 退避常量；桌面、CLI、Provider 与设置页统一消费，设置页缺失 `status.request` 时不再回退到 15 分钟。
+- **严格模式文案对齐**：开书向导与设计书改为“P4 已确认且带正文定位的 R-S 偏离升 blocking”，风格页补充“带正文引文”。
+- **测试**：新增诊断包版本字段、默认请求策略与 Electron `AppInfo.rulepackVersion` 断言；E2E 校验侧栏/诊断区显示运行时规则包版本与 2700 秒请求超时。
 
 **v0.1.47 规则包、输出结构与长推理稳定性（2026-12-11）：**
 
@@ -475,7 +482,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.47** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.48** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

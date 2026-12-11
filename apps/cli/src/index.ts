@@ -3,7 +3,14 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { GENRES, PLATFORMS, RULEPACK_VERSION, STYLE_PACKS } from '@inkcube/contract'
+import {
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  GENRES,
+  PLATFORMS,
+  RULEPACK_VERSION,
+  STYLE_PACKS,
+} from '@inkcube/contract'
 import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { readProjectExport } from '@inkcube/engine'
@@ -80,8 +87,8 @@ generate 选项:
   --max-revise-rounds <n>        自动修订轮数 0–5（默认 0）
   --budget <yuan>                本次运行预算（元；默认项目剩余预算）
   --price-in/--price-out/--price-cache <cny>  每百万 token 价格（缺省按模型内置表）
-  --max-retries <n>              瞬时错误重试次数（默认 2）
-  --timeout <ms>                 单次请求响应头超时（默认 2700000）
+  --max-retries <n>              瞬时错误重试次数（默认 ${DEFAULT_LLM_MAX_RETRIES}）
+  --timeout <ms>                 单次请求响应头超时（默认 ${DEFAULT_LLM_REQUEST_TIMEOUT_MS}）
   --shelf <path>                 书架索引路径（默认 ~/.inkcube/cli-shelf.json 或 INKCUBE_CLI_SHELF）
 
 export 选项:
@@ -438,8 +445,14 @@ async function main(): Promise<number> {
             1e6,
           ),
         },
-        maxRetries: intOption(values['max-retries'], '重试次数', 2, 0, 5),
-        timeoutMs: intOption(values.timeout, '请求超时', 2_700_000, 5000, 3_600_000),
+        maxRetries: intOption(values['max-retries'], '重试次数', DEFAULT_LLM_MAX_RETRIES, 0, 5),
+        timeoutMs: intOption(
+          values.timeout,
+          '请求超时',
+          DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+          5000,
+          3_600_000,
+        ),
         ...(values.chapter !== undefined
           ? { chapter: intOption(values.chapter, '起始章号', 1, 1, 100_000) }
           : {}),

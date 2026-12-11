@@ -11,6 +11,15 @@ export const DEFAULT_MAX_REVISE_ROUNDS = 3
 export const DEFAULT_NIGHT_RUN_CHAPTERS = 5
 export const DEFAULT_NIGHT_RUN_BUDGET_CENTS = 800
 
+/**
+ * 模型请求默认总超时：覆盖 effort=max 的长推理窗口。
+ * 桌面设置、CLI 与 Provider 文档统一引用这组常量，避免各入口默认值漂移。
+ */
+export const DEFAULT_LLM_REQUEST_TIMEOUT_MS = 2_700_000
+export const DEFAULT_LLM_CATALOG_TIMEOUT_MS = 30_000
+export const DEFAULT_LLM_MAX_RETRIES = 2
+export const DEFAULT_LLM_RETRY_DELAY_MS = 800
+
 export const STAGES = [
   'idle',
   'P0',
@@ -1106,7 +1115,10 @@ export interface AppInfo {
   electron: string
   node: string
   platform: string
+  /** 当前应用支持的 SQLite schema 版本，由 store 统一提供。 */
   migrationVersion: number
+  /** 内置规则包版本；界面与诊断包必须读取运行时值，不得写死。 */
+  rulepackVersion: string
   logLevel: string
 }
 

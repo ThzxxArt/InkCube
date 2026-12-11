@@ -7,7 +7,14 @@
  */
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
+import {
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
+  type LlmReasoningEffort,
+  type LlmThinkingMode,
+} from '@inkcube/contract'
 import { computeModelBudget, BlueprintPipeline, WorkspaceService } from '@inkcube/engine'
 import { createOpenCodeProvider } from '@inkcube/providers'
 
@@ -56,10 +63,10 @@ const provider = createOpenCodeProvider({
   family: 'openai',
   sessionId: `ses_onboarding_${Date.now()}`,
   requestPolicy: {
-    timeoutMs: 2_700_000,
-    catalogTimeoutMs: 30_000,
-    maxRetries: 2,
-    retryDelayMs: 800,
+    timeoutMs: DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+    catalogTimeoutMs: DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+    maxRetries: DEFAULT_LLM_MAX_RETRIES,
+    retryDelayMs: DEFAULT_LLM_RETRY_DELAY_MS,
   },
 })
 const thinking = {

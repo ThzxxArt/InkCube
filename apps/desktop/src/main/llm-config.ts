@@ -8,7 +8,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
-import { InkError } from '@inkcube/contract'
+import {
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
+  InkError,
+} from '@inkcube/contract'
 import type {
   LlmAuthSettings,
   LlmModelOverride,
@@ -34,10 +40,10 @@ export const LLM_SECRET_REF = 'keychain://inkcube/llm'
 const DEFAULT_REQUEST_POLICY: LlmRequestPolicy = {
   // max effort 的长推理可能超过 20 分钟；响应头超时必须覆盖完整推理窗口。
   // 用户仍可随时取消，这里只防止把仍在工作的请求误判为挂死。
-  timeoutMs: 2_700_000,
-  catalogTimeoutMs: 30_000,
-  maxRetries: 2,
-  retryDelayMs: 800,
+  timeoutMs: DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  catalogTimeoutMs: DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  maxRetries: DEFAULT_LLM_MAX_RETRIES,
+  retryDelayMs: DEFAULT_LLM_RETRY_DELAY_MS,
 }
 
 export const LLM_DEFAULTS: Record<LlmProviderId, LlmSettings> = {

@@ -13,6 +13,12 @@ import {
   NTag,
   useMessage,
 } from 'naive-ui'
+import {
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
+} from '@inkcube/contract'
 import type {
   LlmAuthScheme,
   LlmModelOverride,
@@ -66,10 +72,10 @@ const authScheme = ref<LlmAuthScheme>('bearer')
 const authHeader = ref('authorization')
 const authPrefix = ref('Bearer ')
 const headersText = ref('')
-const timeoutSec = ref(900)
-const catalogTimeoutSec = ref(30)
-const maxRetries = ref(2)
-const retryDelayMs = ref(800)
+const timeoutSec = ref(Math.round(DEFAULT_LLM_REQUEST_TIMEOUT_MS / 1000))
+const catalogTimeoutSec = ref(Math.round(DEFAULT_LLM_CATALOG_TIMEOUT_MS / 1000))
+const maxRetries = ref(DEFAULT_LLM_MAX_RETRIES)
+const retryDelayMs = ref(DEFAULT_LLM_RETRY_DELAY_MS)
 const modelOverrides = ref<LlmModelOverride[]>([])
 
 const modelSearch = ref('')
@@ -527,10 +533,14 @@ function applyStatus(status: LlmStatus): void {
   authHeader.value = status.auth?.header ?? defaultAuthHeader(status.provider, authScheme.value)
   authPrefix.value = status.auth?.prefix ?? defaultAuthPrefix(authScheme.value)
   headersText.value = formatHeaders(status.headers)
-  timeoutSec.value = Math.round((status.request?.timeoutMs ?? 900_000) / 1000)
-  catalogTimeoutSec.value = Math.round((status.request?.catalogTimeoutMs ?? 30_000) / 1000)
-  maxRetries.value = status.request?.maxRetries ?? 2
-  retryDelayMs.value = status.request?.retryDelayMs ?? 800
+  timeoutSec.value = Math.round(
+    (status.request?.timeoutMs ?? DEFAULT_LLM_REQUEST_TIMEOUT_MS) / 1000,
+  )
+  catalogTimeoutSec.value = Math.round(
+    (status.request?.catalogTimeoutMs ?? DEFAULT_LLM_CATALOG_TIMEOUT_MS) / 1000,
+  )
+  maxRetries.value = status.request?.maxRetries ?? DEFAULT_LLM_MAX_RETRIES
+  retryDelayMs.value = status.request?.retryDelayMs ?? DEFAULT_LLM_RETRY_DELAY_MS
   modelOverrides.value = (status.modelOverrides ?? []).map((item) => ({ ...item }))
   keyConfigured.value = status.configured
   keyTail.value = status.keyTail
@@ -1062,8 +1072,8 @@ defineExpose({ load, save })
             </div>
             <p class="panel-note">
               仅网络错误、408 / 409 / 425 / 429 / 5xx 会重试；401 / 403 / 400 / 404 立即失败。429
-              优先遵循 Retry-After，单次退避最多 15 秒。
-              超时只覆盖连接与响应头，不截断已经开始的流式正文。
+              优先遵循 Retry-After，单次退避最多 15 秒。 请求超时默认 45 分钟（2700
+              秒），只覆盖连接与响应头，不截断已经开始的流式正文。
             </p>
             <p class="panel-note">
               自动 = 不发送思考字段。DeepSeek 默认开启思考；关闭时发送 thinking.disabled。 OpenAI

@@ -269,7 +269,8 @@ watch([stylePack, projectId], () => {
           <h3>严格模式</h3>
           <p>
             R-S 由 P4 评审模型判断，不再机检打分。普通模式下风格问题只作 advisory；严格模式下 P4
-            确认的 R-S 问题升为 blocking，并阻止归档。P4 仍会先完成评分，风格阻断不跳过评审。
+            已确认且带正文引文的 R-S 问题升为 blocking，并阻止归档。P4
+            仍会先完成评分，风格阻断不跳过评审。
           </p>
         </article>
       </div>

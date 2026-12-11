@@ -36,6 +36,7 @@ import {
   DEFAULT_PLUGIN_REGISTRY_SOURCE,
   IPC_CHANNELS,
   InkError,
+  RULEPACK_VERSION,
   compareVersions,
   parsePluginRegistrySource,
   type AppInfo,
@@ -163,6 +164,7 @@ import {
   verifyPackageChecksum,
   type InkKernel,
 } from '@inkcube/kernel'
+import { SCHEMA_VERSION } from '@inkcube/store'
 import { createSafeStorageKeychain } from './secrets'
 import { RELEASE_PAGE_URL, shouldAutoCheckUpdate, updateResult, updateSupport } from './updater'
 import { createAppLogger, type AppLogger, type AppLogLevel } from './app-logger'
@@ -4290,7 +4292,8 @@ function registerIpc(): void {
     electron: process.versions.electron ?? '',
     node: process.versions.node,
     platform: process.platform,
-    migrationVersion: 2,
+    migrationVersion: SCHEMA_VERSION,
+    rulepackVersion: RULEPACK_VERSION,
     logLevel: appSettings.logLevel,
   }))
   handle(IPC_CHANNELS.appCheckUpdate, (): Promise<UpdateCheckResult> => checkForUpdates('manual'))
@@ -4994,6 +4997,8 @@ function registerIpc(): void {
         electron: process.versions.electron ?? '',
         node: process.versions.node,
         platform: process.platform,
+        rulepackVersion: RULEPACK_VERSION,
+        schemaVersion: SCHEMA_VERSION,
       },
       plugins: listPlugins(),
       projectRoot,

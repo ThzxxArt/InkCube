@@ -695,7 +695,7 @@ watch(
                 <n-tag :bordered="false">InkCube {{ appInfo?.version ?? '—' }}</n-tag>
                 <n-tag :bordered="false">Electron {{ appInfo?.electron ?? '—' }}</n-tag>
                 <n-tag :bordered="false">Node {{ appInfo?.node ?? '—' }}</n-tag>
-                <n-tag :bordered="false" type="warning">rulepack 1.0.0</n-tag>
+                <n-tag :bordered="false">rulepack {{ appInfo?.rulepackVersion ?? '—' }}</n-tag>
                 <n-tag :bordered="false">schema v{{ appInfo?.migrationVersion ?? '—' }}</n-tag>
                 <n-tag :bordered="false">log {{ appInfo?.logLevel ?? '—' }}</n-tag>
               </div>

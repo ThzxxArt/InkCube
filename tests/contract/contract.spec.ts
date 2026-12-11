@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_IDS,
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
   GENRES,
   INK_ERROR_META,
   PIPELINE_STAGES,
@@ -26,6 +30,13 @@ describe('契约常量', () => {
     expect(PLUGIN_KINDS).toHaveLength(10)
     expect(UI_SLOTS).toHaveLength(16)
     expect(AGENT_IDS).toHaveLength(8)
+  })
+
+  it('模型请求默认策略覆盖长推理窗口', () => {
+    expect(DEFAULT_LLM_REQUEST_TIMEOUT_MS).toBe(2_700_000)
+    expect(DEFAULT_LLM_CATALOG_TIMEOUT_MS).toBe(30_000)
+    expect(DEFAULT_LLM_MAX_RETRIES).toBe(2)
+    expect(DEFAULT_LLM_RETRY_DELAY_MS).toBe(800)
   })
 
   it('插件版本比较', () => {

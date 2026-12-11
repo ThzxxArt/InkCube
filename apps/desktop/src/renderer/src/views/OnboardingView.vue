@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
                 <n-checkbox v-model:checked="styleConfirmed" />
               </label>
               <label class="switch-row wizard-span-2">
-                <span>严格模式：句长/对话/短句/段长 ≥3 项或句长极端时升为 blocking</span>
+                <span>严格模式：P4 已确认且带正文定位的 R-S 偏离升为 blocking</span>
                 <n-switch v-model:value="strictStyle" :disabled="stylePack === 'none'" />
               </label>
             </div>

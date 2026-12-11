@@ -10,7 +10,14 @@
  */
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
+import {
+  DEFAULT_LLM_CATALOG_TIMEOUT_MS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAY_MS,
+  type LlmReasoningEffort,
+  type LlmThinkingMode,
+} from '@inkcube/contract'
 import {
   ChapterStageService,
   isRetryableEmptyOutput,
@@ -50,11 +57,11 @@ const provider = createOpenCodeProvider({
   family: 'openai',
   sessionId: `ses_style_${Date.now()}`,
   requestPolicy: {
-    timeoutMs: 2_700_000,
-    catalogTimeoutMs: 30_000,
+    timeoutMs: DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+    catalogTimeoutMs: DEFAULT_LLM_CATALOG_TIMEOUT_MS,
     // 风格评审是只读调用；瞬时断连重试不会产生重复写。
-    maxRetries: 2,
-    retryDelayMs: 800,
+    maxRetries: DEFAULT_LLM_MAX_RETRIES,
+    retryDelayMs: DEFAULT_LLM_RETRY_DELAY_MS,
   },
 })
 const thinking = {
