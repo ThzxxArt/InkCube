@@ -439,17 +439,8 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 - **严格模式文案对齐**：开书向导与设计书改为“P4 已确认且带正文定位的 R-S 偏离升 blocking”，风格页补充“带正文引文”。
 - **测试**：新增诊断包版本字段、默认请求策略与 Electron `AppInfo.rulepackVersion` 断言；E2E 校验侧栏/诊断区显示运行时规则包版本与 2700 秒请求超时。
 
-**v0.1.47 规则包、输出结构与长推理稳定性（2026-12-11）：**
-
-- **规则包版本对齐**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 **1.0.4**；`scores.R-W-08.target` 成为 R-W-08 基础区间唯一来源，`lintText` 与 `detectAll` 统一消费规则包严重度覆盖。
-- **结构化输出修复**：蓝图 P1/P2、单章 P2、P4/P6/P7/P8 的 JSON 缺字段或类型错误时，携带校验错误与上一次输出做一次定向修复；修复不补造证据，二次失败立即阻断。
-- **复核证据收紧**：P4 `machineOverrides` 必须同时给出原因与正文引文；缺证据会触发结构修复，避免无依据放行启发式 blocker。
-- **长推理超时**：非流式响应改用请求总超时（默认 45 分钟），不再套用 SSE 的 2 分钟正文空闲超时；`effort=max` 的长推理不会被误杀。
-- **流式计费修正**：Anthropic 兼容网关在 `message_delta` 才返回输入 token 时，正确合并输入与缓存 token，成本与预算不再低估。
-- **字数修复缓冲**：超写时先压到上限的 90%，偏短时补到下限的 110%，并明确标点计入字数，减少贴边反复失败。
-- **模型接入**：桌面端支持 `OPENCODE_API_KEY`（仅 OpenCode provider）；非 2xx 响应会带可行动错误摘要，便于定位 `MissingSessionID` 等问题。
-- **测试**：新增结构化修复、规则包评分目标、Anthropic 流式 token、非流式超时与 OpenCode 环境变量回归。
-
+> 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
+>
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
 ---
