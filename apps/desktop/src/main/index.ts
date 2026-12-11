@@ -1485,10 +1485,9 @@ function installSecurityHeaders(): void {
 }
 
 /** 渲染进程加载失败时的兜底页：至少告诉用户日志在哪，而不是纯白屏。 */
-function rendererFailureFile(reason: string): string {
+function rendererFailureHtml(reason: string): string {
   const logPath = join(app.getPath('userData'), 'logs', 'inkcube.log')
-  const file = join(app.getPath('userData'), 'renderer-failure.html')
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>InkCube · 界面加载失败</title></head><body>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>InkCube · 界面加载失败</title></head><body>
 <h1>InkCube 界面加载失败</h1>
 <p>${reason.replace(/[<>&]/gu, '')}</p>
 <p>请先完全退出 InkCube，再重新打开。</p>
@@ -1496,8 +1495,12 @@ function rendererFailureFile(reason: string): string {
 <pre>${logPath.replace(/[<>&]/gu, '')}</pre>
 <p>也可以在设置中关闭硬件加速后重试；本次启动不会影响已保存的稿件与账本。</p>
 </body></html>`
-  // 用本地 file:// 页面而不是 data:，避免被 CSP/导航拦截后继续白屏。
-  writeFileSync(file, html, 'utf8')
+}
+
+function rendererFailureFile(reason: string): string {
+  const file = join(app.getPath('userData'), 'renderer-failure.html')
+  // 本地 file:// 页面作为 executeJavaScript 不可用时的第二兜底。
+  writeFileSync(file, rendererFailureHtml(reason), 'utf8')
   return file
 }
 
@@ -1563,13 +1566,24 @@ function createWindow(): void {
     fallbackShown = true
     appLog('error', 'renderer.fallback', { reason, url: window.webContents.getURL() })
     smokeLog(`renderer fallback: ${reason}`)
-    try {
-      void window.loadFile(rendererFailureFile(reason)).catch((error) => {
-        appLog('error', 'renderer.fallback.failed', { error })
+    // 直接写入当前渲染进程：不经过 will-navigate/CSP，失败文件导航不会
+    // 把兜底页也拦住。executeJavaScript 不可用时再退回本地 file://。
+    const html = rendererFailureHtml(reason)
+    void window.webContents
+      .executeJavaScript(
+        `document.open();document.write(${JSON.stringify(html)});document.close();`,
+        true,
+      )
+      .catch((error) => {
+        appLog('warn', 'renderer.fallback.execute.failed', { error })
+        try {
+          void window.loadFile(rendererFailureFile(reason)).catch((fallbackError) => {
+            appLog('error', 'renderer.fallback.failed', { error: fallbackError })
+          })
+        } catch (fallbackError) {
+          appLog('error', 'renderer.fallback.failed', { error: fallbackError })
+        }
       })
-    } catch (error) {
-      appLog('error', 'renderer.fallback.failed', { error })
-    }
   }
   const retryRenderer = (reason: string): void => {
     if (fallbackShown || window.isDestroyed()) return
