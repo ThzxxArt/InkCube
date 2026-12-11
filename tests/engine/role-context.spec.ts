@@ -125,6 +125,26 @@ function roleInput(overrides: Partial<RoleContextInput> = {}): RoleContextInput 
     },
     semanticIssues: [{ id: 'SEM-03', pass: false, note: '沈砚同时出现在码头与船坞' }],
     priorGateIssues: [{ code: 'R-S-02', gate: 'PG-14', message: '对话占比偏低' }],
+    styleProfile: {
+      id: 'cold-suspense',
+      name: '冷硬悬疑',
+      guidance: {
+        description: '冷峻、克制、以环境与动作承载情绪。',
+        narrativeVoice: ['叙述贴近主角感官，不写全知解释。'],
+        sentenceRhythm: ['关键动作处用短句切断节奏。'],
+        dialogueStyle: ['对白短、带试探和隐瞒。'],
+        imageryStyle: ['比喻来自雾、铁、盐与旧账。'],
+        pacing: ['每场至少一次状态变化。'],
+        sensory: ['vision', 'hearing'],
+        avoid: ['不用“心中一紧”等套话。'],
+      },
+      metrics: {
+        avgSentenceLen: { min: 18, max: 26 },
+        dialogueRatio: { min: 0.18, max: 0.28 },
+      },
+      tolerance: 2,
+    },
+    styleStrict: false,
     styleTargets: {
       'R-S-01': [18, 26],
       'R-S-02': [0.18, 0.28],
@@ -144,7 +164,12 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('R-W-01')
     expect(request.system).toContain('满分证据')
     expect(request.system).toContain('R-S-02')
-    expect(request.system).toContain('0.18–0.28')
+    expect(request.system).toContain('18%–28%')
+    expect(request.system).toContain('叙述声音')
+    expect(request.system).toContain('叙述贴近主角感官')
+    expect(request.system).toContain('对白短、带试探和隐瞒')
+    expect(request.system).toContain('不用“心中一紧”等套话')
+    expect(request.system).toContain('风格目标（按风格包定性说明写作）')
     expect(request.system).toContain('N-01')
     expect(request.system).toContain('开篇禁止纯环境锚定')
     expect(request.system).toContain('N-10')
@@ -179,11 +204,37 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('全部 67 条')
     expect(request.system).toContain('R-W-15')
     expect(request.system).toContain(DIMENSION_GUIDANCE['R-W-15']!.description)
+    expect(request.system).toContain('风格包基线（P4 风格评审的唯一口径）')
+    expect(request.system).toContain('参考指标只是辅助数据')
+    expect(request.system).toContain('styleReview')
     expect(request.prompt).toContain('### current_text')
     expect(request.prompt).toContain('### previous_text_ch002')
     expect(request.prompt).toContain('### prior_text_ch001')
     expect(request.prompt).toContain('### machine_score')
     expect(request.prompt).toContain('最后一页写着他自己的名字')
+  })
+
+  it('评审官收到风格实测参考块，但明确不是门控结论', () => {
+    const request = buildRoleRequest(
+      'reviewer',
+      roleInput({
+        styleAudit: [
+          {
+            code: 'R-S-02',
+            label: '对话占比',
+            value: 0.12,
+            min: 0.18,
+            max: 0.28,
+            pass: false,
+          },
+        ],
+      }),
+      { reservedOut: 5000 },
+    )
+    expect(request.prompt).toContain('### style_measurements')
+    expect(request.prompt).toContain('当前 12%')
+    expect(request.prompt).toContain('参考 18%–28%')
+    expect(request.prompt).toContain('单项数值超出参考区间不等于风格偏离')
   })
 
   it('连续性：SEM 五项详细口径在 system，前两章正文在 user', () => {

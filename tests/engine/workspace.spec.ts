@@ -604,6 +604,31 @@ scores:
     }
   })
 
+  it('创建项目可设置评分门槛，缺省 120，越界拒绝', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      expect(service.projectSettings(root).minScore).toBe(120)
+    } finally {
+      service.closeAll()
+    }
+    const { service: custom, root: customRoot } = workspace()
+    try {
+      custom.create({ ...input(customRoot), minScore: 132 })
+      expect(custom.detail(customRoot).minScore).toBe(132)
+      expect(custom.projectSettings(customRoot).minScore).toBe(132)
+    } finally {
+      custom.closeAll()
+    }
+    const { service: invalid, root: invalidRoot } = workspace()
+    try {
+      expect(() => invalid.create({ ...input(invalidRoot), minScore: 89 })).toThrow(InkError)
+      expect(() => invalid.create({ ...input(invalidRoot), minScore: 141 })).toThrow(InkError)
+    } finally {
+      invalid.closeAll()
+    }
+  })
+
   it('review 缺 scores、缺 score、标量与损坏 YAML 都安全返回', () => {
     const { service, root } = workspace()
     try {
@@ -877,6 +902,43 @@ scores:
       const reviewPath = join(root, 'reviews/ch001.review.yaml')
       writeFileSync(reviewPath, 'bad: [', 'utf8')
       expect(service.readReview(root, 1)?.reviewedAt).toBe('first-review')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('quality / reviewDetail 返回 P4 风格结论，损坏值安全忽略', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n沈砚站在码头。')
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        scores,
+        issues: [
+          {
+            code: 'R-S-02',
+            severity: 'advisory',
+            message: '对峙段落缺少对白，读者听不到双方试探。',
+            anchor: { quote: '沈砚站在码头。' },
+          },
+        ],
+        proofs: [],
+        styleReview: { verdict: 'deviates', summary: '对白密度不足，冲突被写成概述。' },
+      })
+      const row = service.quality(root)[0]
+      expect(row?.styleVerdict).toBe('deviates')
+      expect(row?.styleSummary).toContain('对白密度不足')
+      expect(service.reviewDetail(root, 1)?.styleReview).toEqual({
+        verdict: 'deviates',
+        summary: '对白密度不足，冲突被写成概述。',
+      })
+
+      service.saveReview(root, 1, { scores, issues: [], proofs: [], styleReview: 'bad' })
+      expect(service.quality(root)[0]?.styleVerdict).toBeUndefined()
+      expect(service.reviewDetail(root, 1)?.styleReview).toBeUndefined()
     } finally {
       service.closeAll()
     }

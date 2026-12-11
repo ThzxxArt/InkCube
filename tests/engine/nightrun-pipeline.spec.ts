@@ -377,12 +377,25 @@ describe('night chapter pipeline', () => {
     }
   })
 
-  it('严格风格偏差不跳过 P4：先评分，再以风格阻断归档', async () => {
+  it('严格风格偏差不跳过 P4：先评分，再以 P4 风格结论阻断归档', async () => {
     const { service, root, project } = setup()
     try {
       service.confirmStyle(root, true)
       let reviewCalls = 0
-      const base = fakeModel()
+      const base = fakeModel({
+        review: {
+          ...review,
+          styleReview: { verdict: 'deviates', summary: '对白几乎缺失，读者听不到双方试探。' },
+          issues: [
+            {
+              code: 'R-S-02',
+              severity: 'advisory',
+              message: '对峙段落全用概述，读者听不到沈砚与管事的试探；应改成短问答。',
+              anchor: { quote: QUOTE },
+            },
+          ],
+        },
+      })
       const model: NightModel = {
         async complete(request) {
           if (request.purpose === 'review') reviewCalls += 1
@@ -399,9 +412,44 @@ describe('night chapter pipeline', () => {
       expect(outcome.score).toBeGreaterThan(0)
       expect(outcome.archived).toBe(false)
       expect(outcome.gatePass).toBe(false)
-      expect(outcome.blockingCodes).toEqual(expect.arrayContaining(['R-S-01']))
+      expect(outcome.blockingCodes).toEqual(expect.arrayContaining(['R-S-02']))
       expect(service.readReview(root, 1)?.total).toBeTypeOf('number')
-      expect(service.pipelineStatus(root, 1).stage).toBe('P3')
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('普通模式下 P4 风格问题只作 advisory，不阻断归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({
+            review: {
+              ...review,
+              styleReview: { verdict: 'deviates', summary: '对白偏少，但故事仍成立。' },
+              issues: [
+                {
+                  code: 'R-S-02',
+                  severity: 'advisory',
+                  message: '对峙段落以概述为主，读者听不到双方试探；可作为风格建议。',
+                  anchor: { quote: QUOTE },
+                },
+              ],
+            },
+          }),
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      expect(outcome.gatePass).toBe(true)
+      expect(outcome.blockingCodes).not.toContain('R-S-02')
+      expect(service.readReview(root, 1)?.styleReview).toMatchObject({ verdict: 'deviates' })
     } finally {
       service.closeAll()
     }
@@ -1384,6 +1432,15 @@ describe('night chapter pipeline', () => {
     const sparse = parseReview(JSON.stringify({ scores: review.scores }))
     expect(sparse.issues).toEqual([])
     expect(sparse.proofs).toEqual([])
+    const clamped = parseReview(
+      JSON.stringify({
+        scores: { ...review.scores, 'R-W-12': 7, 'R-W-01': -2 },
+        issues: [],
+        proofs: [],
+      }),
+    )
+    expect(clamped.scores['R-W-12']).toBe(5)
+    expect(clamped.scores['R-W-01']).toBe(0)
     const withOverrides = parseReview(
       JSON.stringify({
         scores: review.scores,
@@ -1395,6 +1452,27 @@ describe('night chapter pipeline', () => {
     expect(withOverrides.machineOverrides).toEqual([
       { code: 'R-P-03', reason: '目标明确', quote: QUOTE },
     ])
+    const withStyle = parseReview(
+      JSON.stringify({
+        scores: review.scores,
+        issues: [],
+        proofs: [],
+        styleReview: { verdict: 'deviates', summary: '对白密度过低，冲突被写成概述。' },
+      }),
+    )
+    expect(withStyle.styleReview).toEqual({
+      verdict: 'deviates',
+      summary: '对白密度过低，冲突被写成概述。',
+    })
+    const badStyle = parseReview(
+      JSON.stringify({
+        scores: review.scores,
+        issues: [],
+        proofs: [],
+        styleReview: { verdict: 'bad', summary: '' },
+      }),
+    )
+    expect(badStyle.styleReview).toBeUndefined()
   })
 
   it('夜航在 G-C / G-B 未确认时不调用模型', async () => {
@@ -1437,14 +1515,16 @@ describe('night chapter pipeline', () => {
     }
   })
 
-  it('parseReview 拒绝越界评分，parseSemantic 只接受布尔语义', () => {
+  it('parseReview 把越界评分夹取到合法区间，parseSemantic 只接受布尔语义', () => {
     const inflated = Object.fromEntries(
       SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max + 50]),
     )
-    expect(() => parseReview(JSON.stringify({ scores: inflated }))).toThrow(InkError)
-    expect(() =>
-      parseReview(JSON.stringify({ scores: { ...review.scores, 'R-W-01': -1 } })),
-    ).toThrow(InkError)
+    const high = parseReview(JSON.stringify({ scores: inflated }))
+    for (const dimension of SCORE_DIMENSIONS) {
+      expect(high.scores[dimension.id]).toBe(dimension.max)
+    }
+    const low = parseReview(JSON.stringify({ scores: { ...review.scores, 'R-W-01': -1 } }))
+    expect(low.scores['R-W-01']).toBe(0)
     const semantic = (pass: unknown) =>
       JSON.stringify({
         semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({

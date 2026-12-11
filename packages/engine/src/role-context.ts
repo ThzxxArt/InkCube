@@ -1,4 +1,9 @@
-import type { BlueprintDocument, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import type {
+  BlueprintDocument,
+  ChapterPlanInput,
+  ProjectSummary,
+  StyleProfile,
+} from '@inkcube/contract'
 import { RULEPACK_VERSION } from '@inkcube/contract'
 import { inspectWordCount, resolveWordTarget, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
@@ -9,6 +14,7 @@ import {
   RULE_CONSUMERS,
   RULE_GUIDANCE,
   SEMANTIC_CHECKS,
+  STYLE_METRIC_LABELS,
   type LedgerSnapshot,
   type NarrativeRule,
   type StyleMetricMeasurement,
@@ -45,6 +51,10 @@ export interface RoleContextInput {
   machine?: Record<string, unknown> | null
   priorGateIssues?: Array<{ code: string; message: string; gate?: string }>
   semanticIssues?: Array<Record<string, unknown>>
+  /** 运行时完整风格包画像；定性说明会注入执笔/评审提示词。 */
+  styleProfile?: StyleProfile | null
+  /** 项目是否开启严格风格模式；由 PG-14 决定风格偏离是否升级为 blocking。 */
+  styleStrict?: boolean
   styleTargets?: Record<string, [number, number]>
   /** P5 修订时当前正文的风格实测值；用于把“偏离”变成可执行的改法。 */
   styleAudit?: StyleMetricMeasurement[]
@@ -193,13 +203,91 @@ function formatNarrativeRules(role: PromptRole): string {
     .join('\n')
 }
 
-function formatStyleTargets(stylePack: string, targets?: Record<string, [number, number]>): string {
-  if (!targets || Object.keys(targets).length === 0) return `风格包：${stylePack}。`
-  const lines = Object.entries(targets).map(([code, range]) => {
-    const title = RULE_CODE_MAP.get(code)?.title ?? code
-    return `- ${code} ${title}：${range[0]}–${range[1]}`
-  })
-  return [`风格包：${stylePack}`, ...lines].join('\n')
+const STYLE_METRIC_UNITS: Record<string, string> = {
+  'R-S-01': ' 字/句',
+  'R-S-02': '%',
+  'R-S-03': ' 次/千字',
+  'R-S-04': ' 次/千字',
+  'R-S-07': '%',
+  'R-S-08': ' 字/段',
+}
+
+const SENSORY_LABELS: Record<string, string> = {
+  vision: '视觉',
+  hearing: '听觉',
+  smell: '嗅觉',
+  touch: '触觉',
+  motion: '动作',
+  concept: '概念',
+}
+
+function formatMetricRange(code: string, range: [number, number]): string {
+  const [min, max] = range
+  const unit = STYLE_METRIC_UNITS[code] ?? ''
+  if (unit === '%') return `${Math.round(min * 100)}%–${Math.round(max * 100)}%`
+  return `${min}–${max}${unit}`
+}
+
+function formatStyleMeasurement(item: StyleMetricMeasurement): string {
+  const unit = STYLE_METRIC_UNITS[item.code] ?? ''
+  const value =
+    unit === '%' ? `${Math.round(item.value * 100)}%` : `${item.value.toFixed(1)}${unit}`
+  return `- ${item.code} ${item.label}：当前 ${value}（参考 ${formatMetricRange(item.code, [item.min, item.max])}，${item.pass ? '在区间内' : '不在区间内'}）`
+}
+
+function formatGuidanceList(title: string, values: string[] | undefined): string[] {
+  if (!values?.length) return []
+  return [`${title}：`, ...values.map((value) => `- ${value}`)]
+}
+
+/**
+ * 风格包完整画像。
+ *
+ * 指标区间只是参考；真正让模型“知道这是什么文风”的是 narrativeVoice、
+ * sentenceRhythm、dialogueStyle、imageryStyle、pacing、sensory 与 avoid。
+ * 这些字段必须全部进入执笔/评审提示词，否则风格包只是没有意义的数字表。
+ */
+function formatStyleProfile(input: RoleContextInput): string {
+  const pack = input.project.stylePack
+  const profile = input.styleProfile
+  if ((!profile || profile.id === 'none') && pack === 'none') {
+    return '风格包：none（不指定）。按题材与故事需要写作，不强制任何文风指标。'
+  }
+  const name = profile?.name ?? pack
+  const guidance = profile?.guidance
+  const lines: string[] = [`风格包：${name}（${pack}）`]
+  if (guidance?.description) lines.push(`定位：${guidance.description}`)
+  lines.push(
+    ...formatGuidanceList('叙述声音', guidance?.narrativeVoice),
+    ...formatGuidanceList('句法与节奏', guidance?.sentenceRhythm),
+    ...formatGuidanceList('对话', guidance?.dialogueStyle),
+    ...formatGuidanceList('意象与感官', guidance?.imageryStyle),
+    ...formatGuidanceList('推进方式', guidance?.pacing),
+  )
+  if (guidance?.sensory?.length) {
+    lines.push(
+      `感官侧重：${guidance.sensory.map((item) => SENSORY_LABELS[item] ?? item).join('、')}`,
+    )
+  }
+  lines.push(...formatGuidanceList('明确避免', guidance?.avoid))
+  const targets = input.styleTargets ?? {}
+  if (Object.keys(targets).length > 0) {
+    lines.push(
+      '参考指标（只作 P4 评审的辅助数据，不是机检门禁；不要因单项数字超出区间就直接判偏离，也不得为凑指标破坏剧情）：',
+      ...Object.entries(targets).map(([code, range]) => {
+        const label = STYLE_METRIC_LABELS[code] ?? RULE_CODE_MAP.get(code)?.title ?? code
+        return `- ${code} ${label}：${formatMetricRange(code, range)}`
+      }),
+    )
+  }
+  lines.push(
+    `严格模式：${
+      input.styleStrict
+        ? '开启。P4 确认明显风格偏离且能引用具体正文时，可标 blocking。'
+        : '关闭。风格偏离只作 advisory，由 P4 给出原因与定位，不阻断归档。'
+    }`,
+  )
+  return lines.join('\n')
 }
 
 function commonSystemHeader(roleTitle: string, objective: string, narrativeRules: string): string {
@@ -227,7 +315,7 @@ export function systemPromptFor(
 ): string {
   const rules = formatRulebook(ruleCodesForRole(role))
   const dimensions = formatDimensions()
-  const style = formatStyleTargets(input.project.stylePack, input.styleTargets)
+  const style = formatStyleProfile(input)
   const wordTarget = resolveWordTarget(input.plan, input.settings)
   const wordMidpoint = Math.round((wordTarget.min + wordTarget.max) / 2)
   const common = commonSystemHeader(
@@ -244,8 +332,9 @@ export function systemPromptFor(
         '## 写作规则（规则包详细说明）',
         rules,
         '',
-        '## 风格目标',
+        '## 风格目标（按风格包定性说明写作）',
         style,
+        '- 写作时以定性说明为主、参考指标为辅；不得为了凑指标删改剧情、人物动机与章卡节拍。',
         '',
         '## 质量目标（15 维评分口径）',
         dimensions,
@@ -262,6 +351,9 @@ export function systemPromptFor(
       return [
         common,
         '',
+        '## 风格包基线（P4 风格评审的唯一口径）',
+        style,
+        '',
         '## 评审方法',
         '- 先读本章正文，再对照章卡、前两章正文、近章摘要、账本、世界规则和机检结果。',
         '- 任何 blocking 必须给出正文逐字引文；跨章冲突必须指出与前文章节或账本哪条事实冲突。',
@@ -269,6 +361,14 @@ export function systemPromptFor(
         '- 机检维度（R-W-08/10/13/14/15）以机检为准；模型不得用印象覆盖机检。',
         '- R-P/R-L 是启发式叙事/语言机检；若你核对正文后确认是误报，必须写入 machineOverrides 并给出正文引文，不要再用同一 code 输出 blocking issue。',
         '- machineOverrides 只能覆盖 R-P-*/R-L-*；R-F（格式）、R-C（连续性）、R-X（合规）与 R-W（评分）不可覆盖。',
+        '',
+        '## 风格评审要求（R-S-01..08）',
+        '- 风格是否偏离由你结合上面的风格包定性说明判断；参考指标只是辅助数据，不能单独作为结论。',
+        '- 只有当你能在正文中指出具体段落或句子，并说明它如何破坏该风格包的叙述声音、句法节奏、对话、意象或推进方式时，才输出 R-S-0x issue。',
+        '- R-S issue 的 message 必须用中文写清：问题出在哪类表达、读者会有什么感受、应该怎么改；不得只写“数值不在区间”。',
+        '- 每条 R-S issue 必须带 anchor.quote，逐字引用问题句或问题段落；同一条问题只报一次，不按指标逐项凑数。',
+        '- 风格整体贴合时不要输出 R-S issue；styleReview.verdict 写 aligned。确认偏离时写 deviates，并至少给出一条带定位的 R-S issue。',
+        '- 风格严格模式只影响 PG-14 是否升级为 blocking；你仍按正文证据判断，不因严格模式就制造问题。',
         '',
         '## 详细规则清单（规则包 1.0.0，全部 67 条）',
         rules,
@@ -278,10 +378,11 @@ export function systemPromptFor(
         '',
         '## 输出契约',
         '只输出 JSON，不要 Markdown 代码围栏，不要解释：',
-        '{"scores":{"R-W-01":0,...全部 15 维...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}],"machineOverrides":[{"code":"R-P-01","reason":"为什么是误报","quote":"正文原句"}]}',
+        '{"scores":{"R-W-01":0,...全部 15 维...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}],"machineOverrides":[{"code":"R-P-01","reason":"为什么是误报","quote":"正文原句"}],"styleReview":{"verdict":"aligned|deviates|unknown","summary":"本章风格是否贴合、依据是什么"}}',
         '- scores 必须覆盖 R-W-01..R-W-15，全部为数字；0 分只允许用于确实不可读的正文。',
         '- proofs 恰好 3 条，quote 必须逐字出现在本章正文中且不少于 12 字。',
         '- issue 的 code 必须来自规则包；anchor.quote 必须逐字可定位。',
+        '- styleReview 必填；verdict=deviates 时 issues 中至少有一条 R-S issue，且 anchor.quote 必须能定位。',
       ].join('\n')
     case 'continuity':
       return [
@@ -421,7 +522,7 @@ function ledgerSystemContract(rules: string): string {
     '',
     '## 七类 delta 契约',
     '- entity.upsert：人物/地点/势力/设定规则；kind、name、aliases、summary、locked、status。',
-    '- item.upsert：物品；name、owner、state（holding/destroyed/transferred）、evidence。',
+    '- item.upsert：物品；name、owner、state（holding/destroyed/transferred/missing）、evidence。下落不明用 missing，不要自造状态；常见别名会归一化。',
     '- foreshadow.upsert：伏笔；code、title、state（planted/advanced/paid/abandoned）、plannedPayoff。',
     '- timeline.add：storyTime、summary、location、cast。',
     '- faction.upsert：a、b、relation、since、evidence。',
@@ -674,6 +775,20 @@ export function contextBlocksFor(
       required: isReviewer,
       source: 'checks/ch' + padded(input.chapterNo) + '.check.yaml',
       content: jsonBlock('machine_score', 'extra', input.machine),
+    })
+  }
+
+  if (isReviewer && input.styleAudit?.length) {
+    add({
+      id: 'style_measurements',
+      kind: 'extra',
+      priority: 34,
+      source: `styles/${input.project.stylePack}.yaml#measurements`,
+      content: [
+        '以下是本章的确定性统计值，只作风格评审参考，不是门控结论：',
+        ...input.styleAudit.map(formatStyleMeasurement),
+        '说明：单项数值超出参考区间不等于风格偏离；必须结合风格包定性说明与正文证据判断。',
+      ].join('\n'),
     })
   }
 

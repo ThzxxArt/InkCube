@@ -42,6 +42,27 @@ const labels: Record<string, string> = {
   paragraphMedian: '段长中位',
 }
 
+const metricLabels: Record<string, string> = {
+  'R-S-01': '句法节奏',
+  'R-S-02': '对话',
+  'R-S-03': '成语/四字格',
+  'R-S-04': '修辞',
+  'R-S-05': '感官',
+  'R-S-06': '语域',
+  'R-S-07': '短句率',
+  'R-S-08': '段落呼吸',
+}
+
+function metricLabel(code: string): string {
+  return metricLabels[code] ?? code
+}
+
+function verdictLabel(verdict: string | undefined): string {
+  if (verdict === 'aligned') return 'P4：贴合'
+  if (verdict === 'deviates') return 'P4：偏离'
+  return 'P4：未结论'
+}
+
 function formatMetric(key: string, min: number, max: number): string {
   if (key === 'dialogueRatio' || key === 'shortSentenceRun') {
     return `${Math.round(min * 100)}%–${Math.round(max * 100)}%`
@@ -136,19 +157,19 @@ watch([stylePack, projectId], () => {
         <em>最近 {{ Math.min(PAGE_SIZE, totalChapters) }} 章</em>
       </article>
       <article class="compliance-stat" :class="{ warn: hitRows.length > 0 }">
-        <span>偏离章节</span>
+        <span>P4 报告偏离</span>
         <strong>{{ hitRows.length }}</strong>
-        <em>{{ hitRows.length ? '建议复核文风' : '最近贴合风格包' }}</em>
+        <em>{{ hitRows.length ? '按评审原因与定位复核' : '最近未报告偏离' }}</em>
       </article>
       <article class="compliance-stat" :class="{ warn: hitCount > 0 }">
-        <span>偏离条数</span>
+        <span>风格问题</span>
         <strong>{{ hitCount }}</strong>
-        <em>R-S-01..08</em>
+        <em>P4 风格评审 R-S-01..08</em>
       </article>
       <article class="compliance-stat">
-        <span>容差</span>
-        <strong class="mono">z ≤ {{ tolerance }}</strong>
-        <em>{{ profile?.name ?? stylePack }}</em>
+        <span>风格包</span>
+        <strong class="mono">{{ profile?.name ?? stylePack }}</strong>
+        <em>定性说明 + 参考指标</em>
       </article>
     </div>
 
@@ -161,31 +182,31 @@ watch([stylePack, projectId], () => {
         <article>
           <h3>它是什么</h3>
           <p>
-            这是风格包插件通过 <code>stage.views</code> 注册的只读视图。目标区间来自
-            <code>resources/styles/{{ stylePack }}.yaml</code>， 与核心 R-S / PG-14
-            使用同一份画像，不再复制指标。
+            这是风格包插件通过 <code>stage.views</code> 注册的只读视图。风格包来自
+            <code>resources/styles/{{ stylePack }}.yaml</code>，包含叙述声音、句法、对话、意象、
+            节奏与禁忌等定性说明；目标区间只是 P4 评审的参考数据。
           </p>
         </article>
         <article>
           <h3>什么时候检查</h3>
           <p>
-            P3 初稿会按当前风格包计算句长、对话、成语、修辞、短句、段长等指标； R-S 默认
-            advisory，只有项目启用严格模式时才可能升为 blocking。
+            风格是否偏离由 P4 评审模型判断，不再按数字区间机检。P3/P5 不再因风格指标阻断；
+            严格模式下，P4 的风格偏离结论由 PG-14 升级为 blocking，但仍会先完成评分。
           </p>
         </article>
         <article>
-          <h3>目标区间</h3>
+          <h3>参考指标</h3>
           <p>
             当前风格包 <span class="mono">{{ stylePack }}</span>，容差
             <span class="mono">z ≤ {{ tolerance }}</span
-            >。目标值由运行时 YAML 画像驱动。
+            >。指标只用来辅助评审，不单独构成偏离结论；模型必须引用正文说明原因和位置。
           </p>
         </article>
         <article>
           <h3>怎么处理</h3>
           <p>
-            打开命中章节，对照下方目标区间调整句长、对话占比或段落呼吸；修改后重新评审。
-            风格偏差是建议项，不应为凑指标牺牲情节。
+            打开命中章节，先读 P4 给出的中文原因与引文，再决定是否调整语感；不要为凑指标
+            删改剧情、人物动机或章卡节拍。修改后重新跑 P4 评审。
           </p>
         </article>
       </div>
@@ -210,7 +231,7 @@ watch([stylePack, projectId], () => {
     </section>
 
     <details class="panel style-formula-panel">
-      <summary>指标口径（R-S-01..08）</summary>
+      <summary>评审口径与参考指标（R-S-01..08）</summary>
       <div class="compliance-explain-grid">
         <article>
           <h3>R-S-01 平均句长</h3>
@@ -247,9 +268,8 @@ watch([stylePack, projectId], () => {
         <article>
           <h3>严格模式</h3>
           <p>
-            R-S 默认 advisory；严格模式下句长/对话/短句/段长命中 ≥3 项，或命中 R-S-01 即升
-            blocking。成语/修辞/感官等词表启发式保持 advisory，避免普通四字短语误伤。P4
-            仍会先评分，风格阻断不再跳过评审。
+            R-S 由 P4 评审模型判断，不再机检打分。普通模式下风格问题只作 advisory；严格模式下 P4
+            确认的 R-S 问题升为 blocking，并阻止归档。P4 仍会先完成评分，风格阻断不跳过评审。
           </p>
         </article>
       </div>
@@ -297,11 +317,25 @@ watch([stylePack, projectId], () => {
                     type="warning"
                     :title="hit.message"
                   >
-                    {{ hit.code }}
+                    {{ hit.code }} {{ metricLabel(hit.code) }}
                   </n-tag>
                   <span class="ink-muted">{{ row.hits[0]?.message }}</span>
+                  <span v-if="row.hits[0]?.anchor" class="ink-muted">
+                    定位：第 {{ row.hits[0]?.anchor?.paragraph }} 段 · 「{{
+                      row.hits[0]?.anchor?.quote
+                    }}」
+                  </span>
                 </div>
-                <span v-else class="ink-muted">—</span>
+                <div v-else-if="row.styleVerdict" class="compliance-hit-list">
+                  <n-tag
+                    size="small"
+                    :type="row.styleVerdict === 'aligned' ? 'success' : 'warning'"
+                  >
+                    {{ verdictLabel(row.styleVerdict) }}
+                  </n-tag>
+                  <span class="ink-muted">{{ row.styleSummary }}</span>
+                </div>
+                <span v-else class="ink-muted">旧评审未记录风格结论</span>
               </td>
               <td>
                 <n-button size="tiny" secondary @click="openChapter(row.chapterNo)"
@@ -313,7 +347,8 @@ watch([stylePack, projectId], () => {
         </table>
       </div>
       <p class="panel-note">
-        只展示最近 {{ Math.min(PAGE_SIZE, totalChapters) }} 章；逐章 issue 来自最新门控结果。
+        只展示最近 {{ Math.min(PAGE_SIZE, totalChapters) }} 章；逐章风格问题来自 P4 评审，
+        指标值可在稿件台与轨迹台查看。
       </p>
     </section>
   </div>

@@ -8,6 +8,21 @@
     "schema": { "const": "inkcube/style@1" },
     "id": { "type": "string" },
     "name": { "type": "string" },
+    "guidance": {
+      "type": "object",
+      "description": "注入执笔/评审提示词的定性文风说明；指标只作参考，不单独作为门控结论。",
+      "properties": {
+        "description": { "type": "string" },
+        "narrativeVoice": { "type": "array", "items": { "type": "string" } },
+        "sentenceRhythm": { "type": "array", "items": { "type": "string" } },
+        "dialogueStyle": { "type": "array", "items": { "type": "string" } },
+        "imageryStyle": { "type": "array", "items": { "type": "string" } },
+        "pacing": { "type": "array", "items": { "type": "string" } },
+        "sensory": { "type": "array", "items": { "type": "string" } },
+        "avoid": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
     "metrics": { "type": "object" },
     "tolerance": { "type": "number", "minimum": 0 }
   }

@@ -46,6 +46,7 @@ const createProject = z.object({
   totalChapters: z.number().int().min(1).max(2000),
   wordsMin: z.number().int().min(1).max(60_000),
   wordsMax: z.number().int().min(2).max(60_000),
+  minScore: z.number().int().min(90).max(140).optional(),
   budgetCents: z.number().int().min(1).max(100_000_000),
   rootPath: z.string().trim().min(1).max(4096),
   meta: projectMeta.optional(),

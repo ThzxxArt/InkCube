@@ -49,8 +49,10 @@ import type {
   RunEvent,
   TraceRunDetail,
   Stage,
+  StyleGuidance,
   StylePackId,
   StyleProfile,
+  StyleReview,
   WorldEntity,
   WorldEntityInput,
   WorldLedgerOverview,
@@ -116,6 +118,8 @@ export interface QualityRow {
   manualRounds: number
   autoRounds: number
   costCents: number
+  styleVerdict?: StyleReview['verdict']
+  styleSummary?: string
 }
 
 export interface ProjectSettings {
@@ -670,9 +674,11 @@ export class WorkspaceService {
     }
     const data = (raw && typeof raw === 'object' ? raw : {}) as {
       name?: unknown
+      guidance?: unknown
       metrics?: unknown
       tolerance?: unknown
     }
+    const guidance = parseStyleGuidance(data.guidance)
     const metrics: StyleProfile['metrics'] = {}
     if (data.metrics && typeof data.metrics === 'object') {
       for (const [key, value] of Object.entries(data.metrics)) {
@@ -694,6 +700,7 @@ export class WorkspaceService {
     const profile: StyleProfile = {
       id: stylePack,
       name: typeof data.name === 'string' && data.name ? data.name : stylePack,
+      ...(guidance ? { guidance } : {}),
       metrics,
       tolerance,
     }
@@ -2297,6 +2304,7 @@ export class WorkspaceService {
         : null
       const final = review ? computeScore(row.no, recordScores(review.scores)) : null
       const rounds = this.revisionRoundStats(root, row.no)
+      const styleReview = fresh ? normalizeStyleReview(review?.styleReview) : undefined
       return {
         chapterNo: row.no,
         title: row.title,
@@ -2314,6 +2322,9 @@ export class WorkspaceService {
         manualRounds: rounds.manual,
         autoRounds: rounds.auto,
         costCents: Number(row.cost_cents) || 0,
+        ...(styleReview
+          ? { styleVerdict: styleReview.verdict, styleSummary: styleReview.summary }
+          : {}),
       }
     })
   }
@@ -3309,6 +3320,7 @@ export class WorkspaceService {
         `评审仍有 ${currentBlockingCodes.length} 个 blocker：${currentBlockingCodes.join('、')}`,
       )
     }
+    const styleReview = normalizeStyleReview(raw.styleReview)
     let reviewedAt: string | null = typeof raw.reviewedAt === 'string' ? raw.reviewedAt : null
     if (!reviewedAt) {
       try {
@@ -3336,6 +3348,7 @@ export class WorkspaceService {
       modelTotal,
       blockingReasons,
       ...(revision ? { revision } : {}),
+      ...(styleReview ? { styleReview } : {}),
     }
   }
 
@@ -4540,10 +4553,31 @@ export class WorkspaceService {
           }
           case 'item.upsert': {
             const name = String(operation.name ?? '').trim()
-            const state = operation.state === undefined ? undefined : String(operation.state)
+            const rawState =
+              operation.state === undefined ? undefined : String(operation.state).trim()
+            // 模型常用 missing/lost 表示“卷宗/物品下落不明”，这是有效叙事状态；
+            // 旧表只允许 holding/destroyed/transferred 会让真实章节在 P7 直接失败。
+            const stateAliases: Record<string, string> = {
+              held: 'holding',
+              hold: 'holding',
+              持有: 'holding',
+              保管: 'holding',
+              lost: 'missing',
+              遗失: 'missing',
+              失踪: 'missing',
+              下落不明: 'missing',
+              destroyed: 'destroyed',
+              销毁: 'destroyed',
+              损毁: 'destroyed',
+              transferred: 'transferred',
+              转移: 'transferred',
+              转交: 'transferred',
+            }
+            const state = rawState === undefined ? undefined : (stateAliases[rawState] ?? rawState)
             if (
               !name ||
-              (state !== undefined && !['holding', 'destroyed', 'transferred'].includes(state))
+              (state !== undefined &&
+                !['holding', 'destroyed', 'transferred', 'missing'].includes(state))
             ) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'item.upsert 参数非法')
             }
@@ -5777,6 +5811,58 @@ function reviewOverrideCodes(review: Record<string, unknown> | null, text: strin
   return codes
 }
 
+function styleTextList(value: unknown, maxItems = 8, maxLength = 240): string[] {
+  if (!Array.isArray(value)) return []
+  return [
+    ...new Set(
+      value
+        .map((item) => (typeof item === 'string' ? item.trim() : ''))
+        .filter((item) => item.length > 0 && item.length <= maxLength),
+    ),
+  ].slice(0, maxItems)
+}
+
+/** 风格包定性说明与指标同源读取；旧 YAML 没有 guidance 时保持兼容。 */
+function parseStyleGuidance(value: unknown): StyleGuidance | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim().slice(0, 600)
+      : ''
+  const guidance: StyleGuidance = {
+    ...(description ? { description } : {}),
+    ...(styleTextList(raw.narrativeVoice).length
+      ? { narrativeVoice: styleTextList(raw.narrativeVoice) }
+      : {}),
+    ...(styleTextList(raw.sentenceRhythm).length
+      ? { sentenceRhythm: styleTextList(raw.sentenceRhythm) }
+      : {}),
+    ...(styleTextList(raw.dialogueStyle).length
+      ? { dialogueStyle: styleTextList(raw.dialogueStyle) }
+      : {}),
+    ...(styleTextList(raw.imageryStyle).length
+      ? { imageryStyle: styleTextList(raw.imageryStyle) }
+      : {}),
+    ...(styleTextList(raw.pacing).length ? { pacing: styleTextList(raw.pacing) } : {}),
+    ...(styleTextList(raw.sensory).length ? { sensory: styleTextList(raw.sensory) } : {}),
+    ...(styleTextList(raw.avoid).length ? { avoid: styleTextList(raw.avoid) } : {}),
+  }
+  return Object.keys(guidance).length > 0 ? guidance : undefined
+}
+
+function normalizeStyleReview(value: unknown): StyleReview | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const verdict =
+    raw.verdict === 'aligned' || raw.verdict === 'deviates' || raw.verdict === 'unknown'
+      ? raw.verdict
+      : 'unknown'
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim().slice(0, 1200) : ''
+  if (!summary) return undefined
+  return { verdict, summary }
+}
+
 function readYamlObject(path: string): Record<string, unknown> | null {
   const read = (candidate: string): Record<string, unknown> | null => {
     if (!existsSync(candidate)) return null
@@ -5856,11 +5942,13 @@ function toGateReview(
           quote: String(item.quote ?? ''),
         }))
     : []
+  const styleReview = normalizeStyleReview(raw.styleReview)
   return {
     subjectHash: typeof raw.subjectHash === 'string' ? raw.subjectHash : subjectHash,
     scores,
     issues,
     proofs,
     ...(machineOverrides.length ? { machineOverrides } : {}),
+    ...(styleReview ? { styleReview } : {}),
   }
 }

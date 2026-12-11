@@ -917,7 +917,7 @@ test('冷硬悬疑风格视图展示目标区间与 R-S 偏差', async ({ page }
   await page.goto('/#/p/demo-wugang/plugin/ink-plugin-style-cold-suspense/cold-suspense-style-view')
   await page.waitForSelector('.style-profile-view')
   await expect(page.locator('.page-header')).toContainText('冷硬悬疑风格')
-  await expect(page.locator('.compliance-stats')).toContainText('容差')
+  await expect(page.locator('.compliance-stats')).toContainText('风格包')
   await expect(page.locator('.style-target-grid')).toContainText('18–26 字')
   await expect(page.locator('.style-target-grid')).toContainText('18%–28%')
   await expect(page.locator('.compliance-table')).toContainText('R-S-02')

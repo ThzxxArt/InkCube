@@ -117,6 +117,8 @@ export interface HeadlessInitOptions {
   totalChapters: number
   wordsMin: number
   wordsMax: number
+  /** P4 评分门槛；缺省 120。 */
+  minScore?: number
   budgetCents: number
   author?: string
   strict?: boolean
@@ -210,6 +212,7 @@ export function initHeadlessProject(options: HeadlessInitOptions): HeadlessInitR
       totalChapters: options.totalChapters,
       wordsMin: options.wordsMin,
       wordsMax: options.wordsMax,
+      ...(options.minScore !== undefined ? { minScore: options.minScore } : {}),
       budgetCents: options.budgetCents,
       rootPath: options.rootPath,
       ...(options.author?.trim() ? { meta: { author: options.author.trim() } } : {}),

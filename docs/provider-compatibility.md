@@ -396,3 +396,45 @@ pnpm check:providers
 ### 13.4 R-C-02 边界
 
 旧实现只检查“已故角色名字是否出现”，真实稿件中的“老周的尸首”“看了看老周”“老周的账本”都会被判人物状态冲突。现在只匹配“名字 + 主动作”（说/走/推/看/想/必须等）；遗体、遗物、死因与追忆不再单独判冲突，由 SEM-01/03 语义检查复核。该修复使同一稿件从 112 分阻断恢复为 110.5 分归档，且新增负例覆盖正常验尸/追忆段落。
+
+## 14. v0.1.44 风格评审、开书门槛与真实回归（2026-12-11）
+
+### 14.1 风格包与 P4 风格评审
+
+- 8 个 `resources/styles/*.yaml` 新增 `guidance`：叙述声音、句法节奏、对话、意象、节奏、感官侧重、明确避免。
+- `WorkspaceService.styleProfile()` 读取完整画像；执笔与 reviewer 的 system prompt 会消费定性说明；reviewer 还会收到 `style_measurements` 参考块。
+- R-S 不再由机检生成 finding；P4 输出 `styleReview.verdict` 与带中文原因、`anchor.quote` 的 `R-S-*` issue。
+- 普通模式下 PG-14 只给 advisory；严格模式把 P4 已确认的风格问题升为 blocking；缺少 `styleReview` 时严格模式阻断、普通模式提醒。
+- 风格包插件仍只负责 `quality.column`、`stage.views`、`theme.tokens`，不进入提示词，也不复制指标。
+
+### 14.2 开书评分门槛
+
+`ProjectService.create` 不再硬编码 120；向导第 5 步、CLI `init --min-score`、IPC 与引擎统一接受 90–140。本次真实开书使用 `INKCUBE_ONBOARDING_MIN_SCORE=133`，项目详情回读 133。
+
+### 14.3 风格评审矩阵
+
+| 场景 | 跑偏稿 | 严格模式 | 贴合稿 |
+| --- | --- | --- | --- |
+| `stream/on/max` | 3 条可定位问题 | 3 blocking | 0 条 R-S，aligned |
+| `stream/on/low` | 3 条可定位问题 | 3 blocking | 3 条节奏建议 |
+| `non-stream/off/none` | 5 条可定位问题 | 6 blocking | 3 条节奏建议 |
+| `non-stream/on/high` | 4 条可定位问题 | 5 blocking | 0 条 R-S，未返回 styleReview |
+
+跑偏稿的 message 已从“22.45 不在 [18,26]”变成可执行中文，例如：“全章平均句长 102.6 字，靠逗号把多个比喻串成一条长句……应拆成 5–12 字短句”，并带逐字引文。
+
+### 14.4 P0–P9 实测
+
+| 项目 / 场景 | 结果 |
+| --- | --- |
+| `flow144-max` stream/on/max，门槛 110 | 120.5 分 / 2189 字 / 69 分钱归档，styleReview aligned |
+| `flow144-low` stream/on/low，门槛 100 | 112.5 分 / 2793 字 / 62 分钱归档，styleReview aligned |
+| `flow144-hot` 非流式/off/none，门槛 105 | 112 分 / 2399 字 / 18 分钱归档；P4 verdict deviates，普通模式 advisory |
+| `flow144-strict` stream/on/high 古风严格，门槛 110 | 112.5 分 / 2407 字 / 56 分钱归档，styleReview aligned |
+| `flow144-hot-strict` stream/on/high 热血玄幻严格，门槛 100 | 118.5 分 / 3037 字 / 47 分钱归档，styleReview aligned |
+
+### 14.5 真实链路额外修复
+
+- P4 reviewer 输出上限 5000 在 `effort=max` 下会被 reasoning 占满；提高到 16K，并保留空输出重试。
+- 模型越界评分（如 5 分维度写 7 分）改为夹取到合法区间，不再让整章 P4 失败。
+- 模型输出 `item.upsert state: missing` 时旧账本 P7 直接失败；现在支持 `missing`，并归一化 `lost/遗失/失踪/下落不明`。
+- 打包插件失败：`runner.js` 与 `out/main/chunks/**` 都必须解包；安装包冒烟强制 `active=10 / failed=0`。

@@ -10,7 +10,8 @@ import {
   isPassingScore,
   resolveWordTarget,
 } from '@inkcube/domain'
-import { groundReview, parseReview } from './nightrun-pipeline.js'
+import { measureStyleMetrics } from '@inkcube/rules'
+import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
 import { sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import type { ModelBudgetHint } from './model-budget.js'
@@ -133,6 +134,8 @@ export class ChapterStageService {
       worldPlan: this.workspace.readWorldPlan(root, chapterNo),
       ledger: this.workspace.ledgerSnapshot(root),
       blueprint: this.safeBlueprint(root),
+      styleProfile: this.workspace.styleProfile(project.stylePack),
+      styleStrict: this.workspace.styleStrict(root),
       styleTargets: this.workspace.styleTargets(project.stylePack),
       ...collectNarrativeContext(this.workspace, root, chapterNo),
       ...overrides,
@@ -189,6 +192,10 @@ export class ChapterStageService {
         review,
         semanticIssues,
         ...(machine ? { machine } : {}),
+        styleAudit: measureStyleMetrics(
+          chapter.text,
+          this.workspace.styleTargets(project.stylePack),
+        ).filter((item) => ['R-S-01', 'R-S-02', 'R-S-07', 'R-S-08'].includes(item.code)),
       }),
       { revise: true, reservedOut: maxTokens },
     )
@@ -322,19 +329,27 @@ export class ChapterStageService {
           hits: machine.findings,
           dimensions: machine.dimensions,
         },
+        styleAudit: measureStyleMetrics(
+          chapter.text,
+          this.workspace.styleTargets(project.stylePack),
+        ),
       }),
-      { reservedOut: 5000 },
+      { reservedOut: 12_000 },
     )
     const response = await model.complete({
       purpose: 'review',
       system: request.system,
       prompt: request.prompt,
-      maxTokens: 5000,
+      // 思考模型可能先消耗数千 reasoning token；5000 会在 JSON 正文前被截断。
+      maxTokens: 16_000,
       temperature: 0.2,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
     })
-    const review = groundReview(parseReview(response.text), chapter.text)
+    const review = applyStyleSeverity(
+      groundReview(parseReview(response.text), chapter.text),
+      this.workspace.styleStrict(root),
+    )
     // 与夜航 P4 对齐：机检维度优先，模型只负责 model/hybrid 维度与问题清单。
     const scores = { ...review.scores, ...machine.dimensions }
     const total = computeScore(chapterNo, scores).total
@@ -347,6 +362,7 @@ export class ChapterStageService {
       total,
       issues: review.issues,
       proofs: review.proofs,
+      ...(review.styleReview ? { styleReview: review.styleReview } : {}),
       ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
       machine: { dimensions: machine.dimensions, hits: machine.hits },
       reviewedAt: new Date().toISOString(),
@@ -369,12 +385,12 @@ export class ChapterStageService {
     model: StageModel,
   ): Promise<WorldPlanReport> {
     const input = this.roleInput(root, project, chapterNo)
-    const request = buildRoleRequest('worldsmith', input, { reservedOut: 3200 })
+    const request = buildRoleRequest('worldsmith', input, { reservedOut: 8000 })
     const response = await model.complete({
       purpose: 'world',
       system: request.system,
       prompt: request.prompt,
-      maxTokens: 3200,
+      maxTokens: 8000,
       temperature: 0.4,
       contextMeta: request.contextMeta,
       budget: { entityCount: (input.ledger?.entities ?? []).length },
@@ -430,13 +446,13 @@ export class ChapterStageService {
           dimensions: machine.dimensions,
         },
       }),
-      { reservedOut: 3200 },
+      { reservedOut: 8000 },
     )
     const response = await model.complete({
       purpose: 'semantic',
       system: request.system,
       prompt: request.prompt,
-      maxTokens: 3200,
+      maxTokens: 8000,
       temperature: 0.1,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
@@ -571,13 +587,13 @@ export class ChapterStageService {
     const request = buildRoleRequest(
       'archivist',
       this.roleInput(root, project, chapterNo, { currentText: chapter.text }),
-      { archivistMode: 'summary', reservedOut: 2600 },
+      { archivistMode: 'summary', reservedOut: 6000 },
     )
     const response = await model.complete({
       purpose: 'summary',
       system: request.system,
       prompt: request.prompt,
-      maxTokens: 2600,
+      maxTokens: 6000,
       temperature: 0.4,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
@@ -640,7 +656,7 @@ export class ChapterStageService {
       purpose: 'ledger',
       system: request.system,
       prompt: request.prompt,
-      maxTokens: 4000,
+      maxTokens: 10000,
       temperature: 0.2,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length, entityCount: (ledger.entities ?? []).length },

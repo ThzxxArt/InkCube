@@ -914,6 +914,26 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('item.upsert 接受 missing/lost 与常见状态别名', () => {
+    const { service, root } = setup()
+    try {
+      const result = service.applyLedgerDelta(root, 1, [
+        { op: 'item.upsert', name: '第七号卷宗', owner: '档案馆', state: 'missing' },
+        { op: 'item.upsert', name: '旧船票', owner: '沈砚', state: '遗失' },
+        { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'held' },
+        { op: 'item.upsert', name: '钥匙', owner: '沈砚', state: '转交' },
+      ])
+      expect(result.items).toBe(4)
+      const items = service.ledgerSnapshot(root).items ?? []
+      expect(items.find((item) => item.name === '第七号卷宗')?.state).toBe('missing')
+      expect(items.find((item) => item.name === '旧船票')?.state).toBe('missing')
+      expect(items.find((item) => item.name === '账本')?.state).toBe('holding')
+      expect(items.find((item) => item.name === '钥匙')?.state).toBe('transferred')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5/P7 可选与脏分支：fenced 修订、无 issues、delta 更新与非法项', async () => {
     const { service, root, project } = setup()
     try {

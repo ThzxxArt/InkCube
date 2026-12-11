@@ -94,6 +94,7 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     await page.locator('.switch-row .n-checkbox').click()
     await page.getByRole('button', { name: '下一步' }).click()
     await page.getByRole('button', { name: '下一步' }).click()
+    await page.locator('.field', { hasText: '评分门槛' }).locator('input').fill('133')
     await page.getByRole('button', { name: '创建项目并生成蓝图' }).click()
     await page.waitForFunction(() => location.hash.includes('/command'), undefined, {
       timeout: 30_000,
@@ -107,6 +108,11 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     expect(projectMeta?.author).toBe('夜航员')
     expect(projectMeta?.premise).toContain('账本最后一页')
     expect(projectMeta?.tags).toEqual([])
+    const projectDetail = await page.evaluate(async (id) => {
+      const ink = (globalThis as unknown as { ink: InkBridge }).ink
+      return ink.project.detail(id)
+    }, projectId)
+    expect(projectDetail.minScore).toBe(133)
     await expect(page.locator('.page-header')).toContainText('指挥台')
     expect(existsSync(join(projectRoot, 'inkcube.db'))).toBe(true)
 

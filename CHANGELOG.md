@@ -2,6 +2,44 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.44] - 2026-12-11
+
+### Added
+
+- **开书向导可设 P4 评分门槛**：第 5 步新增 90–140 的门槛输入，默认 120，创建项目时写入 `min_score`；项目详情、质量台、夜航与 P8/P9 共用同一门槛。CLI `init` 同步支持 `--min-score`。
+- **风格包定性说明**：8 个内置风格包新增 `guidance`（叙述声音、句法节奏、对话、意象、节奏、感官侧重、明确避免），内容参考真实类型写作规律；执笔与 P4 评审的 system prompt 会完整消费这些说明，不再只注入数字区间。
+- **P4 模型风格评审**：新增 `styleReview` 结论（aligned / deviates / unknown）与带中文原因、正文引文的 `R-S-*` issue；风格页展示 P4 结论、原因与段落定位。
+- **真实风格回归脚本**：新增 `pnpm check:style`，用真实 OpenCode Go 模型验证“风格说明进入 prompt、跑偏稿给出可定位原因、严格模式 PG-14 阻断、贴合稿零 R-S 问题”。
+
+### Fixed
+
+- **v0.1.43 打包后插件全部装载失败**：`runner.js` 被解包到 `app.asar.unpacked`，但它依赖的共享 chunk 仍在 `app.asar` 内；插件沙箱是独立 Node 子进程，读不到 asar，10 个内置插件全部 `ERR_MODULE_NOT_FOUND`。现在 `out/main/chunks/**` 一并解包，安装包冒烟增加 `active=10 / failed=0` 断言；打包态只从 `resources/plugins` 与用户安装目录加载，不再从当前工作目录误装 `plugins/`。
+- **P7 账本拒绝真实状态 `missing`**：真实 OpenCode Go 稿件把“第七号卷宗下落不明”写成 `state: missing`，旧账本只允许 `holding/destroyed/transferred`，导致 121 分稿件在 P7 直接失败。现在支持 `missing`，并把 `lost/遗失/失踪/下落不明` 归一化到 `missing`，`held/持有/保管` 归一化到 `holding`。
+- **P4 思考模型输出被截断**：reviewer 输出上限 5000 在 `effort=max` 时会被 reasoning 占满，模型返回空正文。现在 reviewer 输出上限提高到 16K；语义/账本/摘要/世界切片等阶段也提高输出预算，CLI 与桌面端保留空输出自动重试。
+- **P4 越界分数让整章失败**：模型偶尔把 5 分维度写成 7 分，旧解析器直接抛错。现在把越界分数夹取到 `[0, max]`，保留评分与问题清单，门控仍按真实总分判断。
+- **P4 漏返回 styleReview**：严格模式下 PG-14 现在把“缺少风格结论”视为阻断；普通模式给 advisory，避免风格评审静默缺失。
+- **风格指标每章都被机检判偏离**：旧实现按固定数字区间在 P3/P5 直接报 R-S 偏离，消息只有“22.45 不在 [18, 26]”，既看不懂也容易误伤。现在 R-S 不再由机检生成 finding，改由 P4 结合完整风格包与正文判断；指标只作参考。
+- **风格包只给数字、模型不知道文风**：旧提示词只注入目标区间，模型无法知道“冷硬悬疑”具体该怎么写。现在起笔前会收到叙述声音、句法、对话、意象、节奏与禁忌；P4 也用同一份画像评审。
+- **严格模式风格结论可能“评审通过但门控阻断”不一致**：P4 风格 issue 的严重度现在由项目严格模式统一归一化，普通模式 advisory、严格模式 blocking，reviewDetail 与 PG-14 口径一致。
+- **开书门槛写死 120**：`ProjectService.create` 不再硬编码 120，向导、CLI init、IPC 校验与引擎校验统一 90–140。
+
+### Changed
+
+- **R-S 语义调整**：`R-S-01..08` 从“机检码”调整为“P4 风格评审规则码”；机检只提供实测参考，PG-14 只聚合 P4 已确认的风格结论。普通模式不阻断，严格模式才升级为 blocking。
+- **风格包插件职责明确**：插件继续只负责质量列、风格页与主题令牌；流水线提示词读取 `resources/styles/<id>.yaml`，插件不得复制或覆盖画像。
+
+### Tests
+
+- 测试基线：**796 个 Vitest / 90 文件**；覆盖率语句 **95.27%** / 分支 **89.17%** / 函数 **97.45%** / 行 **96.55%**；Chromium E2E **85 个**。
+- 新增：开书门槛创建/越界、风格包 8 包 guidance 全覆盖、执笔/评审 prompt 消费定性说明、P4 styleReview 解析、普通模式风格 advisory、严格模式 PG-14 阻断、R-S 不再由机检产生 finding、越界评分夹取、`missing/lost/遗失` 物品状态归一化、打包资源必须解包 runner chunk、安装包插件 `active=10 / failed=0` 冒烟。
+- 真实 OpenCode Go `deepseek-v4.1-flash`：Provider 矩阵 **27/27**；开书 `minScore=133` 320 秒 / 3 章卡 / 32 实体 / 8 标签；P0–P9 覆盖 max 120.5、low 112.5、非流式 off 112、古风严格 high 112.5、热血玄幻严格 high 118.5 归档；非严格热血玄幻 P4 判定风格偏离但按 advisory 归档。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引。
+- `.inkproject`、插件 API、规则包版本不变；旧项目不自动改写，重新跑 P4 后才会生成新的风格结论。
+- `R-S` 不再在 P3/P5 机检阻断；严格模式仍可在 P4 后阻断归档。
+
 ## [0.1.43] - 2026-12-11
 
 ### Fixed
@@ -1265,7 +1303,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.43...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.44...HEAD
+[0.1.44]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.44
 [0.1.43]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.43
 [0.1.42]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.42
 [0.1.41]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.41

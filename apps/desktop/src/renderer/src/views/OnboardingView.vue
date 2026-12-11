@@ -37,6 +37,7 @@ const chapterCards = ref<number | null>(10)
 const volumeCount = ref<number | null>(3)
 const wordsMin = ref<number | null>(2600)
 const wordsMax = ref<number | null>(3400)
+const minScore = ref<number | null>(120)
 const budget = ref<number | null>(30)
 const rootPath = ref('')
 const creating = ref(false)
@@ -205,6 +206,12 @@ async function finish(): Promise<void> {
     step.value = 4
     return
   }
+  const scoreThreshold = Math.round(minScore.value ?? 120)
+  if (scoreThreshold < 90 || scoreThreshold > 140) {
+    error.value = '评分门槛必须在 90–140 之间'
+    step.value = 4
+    return
+  }
   creating.value = true
   error.value = null
   modelActivity.value = null
@@ -221,6 +228,7 @@ async function finish(): Promise<void> {
           totalChapters: Math.max(1, Math.round(chapters.value ?? 120)),
           wordsMin: minWords,
           wordsMax: maxWords,
+          minScore: scoreThreshold,
           budgetCents: Math.round((budget.value ?? 30) * 100),
           rootPath: rootPath.value,
           meta: {
@@ -523,6 +531,9 @@ onBeforeUnmount(() => {
                 ><span>单本预算（元）</span
                 ><n-input-number v-model:value="budget" :min="1" :step="5"
               /></label>
+              <label class="field"
+                ><span>评分门槛</span><n-input-number v-model:value="minScore" :min="90" :max="140"
+              /></label>
               <label class="field wizard-span-2">
                 <span>单章字数区间</span>
                 <div class="wizard-inline">
@@ -540,7 +551,8 @@ onBeforeUnmount(() => {
               <span class="ink-chip">前 {{ chapterCards }} 章章卡</span>
             </div>
             <p class="ink-muted">
-              将生成全书蓝图 + 卷结构 + 前 {{ chapterCards }} 张章卡；生成后停在 G-B 人工闸门。
+              将生成全书蓝图 + 卷结构 + 前 {{ chapterCards }} 张章卡；生成后停在 G-B
+              人工闸门。评分门槛 {{ minScore }} 分会在 P4 评审时生效，90–140 之间可调。
             </p>
             <p v-if="progress && !modelActivity" class="panel-note">{{ progress }}</p>
             <ModelActivityPanel
@@ -588,6 +600,10 @@ onBeforeUnmount(() => {
             <div>
               <dt>预算</dt>
               <dd>¥{{ budget }}</dd>
+            </div>
+            <div>
+              <dt>门槛</dt>
+              <dd>{{ minScore }} / 150</dd>
             </div>
             <div>
               <dt>蓝图</dt>

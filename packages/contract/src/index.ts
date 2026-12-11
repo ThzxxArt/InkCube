@@ -69,12 +69,37 @@ export interface StyleMetricRange {
   max: number
 }
 
+/**
+ * 风格包的定性说明。
+ *
+ * 指标区间只能告诉模型“数字大概是多少”，无法告诉它“这种文风读起来是什么感觉”。
+ * 这里把叙述声音、句法、对话、意象、节奏与禁忌一并注入执笔/评审提示词，
+ * 让 P4 能在正文里指出具体偏离，而不是拿单一数字判生死。
+ */
+export interface StyleGuidance {
+  description?: string
+  narrativeVoice?: string[]
+  sentenceRhythm?: string[]
+  dialogueStyle?: string[]
+  imageryStyle?: string[]
+  pacing?: string[]
+  sensory?: string[]
+  avoid?: string[]
+}
+
 /** 运行时风格包画像，来自 resources/styles/<id>.yaml。 */
 export interface StyleProfile {
   id: StylePackId
   name: string
+  guidance?: StyleGuidance
   metrics: Record<string, StyleMetricRange>
   tolerance: number
+}
+
+/** P4 评审对本章风格是否偏离风格包的明确结论。 */
+export interface StyleReview {
+  verdict: 'aligned' | 'deviates' | 'unknown'
+  summary: string
 }
 
 export const PLUGIN_KINDS = [
@@ -207,6 +232,8 @@ export interface CreateProjectInput {
   totalChapters: number
   wordsMin: number
   wordsMax: number
+  /** P4 评分门槛；缺省 120。开书向导第 5 步可直接设置。 */
+  minScore?: number
   budgetCents: number
   rootPath: string
   /** 创作档案：作者、标签、故事定位与蓝图偏好；全部可选。 */
@@ -601,6 +628,10 @@ export interface QualityRow {
   autoRounds?: number
   /** 本章已记录的真实成本（分），含失败/截断调用。 */
   costCents?: number
+  /** P4 对本章风格的明确结论；旧评审没有该字段。 */
+  styleVerdict?: StyleReview['verdict']
+  /** P4 风格结论的中文摘要。 */
+  styleSummary?: string
 }
 
 /** 人工 P5 修订前的评分/阻断基线，用于 PG-08 回归判定与稿件台展示。 */
@@ -638,6 +669,8 @@ export interface ReviewDetail {
   blockingReasons?: string[]
   /** 本次修订相对修订前基线的变化；没有修订基线时省略。 */
   revision?: ReviewRevisionInfo
+  /** P4 对本章风格的明确结论；旧评审没有该字段。 */
+  styleReview?: StyleReview
 }
 
 export interface TraceRunSummary {

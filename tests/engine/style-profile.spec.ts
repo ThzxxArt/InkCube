@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError, STYLE_PACKS, type StylePackId } from '@inkcube/contract'
 import { WorkspaceService } from '@inkcube/engine'
-import { detectAll } from '@inkcube/rules'
+import { measureStyleMetrics, styleMetricValues } from '@inkcube/rules'
 
 describe('style pack runtime profile', () => {
   it('从 resources/styles/*.yaml 读取全部 8 个风格包并映射为 R-S 目标', () => {
@@ -19,6 +19,10 @@ describe('style pack runtime profile', () => {
         expect(profile.name.length, stylePack).toBeGreaterThan(0)
         expect(profile.metrics.avgSentenceLen, stylePack).toBeDefined()
         expect(profile.metrics.dialogueRatio, stylePack).toBeDefined()
+        expect(profile.guidance?.description?.length ?? 0, stylePack).toBeGreaterThan(20)
+        expect(profile.guidance?.narrativeVoice?.length, stylePack).toBeGreaterThan(0)
+        expect(profile.guidance?.dialogueStyle?.length, stylePack).toBeGreaterThan(0)
+        expect(profile.guidance?.avoid?.length, stylePack).toBeGreaterThan(0)
         const targets = service.styleTargets(stylePack)
         expect(targets['R-S-01'], stylePack).toEqual([
           profile.metrics.avgSentenceLen!.min,
@@ -67,6 +71,51 @@ describe('style pack runtime profile', () => {
     }
   })
 
+  it('guidance 只保留合法字段，损坏值安全忽略', () => {
+    const root = mkdtempSync(join(tmpdir(), 'inkcube-style-guidance-'))
+    const resources = join(root, 'resources')
+    mkdirSync(join(resources, 'styles'), { recursive: true })
+    writeFileSync(
+      join(resources, 'styles/guided.yaml'),
+      [
+        'name: 有说明',
+        'metrics:',
+        '  avgSentenceLen: { min: 10, max: 20 }',
+        'guidance:',
+        '  description: 这是一段足够长的风格定位说明。',
+        '  narrativeVoice: [贴近主角感官, 42, ""]',
+        '  dialogueStyle: [对白短而克制]',
+        '  sensory: [vision, hearing]',
+        '  avoid: [不要解释情绪]',
+        '  unknownField: 忽略',
+        'tolerance: 2',
+      ].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(resources, 'styles/bad-guidance.yaml'),
+      ['name: 坏说明', 'metrics:', '  avgSentenceLen: { min: 10, max: 20 }', 'guidance: 42'].join(
+        '\n',
+      ),
+      'utf8',
+    )
+    const service = new WorkspaceService(join(root, 'shelf.json'), { resourcesDir: resources })
+    try {
+      const guided = service.styleProfile('guided' as StylePackId)
+      expect(guided.guidance).toMatchObject({
+        description: '这是一段足够长的风格定位说明。',
+        narrativeVoice: ['贴近主角感官'],
+        dialogueStyle: ['对白短而克制'],
+        sensory: ['vision', 'hearing'],
+        avoid: ['不要解释情绪'],
+      })
+      expect(guided.guidance?.narrativeVoice).not.toContain('42')
+      expect(service.styleProfile('bad-guidance' as StylePackId).guidance).toBeUndefined()
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('运行时 YAML 目标覆盖内置回退值', () => {
     const root = mkdtempSync(join(tmpdir(), 'inkcube-style-'))
     const service = new WorkspaceService(join(root, 'shelf.json'), {
@@ -77,11 +126,10 @@ describe('style pack runtime profile', () => {
       expect(targets['R-S-01']).toEqual([20, 30])
       expect(targets['R-S-02']).toEqual([0.12, 0.22])
       expect(targets['R-S-08']).toEqual([50, 90])
-      const findings = detectAll('雾把码头吃掉了。', {
-        stylePack: 'hot-xuanhuan',
-        styleTargets: targets,
-      })
-      expect(findings.some((finding) => finding.code === 'R-S-01')).toBe(true)
+      const measured = measureStyleMetrics('雾把码头吃掉了。', targets)
+      expect(measured.some((item) => item.code === 'R-S-01' && !item.pass)).toBe(true)
+      expect(styleMetricValues('雾把码头吃掉了。')['R-S-01']).toBeGreaterThan(0)
+      expect(service.styleProfile('hot-xuanhuan').guidance?.pacing?.length).toBeGreaterThan(0)
     } finally {
       service.closeAll()
     }

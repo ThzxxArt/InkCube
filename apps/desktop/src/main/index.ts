@@ -1514,17 +1514,32 @@ function createWindow(): void {
   const screenshotPath = process.env['INKCUBE_SMOKE_SCREENSHOT']
   if (screenshotPath) {
     window.webContents.once('did-finish-load', async () => {
+      let smokeFailed = false
       try {
         await new Promise((resolve) => setTimeout(resolve, 800))
         const image = await window.webContents.capturePage()
         mkdirSync(dirname(screenshotPath), { recursive: true })
         writeFileSync(screenshotPath, image.toPNG())
         smokeLog(`packaged screenshot written: ${screenshotPath}`)
+        if (process.env['INKCUBE_SMOKE_REQUIRE_PLUGINS'] === '1') {
+          const statuses = [...pluginRuntimeInfo.values()]
+          const failed = statuses.filter((plugin) => plugin.status === 'failed')
+          const active = statuses.filter((plugin) => plugin.status === 'active')
+          smokeLog(
+            `plugin smoke status: active=${active.length} failed=${failed.length}${
+              failed.length > 0
+                ? ` (${failed.map((plugin) => `${plugin.id}: ${plugin.error ?? ''}`).join(' | ')})`
+                : ''
+            }`,
+          )
+          if (failed.length > 0 || active.length === 0) smokeFailed = true
+        }
       } catch (error) {
         smokeLog(`packaged screenshot failed: ${String(error)}`)
-        process.exitCode = 1
+        smokeFailed = true
       } finally {
-        app.quit()
+        if (smokeFailed) app.exit(1)
+        else app.quit()
       }
     })
   }
@@ -1563,12 +1578,17 @@ function requireProject(projectId: string): ProjectSummary {
 function pluginDirectories(): string[] {
   const devDirectory = process.env['INKCUBE_DEV_PLUGIN_DIR']
   const candidates = [
-    ...(devDirectory ? [resolve(devDirectory)] : []),
+    // 显式开发目录只允许在开发模式或非打包环境生效；不能靠当前工作目录
+    // 把任意 plugins/ 当成 trusted builtin 自动装载。
+    ...(devDirectory && (!app.isPackaged || pluginDevMode) ? [resolve(devDirectory)] : []),
     installedPluginsDirectory(),
-    join(process.cwd(), 'plugins'),
-    join(app.getAppPath(), '../../plugins'),
-    join(__dirname, '../../../..', 'plugins'),
-    join(process.resourcesPath, 'plugins'),
+    ...(app.isPackaged
+      ? [join(process.resourcesPath, 'plugins')]
+      : [
+          join(process.cwd(), 'plugins'),
+          join(app.getAppPath(), '../../plugins'),
+          join(__dirname, '../../../..', 'plugins'),
+        ]),
   ]
   return [
     ...new Set(

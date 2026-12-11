@@ -45,6 +45,8 @@ export interface GateReview {
     anchor?: { quote: string }
   }>
   proofs?: Array<{ kind: string; quote: string }>
+  /** P4 对本章风格是否偏离风格包的明确结论。 */
+  styleReview?: { verdict: 'aligned' | 'deviates' | 'unknown'; summary?: string }
   /** P4 评审对叙事/语言启发式机检的误报复核；只允许覆盖 R-P/R-L。 */
   machineOverrides?: Array<{ code: string; reason?: string; quote?: string }>
 }
@@ -435,6 +437,9 @@ function gate07(context: GateContext): GateFinding[] {
       issue.severity === 'blocking' &&
       typeof issue.code === 'string' &&
       issue.code.length > 0 &&
+      // R-S 由 PG-14 单独处理：严格模式才升级为 blocking；
+      // 不能让 PG-07 把普通模式下的风格建议也当成硬阻断。
+      !/^R-S-\d{2}$/u.test(issue.code) &&
       !overridden.has(issue.code),
   )
   for (const issue of reviewBlockers) {
@@ -644,27 +649,65 @@ function gate13(context: GateContext): GateFinding[] {
   return findings
 }
 
+/**
+ * PG-14：P4 风格评审。
+ *
+ * 风格是否偏离不再由数字区间机检判定。P4 评审官结合完整风格包画像与正文，
+ * 输出带中文原因和正文定位的 R-S issue；PG-14 只负责把评审结论转成门控：
+ * - 普通模式：advisory，保留问题供作者参考；
+ * - 严格模式：blocking，阻止归档，但仍必须先完成 P4 评分。
+ */
 function gate14(context: GateContext): GateFinding[] {
-  if (!applies(context, ['P3', 'P5'])) return []
+  if (!applies(context, ['P4', 'P5'])) return []
   if (!context.stylePack || context.stylePack === 'none') return []
-  const findings = detectAll(context.text, detectionContext(context))
-    .filter((item) => item.code.startsWith('R-S-'))
-    .map((item) => ({
-      finding: finding('PG-14', item.code, 'advisory', item.message),
-      code: item.code,
-    }))
-  // R-S-03/04/05/06 是词表/结构启发式，容易把普通四字短语或比喻词算进来；
-  // 严格模式只用可稳定量化的句长/对话/短句/段长决定 blocking。
-  const blockingCapable = new Set(['R-S-01', 'R-S-02', 'R-S-07', 'R-S-08'])
-  const candidates = findings.filter((item) => blockingCapable.has(item.code))
-  const escalate =
-    context.styleStrict &&
-    (candidates.length >= 3 || candidates.some((item) => item.code === 'R-S-01'))
-  return findings.map((item) =>
-    item.finding.gate === 'PG-14' && escalate && blockingCapable.has(item.code)
-      ? { ...item.finding, severity: 'blocking' as const }
-      : item.finding,
+  const findings: GateFinding[] = []
+  const styleReview = context.review?.styleReview
+  if (!styleReview || typeof styleReview.summary !== 'string' || !styleReview.summary.trim()) {
+    findings.push({
+      gate: 'PG-14',
+      code: 'INK_GATE_BLOCKED',
+      severity: context.styleStrict ? 'blocking' : 'advisory',
+      message: 'P4 未返回风格评审结论（styleReview）；无法判断本章是否贴合风格包。',
+      fixHint: '重新评审 P4，要求输出 styleReview.verdict 与中文 summary',
+    })
+  }
+  const styleIssues = (context.review?.issues ?? []).filter(
+    (issue) => typeof issue.code === 'string' && /^R-S-\d{2}$/u.test(issue.code),
   )
+  for (const issue of styleIssues) {
+    const quote = issue.anchor?.quote?.trim() ?? ''
+    const anchor = quote ? createAnchor(context.text, quote) : null
+    findings.push({
+      gate: 'PG-14',
+      code: issue.code,
+      severity: context.styleStrict ? 'blocking' : 'advisory',
+      message: issue.message?.trim() || `风格偏离：${issue.code}`,
+      ...(anchor ? { anchor } : {}),
+      fixHint: '按 P4 给出的段落定位调整语感；不要为凑指标删改剧情与章卡节拍',
+    })
+  }
+  // 评审结论为偏离但没给出任何可执行问题，严格模式下仍应阻断，
+  // 避免“只说不好、不说哪里不好”的空泛结论放行。
+  if (
+    context.styleStrict &&
+    styleIssues.length === 0 &&
+    typeof styleReview?.summary === 'string' &&
+    styleReview.summary.trim()
+  ) {
+    const verdict = styleReview.verdict
+    if (verdict === 'deviates') {
+      findings.push(
+        finding(
+          'PG-14',
+          'INK_GATE_BLOCKED',
+          'blocking',
+          `风格评审判定偏离，但未给出具体定位：${context.review?.styleReview?.summary ?? '请重新评审并引用问题句'}`,
+          '重新评审 P4，至少给出一条带正文引文的 R-S issue',
+        ),
+      )
+    }
+  }
+  return findings
 }
 
 /** 只允许评审官复核叙事/语言启发式；格式、连续性、合规与评分规则不可覆盖。 */

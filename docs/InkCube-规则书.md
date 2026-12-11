@@ -237,7 +237,7 @@ digest: 'sha256:...'
 | PG-11 | 平台合规与禁词 | blocking/advisory | machine | P3, P5 | R-X-* |
 | PG-12 | 事务与账本一致性 | blocking | machine | P7, P8, P9 | — |
 | PG-13 | 交付契约完备 | blocking | machine | P2, P8 | R-P-01、R-P-02 |
-| PG-14 | 风格包偏差 | advisory（可升 blocking） | machine | P3, P5 | R-S-* |
+| PG-14 | 风格包偏差 | advisory（严格模式可升 blocking） | model（P4 评审） | P4, P5 | R-S-* |
 | PG-15 | 机检阻断项清零 | blocking | machine | P6 | R-*-*（全部） |
 
 ### 4.2 逐条定义
@@ -262,7 +262,7 @@ digest: 'sha256:...'
 - **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；场景数 ≥ 2；单段 ≤ 260 字。
 - **判定**：`machine`（口径见 §11.1）。
 - **不通过示例**：目标 2600–3400，实数 1820（差 780 > 170 容差）。
-- **0.1.43 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字与至少 2 个场景，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
+- **0.1.44 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字与至少 2 个场景，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-W-14`）。
 - **豁免**：不可豁免（字数即商业约束）；夜航可配"补齐"策略而非豁免。
 
@@ -355,19 +355,20 @@ digest: 'sha256:...'
 - **不通过示例**：摘要卡缺 `情绪曲线` 字段。
 - **错误码**：`INK_SCHEMA_FIELD_MISSING`。
 
-#### PG-14 风格包偏差
+#### PG-14 风格包偏差（P4 评审）
 
-- **管什么**：`R-S-01..08` 中 8 个风格指标与该包目标区间的偏离。任一项超出目标区间记 advisory；当 `stylePack.strict: true` 时，**可稳定量化的 `R-S-01/02/07/08` 命中 ≥ 3 项或命中 `R-S-01`（句长）即升 blocking**（当前实现口径，见 `packages/engine/src/gates.ts`）。`R-S-03/04/05/06` 依赖词表/结构启发式，保持 advisory，避免普通四字短语或比喻词误伤。
-- **计算口径（0.1.43）**：`R-S-01` 正文字符数 ÷ 句数；`R-S-02` 引号内字符 ÷ 总字符；`R-S-03` 高频成语词表 + AABB/ABAC/ABCB/ABCC/AABC 四字结构 ÷ 千字；`R-S-04` 明确比喻标记 ÷ 千字；`R-S-07` ≤8 字句数 ÷ 总句数；`R-S-08` 非标题/非转场段落字符数中位数。`R-S-03` 不再统计字面词“成语/四字”。
-- **判定**：`machine`（统计量）。
-- **不通过示例**：冷硬悬疑包目标对话占比 18%–28%，实测 46%。
-- **错误码**：`INK_GATE_BLOCKED`（code `R-S-0x`）；advisory 时只入 `advisory_json`。
-- **执行顺序**：严格模式的风格 blocking 不短路 P4；P3/P5 先让非风格硬阻断生效，P4 完成评分后再聚合风格阻断。这样用户先看到分数与 issue，再看到风格门控结论。
-- **豁免**：`style_pack: none` 时本门控恒通过（但仍记录指标供参考）。
+- **管什么**：P4 评审官对照完整风格包（`resources/styles/<id>.yaml` 的定性说明 + 参考指标）判断正文是否偏离，并输出 `R-S-01..08` issue。普通模式下这些 issue 只作 advisory；`stylePack.strict: true` 时，P4 已确认且带正文定位的 R-S issue 由 PG-14 升为 blocking。
+- **判断口径（0.1.44）**：不再由机检按数字区间直接判偏离。评审官必须先在正文中指出具体段落或句子，并说明它破坏了哪类风格特征（叙述声音、句法节奏、对话、意象、语域、感官、推进方式），才允许输出 R-S issue；`message` 必须是可执行的中文原因，`anchor.quote` 必须逐字可定位。指标实测值只作为辅助数据注入，不单独构成偏离结论。
+- **参考实测（仅辅助）**：`R-S-01` 正文字符数 ÷ 句数；`R-S-02` 引号内字符 ÷ 总字符；`R-S-03` 高频成语词表 + AABB/ABAC/ABCB/ABCC/AABC 四字结构 ÷ 千字；`R-S-04` 明确比喻标记 ÷ 千字；`R-S-07` ≤8 字句数 ÷ 总句数；`R-S-08` 非标题/非转场段落字符数中位数。
+- **判定**：`model`（P4 评审 + PG-14 聚合）。P4 必须返回 `styleReview`；缺失时普通模式记 advisory，严格模式按 `INK_GATE_BLOCKED` 阻断。
+- **不通过示例**：冷硬悬疑正文把对峙全写成概述，几乎没有对白与动作；P4 引用“沈砚站在码头尽头，心中涌起一阵难以言喻的酸楚”并说明它破坏冷硬悬疑的克制语感。
+- **错误码**：`INK_GATE_BLOCKED`（code `R-S-0x`）；普通模式只入 `advisory_json`。
+- **执行顺序**：P4 先完成评分、证据与问题清单，再由 PG-14 聚合风格结论；严格模式也不会跳过 P4。P3/P5 不再因风格指标阻断。
+- **豁免**：`style_pack: none` 时本门控恒通过；旧项目重新评审后才会产生新的 P4 风格结论，不自动改写旧稿。
 
 #### PG-15 机检阻断项清零
 
-- **管什么**：P6 汇总全部 67 条机检码 + 5 项语义检查，所有 `blocking` 计数为 0。
+- **管什么**：P6 汇总 59 条机检码（R-F/L/P/C/X）+ 5 项语义检查，所有 `blocking` 计数为 0；8 条 R-S 由 P4 风格评审负责，不再进入 P6 机检阻断。
 - **判定**：`machine`（聚合）。
 - **说明**：PG-15 是**兜底门**——即使某条码未被专门门控覆盖，也不得漏放。它必须在 P6 最后执行。当前实现只返回命中的 blocking 码（按码去重），不生成 67 条全量计数；“确实跑了 67 条”的审计需结合 `scoreMachine` / `check.machine` 产物与规则包完整性断言。
 - **错误码**：`INK_GATE_BLOCKED`，`message` 列出编码与计数。
@@ -596,26 +597,26 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | R-X-08 | 版权与 AI 标识缺失（投稿包必填） | advisory | 文件检查 | Y |
 | R-X-09 | 外链/二维码 | advisory | 正则 | Y |
 
-### 6.6 R-S 风格组（8 条）
+### 6.6 R-S 风格组（8 条，P4 评审）
 
 | 码 | 名称 | 级别 | 判定 | 说明 |
 | --- | --- | --- | --- | --- |
-| R-S-01 | 句长分布偏离风格包 | advisory | 直方图 JS 散度 | 目标见 §8 |
-| R-S-02 | 对话占比偏离 | advisory | 引号内字数 / 总字数 | |
-| R-S-03 | 成语/四字格密度偏离 | advisory | 成语词表计数 | |
-| R-S-04 | 修辞密度偏离（比喻/拟人/通感） | advisory | 比喻标记词 + 模式 | |
-| R-S-05 | 感官通道偏科（缺 3 类以上） | advisory | 感官词表五通道 | |
-| R-S-06 | 用词雅俗层级偏离 | advisory | 雅/俗词表比值 | |
-| R-S-07 | 标点节奏偏离（短句连用率） | advisory | 句长序列 | |
-| R-S-08 | 段落呼吸偏离（段长分布） | advisory | 段长直方图 | |
+| R-S-01 | 句法节奏偏离风格包 | advisory | P4 评审 + 平均句长参考 | 必须引用具体句子；目标见 §8 |
+| R-S-02 | 对话偏离 | advisory | P4 评审 + 对话占比参考 | 不按单一比例判偏离 |
+| R-S-03 | 成语/四字格密度偏离 | advisory | P4 评审 + 四字格参考 | 不把普通四字短语当偏离 |
+| R-S-04 | 修辞偏离（比喻/拟人/通感） | advisory | P4 评审 + 修辞标记参考 | 必须引用具体比喻句 |
+| R-S-05 | 感官通道偏科 | advisory | P4 评审 + 风格包感官侧重 | 不按词表机械计数 |
+| R-S-06 | 用词雅俗层级偏离 | advisory | P4 评审 + 语域判断 | 必须引用具体句子 |
+| R-S-07 | 标点节奏偏离（短句连用率） | advisory | P4 评审 + 短句率参考 | 不按单一比例判偏离 |
+| R-S-08 | 段落呼吸偏离（段长分布） | advisory | P4 评审 + 段长中位参考 | 不按单一数字判偏离 |
 
-> 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条**，与参考引擎的机检规模对齐；其中 `blocking` 默认 **29 条**（R-F 7 + R-L 3 + R-P 7 + R-C 8 + R-X 4）、`advisory` **38 条**。
+> 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条规则码**；其中 `blocking` 默认 **29 条**（R-F 7 + R-L 3 + R-P 7 + R-C 8 + R-X 4）、`advisory` **38 条**。`R-S` 默认 advisory，严格模式下由 PG-14 将 P4 已确认的风格问题升为 blocking；机检只提供实测参考，不再生成 R-S finding。
 
 ### 6.7 规则消费矩阵（禁止孤立规则）
 
 规则包分两层：
 
-1. **机检码层**（R-F/L/P/C/X/S，67 条）：由 `ctx.rules` 与 PG-15 机检引擎消费，同时把详细要求注入执笔/评审角色；
+1. **规则码层**（R-F/L/P/C/X/S，67 条）：R-F/L/P/C/X 共 59 条由 `ctx.rules` 与 PG-15 机检引擎消费；R-S 8 条由 P4 评审消费。两类的详细要求都会注入对应模型角色；
 2. **叙事规则层**（N-01…N-36）：脚本无法可靠判定的开篇、知识边界、对话、无功能描写、水字数、钩子、伏笔碎嘴、首次描写锁定等，必须由模型角色逐字判断。
 
 | 规则层 | 机检引擎 | 执笔 | 评审 | 连续性 | 归档 | 章卡 | 世界观 | 总编 |
@@ -683,7 +684,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 > **通过条件**：① 所有 `machine` 项必须通过（硬门槛，不可豁免）；② 加权通过率 ≥ 0.8。
 > **加权口径**：`machine = 1`、`hybrid = 2`、`model = 3`（模型判定最不可靠，故单票权重最高，避免"机检全过、模型放水"就轻松达标）。本表满分权重 = 9×1 + 2×2 + 2×3 = **19**；通过线 = `ceil(0.8 × 19) = 16`。
 >
-> **编号约定**：本表条目编号为 `SC-01..SC-13`（self-check），**与 §6.6 风格组机检码 `R-S-01..08` 严格区分**；任何跨册引用必须写全 `SC-nn` 或 `R-S-nn`，禁止使用裸 `S-nn`。
+> **编号约定**：本表条目编号为 `SC-01..SC-13`（self-check），**与 §6.6 风格组规则码 `R-S-01..08` 严格区分**；任何跨册引用必须写全 `SC-nn` 或 `R-S-nn`，禁止使用裸 `S-nn`。
 
 | 编号 | 自查项 | 判定 | 通过标准 |
 | --- | --- | --- | --- |
@@ -720,8 +721,11 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | `none` | 不指定 | — | — | — | — | — | — | — |
 
 - `none` 时 PG-14 恒通过，`R-S-*` 仅作 `report` 记录。
-- 风格包目标区间以 `resources/styles/<id>.yaml` 为**运行时唯一来源**；`detectStyle` 通过 `styleTargets` 使用该画像。风格包插件只声明 `stylePack`、主题与 UI 贡献，不得再复制一份目标值。
-- 风格包**可以**由插件提供（`kind: [style, rulepack]`），但**必须**满足 schema 且 8 个指标齐全（缺失用 `null` 表示"不约束"）。
+- 风格包目标区间以 `resources/styles/<id>.yaml` 为**运行时唯一来源**；`WorkspaceService.styleProfile()` 读取画像，`styleTargets()` 映射为参考指标。风格包插件只声明 `stylePack`、主题与 UI 贡献，不得再复制一份目标值。
+- 每个风格包除 `metrics` 外**必须**提供 `guidance` 定性说明：`description`、`narrativeVoice`、`sentenceRhythm`、`dialogueStyle`、`imageryStyle`、`pacing`、`sensory`、`avoid`。这些内容会进入执笔与 P4 评审的 system prompt；只给指标区间视为风格包不完整。
+- `metrics` 只作 P4 的参考数据，不参与机检 finding；P4 必须结合定性说明与正文引文判断是否偏离，并给出中文原因与 `anchor.quote`。这样模型知道“这种文风读起来是什么感觉”，而不是只知道数字。
+- 风格包插件（`kind: [rulepack, theme]`）负责 `quality.column`、`stage.views` 与 `theme.tokens`，让作者看到风格目标、逐章 P4 结论与主题；插件**不进入**流水线提示词，也不得覆盖 YAML 画像。
+- 风格包**可以**由插件提供（`kind: [style, rulepack]`），但**必须**满足 schema 且 8 个指标齐全（缺失用 `null` 表示"不约束"），同时提供 `guidance`。
 
 ---
 
@@ -999,7 +1003,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.43 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.43 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
+> **0.1.44 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.44 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
@@ -1277,7 +1281,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 ### 18.2 回归门禁（CI 必跑）
 
 1. 规则包完整性断言通过（当前为计数类断言；完整 7 条编译断言见 §9.2 的实现边界）。
-2. 67 条机检码逐条至少 1 个命中夹具（防"写了但没跑"）。
+2. 59 条机检码逐条至少 1 个命中夹具（防"写了但没跑"）；8 条 R-S 由 P4 风格评审夹具覆盖（跑偏稿必须给出原因与定位）。
 3. 15 维权重合计断言 = 150。
 4. 正例集误杀率 = 0（blocker 层面）；50 章真实稿规模是 NFR 目标，当前以真实风格夹具覆盖。advisory 允许 ≤ 5%。
 5. 事务故障注入 200 次、0 数据丢失是 NFR 目标；当前 CI 覆盖 journal 的 complete / untouched / partial 分类与备份恢复夹具。
@@ -1339,6 +1343,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
 | 1.0.0 | 2026-11-27 | 首版基线：10 阶段、15 门控（PG-01…PG-15）、15 维 150 分（机检 5 维 29 分）、67 条机检码、13 项自查、8 风格包、44 个错误码、8 账本、七步事务 |
+| 1.0.1 | 2026-12-11 | R-S 改为 P4 风格评审规则码；风格包新增 `guidance` 定性说明并注入执笔/评审；PG-14 聚合 P4 结论，严格模式才升 blocking；开书第 5 步支持评分门槛 |
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 
@@ -1374,6 +1379,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | R26 | 工具链统一：TypeScript **7.0.2 → 6.0.3**，移除 vue-tsc / ESLint 的 TS6 兼容层与 `@typescript/typescript6` | 工具链统一 | 架构书 §2；设计书技术栈；ADR-0003 / ADR-0004 |
 | R27 | 补 §8.4 要求的 **`archive_digest`** 归档幂等表，表集合 **25→26**（显式索引仍 5） | 契约补齐 | 架构书 §8.4、§9.2；迁移 `0001_init.sql` |
 | R28 | 错误码表补入 **`INK_RUN_CANCELLED`**（43→44），与 `packages/contract` 的取消终态对齐 | 运行时语义补记（不影响门控阈值） | 本文 §10；需求书/README 错误码计数 |
+| R29 | R-S 由机检 finding 改为 **P4 风格评审规则码**：机检只供参考实测，PG-14 聚合 P4 已确认的风格结论；严格模式才升 blocking。风格包新增 `guidance` 定性说明并注入执笔/评审提示词 | **判定归属（machine→model）** | 本文 §4 PG-14、§6.6、§8；架构书 §8.1；设计书 §6.1 |
 
 
 ### C.1 与参考引擎的差异说明

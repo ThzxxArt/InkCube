@@ -8,6 +8,7 @@ import {
   type GateReport,
   type PipelineStage,
   type ProjectSummary,
+  type StyleReview,
 } from '@inkcube/contract'
 import type { ChapterPlanInput } from '@inkcube/contract'
 import {
@@ -124,6 +125,8 @@ export interface ReviewPayload {
     anchor?: { quote: string }
   }>
   proofs: Array<{ kind: string; quote: string }>
+  /** P4 对本章风格是否偏离风格包的明确结论。 */
+  styleReview?: StyleReview
   /** 评审官对 R-P/R-L 叙事启发式机检的逐条误报复核；硬规则不可覆盖。 */
   machineOverrides?: Array<{ code: string; reason?: string; quote?: string }>
 }
@@ -283,14 +286,14 @@ export class NightChapterPipeline {
           ledger: this.workspace.ledgerSnapshot(root),
           ...narrative,
         },
-        { contextTokens: input.contextTokens, reservedOut: 1800 },
+        { contextTokens: input.contextTokens, reservedOut: 4000 },
       )
       const planResponse = await model.complete({
         purpose: 'plan',
         chapterNo,
         modelRole: 'drafter',
         temperature: 0.7,
-        maxTokens: 1800,
+        maxTokens: 4000,
         budget: { wordTargetMax: settings.wordsMax },
         system: request.system,
         prompt: request.prompt,
@@ -372,6 +375,8 @@ export class NightChapterPipeline {
             : undefined,
         semanticIssues,
         priorGateIssues,
+        styleProfile: this.workspace.styleProfile(project.stylePack),
+        styleStrict: this.workspace.styleStrict(root),
         styleTargets: this.workspace.styleTargets(project.stylePack),
         ...(input.attempt > 1 && currentDraftText
           ? {
@@ -487,6 +492,8 @@ export class NightChapterPipeline {
             review: previousReview,
             semanticIssues,
             priorGateIssues,
+            styleProfile: this.workspace.styleProfile(project.stylePack),
+            styleStrict: this.workspace.styleStrict(root),
             styleTargets: this.workspace.styleTargets(project.stylePack),
             extraBlocks: [
               {
@@ -655,23 +662,30 @@ export class NightChapterPipeline {
           hits: machine.findings,
           dimensions: machine.dimensions,
         },
+        styleProfile: this.workspace.styleProfile(project.stylePack),
+        styleStrict: this.workspace.styleStrict(root),
         styleTargets: this.workspace.styleTargets(project.stylePack),
+        styleAudit: measureStyleMetrics(draft, this.workspace.styleTargets(project.stylePack)),
       },
-      { contextTokens: input.contextTokens, reservedOut: 5000 },
+      { contextTokens: input.contextTokens, reservedOut: 12_000 },
     )
     const reviewResponse = await model.complete({
       purpose: 'review',
       chapterNo,
       modelRole: 'reviewer',
       temperature: 0.2,
-      maxTokens: 5000,
+      // 思考模型可能先消耗数千 reasoning token；5000 会在 JSON 正文前被截断。
+      maxTokens: 16_000,
       budget: { textChars: draft.length },
       system: reviewRequest.system,
       prompt: reviewRequest.prompt,
       contextMeta: reviewRequest.contextMeta,
     })
     spentCents += reviewResponse.costCents
-    const review = groundReview(parseReview(reviewResponse.text), draft)
+    const review = applyStyleSeverity(
+      groundReview(parseReview(reviewResponse.text), draft),
+      this.workspace.styleStrict(root),
+    )
     const scores = { ...review.scores, ...machine.dimensions }
     const score = computeScore(chapterNo, scores)
     this.workspace.saveReview(root, chapterNo, {
@@ -683,6 +697,7 @@ export class NightChapterPipeline {
       total: score.total,
       issues: review.issues,
       proofs: review.proofs,
+      ...(review.styleReview ? { styleReview: review.styleReview } : {}),
       ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
       machine: { dimensions: machine.dimensions, hits: machine.hits },
       reviewedAt: new Date().toISOString(),
@@ -712,6 +727,7 @@ export class NightChapterPipeline {
         scores,
         issues: review.issues,
         proofs: review.proofs,
+        ...(review.styleReview ? { styleReview: review.styleReview } : {}),
         ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
       },
       artifacts: this.workspace.gateArtifacts(root, chapterNo, subjectHash),
@@ -823,14 +839,14 @@ export class NightChapterPipeline {
           },
           styleTargets: this.workspace.styleTargets(project.stylePack),
         },
-        { contextTokens: input.contextTokens, reservedOut: 3200 },
+        { contextTokens: input.contextTokens, reservedOut: 8000 },
       )
       const semanticResponse = await model.complete({
         purpose: 'semantic',
         chapterNo,
         modelRole: 'reviewer',
         temperature: 0.1,
-        maxTokens: 3200,
+        maxTokens: 8000,
         budget: { textChars: draft.length },
         system: semanticRequest.system,
         prompt: semanticRequest.prompt,
@@ -940,7 +956,7 @@ export class NightChapterPipeline {
         chapterNo,
         modelRole: 'drafter',
         temperature: 0.2,
-        maxTokens: 4000,
+        maxTokens: 10000,
         budget: { textChars: draft.length, entityCount: (ledger.entities ?? []).length },
         system: ledgerRequest.system,
         prompt: ledgerRequest.prompt,
@@ -1009,7 +1025,7 @@ export class NightChapterPipeline {
       {
         archivistMode: 'summary',
         contextTokens: input.contextTokens,
-        reservedOut: 2600,
+        reservedOut: 6000,
       },
     )
     const summaryResponse = await model.complete({
@@ -1017,7 +1033,7 @@ export class NightChapterPipeline {
       chapterNo,
       modelRole: 'drafter',
       temperature: 0.4,
-      maxTokens: 2600,
+      maxTokens: 6000,
       budget: { textChars: draft.length },
       system: summaryRequest.system,
       prompt: summaryRequest.prompt,
@@ -1093,6 +1109,7 @@ export class NightChapterPipeline {
           scores,
           issues: review.issues,
           proofs: review.proofs,
+          ...(review.styleReview ? { styleReview: review.styleReview } : {}),
           ...(review.machineOverrides?.length ? { machineOverrides: review.machineOverrides } : {}),
         },
         check: {
@@ -1395,13 +1412,9 @@ export function parseReview(text: string): ReviewPayload {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `评审缺维度 ${dimension.id}`)
     }
-    if (value < 0 || value > dimension.max) {
-      throw new InkError(
-        'INK_SCHEMA_FIELD_MISSING',
-        `评审维度 ${dimension.id} 越界：${value}（应在 0–${dimension.max}）`,
-      )
-    }
-    scores[dimension.id] = value
+    // 模型偶尔会把 5 分维度写成 7 分。越界分数是模型笔误，不应让整章 P4
+    // 直接崩溃；夹取到合法区间，保留其余评分与问题清单，后续门控仍按真实总分判断。
+    scores[dimension.id] = Math.max(0, Math.min(dimension.max, value))
   }
   const issues = (raw.issues ?? []).map((issue) => ({
     code: String(issue.code ?? 'R-X-00'),
@@ -1430,7 +1443,41 @@ export function parseReview(text: string): ReviewPayload {
         }))
         .filter((item) => item.code && item.reason.length >= 2)
     : []
-  return { scores, issues, proofs, ...(machineOverrides.length ? { machineOverrides } : {}) }
+  const styleReview = parseStyleReview((raw as { styleReview?: unknown }).styleReview)
+  return {
+    scores,
+    issues,
+    proofs,
+    ...(machineOverrides.length ? { machineOverrides } : {}),
+    ...(styleReview ? { styleReview } : {}),
+  }
+}
+
+function parseStyleReview(value: unknown): StyleReview | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const verdict =
+    raw.verdict === 'aligned' || raw.verdict === 'deviates' || raw.verdict === 'unknown'
+      ? raw.verdict
+      : 'unknown'
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : ''
+  if (!summary) return undefined
+  return { verdict, summary: summary.slice(0, 1200) }
+}
+
+/**
+ * P4 风格 issue 的严重度由项目严格模式统一决定，避免模型在普通模式误标 blocking，
+ * 也避免严格模式下 reviewDetail 显示“通过”但 PG-14 实际阻断。
+ */
+export function applyStyleSeverity(review: ReviewPayload, strict: boolean): ReviewPayload {
+  return {
+    ...review,
+    issues: review.issues.map((issue) =>
+      /^R-S-\d{2}$/u.test(issue.code)
+        ? { ...issue, severity: strict ? ('blocking' as const) : ('advisory' as const) }
+        : issue,
+    ),
+  }
 }
 
 export function groundReview(review: ReviewPayload, text: string): ReviewPayload {

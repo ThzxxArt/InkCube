@@ -34,7 +34,10 @@ extraResources:
       - '!**/node_modules/**'
 asar: true
 asarUnpack:
+  # runner 在独立 Node 子进程里运行，读不到 app.asar；它共享的 chunk 也必须解包，
+  # 否则打包后所有插件都会因 ERR_MODULE_NOT_FOUND 装载失败。
   - out/main/runner.js
+  - out/main/chunks/**
   - '**/*.node'
 win:
   icon: build/icon.ico

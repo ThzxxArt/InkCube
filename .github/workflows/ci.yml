@@ -214,6 +214,7 @@ jobs:
             INKCUBE_USER_DATA="$USER_DATA" \
             INKCUBE_DISABLE_SAFE_STORAGE=1 \
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/packaged-smoke.png" \
+            INKCUBE_SMOKE_REQUIRE_PLUGINS=1 \
             "$APP" --no-sandbox --disable-gpu
           test -s test-results/packaged-smoke.png
 
@@ -289,6 +290,7 @@ jobs:
             INKCUBE_USER_DATA="$USER_DATA" \
             INKCUBE_DISABLE_SAFE_STORAGE=1 \
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/appimage-smoke.png" \
+            INKCUBE_SMOKE_REQUIRE_PLUGINS=1 \
             "$APPIMAGE" --appimage-extract-and-run --no-sandbox --disable-gpu
           test -s test-results/appimage-smoke.png
           BUNDLE_USER_DATA=$(mktemp -d)
@@ -321,6 +323,7 @@ jobs:
             INKCUBE_USER_DATA="$USER_DATA" \
             INKCUBE_DISABLE_SAFE_STORAGE=1 \
             INKCUBE_SMOKE_SCREENSHOT="$PWD/test-results/deb-smoke.png" \
+            INKCUBE_SMOKE_REQUIRE_PLUGINS=1 \
             "$BIN" --no-sandbox --disable-gpu
           test -s test-results/deb-smoke.png
           BUNDLE_USER_DATA=$(mktemp -d)
@@ -424,6 +427,7 @@ jobs:
               INKCUBE_USER_DATA: userData,
               INKCUBE_DISABLE_SAFE_STORAGE: "1",
               INKCUBE_SMOKE_SCREENSHOT: screenshot,
+              INKCUBE_SMOKE_REQUIRE_PLUGINS: "1",
             };
             const result = spawnSync(bin, ["--disable-gpu"], {
               env,
@@ -548,6 +552,7 @@ jobs:
           $env:INKCUBE_USER_DATA = $userData
           $env:INKCUBE_DISABLE_SAFE_STORAGE = '1'
           $env:INKCUBE_SMOKE_SCREENSHOT = $screenshot
+          $env:INKCUBE_SMOKE_REQUIRE_PLUGINS = '1'
           $launch = Start-Process -FilePath $app.FullName -ArgumentList '--disable-gpu' -PassThru
           if (-not $launch.WaitForExit(90000)) {
             $launch.Kill()

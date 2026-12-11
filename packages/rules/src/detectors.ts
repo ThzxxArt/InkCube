@@ -1,7 +1,6 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
 import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
-import { styleMetricValues } from './style-metrics.js'
 
 export interface LedgerEntitySnapshot {
   name: string
@@ -46,7 +45,10 @@ export interface DetectionContext {
   quotes?: 'ascii' | 'curly'
   platform?: Platform
   stylePack?: StylePackId
-  /** 运行时从 resources/styles/<id>.yaml 加载；缺失时才回退内置表。 */
+  /**
+   * 风格目标区间只作为 P4 评审的参考数据，不再参与机检 finding。
+   * 保留字段是为了让旧调用方与轨迹上下文继续可读。
+   */
   styleTargets?: Record<string, [number, number]>
   wordsMin?: number
   wordsMax?: number
@@ -94,13 +96,7 @@ const GOAL_WORDS = ['想要', '必须', '决定', '目标', '为了', '要拿', 
 const HOOK_WORDS = ['？', '?', '忽然', '竟然', '没想到', '就在这时', '秘密', '真相', '却', '但']
 const COINCIDENCE_WORDS = ['恰好', '正好', '碰巧', '突然出现', '刚好']
 const EMOTION_WORDS = ['怒', '喜', '悲', '惧', '惊', '急', '恨', '笑', '哭', '颤', '冷', '暖']
-const SENSORY_WORDS: Record<string, string[]> = {
-  vision: ['看', '望', '光', '影', '色', '雾'],
-  hearing: ['听', '声', '响', '静', '噪'],
-  smell: ['闻', '香', '臭', '气味'],
-  touch: ['摸', '触', '冷', '热', '痛'],
-  motion: ['跑', '冲', '退', '转身', '扑'],
-}
+
 const CLICHE = ['心中一紧', '瞳孔一缩', '倒吸一口凉气', '嘴角勾起一抹弧度', '不由得一愣']
 const ADVERBS = ['非常', '十分', '极其', '十分地', '特别', '格外']
 const TRANSLATIONESE = ['使得', '进行了一个', '对于', '来说', '与此同时']
@@ -114,73 +110,6 @@ function runtimeFor(context: DetectionContext): RulepackRuntime | null {
 }
 const REAL_PLACES = ['北京', '上海', '纽约', '东京']
 const TYPOS = ['的地得', '在再', '做作', '象像']
-
-const STYLE_TARGETS: Partial<Record<StylePackId, Record<string, [number, number]>>> = {
-  'cold-suspense': {
-    'R-S-01': [18, 26],
-    'R-S-02': [0.18, 0.28],
-    'R-S-03': [2, 6],
-    'R-S-04': [3, 7],
-    'R-S-07': [0.25, 0.4],
-    'R-S-08': [60, 110],
-  },
-  'hot-xuanhuan': {
-    'R-S-01': [20, 30],
-    'R-S-02': [0.12, 0.22],
-    'R-S-03': [4, 10],
-    'R-S-04': [5, 10],
-    'R-S-07': [0.3, 0.45],
-    'R-S-08': [50, 90],
-  },
-  'sweet-romance': {
-    'R-S-01': [20, 30],
-    'R-S-02': [0.3, 0.45],
-    'R-S-03': [2, 6],
-    'R-S-04': [4, 9],
-    'R-S-07': [0.15, 0.3],
-    'R-S-08': [40, 80],
-  },
-  'ancient-elegant': {
-    'R-S-01': [14, 24],
-    'R-S-02': [0.2, 0.32],
-    'R-S-03': [8, 18],
-    'R-S-04': [6, 12],
-    'R-S-07': [0.1, 0.25],
-    'R-S-08': [50, 100],
-  },
-  'urban-realist': {
-    'R-S-01': [16, 26],
-    'R-S-02': [0.25, 0.4],
-    'R-S-03': [1, 4],
-    'R-S-04': [2, 5],
-    'R-S-07': [0.2, 0.35],
-    'R-S-08': [50, 100],
-  },
-  'sci-fi-hard': {
-    'R-S-01': [22, 34],
-    'R-S-02': [0.1, 0.2],
-    'R-S-03': [0, 3],
-    'R-S-04': [2, 6],
-    'R-S-07': [0.1, 0.25],
-    'R-S-08': [80, 140],
-  },
-  'wuxia-classic': {
-    'R-S-01': [16, 28],
-    'R-S-02': [0.15, 0.28],
-    'R-S-03': [6, 14],
-    'R-S-04': [4, 9],
-    'R-S-07': [0.2, 0.38],
-    'R-S-08': [60, 110],
-  },
-  'light-comedy': {
-    'R-S-01': [18, 28],
-    'R-S-02': [0.35, 0.5],
-    'R-S-03': [2, 6],
-    'R-S-04': [3, 7],
-    'R-S-07': [0.15, 0.3],
-    'R-S-08': [30, 70],
-  },
-}
 
 const SEVERITY: Record<string, GateSeverity> = {
   'R-F-01': 'blocking',
@@ -794,35 +723,7 @@ function detectCompliance(text: string, context: DetectionContext): DetectionFin
   return out
 }
 
-function detectStyle(text: string, context: DetectionContext): DetectionFinding[] {
-  const pack = context.stylePack
-  if (!pack || pack === 'none') return []
-  const targets = context.styleTargets ?? STYLE_TARGETS[pack]
-  if (!targets) return []
-  const out: DetectionFinding[] = []
-  const metrics = styleMetricValues(text)
-  for (const [code, [min, max]] of Object.entries(targets)) {
-    const value = metrics[code]
-    if (value === undefined) continue
-    if (value < min || value > max)
-      out.push(finding(code, `风格指标偏离：${value.toFixed(2)} 不在 [${min}, ${max}]`))
-  }
-  const sensory = Object.entries(SENSORY_WORDS).filter(([, wordsList]) =>
-    wordsList.some((word) => text.includes(word)),
-  ).length
-  if (sensory < 3) out.push(finding('R-S-05', '感官通道偏科'))
-  if (text.includes('雅') && text.includes('俗')) out.push(finding('R-S-06', '雅俗层级需核对'))
-  return out
-}
-
-const DETECTORS = [
-  detectFormat,
-  detectLanguage,
-  detectPlot,
-  detectContinuity,
-  detectCompliance,
-  detectStyle,
-]
+const DETECTORS = [detectFormat, detectLanguage, detectPlot, detectContinuity, detectCompliance]
 
 export function detectAll(text: string, context: DetectionContext = {}): DetectionFinding[] {
   const all = DETECTORS.flatMap((detector) => detector(text, context))

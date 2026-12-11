@@ -30,6 +30,11 @@ const effort: LlmReasoningEffort =
       ? 'high'
       : 'max'
 const stream = process.env['INKCUBE_ONBOARDING_STREAM'] !== '0'
+const minScore = Number(process.env['INKCUBE_ONBOARDING_MIN_SCORE'] ?? 120)
+if (!Number.isInteger(minScore) || minScore < 90 || minScore > 140) {
+  process.stderr.write('INKCUBE_ONBOARDING_MIN_SCORE 必须在 [90,140]\n')
+  process.exit(1)
+}
 const base =
   process.env['INKCUBE_ONBOARDING_ROOT']?.trim() || '/tmp/opencode/inkcube-onboarding-flow'
 rmSync(base, { recursive: true, force: true })
@@ -74,6 +79,7 @@ try {
     totalChapters: 600,
     wordsMin: 2200,
     wordsMax: 3200,
+    minScore,
     budgetCents: 10_000,
     rootPath: root,
     meta: {
@@ -156,6 +162,7 @@ try {
     `${JSON.stringify(
       {
         scenario: `${stream ? 'stream' : 'non-stream'}/${thinkingMode}/${effort}`,
+        minScore: detail.minScore,
         elapsedSec: Math.round((Date.now() - started) / 1000),
         report,
         planCount: plans.length,

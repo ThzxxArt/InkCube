@@ -179,7 +179,7 @@ export class ProjectService {
           input.wordsMin,
           input.wordsMax,
           input.totalChapters,
-          120,
+          input.minScore ?? 120,
           input.budgetCents,
           rootPath,
           new Date().toISOString(),
@@ -421,6 +421,12 @@ function validateInput(input: CreateProjectInput): void {
     throw invalid('wordsMin/wordsMax 必须是 [1,60000] 的正整数')
   }
   if (input.wordsMin >= input.wordsMax) throw invalid('wordsMin 必须小于 wordsMax')
+  if (
+    input.minScore !== undefined &&
+    (!Number.isInteger(input.minScore) || input.minScore < 90 || input.minScore > 140)
+  ) {
+    throw invalid('minScore 必须在 [90,140]')
+  }
   if (
     !Number.isInteger(input.budgetCents) ||
     input.budgetCents <= 0 ||

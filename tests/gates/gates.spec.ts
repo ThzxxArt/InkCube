@@ -58,6 +58,7 @@ function baseContext(stage: GateContext['stage'] = 'P3'): GateContext {
       subjectHash: 'h1',
       scores: maxScores,
       issues: [],
+      styleReview: { verdict: 'aligned', summary: '风格贴合。' },
       proofs: [
         { kind: 'strength', quote: QUOTE },
         { kind: 'weakness', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
@@ -306,18 +307,42 @@ const fixtures: Fixture[] = [
   }),
 
   fixture('PG-14', 'none 通过', 'pass'),
-  fixture('PG-14', '风格偏离 advisory', 'advisory', (c) => {
+  fixture('PG-14', 'P4 风格偏离 advisory', 'advisory', (c) => {
     c.stylePack = 'cold-suspense'
-    c.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
+    c.review!.styleReview = { verdict: 'deviates', summary: '对峙段落缺少对话。' }
+    c.review!.issues = [
+      {
+        code: 'R-S-02',
+        severity: 'advisory',
+        message: '沈砚与管事的对峙几乎全用概述，读者听不到双方试探。',
+        anchor: { quote: QUOTE },
+      },
+    ]
   }),
   fixture('PG-14', 'strict 升 blocking', 'blocking', (c) => {
     c.stylePack = 'cold-suspense'
     c.styleStrict = true
-    c.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
+    c.review!.styleReview = { verdict: 'deviates', summary: '对峙段落缺少对话。' }
+    c.review!.issues = [
+      {
+        code: 'R-S-02',
+        severity: 'advisory',
+        message: '沈砚与管事的对峙几乎全用概述，读者听不到双方试探。',
+        anchor: { quote: QUOTE },
+      },
+    ]
   }),
   fixture('PG-14', '第二风格偏离', 'advisory', (c) => {
     c.stylePack = 'sci-fi-hard'
-    c.text = `# 第1章 雾\n\n短。短。短。`
+    c.review!.styleReview = { verdict: 'deviates', summary: '技术推演被切成碎片。' }
+    c.review!.issues = [
+      {
+        code: 'R-S-08',
+        severity: 'advisory',
+        message: '连续短段把技术推演切成碎片，读者看不出因果链。',
+        anchor: { quote: QUOTE },
+      },
+    ]
   }),
 
   fixture('PG-15', '通过', 'pass'),
@@ -344,7 +369,9 @@ describe('15 门控 × 4 夹具', () => {
           ? 'P2'
           : item.gate === 'PG-13' && item.name !== '通过'
             ? 'P8'
-            : 'P3',
+            : item.gate === 'PG-14'
+              ? 'P4'
+              : 'P3',
       )
       if (item.gate === 'PG-13')
         context.stage =
@@ -442,14 +469,57 @@ describe('15 门控 × 4 夹具', () => {
     expect(evaluateGate('PG-05', context)).toEqual([])
   })
 
-  it('严格模式下 R-S-03/04 等词表启发式仍为 advisory', () => {
-    const context = baseContext('P3')
+  it('PG-14 普通模式保留 P4 风格问题为 advisory，严格模式升 blocking', () => {
+    const normal = baseContext('P4')
+    normal.stylePack = 'cold-suspense'
+    normal.review!.styleReview = { verdict: 'deviates', summary: '对峙缺少对话。' }
+    normal.review!.issues = [
+      {
+        code: 'R-S-02',
+        severity: 'advisory',
+        message: '对峙段落全是概述，读者听不到双方试探。',
+        anchor: { quote: QUOTE },
+      },
+    ]
+    const normalReport = evaluateGate('PG-14', normal)
+    expect(normalReport).toHaveLength(1)
+    expect(normalReport[0]?.severity).toBe('advisory')
+    expect(normalReport[0]?.message).toContain('对峙')
+
+    const strict = baseContext('P4')
+    strict.stylePack = 'cold-suspense'
+    strict.styleStrict = true
+    strict.review!.styleReview = normal.review!.styleReview
+    strict.review!.issues = normal.review!.issues
+    const strictReport = evaluateGate('PG-14', strict)
+    expect(strictReport[0]?.severity).toBe('blocking')
+    expect(strictReport[0]?.anchor?.quote).toBe(QUOTE)
+  })
+
+  it('PG-14 缺少 P4 风格结论时普通模式提醒、严格模式阻断', () => {
+    const normal = baseContext('P4')
+    normal.stylePack = 'cold-suspense'
+    normal.review!.styleReview = undefined
+    const normalFinding = evaluateGate('PG-14', normal)[0]
+    expect(normalFinding?.severity).toBe('advisory')
+    expect(normalFinding?.message).toContain('未返回风格评审结论')
+
+    const strict = baseContext('P4')
+    strict.stylePack = 'cold-suspense'
+    strict.styleStrict = true
+    strict.review!.styleReview = undefined
+    expect(evaluateGate('PG-14', strict)[0]?.severity).toBe('blocking')
+  })
+
+  it('PG-07 不重复处理 R-S，避免普通模式风格建议被当成硬阻断', () => {
+    const context = baseContext('P4')
     context.stylePack = 'cold-suspense'
-    context.styleStrict = true
-    context.text = `# 第1章 雾\n\n${'他慢慢收回手。'.repeat(30)}`
-    const report = evaluateGate('PG-14', context)
-    expect(report.some((item) => item.code === 'R-S-03')).toBe(true)
-    expect(report.find((item) => item.code === 'R-S-03')?.severity).toBe('advisory')
+    context.review!.styleReview = { verdict: 'deviates', summary: '风格偏离。' }
+    context.review!.issues = [
+      { code: 'R-S-02', severity: 'blocking', message: '风格偏离', anchor: { quote: QUOTE } },
+    ]
+    expect(evaluateGate('PG-07', context)).toEqual([])
+    expect(evaluateGate('PG-14', context)[0]?.severity).toBe('advisory')
   })
 
   it('PG-05 只要节拍目标/阻力/转折任一可定位就算覆盖', () => {
@@ -469,11 +539,19 @@ describe('15 门控 × 4 夹具', () => {
     expect(evaluateGate('PG-05', context)).toEqual([])
   })
 
-  it('PG-14 在 P5 修订稿上继续生效', () => {
+  it('PG-14 在 P5 修订稿上继续读取最新 P4 风格结论', () => {
     const context = baseContext('P5')
     context.stylePack = 'cold-suspense'
-    context.text = `# 第1章 雾\n\n${'长'.repeat(150)}。雅俗。`
-    expect(evaluateGate('PG-14', context).length).toBeGreaterThan(0)
+    context.review!.styleReview = { verdict: 'deviates', summary: '长句拖慢追逐。' }
+    context.review!.issues = [
+      {
+        code: 'R-S-01',
+        severity: 'advisory',
+        message: '连续长句把追逐写成说明文。',
+        anchor: { quote: QUOTE },
+      },
+    ]
+    expect(evaluateGate('PG-14', context)[0]?.message).toContain('追逐')
   })
 
   it('PG-15 同一阻断码只报告一次', () => {

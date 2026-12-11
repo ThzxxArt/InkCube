@@ -8,7 +8,7 @@ function codes(text: string, context: DetectionContext = {}): Set<string> {
   return new Set(detectAll(text, context).map((finding) => finding.code))
 }
 
-describe('67 条机检码逐码夹具', () => {
+describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
   it('R-F 格式组 12 条', () => {
     const cases: Array<[string, string]> = [
       ['R-F-01', `${title}**粗体**`],
@@ -281,9 +281,12 @@ describe('67 条机检码逐码夹具', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
-  it('R-S 风格组 8 条', () => {
+  it('R-S 风格组不再由机检产生 finding，交由 P4 评审判断', () => {
     const text = `${title}${'长'.repeat(150)}。雅俗。`
-    const context: DetectionContext = { stylePack: 'cold-suspense' }
+    const context: DetectionContext = {
+      stylePack: 'cold-suspense',
+      styleTargets: { 'R-S-01': [18, 26], 'R-S-02': [0.18, 0.28] },
+    }
     const found = codes(text, context)
     for (const code of [
       'R-S-01',
@@ -295,7 +298,7 @@ describe('67 条机检码逐码夹具', () => {
       'R-S-07',
       'R-S-08',
     ]) {
-      expect(found.has(code), code).toBe(true)
+      expect(found.has(code), code).toBe(false)
     }
   })
 

@@ -53,8 +53,9 @@ init 选项:
   --words-min <n>                单章最少字数（默认 700）
   --words-max <n>                单章最多字数（默认 1000）
   --budget <yuan>                项目预算（元，默认 30）
+  --min-score <n>                P4 评分门槛 90–140（默认 120）
   --author <text>                作者笔名
-  --strict                       风格包 strict（R-S 可升 blocking）
+  --strict                       风格包 strict（P4 风格偏离可升 blocking）
 
 generate 选项:
   --chapter <n>                  起始章号（默认第一个未完成章）
@@ -352,6 +353,7 @@ async function main(): Promise<number> {
         totalChapters: intOption(values.chapters, '目标章数', 12, 1, 2000),
         wordsMin: intOption(values['words-min'], '单章最少字数', 700, 1, 60_000),
         wordsMax: intOption(values['words-max'], '单章最多字数', 1000, 1, 60_000),
+        minScore: intOption(values['min-score'], '评分门槛', 120, 90, 140),
         budgetCents: Math.round(numberOption(values.budget, '项目预算', 30, 0.01, 1_000_000) * 100),
         ...(values.author?.trim() ? { author: values.author.trim() } : {}),
         strict: values.strict === true,
