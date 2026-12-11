@@ -260,10 +260,10 @@ digest: 'sha256:...'
 #### PG-03 篇幅与字数
 
 - **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；场景数 ≥ 2；单段 ≤ 260 字。
-- **字数合同来源（0.1.45）**：项目设置是默认合同；模型/蓝图自动生成的章卡**必须**跟随项目 `words_min/words_max`，不得用更窄的 `wordTarget` 覆盖。只有作者在章卡表显式保存 `wordTargetSource: manual` 时，本章 `wordTarget` 才作为合同。旧章卡缺少来源标记时按项目设置处理。
+- **字数合同来源（0.1.46）**：项目设置是默认合同；模型/蓝图自动生成的章卡**必须**跟随项目 `words_min/words_max`，不得用更窄的 `wordTarget` 覆盖。只有作者在章卡表显式保存 `wordTargetSource: manual` 时，本章 `wordTarget` 才作为合同。旧章卡缺少来源标记时按项目设置处理。
 - **判定**：`machine`（口径见 §11.1）。
 - **不通过示例**：目标 2600–3400，实数 1820（差 780 > 170 容差）。
-- **0.1.45 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字与至少 2 个场景，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
+- **0.1.46 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字与至少 2 个场景，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-W-14`）。
 - **豁免**：不可豁免（字数即商业约束）；夜航可配"补齐"策略而非豁免。
 
@@ -359,7 +359,7 @@ digest: 'sha256:...'
 #### PG-14 风格包偏差（P4 评审）
 
 - **管什么**：P4 评审官对照完整风格包（`resources/styles/<id>.yaml` 的定性说明 + 参考指标）判断正文是否偏离，并输出 `R-S-01..08` issue。普通模式下这些 issue 只作 advisory；`stylePack.strict: true` 时，P4 已确认且带正文定位的 R-S issue 由 PG-14 升为 blocking。
-- **判断口径（0.1.45）**：不再由机检按数字区间直接判偏离。评审官必须先在正文中指出具体段落或句子，并说明它破坏了哪类风格特征（叙述声音、句法节奏、对话、意象、语域、感官、推进方式），才允许输出 R-S issue；`message` 必须是可执行的中文原因，`anchor.quote` 必须逐字可定位。指标实测值只作为辅助数据注入，不单独构成偏离结论。
+- **判断口径（0.1.46）**：不再由机检按数字区间直接判偏离。评审官必须先在正文中指出具体段落或句子，并说明它破坏了哪类风格特征（叙述声音、句法节奏、对话、意象、语域、感官、推进方式），才允许输出 R-S issue；`message` 必须是可执行的中文原因，`anchor.quote` 必须逐字可定位。指标实测值只作为辅助数据注入，不单独构成偏离结论。
 - **参考实测（仅辅助）**：`R-S-01` 正文字符数 ÷ 句数；`R-S-02` 引号内字符 ÷ 总字符；`R-S-03` 高频成语词表 + AABB/ABAC/ABCB/ABCC/AABC 四字结构 ÷ 千字；`R-S-04` 明确比喻标记 ÷ 千字；`R-S-07` ≤8 字句数 ÷ 总句数；`R-S-08` 非标题/非转场段落字符数中位数。
 - **判定**：`model`（P4 评审 + PG-14 聚合）。P4 必须返回 `styleReview`；缺失时普通模式记 advisory，严格模式按 `INK_GATE_BLOCKED` 阻断。
 - **不通过示例**：冷硬悬疑正文把对峙全写成概述，几乎没有对白与动作；P4 引用“沈砚站在码头尽头，心中涌起一阵难以言喻的酸楚”并说明它破坏冷硬悬疑的克制语感。
@@ -1004,7 +1004,7 @@ countChars(text):
 | `ui.slots` | slot[] | 见 §12.4 插槽白名单 |
 | `secrets` | ref[] | 读取指定密钥引用（不返回明文，返回句柄） |
 
-> **0.1.45 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.45 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
+> **0.1.46 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.46 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
@@ -1346,6 +1346,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | 1.0.0 | 2026-11-27 | 首版基线：10 阶段、15 门控（PG-01…PG-15）、15 维 150 分（机检 5 维 29 分）、67 条机检码、13 项自查、8 风格包、44 个错误码、8 账本、七步事务 |
 | 1.0.1 | 2026-12-11 | R-S 改为 P4 风格评审规则码；风格包新增 `guidance` 定性说明并注入执笔/评审；PG-14 聚合 P4 结论，严格模式才升 blocking；开书第 5 步支持评分门槛 |
 | 1.0.2 | 2026-12-11 | 章卡字数区间增加 `wordTargetSource`；模型/蓝图自动卡跟随项目设置，只有作者显式保存 `manual` 才作为本章合同；PG-03 与稿件台统一口径 |
+| 1.0.3 | 2026-12-11 | 启动可靠性：托盘先于窗口、渲染失败自动重载/兜底页、版本升级清理渲染缓存；书架示例项目标记与来源日志 |
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

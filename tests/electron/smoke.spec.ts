@@ -1,10 +1,45 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
 
 const root = process.cwd()
+
+test('渲染文件缺失时显示兜底页，托盘仍然可用', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'inkcube-electron-fallback-'))
+  const logPath = join(root, 'test-results/electron-fallback.log')
+  mkdirSync(join(root, 'test-results'), { recursive: true })
+  const app = await electron.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-gpu-compositing',
+      '--disable-dev-shm-usage',
+      join(root, 'tests/electron/wrapper'),
+    ],
+    chromiumSandbox: false,
+    env: {
+      ...process.env,
+      INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      INKCUBE_DISABLE_AUTO_UPDATE: '1',
+      INKCUBE_SMOKE_RENDERER_FAIL: '1',
+      INKCUBE_SMOKE_LOG: logPath,
+    },
+  })
+  try {
+    const window = await app.firstWindow({ timeout: 60_000 })
+    await expect(window.locator('body')).toContainText('InkCube 界面加载失败', {
+      timeout: 20_000,
+    })
+    await expect(window.locator('body')).toContainText('请先完全退出 InkCube')
+    const log = readFileSync(logPath, 'utf8')
+    expect(log).toContain('tray ready')
+  } finally {
+    await app.close()
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
 
 test('真实 Electron 启动、preload 桥与窗口截图', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'inkcube-electron-'))

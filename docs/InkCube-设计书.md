@@ -202,7 +202,7 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - 每次 AI 提交后，右侧抽屉自动滚到"阻断项"最少的卡；无阻断时显示"可归档"。
 - 任何阶段可按 `Ctrl+Z` 语义回退到"上一阶段"（非文本撤销），弹确认并写入 journal。
 
-**Headless 入口（0.1.45）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
+**Headless 入口（0.1.46）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
 
 ### 6.3 夜航（Night Run）
 
@@ -428,4 +428,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.45 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.46 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

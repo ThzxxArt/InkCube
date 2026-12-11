@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.46] - 2026-12-11
+
+### Fixed
+
+- **升级/重启后白屏**：渲染页加载失败时窗口停在白屏，托盘菜单也可能因为启动顺序/图标问题消失。现在先创建托盘再创建窗口；监听 `did-fail-load`、`render-process-gone`、`unresponsive` 与 `#app` 空挂载，自动无缓存重载两次，仍失败则显示带日志路径的兜底页，而不是纯白屏。
+- **版本升级后的旧渲染缓存**：应用版本变化时清理 HTTP cache、`GPUCache` 与 `Code Cache`，避免升级后旧缓存/GPU 缓存造成白屏；缓存清理失败不阻塞启动。
+- **托盘入口消失**：托盘创建早于窗口，并在品牌图标缺失时回退到可执行文件图标；即使渲染进程白屏，右键菜单仍能“显示主窗口 / 退出”。
+- **启动异常无提示**：`whenReady` 失败时弹出原生错误框并保留托盘，不再留下没有窗口、没有托盘、也没有提示的僵尸进程。
+- **书架陌生项目**：安装包不包含任何项目数据，书架只读 `<userData>/shelf.json`。内置示例项目仅通过“打开示例项目”按钮创建在 `<userData>/samples/wugang-archive`；现在书架给它加“示例”标记，启动日志记录每个项目的标题与根路径，便于区分示例项目与自己的书。
+
+### Tests
+
+- 新增 Electron 冒烟：删除渲染文件时必须显示“InkCube 界面加载失败”兜底页，并确认托盘已创建。
+- 测试基线：Vitest **799 个 / 90 文件**；Chromium E2E **85 个**；真实 Electron **6 个通过 + 3 个真实模型 opt-in**。
+
 ## [0.1.45] - 2026-12-11
 
 ### Fixed
@@ -1318,7 +1333,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.45...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.46...HEAD
+[0.1.46]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.46
 [0.1.45]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.45
 [0.1.44]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.44
 [0.1.43]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.43

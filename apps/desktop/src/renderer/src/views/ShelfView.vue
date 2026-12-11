@@ -144,6 +144,11 @@ function healthTitle(project: ProjectSummary): string {
   return healthOf(project) === 'ok' ? '健康' : healthOf(project) === 'warn' ? '需要注意' : '风险'
 }
 
+/** 内置示例项目用独立路径标记，避免和作者自己的《雾港档案》混淆。 */
+function isSampleProject(project: ProjectSummary): boolean {
+  return /(?:^|[\\/])samples[\\/]wugang-archive$/u.test(project.rootPath)
+}
+
 function openProject(id: string): void {
   store.select(id)
   void router.push(`/p/${id}/command`)
@@ -545,6 +550,9 @@ onMounted(() => {
             <div class="project-title-row">
               <h2>{{ project.title }}</h2>
               <div class="project-title-tags">
+                <n-tag v-if="isSampleProject(project)" size="small" :bordered="false" type="info"
+                  >示例</n-tag
+                >
                 <n-tag size="small" :bordered="false" type="warning">{{ project.genre }}</n-tag>
                 <button
                   type="button"

@@ -1247,12 +1247,21 @@ function showMainWindow(): void {
   mainWindow.focus()
 }
 
-function createTray(): void {
+async function createTray(): Promise<void> {
   if (tray) return
   try {
-    const image = nativeImage.createFromPath(brandIconPath())
+    let image = nativeImage.createFromPath(brandIconPath())
+    if (image.isEmpty()) {
+      // 安装包升级/资源缺失时不能连托盘菜单一起消失；退回可执行文件图标。
+      try {
+        image = await app.getFileIcon(process.execPath, { size: 'small' })
+      } catch {
+        // 某些 Linux 桌面不支持 getFileIcon；下面按空图标处理。
+      }
+    }
     if (image.isEmpty()) {
       smokeLog('tray skipped: empty icon')
+      appLog('warn', 'tray.emptyIcon', { path: brandIconPath() })
       return
     }
     const size = process.platform === 'darwin' ? 18 : process.platform === 'win32' ? 16 : 22
@@ -1276,6 +1285,7 @@ function createTray(): void {
     tray.on('double-click', () => showMainWindow())
     // Windows 单击托盘图标直接回到窗口；Linux 交给桌面环境弹出菜单。
     if (process.platform === 'win32') tray.on('click', () => showMainWindow())
+    smokeLog('tray ready')
     appLog('info', 'tray.ready')
   } catch (error) {
     tray = null
@@ -1474,6 +1484,51 @@ function installSecurityHeaders(): void {
   })
 }
 
+/** 渲染进程加载失败时的兜底页：至少告诉用户日志在哪，而不是纯白屏。 */
+function rendererFailurePage(reason: string): string {
+  const logPath = join(app.getPath('userData'), 'logs', 'inkcube.log')
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>InkCube · 界面加载失败</title></head><body>
+<h1>InkCube 界面加载失败</h1>
+<p>${reason.replace(/[<>&]/gu, '')}</p>
+<p>请先完全退出 InkCube，再重新打开。</p>
+<p>如果仍然白屏，请把下面的日志发给维护者：</p>
+<pre>${logPath.replace(/[<>&]/gu, '')}</pre>
+<p>也可以在设置中关闭硬件加速后重试；本次启动不会影响已保存的稿件与账本。</p>
+</body></html>`
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+}
+
+async function prepareRendererCache(): Promise<void> {
+  // 版本变化后清掉渲染缓存/GPU cache，避免升级后旧缓存导致白屏。
+  const marker = join(app.getPath('userData'), '.renderer-version')
+  let previous: string
+  try {
+    previous = readFileSync(marker, 'utf8').trim()
+  } catch {
+    previous = ''
+  }
+  if (previous && previous !== app.getVersion()) {
+    try {
+      await session.defaultSession.clearCache()
+    } catch {
+      // 缓存清理失败不应阻止启动。
+    }
+    for (const directory of ['GPUCache', 'Code Cache']) {
+      try {
+        rmSync(join(app.getPath('userData'), directory), { recursive: true, force: true })
+      } catch {
+        // 缓存目录可能正被旧进程占用；下次启动会继续尝试。
+      }
+    }
+    appLog('info', 'renderer.cache.cleared', { from: previous, to: app.getVersion() })
+  }
+  try {
+    writeFileSync(marker, app.getVersion(), 'utf8')
+  } catch {
+    // 标记写入失败不影响启动。
+  }
+}
+
 function createWindow(): void {
   const darkBackground =
     appSettings?.theme === 'dark' ||
@@ -1498,7 +1553,39 @@ function createWindow(): void {
     },
   })
 
-  window.on('ready-to-show', () => window.show())
+  let rendererRetries = 0
+  let fallbackShown = false
+  const showFallback = (reason: string): void => {
+    if (fallbackShown || window.isDestroyed()) return
+    fallbackShown = true
+    appLog('error', 'renderer.fallback', { reason, url: window.webContents.getURL() })
+    smokeLog(`renderer fallback: ${reason}`)
+    void window.loadURL(rendererFailurePage(reason)).catch((error) => {
+      appLog('error', 'renderer.fallback.failed', { error })
+    })
+  }
+  const retryRenderer = (reason: string): void => {
+    if (fallbackShown || window.isDestroyed()) return
+    if (rendererRetries >= 2) {
+      showFallback(reason)
+      return
+    }
+    rendererRetries += 1
+    appLog('warn', 'renderer.reload', { reason, attempt: rendererRetries })
+    setTimeout(() => {
+      if (!window.isDestroyed()) void window.webContents.reloadIgnoringCache()
+    }, 600)
+  }
+  const showTimer = setTimeout(() => {
+    if (window.isDestroyed() || window.isVisible()) return
+    appLog('warn', 'window.readyToShow.timeout', { url: window.webContents.getURL() })
+    window.show()
+  }, 8000)
+  showTimer.unref?.()
+  window.once('ready-to-show', () => {
+    clearTimeout(showTimer)
+    window.show()
+  })
   window.on('close', (event) => {
     // 托盘常驻：关闭窗口只隐藏，真正退出走托盘菜单或 app.quit()。
     if (!isQuitting && tray) {
@@ -1510,6 +1597,38 @@ function createWindow(): void {
     if (mainWindow === window) mainWindow = null
   })
   mainWindow = window
+
+  window.webContents.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
+    if (!isMainFrame) return
+    appLog('error', 'renderer.load.failed', { code, description, url: validatedURL })
+    if (validatedURL.startsWith('data:text/html')) return
+    retryRenderer(`加载失败 ${code} ${description}`)
+  })
+  window.webContents.on('render-process-gone', (_event, details) => {
+    appLog('error', 'renderer.gone', { reason: details.reason, exitCode: details.exitCode })
+    retryRenderer(`渲染进程退出：${details.reason}`)
+  })
+  window.webContents.on('unresponsive', () => {
+    appLog('warn', 'renderer.unresponsive')
+  })
+  window.webContents.on('did-finish-load', () => {
+    const url = window.webContents.getURL()
+    if (url.startsWith('data:text/html')) return
+    setTimeout(() => {
+      if (window.isDestroyed() || fallbackShown) return
+      void window.webContents
+        .executeJavaScript('document.querySelector("#app")?.childElementCount ?? 0', true)
+        .then((children: unknown) => {
+          if (typeof children === 'number' && children === 0) {
+            appLog('warn', 'renderer.emptyRoot', { url })
+            retryRenderer('界面脚本未挂载，页面为空')
+          }
+        })
+        .catch((error) => {
+          appLog('warn', 'renderer.bootCheck.failed', { error })
+        })
+    }, 4000).unref?.()
+  })
 
   const screenshotPath = process.env['INKCUBE_SMOKE_SCREENSHOT']
   if (screenshotPath) {
@@ -1558,11 +1677,18 @@ function createWindow(): void {
   window.webContents.on('will-navigate', blockExternalNavigation)
   window.webContents.on('will-redirect', blockExternalNavigation)
 
-  if (devServerUrl) {
-    void window.loadURL(devServerUrl)
-  } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  const normalRenderer = join(__dirname, '../renderer/index.html')
+  const target =
+    devServerUrl ??
+    (process.env['INKCUBE_SMOKE_RENDERER_FAIL'] === '1'
+      ? join(__dirname, '../renderer/__smoke-missing__.html')
+      : normalRenderer)
+  appLog('info', 'renderer.load', { target, dev: Boolean(devServerUrl) })
+  const load = devServerUrl !== undefined ? window.loadURL(devServerUrl) : window.loadFile(target)
+  void load.catch((error) => {
+    appLog('error', 'renderer.load.rejected', { target, error })
+    retryRenderer(`无法打开界面文件：${error instanceof Error ? error.message : String(error)}`)
+  })
 }
 
 function rootFor(projectId: string): string {
@@ -4962,7 +5088,14 @@ app
     })
     smokeLog(`workspace shelf: ${join(app.getPath('userData'), 'shelf.json')}`)
     smokeLog('workspace ready')
-    appLog('info', 'workspace.ready', { projects: workspace.list().length })
+    const shelfProjects = workspace.list()
+    appLog('info', 'workspace.ready', {
+      projects: shelfProjects.length,
+      roots: shelfProjects.map((project) => ({
+        title: project.title,
+        rootPath: project.rootPath,
+      })),
+    })
     smokeLog(`settings loaded: devMode=${appSettings.devMode}`)
     const recovery = workspace.recoverAll()
     const partial = recovery.filter((item) => item.needsHumanReview)
@@ -5007,8 +5140,11 @@ app
     registerIpc()
     smokeLog('ipc ready')
     installSecurityHeaders()
+    await prepareRendererCache()
+    // 先创建托盘再创建窗口：即使渲染进程白屏/崩溃，右键菜单仍然可用，
+    // 用户还能“显示主窗口 / 退出”，不会留下一个没有托盘入口的僵尸窗口。
+    await createTray()
     createWindow()
-    createTray()
     smokeLog('window created')
     appLog('info', 'window.created', { tray: Boolean(tray) })
     // 首次启动不抢首屏：等界面稳定后再检查更新；真正是否执行由设置与 updateSupport 决定。
@@ -5021,11 +5157,25 @@ app
       showMainWindow()
     })
   })
-  .catch((error) => {
-    smokeLog(
-      `whenReady failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
-    )
+  .catch(async (error) => {
+    const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    smokeLog(`whenReady failed: ${message}`)
     appLog('error', 'app.whenReady.failed', { error })
+    // 启动异常不能留下“没有窗口、没有托盘、也没有提示”的黑洞。
+    try {
+      dialog.showErrorBox(
+        'InkCube 启动失败',
+        `${message}\n\n请完全退出后重试；日志：${join(app.getPath('userData'), 'logs', 'inkcube.log')}`,
+      )
+    } catch {
+      // 对话框失败时至少保留托盘退出入口。
+    }
+    try {
+      if (!tray) await createTray()
+    } catch {
+      // 托盘也不可用时只能退出，避免僵尸进程。
+      app.quit()
+    }
   })
 
 app.on('before-quit', () => {

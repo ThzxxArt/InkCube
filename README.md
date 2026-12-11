@@ -7,7 +7,7 @@
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-799%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.24%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.45-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.46-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.45**：字数区间合同与章卡保存修复——模型/蓝图自动生成的章卡必须跟随项目字数区间，只有作者在章卡表显式保存的 `manual` 区间才作为本章合同；旧章卡重新打开后稿件台与 PG-03 回到设置页区间。章卡表保存不再把 Vue reactive Proxy 传给 IPC，修复 `An object could not be cloned`；导入提交同步改为纯对象。P5 修订与 P3 一样消费完整风格包，并获得带单位的中文实测提示。
+> **正式发行版 · v0.1.46**：白屏恢复、托盘兜底与书架来源说明——托盘先于窗口创建，渲染失败自动无缓存重载并显示兜底页；版本升级清理旧渲染/GPU 缓存；启动异常弹出错误框而不是留下无窗口无托盘的僵尸进程。书架示例项目增加“示例”标签，启动日志记录项目根路径；安装包不包含任何项目数据。v0.1.45 的字数区间合同、章卡保存与 P5 风格包修复继续保留。
 
 ---
 
@@ -415,7 +415,7 @@ inkcube/
 | Vitest | **799 个测试 / 90 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.24%** / 分支 **89.08%** / 函数 **97.45%** / 行 **96.52%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
-| Electron | **5 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
+| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -431,6 +431,14 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
+
+**v0.1.46 白屏恢复与书架来源说明（2026-12-11）：**
+
+- **白屏兜底**：托盘先于窗口创建；`did-fail-load` / `render-process-gone` / `#app` 空挂载会自动无缓存重载两次，仍失败显示带日志路径的“界面加载失败”页，不再纯白屏。
+- **升级缓存清理**：版本变化时清理 HTTP cache、`GPUCache` 与 `Code Cache`，避免升级后旧缓存导致白屏。
+- **托盘不再消失**：品牌图标缺失时回退可执行文件图标；即使渲染失败，右键菜单仍可显示窗口或退出。
+- **书架来源**：安装包不含任何项目数据；内置示例项目只在“打开示例项目”时创建到 `<userData>/samples/wugang-archive`，书架显示“示例”标签，启动日志记录项目根路径。
+- **测试**：新增 Electron 渲染失败兜底测试；Electron **6 通过 + 3 真实模型 opt-in**。
 
 **v0.1.45 字数区间合同与章卡保存修复（2026-12-11）：**
 
@@ -510,7 +518,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.45** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书与 P4 风格评审链路验证；M3/M4 持续演进中。
+当前版本 **0.1.46** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书与 P4 风格评审链路验证；M3/M4 持续演进中。
 
 ---
 
