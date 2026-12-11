@@ -6,7 +6,13 @@ import {
   inspectWordCount,
   SCORE_DIMENSIONS,
 } from '@inkcube/domain'
-import { detectAll, type DetectionContext, type DetectionFinding } from '@inkcube/rules'
+import {
+  activeRulepack,
+  detectAll,
+  type DetectionContext,
+  type DetectionFinding,
+  type RulepackRuntime,
+} from '@inkcube/rules'
 import { isSceneSeparator } from './markdown.js'
 
 export interface MachineScoringContext extends DetectionContext {
@@ -57,10 +63,14 @@ export function scoreMachine(
   text: string,
   context: MachineScoringContext = {},
 ): MachineScoreResult {
-  const findings = detectAll(text, context)
+  // 调用方没有显式传规则包时，按已配置的资源根解析一次；否则 YAML 里的
+  // scores 目标不会进入真实评分，所谓“规则包唯一来源”就会退化成硬编码。
+  const runtime = context.rulepack ?? activeRulepack(context.platform) ?? undefined
+  const effective: MachineScoringContext = runtime ? { ...context, rulepack: runtime } : context
+  const findings = detectAll(text, effective)
   const hits: MachineScoreHit[] = []
   const dimensions = {
-    'R-W-08': scoreInfoDensity(text, context, hits),
+    'R-W-08': scoreInfoDensity(text, effective, hits),
     'R-W-10': scoreLanguage(text, findings, hits),
     'R-W-13': scoreFormat(findings, hits),
     'R-W-14': scoreStructure(text, context, hits),
@@ -89,7 +99,7 @@ function scoreInfoDensity(
     EVENT_VERBS.some((verb) => sentence.includes(verb)),
   ).length
   const density = chars === 0 ? 0 : (entities + events * 0.6) / (chars / 100)
-  const [min, max] = targetDensity(context.genre)
+  const [min, max] = densityTargetForGenre(context.genre, context.rulepack)
   const deviation =
     density < min
       ? (min - density) / Math.max(min, 0.0001)
@@ -119,11 +129,15 @@ function scoreInfoDensity(
  * 0.6–1.0（10–20 个实体/事件句），导致该维度长期 0 分。这里按真实
  * 章节标定：正常叙事 0.55–2.4；玄幻动作密度更高，悬疑略高，言情略低。
  */
-function targetDensity(genre?: string): [number, number] {
-  if (genre === '玄幻') return [0.66, 2.88]
-  if (genre === '悬疑') return [0.6, 2.64]
-  if (genre === '言情') return [0.5, 2.16]
-  return [0.55, 2.4]
+export function densityTargetForGenre(
+  genre?: string,
+  rulepack?: RulepackRuntime,
+): [number, number] {
+  const configured = rulepack?.scores['R-W-08']?.target
+  const [baseMin, baseMax] = configured ?? [0.55, 2.4]
+  const factor = genre === '玄幻' ? 1.2 : genre === '悬疑' ? 1.1 : genre === '言情' ? 0.9 : 1
+  const round = (value: number): number => Math.round(value * 100) / 100
+  return [round(baseMin * factor), round(baseMax * factor)]
 }
 
 function scoreLanguage(

@@ -56,10 +56,10 @@ const provider = createOpenCodeProvider({
   family: 'openai',
   sessionId: `ses_onboarding_${Date.now()}`,
   requestPolicy: {
-    timeoutMs: 900_000,
+    timeoutMs: 2_700_000,
     catalogTimeoutMs: 30_000,
-    maxRetries: 0,
-    retryDelayMs: 500,
+    maxRetries: 2,
+    retryDelayMs: 800,
   },
 })
 const thinking = {

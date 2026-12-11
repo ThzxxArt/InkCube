@@ -69,7 +69,10 @@ export async function fetchWithRetry(
       const response = await fetchImpl(url, { ...init, signal })
       if (timer) clearTimeout(timer)
       if (!retryableStatus(response.status) || attempt >= maxRetries) {
-        return withBodyIdleTimeout(response, bodyIdleTimeout(timeoutMs))
+        return withBodyIdleTimeout(
+          response,
+          responseBodyIdleTimeout(response.headers.get('content-type'), timeoutMs),
+        )
       }
       await cancelBody(response)
       await sleep(retryDelay(attempt, baseDelay, response), externalSignal)
@@ -86,10 +89,16 @@ export async function fetchWithRetry(
           )
         }
         if (error instanceof InkError) throw error
+        const cause = (error as { cause?: { code?: unknown; message?: unknown } } | null)?.cause
+        const causeCode = typeof cause?.code === 'string' ? cause.code : ''
+        const causeMessage = typeof cause?.message === 'string' ? cause.message : ''
+        const causeDetail = [causeCode, causeMessage].filter(Boolean).join(' / ')
         throw new InkError(
           'INK_LLM_UNAVAILABLE',
-          `模型请求失败：${error instanceof Error ? error.message : String(error)}`,
-          { attempts },
+          `模型请求失败：${error instanceof Error ? error.message : String(error)}${
+            causeDetail ? `（${causeDetail}）` : ''
+          }`,
+          { attempts, ...(causeDetail ? { cause: causeDetail } : {}) },
         )
       }
       await sleep(retryDelay(attempt, baseDelay), externalSignal)
@@ -115,9 +124,91 @@ function retryDelay(attempt: number, baseDelay: number, response?: Response): nu
   return Math.min(MAX_RETRY_DELAY_MS, baseDelay * 2 ** attempt)
 }
 
-function bodyIdleTimeout(timeoutMs: number): number {
-  // 请求总超时可能很长；正文空闲超过 2 分钟仍未收到数据就视为挂死。
-  return timeoutMs > 0 ? Math.min(timeoutMs, 120_000) : 120_000
+/**
+ * 正文空闲超时。
+ *
+ * SSE 每个推理/正文增量都会重置计时，2 分钟没有数据可以视为连接挂死；
+ * 非流式响应可能在响应头返回后长时间只思考不发送正文，不能套用 2 分钟，
+ * 否则 `effort=max` 的长推理会被误杀。非流式使用请求总超时（默认 15 分钟）。
+ */
+export function responseBodyIdleTimeout(contentType: string | null, timeoutMs: number): number {
+  const streaming = (contentType ?? '').toLowerCase().includes('text/event-stream')
+  if (timeoutMs <= 0) return streaming ? 120_000 : 0
+  return streaming ? Math.min(timeoutMs, 120_000) : timeoutMs
+}
+
+const MAX_ERROR_DETAIL = 600
+const ERROR_DETAIL_TIMEOUT_MS = 500
+
+/**
+ * 读取非 2xx 响应的可行动错误摘要。
+ *
+ * 只用于诊断：优先 error.message，其次截断后的纯文本；不读取/回显请求头，
+ * 因此不会把 API Key 写进错误或轨迹。响应体最多读取 600 字符，并且最多
+ * 等待 500ms；错误响应体不结束时主动 cancel，避免诊断逻辑把连接挂死。
+ */
+export async function responseErrorDetail(response: Response): Promise<string> {
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let raw = ''
+  let timer: NodeJS.Timeout | undefined
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      void reader.cancel().catch(() => undefined)
+      resolve()
+    }, ERROR_DETAIL_TIMEOUT_MS)
+    timer.unref?.()
+  })
+  try {
+    for (;;) {
+      const read = reader.read()
+      const { done, value } = await Promise.race([
+        read,
+        deadline.then(() => ({ done: true as const, value: undefined })),
+      ])
+      if (done) break
+      if (value) raw += decoder.decode(value, { stream: true })
+      if (raw.length >= MAX_ERROR_DETAIL) break
+    }
+  } catch {
+    // 错误响应体读取失败时保留已读片段。
+  } finally {
+    if (timer) clearTimeout(timer)
+    await reader.cancel().catch(() => undefined)
+    try {
+      reader.releaseLock()
+    } catch {
+      // 仍有未结算的 read 时释放锁会抛错；连接已 cancel，不影响诊断。
+    }
+  }
+  const text = (raw + decoder.decode()).slice(0, MAX_ERROR_DETAIL).trim()
+  if (!text) return ''
+  try {
+    const parsed = JSON.parse(text) as {
+      error?: { message?: unknown; code?: unknown; type?: unknown }
+      message?: unknown
+    }
+    const message =
+      typeof parsed.error?.message === 'string'
+        ? parsed.error.message
+        : typeof parsed.message === 'string'
+          ? parsed.message
+          : ''
+    const code =
+      typeof parsed.error?.code === 'string'
+        ? parsed.error.code
+        : typeof parsed.error?.type === 'string'
+          ? parsed.error.type
+          : ''
+    const detail = [message, code && !message.includes(code) ? `(${code})` : '']
+      .filter(Boolean)
+      .join(' ')
+    if (detail) return detail.slice(0, MAX_ERROR_DETAIL)
+  } catch {
+    // 非 JSON 错误页按纯文本返回。
+  }
+  return text.replace(/\s+/gu, ' ').slice(0, MAX_ERROR_DETAIL)
 }
 
 /**
@@ -179,7 +270,7 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
       signal?.removeEventListener('abort', onAbort)
       resolve()
     }, ms)
-    timer.unref?.()
+    // 退避计时必须保持进程存活；unref 会让只有重试任务的 CLI 直接退出。
     const onAbort = (): void => {
       clearTimeout(timer)
       reject(abortError())

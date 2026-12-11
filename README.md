@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-803%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-821%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.24%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.46-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.47-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.46**：白屏恢复、托盘兜底与书架来源说明——托盘先于窗口创建，渲染失败自动无缓存重载并显示兜底页；版本升级清理旧渲染/GPU 缓存；启动异常弹出错误框而不是留下无窗口无托盘的僵尸进程。书架示例项目增加“示例”标签，启动日志记录项目根路径；安装包不包含任何项目数据。v0.1.45 的字数区间合同、章卡保存与 P5 风格包修复继续保留。
+> **正式发行版 · v0.1.47**：规则包、结构化输出与长推理稳定性——规则包版本统一为 1.0.4，R-W-08 基础区间改由规则包提供；P1/P2/P4/P6/P7/P8 的 JSON 输出支持一次带校验错误的定向修复；P4 复核必须带正文引文；非流式长推理不再被 2 分钟流式空闲超时误杀；Anthropic 兼容流式正确合并输入 token。v0.1.46 的白屏恢复、托盘兜底与书架来源说明继续保留。
 
 ---
 
@@ -297,7 +297,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 - 执笔/评审模型可分别覆盖上下文长度与最大输出 token；覆盖值用于任务书装配、请求上限与轨迹回放。
 - `stream` 是严格契约：显式非流式不会因为进度回调改走 SSE；非流式完成后回放一次聚合增量。执笔温度固定 1.0，避免 DeepSeek 关闭思考时的高温退化。
 - 设置页“测试连接”会真实读取 `/models`，并各发一次最小非流式/流式补全。
-- API Key 优先写系统钥匙串（safeStorage）；safeStorage 不可用时回退进程内存、不落盘，也支持 `INKCUBE_LLM_API_KEY` / `DEEPSEEK_API_KEY` 环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
+- API Key 优先写系统钥匙串（safeStorage）；safeStorage 不可用时回退进程内存、不落盘，也支持 `INKCUBE_LLM_API_KEY`、`DEEPSEEK_API_KEY`（仅 DeepSeek）与 `OPENCODE_API_KEY`（仅 OpenCode）环境变量注入。不落明文到项目目录、日志、轨迹或导出包。
 
 > DeepSeek 目录实测：1,048,576 上下文 / 393,216 最大输出；`deepseek-flash` / `deepseek-v4-pro` 均可用。真实项目链路验证记录见 [Provider 实测矩阵](./docs/provider-compatibility.md)。
 
@@ -328,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（803 个 / 91 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（821 个 / 92 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（85 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -412,8 +412,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **803 个测试 / 91 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.24%** / 分支 **89.09%** / 函数 **97.45%** / 行 **96.52%** |
+| Vitest | **821 个测试 / 92 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.20%** / 分支 **88.87%** / 函数 **97.38%** / 行 **96.50%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -432,15 +432,16 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
 
-**v0.1.46 白屏恢复与书架来源说明（2026-12-11）：**
+**v0.1.47 规则包、输出结构与长推理稳定性（2026-12-11）：**
 
-- **白屏兜底**：托盘先于窗口创建；`did-fail-load` / `render-process-gone` / `#app` 空挂载会自动无缓存重载两次，仍失败显示带日志路径的“界面加载失败”页，不再纯白屏。
-- **升级缓存清理**：版本变化时清理 HTTP cache、`GPUCache` 与 `Code Cache`，避免升级后旧缓存导致白屏。
-- **托盘不再消失**：品牌图标缺失时回退可执行文件图标；即使渲染失败，右键菜单仍可显示窗口或退出。
-- **书架来源**：安装包不含任何项目数据；内置示例项目只在“打开示例项目”时创建到 `<userData>/samples/wugang-archive`，书架显示“示例”标签，启动日志记录项目根路径。
-- **R-W-08 校准**：信息密度目标从每百字 2.0–6.0 调整为 0.55–2.4（按题材修正），真实归档稿不再长期 0 分。
-- **指挥台门槛线**：评分图纵轴按最近分数与门槛动态缩放，章节高于门槛时门槛线落在柱子下方。
-- **测试**：新增 Electron 渲染失败兜底测试；Electron **6 通过 + 3 真实模型 opt-in**。
+- **规则包版本对齐**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 **1.0.4**；`scores.R-W-08.target` 成为 R-W-08 基础区间唯一来源，`lintText` 与 `detectAll` 统一消费规则包严重度覆盖。
+- **结构化输出修复**：蓝图 P1/P2、单章 P2、P4/P6/P7/P8 的 JSON 缺字段或类型错误时，携带校验错误与上一次输出做一次定向修复；修复不补造证据，二次失败立即阻断。
+- **复核证据收紧**：P4 `machineOverrides` 必须同时给出原因与正文引文；缺证据会触发结构修复，避免无依据放行启发式 blocker。
+- **长推理超时**：非流式响应改用请求总超时（默认 45 分钟），不再套用 SSE 的 2 分钟正文空闲超时；`effort=max` 的长推理不会被误杀。
+- **流式计费修正**：Anthropic 兼容网关在 `message_delta` 才返回输入 token 时，正确合并输入与缓存 token，成本与预算不再低估。
+- **字数修复缓冲**：超写时先压到上限的 90%，偏短时补到下限的 110%，并明确标点计入字数，减少贴边反复失败。
+- **模型接入**：桌面端支持 `OPENCODE_API_KEY`（仅 OpenCode provider）；非 2xx 响应会带可行动错误摘要，便于定位 `MissingSessionID` 等问题。
+- **测试**：新增结构化修复、规则包评分目标、Anthropic 流式 token、非流式超时与 OpenCode 环境变量回归。
 
 > 反假绿纪律：禁止 `--passWithNoTests`；门控必须有夹具；评分必须有可定位证据；截图不能替代行为断言。
 
@@ -474,7 +475,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.46** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书与 P4 风格评审链路验证；M3/M4 持续演进中。
+当前版本 **0.1.47** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

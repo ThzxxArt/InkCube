@@ -186,6 +186,28 @@ function formatDimensions(): string {
   }).join('\n')
 }
 
+/** P4 评审 JSON 契约：显式列出 15 维，避免模型漏字段。 */
+function reviewJsonContract(): string {
+  return JSON.stringify({
+    scores: Object.fromEntries(SCORE_DIMENSIONS.map((dimension) => [dimension.id, 0])),
+    issues: [
+      {
+        code: 'R-P-01',
+        severity: 'blocking',
+        message: '问题说明',
+        anchor: { quote: '正文原句' },
+      },
+    ],
+    proofs: [
+      { kind: 'opening', quote: '至少12字原文' },
+      { kind: 'turn', quote: '至少12字原文' },
+      { kind: 'ending', quote: '至少12字原文' },
+    ],
+    machineOverrides: [{ code: 'R-P-01', reason: '为什么是误报', quote: '正文原句' }],
+    styleReview: { verdict: 'aligned', summary: '本章风格是否贴合、依据是什么' },
+  })
+}
+
 function formatSemanticChecks(): string {
   return SEMANTIC_CHECKS.map(
     (item) => `- **${item.id} ${item.title}**：${item.requirement} 证据：${item.evidence}`,
@@ -372,7 +394,7 @@ export function systemPromptFor(
         '- 风格整体贴合时不要输出 R-S issue；styleReview.verdict 写 aligned。确认偏离时写 deviates，并至少给出一条带定位的 R-S issue。',
         '- 风格严格模式只影响 PG-14 是否升级为 blocking；你仍按正文证据判断，不因严格模式就制造问题。',
         '',
-        '## 详细规则清单（规则包 1.0.0，全部 67 条）',
+        `## 详细规则清单（规则包 ${RULEPACK_VERSION}，全部 67 条）`,
         rules,
         '',
         '## 15 维评分锚点',
@@ -380,8 +402,9 @@ export function systemPromptFor(
         '',
         '## 输出契约',
         '只输出 JSON，不要 Markdown 代码围栏，不要解释：',
-        '{"scores":{"R-W-01":0,...全部 15 维...},"issues":[{"code":"R-P-01","severity":"blocking|advisory","message":"问题","anchor":{"quote":"正文原句"}}],"proofs":[{"kind":"opening","quote":"至少12字原文"},{"kind":"turn","quote":"至少12字原文"},{"kind":"ending","quote":"至少12字原文"}],"machineOverrides":[{"code":"R-P-01","reason":"为什么是误报","quote":"正文原句"}],"styleReview":{"verdict":"aligned|deviates|unknown","summary":"本章风格是否贴合、依据是什么"}}',
+        reviewJsonContract(),
         '- scores 必须覆盖 R-W-01..R-W-15，全部为数字；0 分只允许用于确实不可读的正文。',
+        '- 字段缺失或类型不符时系统会要求一次结构修复；请直接输出完整对象，不要省略键。',
         '- proofs 恰好 3 条，quote 必须逐字出现在本章正文中且不少于 12 字。',
         '- issue 的 code 必须来自规则包；anchor.quote 必须逐字可定位。',
         '- styleReview 必填；verdict=deviates 时 issues 中至少有一条 R-S issue，且 anchor.quote 必须能定位。',

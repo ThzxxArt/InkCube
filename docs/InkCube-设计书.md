@@ -197,12 +197,14 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - 主舞台顶部固定"阶段轨"：10 个点，当前阶段高亮，已完成打勾，被阻塞显示红色断点。
 - **P4 评审 blocker 与章卡稳定**：评审标出的 blocking issue 与分数门槛共同决定是否进入 P5；自动修订沿用同一张章卡，不每轮重生成 P2，避免节拍、钩子和字数目标漂移。
 - **P2 批量章卡**：蓝图一次生成多张章卡时按批请求，system 输出契约切换为 `{"plans":[...]}`；少给/坏 JSON 只补缺失章，最后逐章兜底，不再因“数量不恰好”中断开书。
+- **结构化输出修复（0.1.47）**：P1/P2/P4/P6/P7/P8 的 JSON 缺字段、类型错误或尾逗号时，先带校验错误与上一次输出做一次定向修复；修复失败立即停，不把坏 JSON 或伪造证据写进产物。
+- **字数修复留缓冲（0.1.47）**：P3/P5 字数/结构修复要求模型先落到区间内侧（超写时压到上限的 90%，偏短时补到下限的 110%），并明确标点计入 `countChars`，避免贴着上限写导致 5% 容差反复失败。
 - **严格风格与 P4 顺序**：P3/P5 先短路字数/排版/结构硬阻断；风格 blocking 保留到 P4 评分之后聚合，严格模式仍阻断归档，但用户先看到分数与 issue。严格模式的 blocking 只使用可稳定量化的句长/对话/短句/段长；成语/修辞等词表启发式保持 advisory。P3 与 P5 的轨迹/门控阶段分开记录。
 - 底槽常驻"下一步"卡：一句话 + 主按钮（如"领取 P3 任务书并生成初稿"）+ 复制给外部 Agent 的指令。
 - 每次 AI 提交后，右侧抽屉自动滚到"阻断项"最少的卡；无阻断时显示"可归档"。
 - 任何阶段可按 `Ctrl+Z` 语义回退到"上一阶段"（非文本撤销），弹确认并写入 journal。
 
-**Headless 入口（0.1.46）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
+**Headless 入口（0.1.47）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
 
 ### 6.3 夜航（Night Run）
 
@@ -428,4 +430,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.46 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.47 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

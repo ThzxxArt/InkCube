@@ -1,7 +1,7 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
-import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
+import { cancelBody, fetchWithRetry, resolveAuthHeaders, responseErrorDetail } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -131,10 +131,16 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       }
       if (response.ok) return response.json()
       lastStatus = response.status
-      await cancelBody(response)
       if (response.status !== 404 && response.status !== 405) {
-        throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+        const detail = await responseErrorDetail(response)
+        throw new InkError(
+          'INK_LLM_UNAVAILABLE',
+          detail
+            ? `模型列表请求失败：${response.status} ${detail}`
+            : `模型列表请求失败：${response.status}`,
+        )
       }
+      await cancelBody(response)
     }
     throw new InkError(
       'INK_LLM_UNAVAILABLE',
@@ -307,6 +313,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
   ): Promise<CompletionResponse> {
     let text = ''
     let reasoning = ''
+    let refusal = ''
     let final: ResponsesPayload | undefined
     await consumeSse(response, ({ data, event }) => {
       if (!data || data === '[DONE]') return
@@ -325,6 +332,21 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         }
         return
       }
+      // 某些网关只发送 done 事件而不发送 delta；用最终文本兜底一次，
+      // 已有 delta 时不重复追加。
+      if (type === 'response.output_text.done') {
+        const doneText = typeof payload.text === 'string' ? payload.text : ''
+        if (!text && doneText) {
+          text = doneText
+          request.onDelta?.({ type: 'text', text: doneText })
+        }
+        return
+      }
+      if (type === 'response.refusal.delta') {
+        const delta = typeof payload.delta === 'string' ? payload.delta : ''
+        refusal += delta
+        return
+      }
       if (
         type === 'response.reasoning_text.delta' ||
         type === 'response.reasoning_summary_text.delta'
@@ -337,6 +359,17 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         return
       }
       if (
+        type === 'response.reasoning_text.done' ||
+        type === 'response.reasoning_summary_text.done'
+      ) {
+        const doneReasoning = typeof payload.text === 'string' ? payload.text : ''
+        if (!reasoning && doneReasoning) {
+          reasoning = doneReasoning
+          request.onDelta?.({ type: 'reasoning', text: doneReasoning })
+        }
+        return
+      }
+      if (
         type === 'response.completed' ||
         type === 'response.incomplete' ||
         type === 'response.failed'
@@ -345,6 +378,9 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       }
     })
     if (final?.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', final.error.message)
+    if (!text.trim() && refusal.trim()) {
+      throw new InkError('INK_LLM_UNAVAILABLE', `模型拒绝回答：${refusal.trim().slice(0, 200)}`)
+    }
     const parsed = final ? parseResponsesPayload(final, false) : undefined
     if (!text.trim() && parsed?.text) text = parsed.text
     if (!reasoning && parsed?.reasoning) reasoning = parsed.reasoning
@@ -367,8 +403,11 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       throw new InkError('INK_LLM_AUTH_FAILED')
     }
     if (!response.ok) {
-      await cancelBody(response)
-      throw new InkError('INK_LLM_UNAVAILABLE', `模型调用失败：${response.status}`)
+      const detail = await responseErrorDetail(response)
+      throw new InkError(
+        'INK_LLM_UNAVAILABLE',
+        detail ? `模型调用失败：${response.status} ${detail}` : `模型调用失败：${response.status}`,
+      )
     }
   }
 }

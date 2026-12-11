@@ -26,6 +26,7 @@ import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { measureStyleMetrics } from '@inkcube/rules'
 import { scoreMachine } from './scoring.js'
@@ -296,7 +297,7 @@ export class NightChapterPipeline {
         },
         { contextTokens: input.contextTokens, reservedOut: 4000 },
       )
-      const planResponse = await model.complete({
+      const planCompletion: NightModelRequest = {
         purpose: 'plan',
         chapterNo,
         modelRole: 'drafter',
@@ -306,9 +307,23 @@ export class NightChapterPipeline {
         system: request.system,
         prompt: request.prompt,
         contextMeta: request.contextMeta,
-      })
-      spentCents += planResponse.costCents
-      plan = parsePlan(planResponse.text, settings)
+      }
+      const planResponse = await model.complete(planCompletion)
+      const parsedPlan = await parseWithRepair(
+        { text: planResponse.text, costCents: planResponse.costCents },
+        (text) => parsePlan(text, settings),
+        async (error, previous) =>
+          model.complete({
+            ...planCompletion,
+            temperature: 0.1,
+            prompt: buildJsonRepairPrompt(planCompletion.prompt, previous, error, {
+              label: 'P2 章卡',
+            }),
+          }),
+        { label: 'P2 章卡' },
+      )
+      spentCents += parsedPlan.costCents
+      plan = parsedPlan.value
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     }
     const p2Report = this.gate(root, chapterNo, {
@@ -485,6 +500,17 @@ export class NightChapterPipeline {
         if (currentStructure.sceneSeparators < 2) {
           hints.push('场景转场不足；用单独一行“……”增加至少一次转场。')
         }
+        // 不要让模型贴着字数上限写：模型通常按汉字数估算，而门控按
+        // 去空白后的全部字符（含标点）计，贴上限会稳定超 5%–10%。
+        // 修复目标先落到区间内侧，留出计数误差缓冲。
+        const repairTarget = overTarget
+          ? [wordTarget.min, Math.max(wordTarget.min, Math.floor(wordTarget.max * 0.9))]
+          : [Math.min(wordTarget.max, Math.ceil(wordTarget.min * 1.1)), wordTarget.max]
+        hints.push(
+          `本次修复目标先落在 ${repairTarget[0]}–${repairTarget[1]} 字（约 ${Math.round(
+            (repairTarget[0]! + repairTarget[1]!) / 2,
+          )} 字），不要贴着 ${wordTarget.max} 字上限写；字数按去空白后的全部字符计算，标点也计入。`,
+        )
         const repairRequest = buildRoleRequest(
           'drafter',
           {
@@ -677,7 +703,7 @@ export class NightChapterPipeline {
       },
       { contextTokens: input.contextTokens, reservedOut: 12_000 },
     )
-    const reviewResponse = await model.complete({
+    const reviewCompletion: NightModelRequest = {
       purpose: 'review',
       chapterNo,
       modelRole: 'reviewer',
@@ -688,10 +714,24 @@ export class NightChapterPipeline {
       system: reviewRequest.system,
       prompt: reviewRequest.prompt,
       contextMeta: reviewRequest.contextMeta,
-    })
-    spentCents += reviewResponse.costCents
+    }
+    const reviewResponse = await model.complete(reviewCompletion)
+    const parsedReview = await parseWithRepair(
+      { text: reviewResponse.text, costCents: reviewResponse.costCents },
+      parseReview,
+      async (error, previous) =>
+        model.complete({
+          ...reviewCompletion,
+          temperature: 0.1,
+          prompt: buildJsonRepairPrompt(reviewCompletion.prompt, previous, error, {
+            label: 'P4 评审',
+          }),
+        }),
+      { label: 'P4 评审' },
+    )
+    spentCents += parsedReview.costCents
     const review = applyStyleSeverity(
-      groundReview(parseReview(reviewResponse.text), draft),
+      groundReview(parsedReview.value, draft),
       this.workspace.styleStrict(root),
     )
     const scores = { ...review.scores, ...machine.dimensions }
@@ -849,7 +889,7 @@ export class NightChapterPipeline {
         },
         { contextTokens: input.contextTokens, reservedOut: 8000 },
       )
-      const semanticResponse = await model.complete({
+      const semanticCompletion: NightModelRequest = {
         purpose: 'semantic',
         chapterNo,
         modelRole: 'reviewer',
@@ -859,9 +899,22 @@ export class NightChapterPipeline {
         system: semanticRequest.system,
         prompt: semanticRequest.prompt,
         contextMeta: semanticRequest.contextMeta,
-      })
-      spentCents += semanticResponse.costCents
-      semantic = parseSemantic(semanticResponse.text)
+      }
+      const semanticResponse = await model.complete(semanticCompletion)
+      const parsedSemantic = await parseWithRepair(
+        { text: semanticResponse.text, costCents: semanticResponse.costCents },
+        parseSemantic,
+        async (error, previous) =>
+          model.complete({
+            ...semanticCompletion,
+            prompt: buildJsonRepairPrompt(semanticCompletion.prompt, previous, error, {
+              label: 'P6 语义检查',
+            }),
+          }),
+        { label: 'P6 语义检查' },
+      )
+      spentCents += parsedSemantic.costCents
+      semantic = parsedSemantic.value
       // 引文是语义结论的证据。模型偶尔会改写引文；无法定位时只丢弃该条证据，
       // 不能让整章生成因为一条不可核验的引文直接崩溃。
       semantic = semantic.map((item) =>
@@ -959,7 +1012,7 @@ export class NightChapterPipeline {
           reservedOut: 4000,
         },
       )
-      const ledgerResponse = await model.complete({
+      const ledgerCompletion: NightModelRequest = {
         purpose: 'ledger',
         chapterNo,
         modelRole: 'drafter',
@@ -969,14 +1022,23 @@ export class NightChapterPipeline {
         system: ledgerRequest.system,
         prompt: ledgerRequest.prompt,
         contextMeta: ledgerRequest.contextMeta,
-      })
-      spentCents += ledgerResponse.costCents
-      this.workspace.applyLedgerDelta(
-        root,
-        chapterNo,
-        parseLedgerDelta(ledgerResponse.text),
-        subjectHash,
+      }
+      const ledgerResponse = await model.complete(ledgerCompletion)
+      const parsedLedger = await parseWithRepair(
+        { text: ledgerResponse.text, costCents: ledgerResponse.costCents },
+        parseLedgerDelta,
+        async (error, previous) =>
+          model.complete({
+            ...ledgerCompletion,
+            temperature: 0.1,
+            prompt: buildJsonRepairPrompt(ledgerCompletion.prompt, previous, error, {
+              label: 'P7 账本 delta',
+            }),
+          }),
+        { label: 'P7 账本 delta' },
       )
+      spentCents += parsedLedger.costCents
+      this.workspace.applyLedgerDelta(root, chapterNo, parsedLedger.value, subjectHash)
     }
     // P7 产物必须真实存在，否则 PG-01 会阻断归档。没有新增状态时也写一张空 delta，
     // 让人工阶段板与轨迹能看到“本章已做过账本同步”。
@@ -1036,7 +1098,7 @@ export class NightChapterPipeline {
         reservedOut: 6000,
       },
     )
-    const summaryResponse = await model.complete({
+    const summaryCompletion: NightModelRequest = {
       purpose: 'summary',
       chapterNo,
       modelRole: 'drafter',
@@ -1046,9 +1108,23 @@ export class NightChapterPipeline {
       system: summaryRequest.system,
       prompt: summaryRequest.prompt,
       contextMeta: summaryRequest.contextMeta,
-    })
-    spentCents += summaryResponse.costCents
-    const summary = parseSummary(summaryResponse.text)
+    }
+    const summaryResponse = await model.complete(summaryCompletion)
+    const parsedSummary = await parseWithRepair(
+      { text: summaryResponse.text, costCents: summaryResponse.costCents },
+      parseSummary,
+      async (error, previous) =>
+        model.complete({
+          ...summaryCompletion,
+          temperature: 0.1,
+          prompt: buildJsonRepairPrompt(summaryCompletion.prompt, previous, error, {
+            label: 'P8 摘要卡',
+          }),
+        }),
+      { label: 'P8 摘要卡' },
+    )
+    spentCents += parsedSummary.costCents
+    const summary = parsedSummary.value
     for (const field of REQUIRED_SUMMARY_FIELDS) {
       const value = summary.summary[field]
       const present = Array.isArray(value)
@@ -1338,11 +1414,15 @@ function normalizePlan(
   if (input.beats.length < 5 || input.beats.length > 8) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beats 必须 5–8 个')
   }
-  const beats = input.beats.map((beat) => ({
-    goal: String(beat.goal ?? '').trim(),
-    obstacle: String(beat.obstacle ?? '').trim(),
-    turn: String(beat.turn ?? '').trim(),
-  }))
+  const beats = input.beats.map((beat) =>
+    beat && typeof beat === 'object'
+      ? {
+          goal: String(beat.goal ?? '').trim(),
+          obstacle: String(beat.obstacle ?? '').trim(),
+          turn: String(beat.turn ?? '').trim(),
+        }
+      : { goal: '', obstacle: '', turn: '' },
+  )
   if (beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beat 字段缺失')
   }
@@ -1377,11 +1457,15 @@ function parsePlan(
   if (!Array.isArray(raw.beats) || raw.beats.length < 5 || raw.beats.length > 8) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beats 必须 5–8 个')
   }
-  const beats = raw.beats.map((beat) => ({
-    goal: String(beat.goal ?? ''),
-    obstacle: String(beat.obstacle ?? ''),
-    turn: String(beat.turn ?? ''),
-  }))
+  const beats = raw.beats.map((beat) =>
+    beat && typeof beat === 'object'
+      ? {
+          goal: String((beat as { goal?: unknown }).goal ?? ''),
+          obstacle: String((beat as { obstacle?: unknown }).obstacle ?? ''),
+          turn: String((beat as { turn?: unknown }).turn ?? ''),
+        }
+      : { goal: '', obstacle: '', turn: '' },
+  )
   if (beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beat 字段缺失')
   }
@@ -1412,27 +1496,41 @@ export function parseReview(text: string): ReviewPayload {
   for (const dimension of SCORE_DIMENSIONS) {
     const value = raw.scores[dimension.id]
     if (typeof value !== 'number' || !Number.isFinite(value)) {
+      // 机检维度最终会被 scoreMachine 覆盖；模型漏写不应让整章 P4 失败。
+      // 模型/混合维度缺失则仍需结构修复，不能静默给 0。
+      if (dimension.source === 'machine') {
+        scores[dimension.id] = 0
+        continue
+      }
       throw new InkError('INK_SCHEMA_FIELD_MISSING', `评审缺维度 ${dimension.id}`)
     }
     // 模型偶尔会把 5 分维度写成 7 分。越界分数是模型笔误，不应让整章 P4
     // 直接崩溃；夹取到合法区间，保留其余评分与问题清单，后续门控仍按真实总分判断。
     scores[dimension.id] = Math.max(0, Math.min(dimension.max, value))
   }
-  const issues = (raw.issues ?? []).map((issue) => ({
-    code: String(issue.code ?? 'R-X-00'),
-    severity: (issue.severity === 'blocking' || issue.severity === 'report'
-      ? issue.severity
-      : 'advisory') as 'blocking' | 'advisory' | 'report',
-    message: String(issue.message ?? ''),
-    anchor:
-      issue.anchor && typeof issue.anchor === 'object'
-        ? { quote: String((issue.anchor as { quote?: unknown }).quote ?? '') }
-        : undefined,
-  }))
-  const proofs = (raw.proofs ?? []).map((proof) => ({
-    kind: String(proof.kind ?? 'quote'),
-    quote: String(proof.quote ?? ''),
-  }))
+  const issues = (Array.isArray(raw.issues) ? raw.issues : [])
+    .filter(
+      (issue): issue is Record<string, unknown> => Boolean(issue) && typeof issue === 'object',
+    )
+    .map((issue) => ({
+      code: String(issue.code ?? 'R-X-00'),
+      severity: (issue.severity === 'blocking' || issue.severity === 'report'
+        ? issue.severity
+        : 'advisory') as 'blocking' | 'advisory' | 'report',
+      message: String(issue.message ?? ''),
+      anchor:
+        issue.anchor && typeof issue.anchor === 'object'
+          ? { quote: String((issue.anchor as { quote?: unknown }).quote ?? '') }
+          : undefined,
+    }))
+  const proofs = (Array.isArray(raw.proofs) ? raw.proofs : [])
+    .filter(
+      (proof): proof is Record<string, unknown> => Boolean(proof) && typeof proof === 'object',
+    )
+    .map((proof) => ({
+      kind: String(proof.kind ?? 'quote'),
+      quote: String(proof.quote ?? ''),
+    }))
   const machineOverrides = Array.isArray((raw as { machineOverrides?: unknown }).machineOverrides)
     ? ((raw as { machineOverrides: Array<Record<string, unknown>> }).machineOverrides ?? [])
         .filter(
@@ -1441,9 +1539,27 @@ export function parseReview(text: string): ReviewPayload {
         .map((item) => ({
           code: String(item.code ?? '').trim(),
           reason: String(item.reason ?? '').trim(),
-          quote: String(item.quote ?? '').trim() || undefined,
+          quote: String(item.quote ?? '').trim(),
         }))
-        .filter((item) => item.code && item.reason.length >= 2)
+        .filter((item) => {
+          // 空对象/非 R-P/R-L 码直接忽略；但声明要覆盖启发式 blocker 时，
+          // 必须同时给原因和正文引文，否则 gate 无法核验，应触发结构修复。
+          if (!/^R-(?:P|L)-\d{2}$/u.test(item.code)) return false
+          if (item.reason.length < 2) {
+            throw new InkError(
+              'INK_SCHEMA_FIELD_MISSING',
+              `machineOverrides ${item.code} 缺复核原因`,
+            )
+          }
+          if (item.quote.length < 2) {
+            throw new InkError(
+              'INK_SCHEMA_FIELD_MISSING',
+              `machineOverrides ${item.code} 缺正文引文`,
+            )
+          }
+          return true
+        })
+        .map((item) => ({ ...item, quote: item.quote as string }))
     : []
   const styleReview = parseStyleReview((raw as { styleReview?: unknown }).styleReview)
   return {
@@ -1576,7 +1692,7 @@ function extractJson(text: string): unknown {
 
 function normalizeDraft(text: string, chapterNo: number, title: string): string {
   const value = sanitizeGeneratedMarkdown(text)
-  const heading = `# 第${chapterNo}章 ${title}`
+  const expectedHeading = `# ${formatChapterHeading(chapterNo, title)}`
   const fullHeading = formatChapterHeading(chapterNo, title)
   const duplicateHeadings = new Set([fullHeading, title, `第${chapterNo}章 ${title}`])
   const withSingleHeading = (content: string): string => {
@@ -1610,6 +1726,11 @@ function normalizeDraft(text: string, chapterNo: number, title: string): string 
       .replace(/\n{3,}/gu, '\n\n')
       .replace(/^\n+|\n+$/gu, '')
   }
-  if (!value.startsWith('# ')) return `${heading}\n\n${withSingleHeading(value)}\n`
-  return `${withSingleHeading(value)}\n`
+  const cleaned = withSingleHeading(value)
+  const lines = cleaned.split('\n')
+  // 模型偶尔会把章号或标题写错；章卡 title 是唯一合同，必须校正首行，
+  // 否则正文会以错误章号落盘，后续 P4/P6/P7 全部对错章。
+  if (/^#\s+/u.test(lines[0] ?? '')) lines[0] = expectedHeading
+  else lines.unshift(expectedHeading, '')
+  return `${lines.join('\n').replace(/\n{3,}/gu, '\n\n')}\n`
 }

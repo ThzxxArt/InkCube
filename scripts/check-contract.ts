@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { PLUGIN_KINDS, STYLE_PACKS } from '@inkcube/contract'
+import { PLUGIN_KINDS, RULEPACK_VERSION, STYLE_PACKS } from '@inkcube/contract'
 import { loadPluginManifest } from '@inkcube/kernel'
 import { NARRATIVE_RULES, RULE_CODES, RULE_CONSUMERS, RULE_GUIDANCE } from '@inkcube/rules'
 
@@ -232,10 +232,69 @@ const styleFiles = readdirSync(resolve(root, 'resources/styles')).filter((file) 
   file.endsWith('.yaml'),
 )
 const styleIds = new Set<string>()
+const expectedGuidance = [
+  'description',
+  'narrativeVoice',
+  'sentenceRhythm',
+  'dialogueStyle',
+  'imageryStyle',
+  'pacing',
+  'sensory',
+  'avoid',
+] as const
+const expectedMetrics = [
+  'avgSentenceLen',
+  'dialogueRatio',
+  'idiomPerK',
+  'rhetoricPerK',
+  'shortSentenceRun',
+  'paragraphMedian',
+] as const
 for (const file of styleFiles) {
   const style = readYaml(resolve(root, 'resources/styles', file))
-  requireFields(style, ['schema', 'id', 'name', 'metrics', 'tolerance'], `style ${file}`)
+  const label = `style ${file}`
+  requireFields(style, ['schema', 'id', 'name', 'metrics', 'tolerance'], label)
+  const expectedId = file.replace(/\.yaml$/u, '')
+  if (style.schema !== 'inkcube/style@1') errors.push(`${label} schema 必须为 inkcube/style@1`)
+  if (style.id !== expectedId) errors.push(`${label} id 与文件名不一致：${String(style.id)}`)
+  if (typeof style.name !== 'string' || !style.name.trim()) errors.push(`${label} name 不能为空`)
+  if (typeof style.tolerance !== 'number' || style.tolerance <= 0) {
+    errors.push(`${label} tolerance 必须是正数`)
+  }
   if (typeof style.id === 'string') styleIds.add(style.id)
+  const metrics = style.metrics
+  if (!metrics || typeof metrics !== 'object') {
+    errors.push(`${label} metrics 必须是对象`)
+  } else {
+    for (const metric of expectedMetrics) {
+      const range = (metrics as Record<string, unknown>)[metric]
+      if (!range || typeof range !== 'object') {
+        errors.push(`${label} 缺指标 ${metric}`)
+        continue
+      }
+      const { min, max } = range as { min?: unknown; max?: unknown }
+      if (typeof min !== 'number' || typeof max !== 'number' || min > max) {
+        errors.push(`${label} 指标 ${metric} 区间非法`)
+      }
+    }
+  }
+  const guidance = style.guidance
+  if (!guidance || typeof guidance !== 'object') {
+    errors.push(`${label} 缺 guidance 定性说明`)
+  } else {
+    for (const field of expectedGuidance) {
+      const value = (guidance as Record<string, unknown>)[field]
+      if (field === 'description') {
+        if (typeof value !== 'string' || value.trim().length < 20) {
+          errors.push(`${label} guidance.description 不足 20 字`)
+        }
+        continue
+      }
+      if (!Array.isArray(value) || value.length === 0) {
+        errors.push(`${label} guidance.${field} 不能为空`)
+      }
+    }
+  }
 }
 const expectedStyles = STYLE_PACKS.filter((id) => id !== 'none')
 for (const id of expectedStyles) {
@@ -243,6 +302,18 @@ for (const id of expectedStyles) {
 }
 
 const rulepack = readYaml(resolve(root, 'resources/rulepacks/zh-base.rulepack.yaml'))
+if (rulepack.version !== RULEPACK_VERSION) {
+  errors.push(`rulepack.version ${String(rulepack.version)} 与 RULEPACK_VERSION 不一致`)
+}
+const ruleScores = rulepack.scores as
+  Record<string, { max?: number; target?: [number, number] }> | undefined
+if (!ruleScores?.['R-W-08']?.target) {
+  errors.push('rulepack.scores.R-W-08.target 缺失')
+} else {
+  const [min, max] = ruleScores['R-W-08'].target
+  if (min > max) errors.push('rulepack.scores.R-W-08.target 必须 min ≤ max')
+  if (ruleScores['R-W-08'].max !== 8) errors.push('rulepack.scores.R-W-08.max 必须为 8')
+}
 const codes = rulepack.codes
 if (!codes || typeof codes !== 'object') errors.push('rulepack.codes 缺失')
 else {
@@ -259,6 +330,11 @@ else {
     if (!RULE_GUIDANCE[code]) errors.push(`规则 ${code} 缺详细说明`)
     if (!RULE_CONSUMERS[code]?.length) errors.push(`规则 ${code} 没有消费方`)
     if (!RULE_CONSUMERS[code]?.includes('engine')) errors.push(`规则 ${code} 缺 engine 消费方`)
+    const entry = (codes as Record<string, { owner?: unknown; exempt?: unknown }>)[code]
+    if (typeof entry?.owner !== 'string' || !entry.owner.trim()) {
+      errors.push(`规则 ${code} 缺 owner`)
+    }
+    if (typeof entry?.exempt !== 'boolean') errors.push(`规则 ${code} 缺 exempt`)
   }
 }
 for (const rule of NARRATIVE_RULES) {

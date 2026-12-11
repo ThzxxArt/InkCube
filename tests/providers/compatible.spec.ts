@@ -6,6 +6,8 @@ import {
   createOpenAICompatibleProvider,
   createOpenCodeProvider,
   deriveModelsUrl,
+  responseBodyIdleTimeout,
+  responseErrorDetail,
 } from '@inkcube/providers'
 
 function json(body: unknown, status = 200): Response {
@@ -737,6 +739,31 @@ describe('Anthropic-compatible provider', () => {
     })
   })
 
+  it('Anthropic 兼容网关在 message_delta 才给出输入 token 时不能漏计', async () => {
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'sk-ant',
+      baseUrl: 'https://opencode.ai/inference/go/anthropic/v1',
+      fetchImpl: (async () =>
+        sse([
+          'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n\n',
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"正文"}}\n\n',
+          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":36,"output_tokens":2,"cache_read_input_tokens":4}}\n\n',
+          'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+        ])) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'deepseek-v4.1-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    })
+    expect(result.usage).toMatchObject({
+      promptTokens: 40,
+      completionTokens: 2,
+      totalTokens: 42,
+      cachedTokens: 4,
+    })
+  })
+
   it('缓存读取/创建都并入 prompt token，空正文错误携带 usage', async () => {
     const provider = new AnthropicCompatibleProvider({
       apiKey: 'sk-ant',
@@ -900,9 +927,10 @@ describe('Anthropic-compatible provider', () => {
       'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1,"cache_read_input_tokens":3,"output_tokens_details":{"thinking_tokens":4}}}\n\n',
     ]).complete({ model: 'x', messages: [], stream: true })
     expect(cache.usage).toEqual({
-      promptTokens: 2,
+      // input_tokens=2 是非缓存输入，cache_read_input_tokens=3 必须并回总量。
+      promptTokens: 5,
       completionTokens: 1,
-      totalTokens: 3,
+      totalTokens: 6,
       cachedTokens: 3,
       reasoningTokens: 4,
     })
@@ -1096,5 +1124,80 @@ describe('OpenCode provider', () => {
       fetchImpl: (async () => json({}, 500)) as typeof fetch,
     })
     await expect(failing.listModels()).rejects.toMatchObject({ code: 'INK_LLM_UNAVAILABLE' })
+  })
+})
+
+describe('provider response reliability', () => {
+  it('流式正文空闲 2 分钟，非流式长推理使用请求总超时', () => {
+    expect(responseBodyIdleTimeout('text/event-stream; charset=utf-8', 900_000)).toBe(120_000)
+    expect(responseBodyIdleTimeout('application/json', 900_000)).toBe(900_000)
+    expect(responseBodyIdleTimeout(null, 900_000)).toBe(900_000)
+    expect(responseBodyIdleTimeout('application/json', 0)).toBe(0)
+  })
+
+  it('非 2xx 响应带上可行动错误正文，但不回显请求头', async () => {
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'sk-secret',
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ error: { message: 'MissingSessionID', code: '400' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch,
+    })
+    await expect(provider.complete({ model: 'deepseek-v4.1-flash', messages: [] })).rejects.toThrow(
+      'MissingSessionID',
+    )
+  })
+
+  it('responseErrorDetail 优先解析 error.message 并限制长度', async () => {
+    const detail = await responseErrorDetail(
+      new Response(JSON.stringify({ error: { message: 'rate limited', type: 'rate_limit' } }), {
+        status: 429,
+      }),
+    )
+    expect(detail).toBe('rate limited (rate_limit)')
+    const plain = await responseErrorDetail(new Response('x'.repeat(1000), { status: 500 }))
+    expect(plain.length).toBeLessThanOrEqual(600)
+  })
+
+  it('Responses 流只有 output_text.done 时仍能取到正文', async () => {
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      mode: 'responses',
+      fetchImpl: (async () =>
+        sse([
+          `event: response.output_text.done\ndata: ${JSON.stringify({
+            type: 'response.output_text.done',
+            text: '最终正文',
+          })}\n\n`,
+        ])) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'gpt',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    })
+    expect(result.text).toBe('最终正文')
+  })
+
+  it('Responses 流拒绝时返回可行动错误而不是空内容', async () => {
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      mode: 'responses',
+      fetchImpl: (async () =>
+        sse([
+          `event: response.refusal.delta\ndata: ${JSON.stringify({
+            type: 'response.refusal.delta',
+            delta: '无法协助该请求',
+          })}\n\n`,
+        ])) as typeof fetch,
+    })
+    await expect(
+      provider.complete({
+        model: 'gpt',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: true,
+      }),
+    ).rejects.toThrow('模型拒绝回答')
   })
 })

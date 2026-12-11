@@ -14,6 +14,7 @@ import { measureStyleMetrics } from '@inkcube/rules'
 import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
 import { sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import type { ContextMetaV2 } from './context.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
@@ -140,6 +141,32 @@ export class ChapterStageService {
       ...collectNarrativeContext(this.workspace, root, chapterNo),
       ...overrides,
     }
+  }
+
+  /**
+   * 结构化阶段统一走一次“带校验错误修复”。
+   * 修复只补字段/改类型，不改变已通过校验的评分与问题；第二次仍失败立即阻断。
+   */
+  private async completeStructured<T>(
+    model: StageModel,
+    request: StageModelRequest,
+    parse: (text: string) => T,
+    label: string,
+  ): Promise<{ value: T; costCents: number }> {
+    const first = await model.complete(request)
+    const parsed = await parseWithRepair(
+      { text: first.text, costCents: first.costCents },
+      parse,
+      async (error, previous) =>
+        model.complete({
+          ...request,
+          temperature: Math.min(request.temperature, 0.2),
+          maxTokens: Math.min(request.maxTokens, 16_000),
+          prompt: buildJsonRepairPrompt(request.prompt, previous, error, { label }),
+        }),
+      { label },
+    )
+    return { value: parsed.value, costCents: parsed.costCents }
   }
 
   async suggest(
@@ -336,7 +363,7 @@ export class ChapterStageService {
       }),
       { reservedOut: 12_000 },
     )
-    const response = await model.complete({
+    const reviewStageRequest: StageModelRequest = {
       purpose: 'review',
       system: request.system,
       prompt: request.prompt,
@@ -345,9 +372,15 @@ export class ChapterStageService {
       temperature: 0.2,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
-    })
+    }
+    const parsedReview = await this.completeStructured(
+      model,
+      reviewStageRequest,
+      parseReview,
+      'P4 评审',
+    )
     const review = applyStyleSeverity(
-      groundReview(parseReview(response.text), chapter.text),
+      groundReview(parsedReview.value, chapter.text),
       this.workspace.styleStrict(root),
     )
     // 与夜航 P4 对齐：机检维度优先，模型只负责 model/hybrid 维度与问题清单。
@@ -373,7 +406,7 @@ export class ChapterStageService {
     return {
       total: finalDetail?.total ?? total,
       issues: review.issues.length,
-      costCents: response.costCents,
+      costCents: parsedReview.costCents,
       report,
     }
   }
@@ -386,7 +419,7 @@ export class ChapterStageService {
   ): Promise<WorldPlanReport> {
     const input = this.roleInput(root, project, chapterNo)
     const request = buildRoleRequest('worldsmith', input, { reservedOut: 8000 })
-    const response = await model.complete({
+    const worldStageRequest: StageModelRequest = {
       purpose: 'world',
       system: request.system,
       prompt: request.prompt,
@@ -394,8 +427,14 @@ export class ChapterStageService {
       temperature: 0.4,
       contextMeta: request.contextMeta,
       budget: { entityCount: (input.ledger?.entities ?? []).length },
-    })
-    const parsed = parseWorldPlan(response.text)
+    }
+    const parsedWorld = await this.completeStructured(
+      model,
+      worldStageRequest,
+      parseWorldPlan,
+      'P1 世界切片',
+    )
+    const parsed = parsedWorld.value
     this.workspace.saveWorldPlan(root, chapterNo, {
       schema: 'inkcube/world-plan@1',
       chapter: chapterNo,
@@ -404,7 +443,7 @@ export class ChapterStageService {
     })
     const report = this.workspace.submitStage(root, chapterNo, 'P1')
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P1')
-    return { rules: parsed.rules.length, costCents: response.costCents, report }
+    return { rules: parsed.rules.length, costCents: parsedWorld.costCents, report }
   }
 
   async semanticCheck(
@@ -448,7 +487,7 @@ export class ChapterStageService {
       }),
       { reservedOut: 8000 },
     )
-    const response = await model.complete({
+    const semanticStageRequest: StageModelRequest = {
       purpose: 'semantic',
       system: request.system,
       prompt: request.prompt,
@@ -456,8 +495,14 @@ export class ChapterStageService {
       temperature: 0.1,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
-    })
-    const semantic = parseSemantic(response.text).map((item) =>
+    }
+    const parsedSemantic = await this.completeStructured(
+      model,
+      semanticStageRequest,
+      parseSemantic,
+      'P6 语义检查',
+    )
+    const semantic = parsedSemantic.value.map((item) =>
       item.quote && !chapter.text.includes(item.quote)
         ? {
             ...item,
@@ -491,7 +536,7 @@ export class ChapterStageService {
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P6')
     return {
       issues: semantic.filter((item) => !item.pass).length,
-      costCents: response.costCents,
+      costCents: parsedSemantic.costCents,
       report,
       semantic,
     }
@@ -589,7 +634,7 @@ export class ChapterStageService {
       this.roleInput(root, project, chapterNo, { currentText: chapter.text }),
       { archivistMode: 'summary', reservedOut: 6000 },
     )
-    const response = await model.complete({
+    const summaryStageRequest: StageModelRequest = {
       purpose: 'summary',
       system: request.system,
       prompt: request.prompt,
@@ -597,8 +642,14 @@ export class ChapterStageService {
       temperature: 0.4,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
-    })
-    const parsed = parseSummary(response.text)
+    }
+    const parsedSummary = await this.completeStructured(
+      model,
+      summaryStageRequest,
+      parseSummary,
+      'P8 摘要卡',
+    )
+    const parsed = parsedSummary.value
     if (!parsed.handoff || Object.keys(parsed.handoff).length === 0) {
       throw new InkError('INK_SCHEMA_FIELD_MISSING', 'handoff 不能为空')
     }
@@ -623,7 +674,7 @@ export class ChapterStageService {
     }
     this.workspace.markStage(root, chapterNo, 'P8')
     const receipt = await this.workspace.archiveChapter(root, chapterNo)
-    return { receipt, costCents: response.costCents, report }
+    return { receipt, costCents: parsedSummary.costCents, report }
   }
 
   async syncLedger(
@@ -652,7 +703,7 @@ export class ChapterStageService {
       }),
       { archivistMode: 'ledger', reservedOut: 4000 },
     )
-    const response = await model.complete({
+    const ledgerStageRequest: StageModelRequest = {
       purpose: 'ledger',
       system: request.system,
       prompt: request.prompt,
@@ -660,12 +711,22 @@ export class ChapterStageService {
       temperature: 0.2,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length, entityCount: (ledger.entities ?? []).length },
-    })
-    const delta = parseDelta(response.text)
-    const applied = this.workspace.applyLedgerDelta(root, chapterNo, delta, subjectHash)
+    }
+    const parsedLedger = await this.completeStructured(
+      model,
+      ledgerStageRequest,
+      parseDelta,
+      'P7 账本 delta',
+    )
+    const applied = this.workspace.applyLedgerDelta(
+      root,
+      chapterNo,
+      parsedLedger.value,
+      subjectHash,
+    )
     const report = this.workspace.submitStage(root, chapterNo, 'P7')
     if (report.pass) this.workspace.markStage(root, chapterNo, 'P7')
-    return { ...applied, report, costCents: response.costCents }
+    return { ...applied, report, costCents: parsedLedger.costCents }
   }
 }
 

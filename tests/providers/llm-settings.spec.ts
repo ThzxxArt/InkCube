@@ -367,15 +367,17 @@ describe('LLM settings migration', () => {
     })
   })
 
-  it('DEEPSEEK_API_KEY 只对 DeepSeek provider 生效，通用覆盖变量可跨 provider', () => {
+  it('DEEPSEEK/OPENCODE 密钥只对各自 provider 生效，通用覆盖变量可跨 provider', () => {
     const env = {
       DEEPSEEK_API_KEY: 'sk-deepseek-only',
+      OPENCODE_API_KEY: 'oc-opencode-only',
       INKCUBE_LLM_API_KEY: '',
     } as NodeJS.ProcessEnv
     expect(envApiKey('deepseek', env)).toBe('sk-deepseek-only')
     expect(envApiKey('openai', env)).toBeUndefined()
     expect(envApiKey('anthropic', env)).toBeUndefined()
-    expect(envApiKey('opencode', env)).toBeUndefined()
+    expect(envApiKey('opencode', env)).toBe('oc-opencode-only')
+    expect(envApiKey('opencode', { ...env, OPENCODE_API_KEY: '' })).toBeUndefined()
     expect(envApiKey('openai', { ...env, INKCUBE_LLM_API_KEY: 'sk-explicit-generic' })).toBe(
       'sk-explicit-generic',
     )

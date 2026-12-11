@@ -37,8 +37,11 @@ function fixture(): string {
       '  avgSentenceLen: { min: 10, max: 20 }',
       '  repeatNgram: 0.08',
       '  minScore: 110',
+      'scores:',
+      '  R-W-08: { max: 8, target: [1, 2] }',
       'codes:',
       '  R-X-01: { severity: advisory, exempt: true }',
+      '  R-L-01: { severity: advisory, exempt: false }',
       '',
     ].join('\n'),
     'utf8',
@@ -55,6 +58,7 @@ function fixture(): string {
       '  platform: { file: words/platform.txt, maxLen: 64 }',
       'overrides:',
       '  R-X-01: { severity: blocking }',
+      '  R-L-01: { severity: blocking }',
       '',
     ].join('\n'),
     'utf8',
@@ -87,6 +91,9 @@ describe('rulepack runtime', () => {
         repeatNgram: 0.08,
         minScore: 110,
       },
+      scores: {
+        'R-W-08': { max: 8, target: [1, 2] },
+      },
     })
     expect(runtime?.codes['R-X-01']).toMatchObject({ severity: 'blocking' })
   })
@@ -107,6 +114,12 @@ describe('rulepack runtime', () => {
     expect(lintText(`# 第1章 雾\n\n${paragraphs}`, { rulepack: runtime })).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'R-L-09' })]),
     )
+    // lintText 与 detectAll 必须使用同一套规则包严重度覆盖。
+    expect(
+      lintText('# 第1章 雾\n\n自定义AI套话。', { rulepack: runtime }).find(
+        (item) => item.code === 'R-L-01',
+      ),
+    ).toMatchObject({ severity: 'blocking' })
   })
 
   it('configureRulepackRoot 后按平台懒加载', () => {
@@ -181,8 +194,10 @@ describe('rulepack runtime', () => {
     expect(activeRulepack()).toBeNull()
   })
 
-  it('仓库内置规则包在运行时生效（平台词表 + 阈值）', () => {
+  it('仓库内置规则包在运行时生效（平台词表 + 阈值 + 评分目标）', () => {
     const runtime = loadRulepackRuntime(resolve('resources/rulepacks'), 'fanqie')!
+    expect(runtime.version).toBe('1.0.4+1.0.0')
+    expect(runtime.scores['R-W-08']).toEqual({ max: 8, target: [0.55, 2.4] })
     expect(runtime.words.platform).toContain('自杀')
     expect(
       detectAll('他提到自杀。', { platform: 'fanqie', rulepack: runtime }).some(

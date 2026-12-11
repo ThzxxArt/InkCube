@@ -98,6 +98,35 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('蓝图首次缺 logline 时执行一次结构修复后继续', async () => {
+    const { service, root, project } = setup()
+    const base = fakeModel()
+    let blueprintCalls = 0
+    const model: BlueprintModel = {
+      async complete(request) {
+        if (request.purpose !== 'blueprint') return base.complete(request)
+        blueprintCalls += 1
+        if (blueprintCalls === 1) return { text: '{"characters":[]}', costCents: 7 }
+        return base.complete(request)
+      },
+    }
+    try {
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        { chapterCount: 3 },
+      )
+      expect(report.chapters).toBe(3)
+      expect(report.costCents).toBe(21)
+      expect(blueprintCalls).toBe(2)
+      expect(readBlueprint(root)?.logline).toContain('巡夜人')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('蓝图提示包含作者、受众、视角、标签与创作禁忌', async () => {
     const { service, root, project } = setup()
     try {
@@ -139,12 +168,14 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
-  it('章卡超过 6 张时按批生成，单批坏 JSON 只重试该批', async () => {
+  it('章卡超过 6 张时按批生成，单批坏 JSON 先做结构修复', async () => {
     const { service, root, project } = setup()
     try {
       let plansCalls = 0
+      const prompts: string[] = []
       const model: BlueprintModel = {
         async complete(request) {
+          prompts.push(request.prompt)
           if (request.purpose === 'blueprint') {
             return { text: JSON.stringify(blueprint), costCents: 7 }
           }
@@ -153,7 +184,7 @@ describe('P0–P2 blueprint pipeline', () => {
           if (!range) throw new Error('missing range in plans prompt')
           const start = Number(range[1])
           const end = Number(range[2])
-          // 第二批第一次故意返回断掉的 JSON，验证只重试该批。
+          // 第二批第一次故意返回断掉的 JSON，验证只修复该批。
           if (plansCalls === 2) return { text: '{"plans":[', costCents: 7 }
           return {
             text: JSON.stringify({
@@ -176,9 +207,10 @@ describe('P0–P2 blueprint pipeline', () => {
       expect(service.outline(root).map((row) => row.chapterNo)).toEqual(
         Array.from({ length: 12 }, (_, index) => index + 1),
       )
-      // 12 章分两批：第 1 批成功，第 2 批失败一次后重试成功。
+      // 12 章分两批：第 1 批成功，第 2 批第一次坏 JSON，修复调用成功。
       expect(plansCalls).toBe(3)
-      expect(progress.some((message) => message.includes('重试本批'))).toBe(true)
+      expect(prompts.some((prompt) => prompt.includes('结构化输出修复'))).toBe(true)
+      expect(progress.some((message) => message.includes('重试本批'))).toBe(false)
     } finally {
       service.closeAll()
     }

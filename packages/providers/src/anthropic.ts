@@ -1,7 +1,7 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
-import { cancelBody, fetchWithRetry, resolveAuthHeaders } from './request.js'
+import { cancelBody, fetchWithRetry, resolveAuthHeaders, responseErrorDetail } from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -117,10 +117,16 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       }
       if (response.ok) return { payload: await response.json(), url }
       lastStatus = response.status
-      await cancelBody(response)
       if (response.status !== 404 && response.status !== 405) {
-        throw new InkError('INK_LLM_UNAVAILABLE', `模型列表请求失败：${response.status}`)
+        const detail = await responseErrorDetail(response)
+        throw new InkError(
+          'INK_LLM_UNAVAILABLE',
+          detail
+            ? `模型列表请求失败：${response.status} ${detail}`
+            : `模型列表请求失败：${response.status}`,
+        )
       }
+      await cancelBody(response)
     }
     throw new InkError(
       'INK_LLM_UNAVAILABLE',
@@ -173,8 +179,11 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       throw new InkError('INK_LLM_AUTH_FAILED')
     }
     if (!response.ok) {
-      await cancelBody(response)
-      throw new InkError('INK_LLM_UNAVAILABLE', `模型调用失败：${response.status}`)
+      const detail = await responseErrorDetail(response)
+      throw new InkError(
+        'INK_LLM_UNAVAILABLE',
+        detail ? `模型调用失败：${response.status} ${detail}` : `模型调用失败：${response.status}`,
+      )
     }
     if (stream) return this.readStream(response, request)
     const payload = (await response.json()) as AnthropicPayload
@@ -202,7 +211,9 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     let text = ''
     let reasoning = ''
     let finishReason: string | null = null
-    let inputTokens = 0
+    let nonCachedInputTokens = 0
+    let cacheReadTokens = 0
+    let cacheCreationTokens = 0
     let outputTokens = 0
     let cachedTokens: number | undefined
     let reasoningTokens: number | undefined
@@ -222,10 +233,10 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       if (type === 'message_start') {
         const usage = (payload.message as { usage?: AnthropicPayload['usage'] } | undefined)?.usage
         // Anthropic 的 input_tokens 只含未缓存输入；缓存读写必须并回总量。
-        inputTokens =
-          (usage?.input_tokens ?? 0) +
-          (usage?.cache_read_input_tokens ?? 0) +
-          (usage?.cache_creation_input_tokens ?? 0)
+        // 这里分开保存，message_delta 可能只补发缓存字段。
+        nonCachedInputTokens = usage?.input_tokens ?? 0
+        cacheReadTokens = usage?.cache_read_input_tokens ?? 0
+        cacheCreationTokens = usage?.cache_creation_input_tokens ?? 0
         cachedTokens = usage?.cache_read_input_tokens
         return
       }
@@ -247,14 +258,23 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
         finishReason = delta?.stop_reason ?? finishReason
         const usage = payload.usage as AnthropicPayload['usage'] | undefined
         if (usage?.output_tokens !== undefined) outputTokens = usage.output_tokens
+        // 部分兼容网关（含 OpenCode Go）在 message_start 返回全 0 usage，
+        // 直到 message_delta 才给出真实输入 token；各字段按“最新总量”覆盖，
+        // 不把 message_start 与 message_delta 相加，避免重复计费。
+        if (usage?.input_tokens !== undefined) nonCachedInputTokens = usage.input_tokens
         if (usage?.cache_read_input_tokens !== undefined) {
+          cacheReadTokens = usage.cache_read_input_tokens
           cachedTokens = usage.cache_read_input_tokens
+        }
+        if (usage?.cache_creation_input_tokens !== undefined) {
+          cacheCreationTokens = usage.cache_creation_input_tokens
         }
         if (usage?.output_tokens_details?.thinking_tokens !== undefined) {
           reasoningTokens = usage.output_tokens_details.thinking_tokens
         }
       }
     })
+    const inputTokens = nonCachedInputTokens + cacheReadTokens + cacheCreationTokens
     const usage: CompletionResponse['usage'] =
       inputTokens || outputTokens
         ? {

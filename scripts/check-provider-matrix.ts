@@ -126,6 +126,9 @@ async function runFamily(family: string, provider: ProviderTransport): Promise<M
       if (scenario.thinking?.mode === 'off' && (response.usage?.reasoningTokens ?? 0) > 0) {
         throw new Error('关闭思考后 reasoningTokens > 0')
       }
+      if (response.usage && response.usage.promptTokens <= 0) {
+        throw new Error('usage.promptTokens 未返回；成本与预算会失真')
+      }
       results.push({
         family,
         scenario: scenario.id,

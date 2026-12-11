@@ -642,7 +642,12 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
     }
   }
 
-  return findings
+  // 与 detectAll 保持同一口径：规则包的 codes/overrides 可以调整严重度，
+  // 不能让 lintText 继续返回编译期默认值，否则同一正文在不同入口得到不同结论。
+  return findings.map((item) => {
+    const severity = runtime?.codes[item.code]?.severity
+    return severity && severity !== item.severity ? { ...item, severity } : item
+  })
 }
 
 export function countParagraphsSafe(text: string): number {
@@ -660,7 +665,8 @@ function gateForCode(code: string): GateFinding['gate'] {
 }
 
 export function evaluateTextGates(text: string, options: LintOptions = {}): GateReport {
-  const findings = lintText(text, options)
+  const runtime = options.rulepack ?? activeRulepack()
+  const findings = lintText(text, runtime ? { ...options, rulepack: runtime } : options)
   const blocking: GateFinding[] = []
   const advisory: GateFinding[] = []
 
@@ -680,7 +686,7 @@ export function evaluateTextGates(text: string, options: LintOptions = {}): Gate
     blocking,
     advisory,
     evaluatedAt: new Date().toISOString(),
-    rulepackVersion: RULEPACK_VERSION,
+    rulepackVersion: runtime?.version ?? RULEPACK_VERSION,
   }
 }
 

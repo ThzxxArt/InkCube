@@ -11,6 +11,16 @@ const wordSpecSchema = z
   })
   .strict()
 
+const scoreSpecSchema = z
+  .object({
+    max: z.number().int().positive().max(1000).optional(),
+    target: z
+      .tuple([z.number().nonnegative(), z.number().nonnegative()])
+      .refine(([min, max]) => min <= max, { message: 'scores.target 必须 min ≤ max' })
+      .optional(),
+  })
+  .strict()
+
 const rulepackSchema = z
   .object({
     schema: z.literal('inkcube/rulepack@1'),
@@ -30,6 +40,7 @@ const rulepackSchema = z
       })
       .strict()
       .optional(),
+    scores: z.record(z.string(), scoreSpecSchema).optional(),
     codes: z
       .record(
         z.string(),
@@ -54,6 +65,7 @@ const extensionSchema = z
     platform: z.string().min(1).optional(),
     words: z.record(z.string(), wordSpecSchema).optional(),
     thresholds: rulepackSchema.shape.thresholds.optional(),
+    scores: rulepackSchema.shape.scores.optional(),
     codes: rulepackSchema.shape.codes.optional(),
     overrides: z
       .record(z.string(), z.object({ severity: z.enum(['blocking', 'advisory', 'report']) }))
@@ -80,6 +92,8 @@ export interface RulepackRuntime {
     platform: string[]
   }
   thresholds: RulepackThresholds
+  /** 规则包声明的评分目标；未声明时由 scoring.ts 使用内置默认值。 */
+  scores: Record<string, { max?: number; target?: [number, number] }>
   codes: Record<string, { severity?: GateSeverity; exempt?: boolean; owner?: string }>
   sourcePath: string
 }
@@ -164,6 +178,10 @@ export function loadRulepackRuntime(
     ...(platform && platform !== 'none' ? { platform } : {}),
     words,
     thresholds,
+    scores: {
+      ...(base.scores ?? {}),
+      ...(extension?.scores ?? {}),
+    },
     codes,
     sourcePath: basePath,
   }

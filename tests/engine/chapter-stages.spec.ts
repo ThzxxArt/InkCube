@@ -1417,4 +1417,32 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       service.closeAll()
     }
   })
+
+  it('P8 摘要缺字段时先做一次结构修复，修复成功后落盘', async () => {
+    const { service, root, project } = setup()
+    const base = fakeModel({ summary: summaryPayload })
+    let summaryCalls = 0
+    const model: StageModel = {
+      async complete(request) {
+        if (request.purpose !== 'summary') return base.complete(request)
+        summaryCalls += 1
+        if (summaryCalls === 1) {
+          return { text: '{"summary":{},"handoff":{}}', costCents: 5 }
+        }
+        return base.complete(request)
+      },
+    }
+    try {
+      const stages = new ChapterStageService(service)
+      passP6(service, root)
+      service.markStage(root, 1, 'P7')
+      const result = await stages.finalize(root, project, 1, model)
+      expect(result.costCents).toBe(10)
+      expect(summaryCalls).toBe(2)
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
 })

@@ -1,7 +1,14 @@
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SCORE_DIMENSIONS } from '@inkcube/domain'
-import { MACHINE_DIMENSION_IDS, scoreChapter, scoreMachine } from '@inkcube/engine'
+import {
+  densityTargetForGenre,
+  MACHINE_DIMENSION_IDS,
+  scoreChapter,
+  scoreMachine,
+} from '@inkcube/engine'
 import type { MachineScoringContext } from '@inkcube/engine'
+import { loadRulepackRuntime } from '@inkcube/rules'
 
 const QUOTE = '雾把码头吃掉了，连灯都只剩一团黄。'
 const body = [
@@ -160,6 +167,23 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
       ],
     })
     expect(semantic.dimensions['R-W-15']).toBe(0)
+  })
+
+  it('R-W-08 目标区间来自规则包，并按题材修正', () => {
+    const runtime = loadRulepackRuntime(resolve('resources/rulepacks'))!
+    expect(densityTargetForGenre(undefined, runtime)).toEqual([0.55, 2.4])
+    expect(densityTargetForGenre('玄幻', runtime)).toEqual([0.66, 2.88])
+    expect(
+      densityTargetForGenre(undefined, {
+        ...runtime,
+        scores: { 'R-W-08': { max: 8, target: [1, 2] } },
+      }),
+    ).toEqual([1, 2])
+    const custom = {
+      ...runtime,
+      scores: { 'R-W-08': { max: 8, target: [10, 20] as [number, number] } },
+    }
+    expect(scoreMachine(text, { ...context, rulepack: custom }).dimensions['R-W-08']).toBe(0)
   })
 
   it('真实 2000 字章节的信息密度不再长期 0 分', () => {

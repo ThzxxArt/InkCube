@@ -1,6 +1,6 @@
 # InkCube 规则书
 
-> **版本**：v1.0（`rulepackVersion: 1.0.0`）｜ **日期**：2026-11-27 ｜ **状态**：规范性文件（Normative）
+> **版本**：v1.0.4（`rulepackVersion: 1.0.4`）｜ **日期**：2026-12-11 ｜ **状态**：规范性文件（Normative）
 > **效力**：本册是 InkCube 的**唯一判定权威**。任何代码、文档、提示词与本册冲突时，以本册为准；修改本册必须同时升 `rulepackVersion` 并跑完全部门控夹具回归。
 > **优先级**：**《规则书》>《架构书》>《设计书》**；《需求书》只引用本册，不重定义。
 > **规范性关键词**：**必须**（MUST）/ **不得**（MUST NOT）/ **应当**（SHOULD）/ **可以**（MAY）。所有"必须"项均由代码强制执行，违反即产生对应错误码并阻断。
@@ -372,6 +372,7 @@ digest: 'sha256:...'
 - **管什么**：P6 汇总 59 条机检码（R-F/L/P/C/X）+ 5 项语义检查，所有 `blocking` 计数为 0；8 条 R-S 由 P4 风格评审负责，不再进入 P6 机检阻断。
 - **判定**：`machine`（聚合）。
 - **说明**：PG-15 是**兜底门**——即使某条码未被专门门控覆盖，也不得漏放。它必须在 P6 最后执行。当前实现只返回命中的 blocking 码（按码去重），不生成 67 条全量计数；“确实跑了 67 条”的审计需结合 `scoreMachine` / `check.machine` 产物与规则包完整性断言。
+- **machineOverrides 证据**：P4 只能复核 `R-P`/`R-L` 启发式命中；每条复核必须同时提供原因与正文引文。缺原因或引文的复核不是有效证据，解析器会要求一次结构修复；修复后仍缺失则按 schema 错误阻断，不允许把 blocker 静默放行。
 - **错误码**：`INK_GATE_BLOCKED`，`message` 列出编码与计数。
 
 ### 4.3 可扩展门控（`XG-*`）
@@ -424,7 +425,7 @@ digest: 'sha256:...'
 entities  = 正文中匹配账本实体（含别名）+ 首次出现的新专名 的去重个数
 events    = 匹配"事件动词表"（走/杀/签/换/逃/失/夺…）的句子数
 density   = (entities * 1.0 + events * 0.6) / (chars / 100)     // 每百字承载量
-目标区间  = [0.55, 2.4]（题材修正：玄幻 ×1.2，悬疑 ×1.1，言情 ×0.9；按真实 2000–3000 字章节标定）
+目标区间  = [0.55, 2.4]（基础区间来自规则包 scores.R-W-08.target；题材修正：玄幻 ×1.2，悬疑 ×1.1，言情 ×0.9；按真实 2000–3000 字章节标定）
 score:
   density ∈ 目标区间            → 8
   0.15 以内偏离                 → 6
@@ -748,7 +749,7 @@ rulepacks/
 ```yaml
 schema: inkcube/rulepack@1
 id: zh-base
-version: 1.0.0
+version: 1.0.4
 locale: zh-CN
 words:
   ai_phrases: {file: words/ai-phrases.txt, maxLen: 64}
@@ -774,7 +775,7 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 
 ### 9.2 编译期断言（不通过 → `INK_RULEPACK_INVALID`，插件拒绝启动）
 
-> **0.1.33 运行时接线**：`packages/rules/src/rulepack-runtime.ts` 读取 `zh-base.rulepack.yaml` 与 `platform-<platform>.ext.yaml`，把词表（AI 套话/陈词滥调/平台禁词）、阈值（段落上限、句长、重复率、minScore）与 `codes`/`overrides` 严重度接入 `detectAll` / `lintText`。`WorkspaceService` 启动时用 `resources/rulepacks` 配置全局根；非法规则包抛出 `INK_RULEPACK_INVALID`，`activeRulepack` 在未显式传入时安全回退内置常量。
+> **0.1.33 运行时接线**：`packages/rules/src/rulepack-runtime.ts` 读取 `zh-base.rulepack.yaml` 与 `platform-<platform>.ext.yaml`，把词表（AI 套话/陈词滥调/平台禁词）、阈值（段落上限、句长、重复率、minScore）、`scores` 评分目标与 `codes`/`overrides` 严重度接入 `detectAll` / `lintText`。`WorkspaceService` 启动时用 `resources/rulepacks` 配置全局根；非法规则包抛出 `INK_RULEPACK_INVALID`，`activeRulepack` 在未显式传入时安全回退内置常量。
 
 > **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer；运行时 loader 额外校验词表长度/零宽字符/阈值区间与扩展 `extends`。下面第 2–7 条（owner / mutex / 正则安全 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
 
@@ -1221,7 +1222,7 @@ context_meta:
 
 ### 16.3 输出纪律
 
-- **必须**输出到 `output.schema`；非 JSON/非 schema → 带错误重试 2 次，再失败降级人工（`INK_LLM_OUTPUT_TRUNCATED` 或 `INK_SCHEMA_PARSE_FAILED`）。
+- **必须**输出到 `output.schema`；非 JSON/非 schema → 携带校验错误与上一次输出做 **1 次定向修复**，再失败降级人工（`INK_LLM_OUTPUT_TRUNCATED` 或 `INK_SCHEMA_PARSE_FAILED`）。修复只补字段/改类型，不得伪造证据或跳过门控。
 - **不得**在正文中留下元叙述（"以下是第 12 章"）→ `R-L-01`。
 - **不得**自行编造未登记的重要设定；需要新设定时在 `open_questions` 提出，由 P7 决定是否入账。
 
@@ -1347,6 +1348,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | 1.0.1 | 2026-12-11 | R-S 改为 P4 风格评审规则码；风格包新增 `guidance` 定性说明并注入执笔/评审；PG-14 聚合 P4 结论，严格模式才升 blocking；开书第 5 步支持评分门槛 |
 | 1.0.2 | 2026-12-11 | 章卡字数区间增加 `wordTargetSource`；模型/蓝图自动卡跟随项目设置，只有作者显式保存 `manual` 才作为本章合同；PG-03 与稿件台统一口径 |
 | 1.0.3 | 2026-12-11 | 启动可靠性：托盘先于窗口、渲染失败自动重载/兜底页、版本升级清理渲染缓存；书架示例项目标记与来源日志 |
+| 1.0.4 | 2026-12-11 | 规则包版本与运行时对齐：`scores.R-W-08.target` 成为 R-W-08 基础区间唯一来源；`lintText` 与 `detectAll` 统一消费规则包严重度覆盖；P2/P4/P6/P7/P8 结构化输出增加 1 次带校验错误的定向修复；`machineOverrides` 必须带原因与正文引文 |
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

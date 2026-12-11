@@ -156,7 +156,8 @@ export function defaultPrice(model: string): HeadlessPrice {
 export function createHeadlessProvider(options: HeadlessModelOptions): ProviderTransport {
   const auth = providerAuth(options.auth ?? defaultAuth(options.provider))
   const requestPolicy = {
-    timeoutMs: options.timeoutMs ?? 900_000,
+    // 与桌面默认一致：max effort 的长推理可能超过 20 分钟。
+    timeoutMs: options.timeoutMs ?? 2_700_000,
     catalogTimeoutMs: 30_000,
     maxRetries: options.maxRetries ?? 2,
     retryDelayMs: options.retryDelayMs ?? 800,

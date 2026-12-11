@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.47] - 2026-12-11
+
+### Added
+
+- **结构化输出定向修复**：蓝图 P1/P2、单章 P2、P4 评审、P6 语义、P7 账本与 P8 摘要的 JSON 缺字段、类型错误或尾逗号时，携带校验错误与上一次输出做一次修复；修复只补字段/改类型，不伪造证据，二次失败立即阻断。P4 的 `machineOverrides` 现在必须同时提供原因与正文引文。
+- **规则包评分目标运行时化**：`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 基础区间再按题材修正；`RULEPACK_VERSION` 与 `zh-base.rulepack.yaml` 统一为 **1.0.4**。
+- **OpenCode 桌面环境变量**：`OPENCODE_API_KEY` 只对 OpenCode provider 生效；与 CLI 的密钥来源保持一致。
+- **Provider 错误摘要**：非 2xx 响应会读取并截断 `error.message`，在错误信息中显示 `MissingSessionID` 等可行动原因，不读取请求头。
+
+### Fixed
+
+- **非流式长推理被 2 分钟超时误杀**：响应头返回后，非流式请求可能在模型思考期间长时间无正文；现在非流式使用请求总超时（默认 45 分钟），只有 SSE 使用 2 分钟正文空闲检测，`effort=max` 不再被误判为挂死。重试退避计时不再 `unref`，避免只有重试任务的 CLI 进程提前退出。
+- **Anthropic 兼容流式漏计输入 token**：OpenCode Go 在 `message_start` 返回全 0 usage，直到 `message_delta` 才给出 `input_tokens` 与缓存 token；旧实现只读 output token，成本与预算长期低估。现在按最新总量合并输入、缓存读取与缓存创建。
+- **P4 复核无证据放行**：真实模型曾给 `R-P-04` 只写原因、不写正文引文，PG-15 无法核验却仍进入归档路径；现在缺引文触发结构修复，二次仍缺失按 schema 错误阻断。
+- **字数修复贴上限反复失败**：超写时修复目标改为先落到上限的 90%，偏短时补到下限的 110%，并明确标点计入 `countChars`，减少“修了 3 轮仍超 5% 容差”的空转。
+- **模型写错章号**：正文首行章号/标题与章卡不一致时强制校正为章卡标题，避免错误章号落盘后 P4/P6/P7 全部对错章。
+- **蓝图/章卡坏 JSON 直接作废整批**：蓝图与批量/单章章卡现在也走一次结构修复，坏 JSON 不再让整批开书失败。
+- **规则包严重度入口不一致**：`lintText` 与 `detectAll` 现在统一消费规则包 `codes/overrides`，同一正文不会因入口不同得到不同严重度。
+
+### Tests
+
+- 新增：结构化输出修复成功/失败/非 schema 错误、P4 缺字段修复、P8 摘要修复、蓝图与章卡修复、规则包评分目标、`lintText` 严重度覆盖、Anthropic 流式 input token、非流式超时策略、OpenCode 环境变量、错误正文摘要、Responses done/refusal 事件、错误章号校正、字数修复内侧目标。
+- 真实 OpenCode Go `deepseek-v4.1-flash`：Provider 矩阵 **27/27**；开书 `stream/on/high` 通过；风格评审 `stream/on/high` 通过（max 档矩阵与 P0–P9 已通过）；P0–P9 覆盖 `stream/on/low` **125 分 / 1231 字 / 24 分钱**、非流式/off/none **125 分 / 1409 字 / 13 分钱**、`stream/on/high` **118 分 / 1023 字 / 31 分钱**、`stream/on/max` **120.5 分 / 1203 字 / 82 分钱**。
+- 测试基线：Vitest **821 个 / 92 文件**；覆盖率语句 **95.20%** / 分支 **88.87%** / 函数 **97.38%** / 行 **96.50%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in**。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引。
+- 规则包版本从 `1.0.0` 升到 `1.0.4`；任务书 digest 会变化，旧任务书按 `INK_BRIEF_STALE` 失效，需要重新生成。
+- `R-W-08` 默认基础区间仍为 `[0.55, 2.4]`，题材修正不变；本次只是把该区间改为规则包唯一来源。
+- 结构化修复不改变门控、评分与豁免语义；修复失败仍按原有错误码阻断。
+
 ## [0.1.46] - 2026-12-11
 
 ### Fixed
@@ -1335,7 +1367,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.46...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.47...HEAD
+[0.1.47]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.47
 [0.1.46]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.46
 [0.1.45]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.45
 [0.1.44]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.44

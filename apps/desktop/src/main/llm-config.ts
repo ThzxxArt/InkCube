@@ -32,7 +32,9 @@ import {
 export const LLM_SECRET_REF = 'keychain://inkcube/llm'
 
 const DEFAULT_REQUEST_POLICY: LlmRequestPolicy = {
-  timeoutMs: 900_000,
+  // max effort 的长推理可能超过 20 分钟；响应头超时必须覆盖完整推理窗口。
+  // 用户仍可随时取消，这里只防止把仍在工作的请求误判为挂死。
+  timeoutMs: 2_700_000,
   catalogTimeoutMs: 30_000,
   maxRetries: 2,
   retryDelayMs: 800,
@@ -326,6 +328,7 @@ export function llmCredentialIdentity(settings: LlmSettings): string {
 /**
  * 环境变量密钥只在明确匹配 provider 时使用：
  * `DEEPSEEK_API_KEY` 不得在 OpenAI/Anthropic/OpenCode provider 下被复用；
+ * `OPENCODE_API_KEY` 同理只对 OpenCode provider 生效；
  * `INKCUBE_LLM_API_KEY` 是用户显式选择的通用覆盖。
  */
 export function envApiKey(
@@ -335,6 +338,7 @@ export function envApiKey(
   const explicit = env['INKCUBE_LLM_API_KEY']?.trim()
   if (explicit) return explicit
   if (provider === 'deepseek') return env['DEEPSEEK_API_KEY']?.trim() || undefined
+  if (provider === 'opencode') return env['OPENCODE_API_KEY']?.trim() || undefined
   return undefined
 }
 

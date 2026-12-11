@@ -5,7 +5,7 @@
  * 本包不得依赖任何其它 @inkcube/*，保持零环。
  */
 
-export const RULEPACK_VERSION = '1.0.0'
+export const RULEPACK_VERSION = '1.0.4'
 export const DEFAULT_MIN_SCORE = 120
 export const DEFAULT_MAX_REVISE_ROUNDS = 3
 export const DEFAULT_NIGHT_RUN_CHAPTERS = 5

@@ -81,7 +81,7 @@ generate 选项:
   --budget <yuan>                本次运行预算（元；默认项目剩余预算）
   --price-in/--price-out/--price-cache <cny>  每百万 token 价格（缺省按模型内置表）
   --max-retries <n>              瞬时错误重试次数（默认 2）
-  --timeout <ms>                 单次请求响应头超时（默认 900000）
+  --timeout <ms>                 单次请求响应头超时（默认 2700000）
   --shelf <path>                 书架索引路径（默认 ~/.inkcube/cli-shelf.json 或 INKCUBE_CLI_SHELF）
 
 export 选项:
@@ -439,7 +439,7 @@ async function main(): Promise<number> {
           ),
         },
         maxRetries: intOption(values['max-retries'], '重试次数', 2, 0, 5),
-        timeoutMs: intOption(values.timeout, '请求超时', 900_000, 5000, 3_600_000),
+        timeoutMs: intOption(values.timeout, '请求超时', 2_700_000, 5000, 3_600_000),
         ...(values.chapter !== undefined
           ? { chapter: intOption(values.chapter, '起始章号', 1, 1, 100_000) }
           : {}),

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { RULEPACK_VERSION } from '@inkcube/contract'
 
 const root = resolve(import.meta.dirname, '..')
 const docs = {
@@ -86,7 +87,13 @@ for (const [name, text] of Object.entries(docs)) {
   }
 }
 
-const failures = checks.filter((check) => check.actual !== check.expected)
+const rulepackVersionMismatch = docs.rule.includes(`rulepackVersion: ${RULEPACK_VERSION}`)
+  ? []
+  : [`规则书未声明当前 rulepackVersion: ${RULEPACK_VERSION}`]
+const failures = [
+  ...checks.filter((check) => check.actual !== check.expected),
+  ...rulepackVersionMismatch,
+]
 for (const check of checks) {
   const status = check.actual === check.expected ? 'OK ' : 'FAIL'
   console.log(`[${status}] ${check.name}: ${check.actual} / ${check.expected}`)

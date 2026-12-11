@@ -50,10 +50,11 @@ const provider = createOpenCodeProvider({
   family: 'openai',
   sessionId: `ses_style_${Date.now()}`,
   requestPolicy: {
-    timeoutMs: 900_000,
+    timeoutMs: 2_700_000,
     catalogTimeoutMs: 30_000,
-    maxRetries: 0,
-    retryDelayMs: 500,
+    // 风格评审是只读调用；瞬时断连重试不会产生重复写。
+    maxRetries: 2,
+    retryDelayMs: 800,
   },
 })
 const thinking = {

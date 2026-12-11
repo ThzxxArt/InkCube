@@ -197,6 +197,38 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P4 首次 JSON 缺字段时执行一次结构修复，修复成功后继续归档', async () => {
+    const { service, root, project } = setup()
+    const base = fakeModel()
+    const reviewPrompts: string[] = []
+    let reviewCalls = 0
+    const model: NightModel = {
+      async complete(request) {
+        if (request.purpose !== 'review') return base.complete(request)
+        reviewPrompts.push(request.prompt)
+        reviewCalls += 1
+        if (reviewCalls === 1) {
+          return { text: '{"scores":{},"issues":[]}', costCents: 7, tokensIn: 100, tokensOut: 50 }
+        }
+        return base.complete(request)
+      },
+    }
+    try {
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      expect(outcome.costCents).toBe(35)
+      expect(reviewCalls).toBe(2)
+      expect(reviewPrompts[1]).toContain('结构化输出修复')
+      expect(reviewPrompts[1]).toContain('缺维度 R-W-01')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('模型缩窄章卡字数区间时，自动生成章卡仍跟随项目设置', async () => {
     const { service, root, project } = setup()
     try {
@@ -1136,6 +1168,23 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('模型写错章号时首行强制校正为章卡章号', async () => {
+    const { service, root, project } = setup()
+    try {
+      const wrong = DRAFT.replace('# 第1章 雾', '# 第9章 别的标题')
+      await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel({ draft: wrong }) },
+        service.projectSettings(root),
+      )
+      const text = service.readChapter(root, 1).text
+      expect(text.startsWith('# 第1章 雾')).toBe(true)
+      expect(text).not.toContain('# 第9章')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('第二次尝试带上次 P6 语义失败项', async () => {
     const { service, root, project } = setup()
     try {
@@ -1473,6 +1522,16 @@ describe('night chapter pipeline', () => {
     expect(withOverrides.machineOverrides).toEqual([
       { code: 'R-P-03', reason: '目标明确', quote: QUOTE },
     ])
+    expect(() =>
+      parseReview(
+        JSON.stringify({
+          scores: review.scores,
+          issues: [],
+          proofs: [],
+          machineOverrides: [{ code: 'R-P-04', reason: '存在具体阻力' }],
+        }),
+      ),
+    ).toThrow('缺正文引文')
     const withStyle = parseReview(
       JSON.stringify({
         scores: review.scores,

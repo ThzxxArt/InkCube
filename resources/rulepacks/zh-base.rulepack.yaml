@@ -5,7 +5,7 @@
 # - RULE_CONSUMERS / narrative.consumers：每条规则的消费方，禁止孤立规则。
 schema: inkcube/rulepack@1
 id: zh-base
-version: 1.0.0
+version: 1.0.4
 locale: zh-CN
 words:
   ai_phrases: { file: words/ai-phrases.txt, maxLen: 64 }
@@ -20,7 +20,7 @@ thresholds:
   repeatNgram: 0.06
   minScore: 120
 scores:
-  R-W-08: { max: 8, target: [2.0, 6.0] }
+  R-W-08: { max: 8, target: [0.55, 2.4] }
   R-W-10: { max: 6 }
   R-W-13: { max: 6 }
   R-W-14: { max: 5 }

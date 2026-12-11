@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { InkError } from '@inkcube/contract'
 import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
 import { parseModelJson } from './model-json.js'
+import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import type { ContextMetaV2 } from './context.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import { buildRoleRequest } from './role-context.js'
@@ -122,7 +123,7 @@ export class BlueprintPipeline {
       },
       { reservedOut: 6000 },
     )
-    const blueprintResponse = await model.complete({
+    const blueprintCompletion: BlueprintModelRequest = {
       purpose: 'blueprint',
       system: blueprintRequest.system,
       prompt: blueprintRequest.prompt,
@@ -130,9 +131,23 @@ export class BlueprintPipeline {
       temperature: 0.8,
       contextMeta: blueprintRequest.contextMeta,
       budget: { chapterCount },
-    })
-    costCents += blueprintResponse.costCents
-    const generated = parseBlueprint(blueprintResponse.text)
+    }
+    const blueprintResponse = await model.complete(blueprintCompletion)
+    const parsedBlueprint = await parseWithRepair(
+      { text: blueprintResponse.text, costCents: blueprintResponse.costCents },
+      parseBlueprint,
+      async (error, previous) =>
+        model.complete({
+          ...blueprintCompletion,
+          temperature: 0.2,
+          prompt: buildJsonRepairPrompt(blueprintCompletion.prompt, previous, error, {
+            label: 'P1 蓝图',
+          }),
+        }),
+      { label: 'P1 蓝图' },
+    )
+    costCents += parsedBlueprint.costCents
+    const generated = parsedBlueprint.value
     const blueprint = previous ? mergeBlueprint(previous, generated) : generated
     const blueprintPath = this.workspace.saveBlueprint(root, {
       schema: 'inkcube/blueprint@1',
@@ -169,7 +184,7 @@ export class BlueprintPipeline {
             planBatch: { startNo, endNo, count: missing.length, missing },
           },
         )
-        const plansResponse = await model.complete({
+        const plansCompletion: BlueprintModelRequest = {
           purpose: 'plans',
           system: plansRequest.system,
           prompt: plansRequest.prompt,
@@ -177,10 +192,24 @@ export class BlueprintPipeline {
           temperature: 0.9,
           contextMeta: plansRequest.contextMeta,
           budget: { chapterCount: missing.length },
-        })
-        costCents += plansResponse.costCents
+        }
+        const plansResponse = await model.complete(plansCompletion)
         try {
-          const parsed = parsePlansLoose(plansResponse.text, missing, settings)
+          const parsedResult = await parseWithRepair(
+            { text: plansResponse.text, costCents: plansResponse.costCents },
+            (text) => parsePlansLoose(text, missing, settings),
+            async (error, previous) =>
+              model.complete({
+                ...plansCompletion,
+                temperature: 0.2,
+                prompt: buildJsonRepairPrompt(plansCompletion.prompt, previous, error, {
+                  label: 'P2 章卡批次',
+                }),
+              }),
+            { label: 'P2 章卡批次' },
+          )
+          costCents += parsedResult.costCents
+          const parsed = parsedResult.value
           for (const plan of parsed.plans) found.set(plan.no, plan)
           lastError =
             parsed.rejected.length > 0
@@ -190,6 +219,7 @@ export class BlueprintPipeline {
                 )
               : lastError
         } catch (error) {
+          costCents += plansResponse.costCents
           lastError = error
         }
         if (found.size < expectedNos.length && attempt < 3) {
@@ -217,7 +247,7 @@ export class BlueprintPipeline {
               planBatch: { startNo: no, endNo: no, count: 1 },
             },
           )
-          const response = await model.complete({
+          const singleCompletion: BlueprintModelRequest = {
             purpose: 'plans',
             system: request.system,
             prompt: request.prompt,
@@ -225,14 +255,28 @@ export class BlueprintPipeline {
             temperature: 0.9,
             contextMeta: request.contextMeta,
             budget: { chapterCount: 1 },
-          })
-          costCents += response.costCents
+          }
+          const response = await model.complete(singleCompletion)
           try {
-            const parsed = parsePlansLoose(response.text, [no], settings)
-            const plan = parsed.plans[0]
+            const parsedResult = await parseWithRepair(
+              { text: response.text, costCents: response.costCents },
+              (text) => parsePlansLoose(text, [no], settings),
+              async (error, previous) =>
+                model.complete({
+                  ...singleCompletion,
+                  temperature: 0.2,
+                  prompt: buildJsonRepairPrompt(singleCompletion.prompt, previous, error, {
+                    label: `P2 第 ${no} 章章卡`,
+                  }),
+                }),
+              { label: `P2 第 ${no} 章章卡` },
+            )
+            costCents += parsedResult.costCents
+            const plan = parsedResult.value.plans[0]
             if (plan) found.set(no, plan)
             else lastError = new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章章卡字段不完整`)
           } catch (error) {
+            costCents += response.costCents
             lastError = error
           }
         }
