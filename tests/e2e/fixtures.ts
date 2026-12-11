@@ -1039,7 +1039,9 @@ export const test = base.extend({
             wordTarget: { min: 2600, max: 3400 },
           }),
           savePlan: async (projectId: string, no: number, plan: Record<string, unknown>) => {
-            record('outline.savePlan', projectId, no, plan)
+            // 模拟 Electron IPC 的结构化克隆：Vue reactive Proxy 会在这里抛错。
+            const snapshot = structuredClone(plan)
+            record('outline.savePlan', projectId, no, snapshot)
           },
         },
         worldbook: {
@@ -1497,7 +1499,11 @@ export const test = base.extend({
               { title: '第二章 灯', content: '灯灭了。', startLine: 4, chars: 5 },
             ],
           }),
-          commit: async (projectId: string) => [chapter(projectId, 1), chapter(projectId, 2)],
+          commit: async (projectId: string, input: Record<string, unknown>) => {
+            // 模拟 Electron IPC 的结构化克隆：reactive chapters 会在这里抛错。
+            structuredClone(input)
+            return [chapter(projectId, 1), chapter(projectId, 2)]
+          },
         },
         export: {
           project: async (_projectId: string, request: { format: string }) => ({

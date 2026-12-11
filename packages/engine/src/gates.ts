@@ -99,6 +99,7 @@ export interface GateContext {
     beats?: Array<{ goal: string; obstacle: string; turn: string }>
     hook?: string
     wordTarget?: { min: number; max: number }
+    wordTargetSource?: 'project' | 'manual'
   }
   worldPlan?: {
     rules?: Array<{ title?: string; detail?: string }>
@@ -274,9 +275,10 @@ function gate02(context: GateContext): GateFinding[] {
 
 function gate03(context: GateContext): GateFinding[] {
   if (!applies(context, ['P3', 'P5'])) return []
-  // 章卡 wordTarget 是本章合同，优先于项目默认区间；两者不一致时，
-  // 之前会出现“稿件台按章卡显示超标、门控按项目区间放行”的假象。
-  const planTarget = validWordTarget(context.plan?.wordTarget)
+  // 只有作者显式保存 manual 的章卡 wordTarget 才是本章合同；
+  // 模型/蓝图自动生成或旧计划缺省时，门控必须跟随项目设置。
+  const planTarget =
+    context.plan?.wordTargetSource === 'manual' ? validWordTarget(context.plan?.wordTarget) : null
   const min = planTarget?.min ?? context.project?.wordsMin ?? 0
   const max = planTarget?.max ?? context.project?.wordsMax ?? 0
   const findings: GateFinding[] = []

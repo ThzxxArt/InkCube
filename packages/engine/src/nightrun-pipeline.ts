@@ -20,6 +20,7 @@ import {
   inspectWordCount,
   isPassingScore,
   resolveWordTarget,
+  validWordTarget,
 } from '@inkcube/domain'
 import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
@@ -114,6 +115,7 @@ interface ChapterPlan {
   beats: Array<{ goal: string; obstacle: string; turn: string }>
   hook: string
   wordTarget: { min: number; max: number }
+  wordTargetSource: 'project' | 'manual'
 }
 
 export interface ReviewPayload {
@@ -268,12 +270,18 @@ export class NightChapterPipeline {
     let plan: ChapterPlan
     const existingPlan = input.plan ? null : this.workspace.readChapterPlan(root, chapterNo)
     if (input.plan) {
-      plan = normalizePlan(input.plan, settings)
+      plan = normalizePlan(input.plan, settings, 'manual')
       this.workspace.savePlan(root, chapterNo, plan as unknown as Record<string, unknown>)
     } else if (existingPlan) {
       // 自动修订必须沿用首次生成的章卡。否则每轮 P2 重生成会让节拍、
       // 钩子和字数目标持续漂移，P4 评分与 PG-05/PG-08 无法收敛。
-      plan = normalizePlan(existingPlan, settings)
+      // 旧计划没有 wordTargetSource 时按 project 处理，修复模型缩窄区间
+      // 覆盖项目设置的历史数据；只有显式 manual 才作为本章合同。
+      plan = normalizePlan(
+        existingPlan,
+        settings,
+        existingPlan.wordTargetSource === 'manual' ? 'manual' : 'project',
+      )
     } else {
       const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
       const request = buildRoleRequest(
@@ -1324,6 +1332,7 @@ function dedupeFindings(items: GateFinding[]): GateFinding[] {
 function normalizePlan(
   input: ChapterPlanInput,
   settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
+  defaultSource: 'project' | 'manual' = 'manual',
 ): ChapterPlan {
   if (!input.title.trim()) throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 title')
   if (input.beats.length < 5 || input.beats.length > 8) {
@@ -1337,15 +1346,14 @@ function normalizePlan(
   if (beats.some((beat) => !beat.goal || !beat.obstacle || !beat.turn)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beat 字段缺失')
   }
-  const target =
-    input.wordTarget &&
-    Number.isInteger(input.wordTarget.min) &&
-    Number.isInteger(input.wordTarget.max) &&
-    input.wordTarget.min >= settings.wordsMin &&
-    input.wordTarget.max <= settings.wordsMax &&
-    input.wordTarget.min < input.wordTarget.max
-      ? input.wordTarget
-      : { min: settings.wordsMin, max: settings.wordsMax }
+  const source = input.wordTargetSource ?? defaultSource
+  const custom =
+    source === 'manual' &&
+    validWordTarget(input.wordTarget) !== null &&
+    (input.wordTarget?.min ?? 0) >= settings.wordsMin &&
+    (input.wordTarget?.max ?? 0) <= settings.wordsMax
+      ? (validWordTarget(input.wordTarget) as { min: number; max: number })
+      : null
   return {
     title: input.title.trim(),
     pov: input.pov?.trim() ?? '',
@@ -1353,7 +1361,8 @@ function normalizePlan(
     obstacle: input.obstacle?.trim() ?? '',
     beats,
     hook: input.hook?.trim() ?? '',
-    wordTarget: target,
+    wordTarget: custom ?? { min: settings.wordsMin, max: settings.wordsMax },
+    wordTargetSource: source,
   }
 }
 
@@ -1383,17 +1392,10 @@ function parsePlan(
     obstacle: String(raw.obstacle ?? ''),
     beats,
     hook: String(raw.hook ?? ''),
-    wordTarget: (() => {
-      const min = Number(raw.wordTarget?.min)
-      const max = Number(raw.wordTarget?.max)
-      return Number.isInteger(min) &&
-        Number.isInteger(max) &&
-        min >= settings.wordsMin &&
-        max <= settings.wordsMax &&
-        min < max
-        ? { min, max }
-        : { min: settings.wordsMin, max: settings.wordsMax }
-    })(),
+    // 模型生成的章卡不允许缩窄项目字数区间；只有作者在章卡表
+    // 显式保存 manual 时，才允许本章使用不同区间。
+    wordTarget: { min: settings.wordsMin, max: settings.wordsMax },
+    wordTargetSource: 'project',
   }
 }
 

@@ -228,11 +228,13 @@ function formatMetricRange(code: string, range: [number, number]): string {
   return `${min}–${max}${unit}`
 }
 
+function formatStyleValue(code: string, value: number): string {
+  const unit = STYLE_METRIC_UNITS[code] ?? ''
+  return unit === '%' ? `${Math.round(value * 100)}%` : `${value.toFixed(1)}${unit}`
+}
+
 function formatStyleMeasurement(item: StyleMetricMeasurement): string {
-  const unit = STYLE_METRIC_UNITS[item.code] ?? ''
-  const value =
-    unit === '%' ? `${Math.round(item.value * 100)}%` : `${item.value.toFixed(1)}${unit}`
-  return `- ${item.code} ${item.label}：当前 ${value}（参考 ${formatMetricRange(item.code, [item.min, item.max])}，${item.pass ? '在区间内' : '不在区间内'}）`
+  return `- ${item.code} ${item.label}：当前 ${formatStyleValue(item.code, item.value)}（参考 ${formatMetricRange(item.code, [item.min, item.max])}，${item.pass ? '在区间内' : '不在区间内'}）`
 }
 
 function formatGuidanceList(title: string, values: string[] | undefined): string[] {
@@ -878,7 +880,7 @@ function revisionInstructions(input: RoleContextInput): string {
       `### 当前文风实测（只调整表达与节奏，不改变剧情事实）\n${input.styleAudit
         .map(
           (item) =>
-            `- ${item.code} ${item.label}：当前 ${item.value.toFixed(2)}，目标 ${item.min}–${item.max}（${item.pass ? '已达标' : '未达标'}）。${item.pass ? '保持，不要为改而改。' : (advice[item.code] ?? '')}`,
+            `- ${item.code} ${item.label}：当前 ${formatStyleValue(item.code, item.value)}，目标 ${formatMetricRange(item.code, [item.min, item.max])}（${item.pass ? '已达标' : '未达标'}）。${item.pass ? '保持，不要为改而改。' : (advice[item.code] ?? '')}`,
         )
         .join('\n')}`,
     )

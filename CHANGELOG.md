@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.45] - 2026-12-11
+
+### Fixed
+
+- **新章字数区间被模型章卡缩窄**：项目设置 2200–3200，模型生成的章卡却写成 2600–3000；稿件台与 PG-03 以章卡为准，导致设置页显示 2200–3200、正文校验却按 2600–3000。现在模型/蓝图自动生成的章卡必须跟随项目设置，只有作者在章卡表显式保存的 `wordTargetSource: manual` 才作为本章合同；旧章卡缺少来源标记时按项目设置处理。
+- **稿件台显示目标绕过了统一口径**：`ManuscriptView` 原先直接读 `plan.wordTarget`，现在与 PG-03/角色上下文共用 `resolveWordTarget`，旧卡和自动卡不会再显示模型缩窄后的区间。
+- **章卡表新建默认值写死**：章卡表新建/编辑默认使用项目当前字数区间，不再固定 2600–3400；只有作者手动修改并保存才写入 manual 合同。
+
+### Verified
+
+- 测试基线：**799 个 Vitest / 90 文件**；覆盖率语句 **95.24%** / 分支 **89.08%** / 函数 **97.45%** / 行 **96.52%**；Chromium E2E **85 个**。
+- 真实 OpenCode Go `deepseek-v4.1-flash`：项目 2200–3200、`stream/on/low`；新章章卡落盘 2200–3200 / source project；首轮 110.5 分被 SEM-02 保留草稿，第二轮自动修订后 **111 分 / 2725 字 / 67 分钱归档**，P4 styleReview aligned。
+- P5 修订与 P3 一样携带完整风格包定性说明；另外追加当前 R-S-01/02/07/08 实测值和逐项改法，数字已改为带单位的中文（如“对话占比当前 12%”）。
+- 新增：模型缩窄章卡字数区间的蓝图/NightRun 回归、旧章卡无来源标记回退项目设置、P5 修订风格包与实测提示回归、章卡保存与导入提交 `structuredClone` 回归。
+
 ## [0.1.44] - 2026-12-11
 
 ### Added
@@ -1303,7 +1318,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.44...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.45...HEAD
+[0.1.45]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.45
 [0.1.44]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.44
 [0.1.43]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.43
 [0.1.42]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.42

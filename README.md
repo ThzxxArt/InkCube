@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-796%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.27%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.44-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-799%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.24%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.45-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.44**：开书门槛、风格包定性与 P4 风格评审——开书第 5 步可设 90–140 的评分门槛；8 个风格包补齐叙述声音、句法、对话、意象、节奏与禁忌，并完整注入执笔/P4 评审提示词；R-S 不再每章机检报数字偏离，改由 P4 结合正文给出中文原因与逐字定位，普通模式 advisory、严格模式 PG-14 阻断。同时修复 v0.1.43 打包后 10 个内置插件因 runner 共享 chunk 未解包而全部装载失败的问题。三平台安装包由 CI 原生构建。
+> **正式发行版 · v0.1.45**：字数区间合同与章卡保存修复——模型/蓝图自动生成的章卡必须跟随项目字数区间，只有作者在章卡表显式保存的 `manual` 区间才作为本章合同；旧章卡重新打开后稿件台与 PG-03 回到设置页区间。章卡表保存不再把 Vue reactive Proxy 传给 IPC，修复 `An object could not be cloned`；导入提交同步改为纯对象。P5 修订与 P3 一样消费完整风格包，并获得带单位的中文实测提示。
 
 ---
 
@@ -328,7 +328,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（796 个 / 90 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（799 个 / 90 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（85 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -412,8 +412,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **796 个测试 / 90 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.27%** / 分支 **89.17%** / 函数 **97.45%** / 行 **96.55%** |
+| Vitest | **799 个测试 / 90 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.24%** / 分支 **89.08%** / 函数 **97.45%** / 行 **96.52%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **5 个**：启动冒烟 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -431,6 +431,13 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
+
+**v0.1.45 字数区间合同与章卡保存修复（2026-12-11）：**
+
+- **字数区间漂移**：模型/蓝图自动卡曾把 2200–3200 缩成 2600–3000，稿件台与 PG-03 以章卡为准导致与设置页不一致。现在自动卡必须跟随项目设置，只有章卡表显式保存的 `wordTargetSource: manual` 才作为本章合同；旧卡无标记按项目设置处理。
+- **章卡保存 IPC 克隆错误**：`{ ...reactiveForm }` 的嵌套 `beats`/`wordTarget` 仍是 Proxy，Electron 报 `An object could not be cloned`。现在保存前显式构造纯对象；书架导入 `chapters` 同样改为纯对象映射。
+- **P5 风格包**：P5 修订与 P3 一样收到完整风格包 `guidance`，并追加 R-S-01/02/07/08 实测值与逐项改法；实测值改为“当前 12%”这类带单位中文。
+- **测试**：新增模型缩窄区间、旧卡回退、P5 风格提示、章卡保存与导入提交 `structuredClone` 回归。
 
 **v0.1.44 开书门槛、风格包定性与 P4 风格评审（2026-12-11）：**
 
@@ -503,7 +510,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.44** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书与 P4 风格评审链路验证；M3/M4 持续演进中。
+当前版本 **0.1.45** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书与 P4 风格评审链路验证；M3/M4 持续演进中。
 
 ---
 

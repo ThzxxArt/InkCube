@@ -4224,6 +4224,9 @@ export class WorkspaceService {
         typeof raw.wordTarget.max === 'number'
           ? { min: raw.wordTarget.min, max: raw.wordTarget.max }
           : undefined,
+      // 旧章卡没有来源标记：按项目设置处理，避免模型缩窄区间后
+      // 继续覆盖用户在设置页看到的字数合同。
+      wordTargetSource: raw.wordTargetSource === 'manual' ? 'manual' : 'project',
     }
   }
 
@@ -4251,6 +4254,13 @@ export class WorkspaceService {
       )
     }
     const projectSettings = this.projectSettings(rootPathInput)
+    // 章卡表的显式保存默认视为作者手动设置；蓝图/生成链必须显式传
+    // project，才能保证自动卡跟随项目字数区间。
+    const wordTargetSource = plan.wordTargetSource ?? 'manual'
+    const wordTarget =
+      wordTargetSource === 'manual' && plan.wordTarget
+        ? plan.wordTarget
+        : { min: projectSettings.wordsMin, max: projectSettings.wordsMax }
     this.savePlan(rootPathInput, chapterNo, {
       title: plan.title.trim(),
       pov: plan.pov?.trim() ?? '',
@@ -4262,10 +4272,8 @@ export class WorkspaceService {
         obstacle: beat.obstacle.trim(),
         turn: beat.turn.trim(),
       })),
-      wordTarget: plan.wordTarget ?? {
-        min: projectSettings.wordsMin,
-        max: projectSettings.wordsMax,
-      },
+      wordTarget,
+      wordTargetSource,
     })
     this.savePlannedChapter(rootPathInput, chapterNo, plan.title.trim())
   }

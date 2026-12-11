@@ -447,6 +447,7 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
             wordTarget: z
               .object({ min: z.number().int().min(1), max: z.number().int().min(2) })
               .optional(),
+            wordTargetSource: z.enum(['project', 'manual']).optional(),
           }),
         ])
         return

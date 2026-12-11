@@ -197,6 +197,27 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('模型缩窄章卡字数区间时，自动生成章卡仍跟随项目设置', async () => {
+    const { service, root, project } = setup()
+    try {
+      await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model: fakeModel({ plan: { ...plan, wordTarget: { min: 500, max: 1000 } } }),
+        },
+        service.projectSettings(root),
+      )
+      const saved = service.readChapterPlan(root, 1)
+      expect(saved?.wordTarget).toEqual({ min: 10, max: 2000 })
+      expect(saved?.wordTargetSource).toBe('project')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P0–P9 每个阶段都有结构化运行/完成事件', async () => {
     const { service, root, project } = setup()
     try {

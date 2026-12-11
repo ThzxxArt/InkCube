@@ -591,22 +591,9 @@ function normalizePlanCandidate(
   }
   const no = parsePlanNo(plan.no)
   if (no === null) return null
-  const rawTarget =
-    plan.wordTarget && typeof plan.wordTarget === 'object'
-      ? {
-          min: Number((plan.wordTarget as { min?: unknown }).min),
-          max: Number((plan.wordTarget as { max?: unknown }).max),
-        }
-      : null
-  const wordTarget =
-    rawTarget &&
-    Number.isInteger(rawTarget.min) &&
-    Number.isInteger(rawTarget.max) &&
-    rawTarget.min >= settings.wordsMin &&
-    rawTarget.max <= settings.wordsMax &&
-    rawTarget.min < rawTarget.max
-      ? rawTarget
-      : { min: settings.wordsMin, max: settings.wordsMax }
+  // 蓝图 P2 生成的章卡必须跟随项目设置。模型偶尔会把 2200–3200 缩成
+  // 2400–3000；旧实现接受这种“更窄但合法”的区间，导致后续稿件台和
+  // PG-03 以章卡为准，和设置页漂移。
   return {
     ...(no !== undefined ? { no } : {}),
     title,
@@ -615,7 +602,8 @@ function normalizePlanCandidate(
     obstacle: String(plan.obstacle ?? '').trim(),
     hook: String(plan.hook ?? '').trim(),
     beats,
-    wordTarget,
+    wordTarget: { min: settings.wordsMin, max: settings.wordsMax },
+    wordTargetSource: 'project',
   }
 }
 

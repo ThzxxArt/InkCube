@@ -215,6 +215,9 @@ test('章卡表：筛选、新建与保存节拍写入真实项目', async ({ pa
   await expect(modal.locator('input').first()).toHaveValue('第7章')
   await modal.getByRole('button', { name: '加一拍' }).click()
   await expect(modal.locator('.beat-row')).toHaveCount(7)
+  const targetField = modal.locator('.field', { hasText: '目标字数区间' })
+  await targetField.locator('input').nth(0).fill('2300')
+  await targetField.locator('input').nth(1).fill('3100')
   await modal.getByRole('button', { name: '保存章卡' }).click()
   await expect(page.locator('.n-message').last()).toContainText('第 7 章章卡已保存')
   const calls = await page.evaluate(
@@ -223,7 +226,15 @@ test('章卡表：筛选、新建与保存节拍写入真实项目', async ({ pa
   expect(calls).toContainEqual(
     expect.objectContaining({
       method: 'outline.savePlan',
-      args: ['demo-wugang', 7, expect.objectContaining({ beats: expect.any(Array) })],
+      args: [
+        'demo-wugang',
+        7,
+        expect.objectContaining({
+          beats: expect.any(Array),
+          wordTarget: { min: 2300, max: 3100 },
+          wordTargetSource: 'manual',
+        }),
+      ],
     }),
   )
 })

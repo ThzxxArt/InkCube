@@ -95,12 +95,13 @@ const isDone = computed(() => status.value === 'done')
 const title = computed(
   () => plan.value?.title || chapterStore.current?.title || `第${chapterNo.value}章`,
 )
-const targetMin = computed(
-  () => plan.value?.wordTarget?.min ?? projectStore.detail?.wordsMin ?? 2600,
+// 章卡目标只有 manual 才是本章合同；自动卡/旧卡跟随项目设置，
+// 避免模型把 2200–3200 缩成 2600–3000 后覆盖设置页。
+const wordTarget = computed(() =>
+  resolveWordTarget(plan.value, projectStore.detail ?? { wordsMin: 2600, wordsMax: 3400 }),
 )
-const targetMax = computed(
-  () => plan.value?.wordTarget?.max ?? projectStore.detail?.wordsMax ?? 3400,
-)
+const targetMin = computed(() => wordTarget.value.min)
+const targetMax = computed(() => wordTarget.value.max)
 const ready = ref(false)
 const showDiff = ref(false)
 const generating = ref(false)
@@ -223,12 +224,6 @@ const canEdit = computed(
   () => !isDone.value && !generating.value && !pipelineRunning.value && !projectOperationBusy.value,
 )
 const dirty = computed(() => text.value !== (chapterStore.current?.text ?? ''))
-const wordTarget = computed(() =>
-  resolveWordTarget(
-    plan.value,
-    projectStore.detail ?? { wordsMin: targetMin.value, wordsMax: targetMax.value },
-  ),
-)
 const targetInspection = computed(() => inspectWordCount(chars.value, wordTarget.value))
 const targetProgress = computed(() => {
   const max = Math.max(1, targetInspection.value.allowedMax)

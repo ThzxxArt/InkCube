@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-11（0.1.44 锁文件复核） |
+| 版本核对日 | 2026-12-11（0.1.45 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.44 锁文件）
+## 2. 技术选型与版本矩阵（0.1.45 锁文件）
 
-> 下表只列 **0.1.44 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.45 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.44 实现）
+## 3. 进程与运行时拓扑（0.1.45 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -186,7 +186,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.44 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.45 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -279,7 +279,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.44 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
+> **0.1.45 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -321,7 +321,7 @@ trust:
   checksum: 'sha256:...'
 ```
 
-> 示例里的 `$project` 在 0.1.44 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
+> 示例里的 `$project` 在 0.1.45 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
 
 ### 5.3 生命周期与故障策略
 
@@ -334,7 +334,7 @@ trust:
 | reload | 手动重载 / 开发模式文件监听 | 局部重载；连续 3 次失败降级为"禁用并告警" |
 | unload | 发送 `dispose`，逆序执行 disposer；runtime 超时/失败时按 `pluginId` 兜底清理注册表 | 超时 5s 强杀子进程并清理插件行与 UI 贡献点 |
 
-**当前监护边界**：0.1.44 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
+**当前监护边界**：0.1.45 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
 
 ### 5.4 插件市场（Registry）
 
@@ -391,7 +391,7 @@ interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'
 
 **不变量**：未携带 `tools` 时 `reasoning_content` 只进轨迹、不回灌 messages；携带 `tools` 时必须完整回灌，否则 DeepSeek 会返回 400。每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
 
-**Transport 语义（0.1.44）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
+**Transport 语义（0.1.45）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
 
 ### 6.2 `ctx.tools` — 工具注册表
 
@@ -525,7 +525,7 @@ buildRoleRequest(role, input, options) => {
 - 修订（P5）必须携带当前章正文，不允许只带 issue 让模型凭空重写；
 - P4 评审在调用模型前先计算机检分，作为只读事实块交给评审官。
 
-### 6.7 Headless CLI（0.1.44）
+### 6.7 Headless CLI（0.1.45）
 
 `apps/cli` 复用与桌面相同的 `WorkspaceService`、`NightChapterPipeline`、门控、成本与轨迹，不另写一套“简化生成”逻辑：
 
@@ -671,10 +671,10 @@ loop:
 - **修订基线（0.1.40）**：P5 每次落盘修订正文时写入 `state/revision-baseline-NNN.json`，保存修订前评分、blocker 码与带锚点的旧问题；任何普通正文保存都会使基线失效。人工 P5 后点“P4 复审”时自动补跑 P5 门控，P8/P9 定稿复用同一基线；因此 `saveDraft` 清空 `pipeline_state.score` 后仍能判定“倒退 > 5 分”。新增 blocker 按码集合差判定，只有完全不碰旧 blocker 锚点时才判“改别处应付”。自动修订在阻断码连续两轮相同且分数未提升时停止空转。
 - **P4 评审 blocker（0.1.40）**：评审 `issues` 中 `severity=blocking` 的项会转成 PG-07 blocking finding，保留规则码、消息与锚点；P4 复审、P8 定稿与 P9 归档都会重跑，不能带未解决 blocker 归档。仅 `R-P`/`R-L` 机检误报可经 `machineOverrides` 复核。
 - **章卡稳定（0.1.40）**：自动修订优先复用已有 `plans/chNNN.chapter.yaml`，不再每轮重生成 P2；否则节拍、钩子与字数目标持续漂移，PG-05/PG-08 无法收敛，也会重复消耗 P2 调用。
-- **批量章卡（0.1.44）**：蓝图 P2 的 outliner system 契约按批量模式输出 `{"plans":[...]}`；解析器只采纳字段完整且章号在预期范围内的章卡，少给/坏 JSON 只补缺失章，批量 3 次仍缺时逐章单章兜底。批量 token 预算为 `2,400 + 1,200 × 缺失章数`。
-- **风格门控顺序（0.1.44）**：PG-14 的 blocking 风格偏差仍参与严格模式，但不再在 P4 前短路；P3/P5 的硬阻断只短路字数、排版、结构等非风格问题。P5 修订携带当前实测值与章卡边界，PG-05 覆盖判定与 R-P-05 一致（目标/阻力/转折任一可定位即覆盖）。
-- **阶段区分（0.1.44）**：自动修订正文调用使用 `purpose: 'revise'`，P5 门控写自己的 `pipelineStage`；P5 修订只评估 P5 + P4，不再重复评估 P3。轨迹台据此区分 P3 初稿与 P5 修订。
-- **生成快照（0.1.44）**：主进程保留 `chapterGenerationStates`（project + chapter 为键），提供只读 `chapter.generation` IPC；渲染层重新挂载时回读 attempts/progress/log/stopReason，自动修订面板不再因路由切换丢失。
+- **批量章卡（0.1.45）**：蓝图 P2 的 outliner system 契约按批量模式输出 `{"plans":[...]}`；解析器只采纳字段完整且章号在预期范围内的章卡，少给/坏 JSON 只补缺失章，批量 3 次仍缺时逐章单章兜底。批量 token 预算为 `2,400 + 1,200 × 缺失章数`。
+- **风格门控顺序（0.1.45）**：PG-14 的 blocking 风格偏差仍参与严格模式，但不再在 P4 前短路；P3/P5 的硬阻断只短路字数、排版、结构等非风格问题。P5 修订携带当前实测值与章卡边界，PG-05 覆盖判定与 R-P-05 一致（目标/阻力/转折任一可定位即覆盖）。
+- **阶段区分（0.1.45）**：自动修订正文调用使用 `purpose: 'revise'`，P5 门控写自己的 `pipelineStage`；P5 修订只评估 P5 + P4，不再重复评估 P3。轨迹台据此区分 P3 初稿与 P5 修订。
+- **生成快照（0.1.45）**：主进程保留 `chapterGenerationStates`（project + chapter 为键），提供只读 `chapter.generation` IPC；渲染层重新挂载时回读 attempts/progress/log/stopReason，自动修订面板不再因路由切换丢失。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。同正文重评/补评时，幂等分支仍更新 `chapter.title` / `chapter.score`，不新增 revision，也不换 `txid`。
 - 夜航单章在模型调用前检查 G-C 归档抽查与 G-B 蓝图确认；未确认时直接抛 `INK_GATE_BLOCKED`，不产生模型成本。
 - 任务书 digest：`sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`；提交时校验，不匹配 → `INK_BRIEF_STALE`。
@@ -1020,7 +1020,7 @@ type Scope =
 
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
-- **0.1.44 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
+- **0.1.45 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
 - **0.1.31 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。

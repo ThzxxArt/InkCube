@@ -438,3 +438,12 @@ pnpm check:providers
 - 模型越界评分（如 5 分维度写 7 分）改为夹取到合法区间，不再让整章 P4 失败。
 - 模型输出 `item.upsert state: missing` 时旧账本 P7 直接失败；现在支持 `missing`，并归一化 `lost/遗失/失踪/下落不明`。
 - 打包插件失败：`runner.js` 与 `out/main/chunks/**` 都必须解包；安装包冒烟强制 `active=10 / failed=0`。
+
+## 15. v0.1.45 字数区间合同回归（2026-12-11）
+
+真实 OpenCode Go `deepseek-v4.1-flash`、项目 2200–3200、`stream/on/low`：
+
+- 新章章卡落盘 `wordTarget: 2200–3200`、`wordTargetSource: project`；
+- 首轮 P3 2376 字、P4 110.5 分，P6 因 `SEM-02` 保留草稿；
+- 第二轮自动修订（P5）后 P4 111 分 / 2725 字 / 67 分钱归档，P4 styleReview `aligned`；
+- 证明 P5 修订同样使用项目字数合同与完整风格包，而不是沿用模型缩窄的章卡区间。

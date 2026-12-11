@@ -214,6 +214,33 @@ describe('角色上下文装配', () => {
     expect(request.prompt).toContain('最后一页写着他自己的名字')
   })
 
+  it('P5 修订和 P3 一样携带完整风格包，并追加当前实测', () => {
+    const request = buildRoleRequest(
+      'drafter',
+      roleInput({
+        currentText: '# 第3章 名字\n\n沈砚翻开账本。',
+        styleAudit: [
+          {
+            code: 'R-S-02',
+            label: '对话占比',
+            value: 0.12,
+            min: 0.18,
+            max: 0.28,
+            pass: false,
+          },
+        ],
+      }),
+      { revise: true, reservedOut: 4000 },
+    )
+    expect(request.system).toContain('风格目标（按风格包定性说明写作）')
+    expect(request.system).toContain('叙述声音')
+    expect(request.system).toContain('对白短、带试探和隐瞒')
+    expect(request.system).toContain('明确避免')
+    expect(request.prompt).toContain('### revision_instructions')
+    expect(request.prompt).toContain('### 当前文风实测')
+    expect(request.prompt).toContain('R-S-02 对话占比：当前 12%')
+  })
+
   it('评审官收到风格实测参考块，但明确不是门控结论', () => {
     const request = buildRoleRequest(
       'reviewer',

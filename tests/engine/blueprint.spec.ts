@@ -390,6 +390,26 @@ describe('P0–P2 blueprint pipeline', () => {
     }
   })
 
+  it('模型缩窄章卡字数区间时仍使用项目设置', async () => {
+    const { service, root, project } = setup()
+    try {
+      const narrow = {
+        plans: [{ ...plan(1), wordTarget: { min: 500, max: 1000 } }],
+      }
+      await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel({ plans: narrow }),
+        { chapterCount: 1 },
+      )
+      expect(service.readChapterPlan(root, 1)?.wordTarget).toEqual({ min: 10, max: 2000 })
+      expect(service.readChapterPlan(root, 1)?.wordTargetSource).toBe('project')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('缺省数组与偏好字段时仍走完整生成链', async () => {
     const { service, root, project } = setup()
     try {

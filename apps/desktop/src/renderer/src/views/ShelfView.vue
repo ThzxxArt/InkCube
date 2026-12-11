@@ -444,8 +444,14 @@ async function confirmImport(): Promise<void> {
       if (projectId) await window.ink.project.confirmStyle(projectId)
     }
     if (!projectId) throw new Error('请选择目标项目')
+    // 预览结果是 Vue reactive 数组，IPC 结构化克隆前必须转成纯对象。
     const imported = await window.ink.import.commit(projectId, {
-      chapters: preview.value.chapters,
+      chapters: preview.value.chapters.map((chapter) => ({
+        title: chapter.title,
+        content: chapter.content,
+        startLine: chapter.startLine,
+        chars: chapter.chars,
+      })),
       source: importForm.filePath,
     })
     await store.refresh()

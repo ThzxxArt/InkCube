@@ -9,6 +9,10 @@ const message = useMessage()
 const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const rows = ref<OutlineRow[]>([])
+const projectWordTarget = () => ({
+  min: projectStore.detail?.wordsMin ?? 2600,
+  max: projectStore.detail?.wordsMax ?? 3400,
+})
 const query = ref('')
 const show = ref(false)
 const saving = ref(false)
@@ -30,7 +34,7 @@ const form = reactive<ChapterPlanInput>({
   obstacle: '',
   hook: '',
   beats: [],
-  wordTarget: { min: 2600, max: 3400 },
+  wordTarget: projectWordTarget(),
 })
 
 function tagType(status: string): 'success' | 'warning' | 'info' | 'default' {
@@ -62,7 +66,8 @@ function emptyPlan(title: string): ChapterPlanInput {
     obstacle: '',
     hook: '',
     beats: Array.from({ length: 6 }, () => ({ goal: '', obstacle: '', turn: '' })),
-    wordTarget: { min: 2600, max: 3400 },
+    wordTarget: projectWordTarget(),
+    wordTargetSource: 'manual',
   }
 }
 
@@ -91,7 +96,10 @@ async function openEdit(row: OutlineRow): Promise<void> {
     obstacle: plan.obstacle ?? '',
     hook: plan.hook ?? '',
     beats: plan.beats.length ? plan.beats.map((beat) => ({ ...beat })) : emptyPlan(row.title).beats,
-    wordTarget: plan.wordTarget ?? { min: 2600, max: 3400 },
+    // 自动卡/旧卡没有 manual 标记时显示项目设置；只有作者显式设置过的
+    // 本章合同才显示并保留章卡自己的区间。
+    wordTarget: plan.wordTargetSource === 'manual' ? plan.wordTarget : projectWordTarget(),
+    wordTargetSource: plan.wordTargetSource === 'manual' ? 'manual' : 'project',
   })
   show.value = true
 }
@@ -110,10 +118,26 @@ async function save(): Promise<void> {
   if (!window.ink || !projectId.value) return
   saving.value = true
   try {
-    await window.ink.outline.savePlan(projectId.value, chapterNo.value, {
-      ...form,
-      wordTarget: form.wordTarget ?? { min: 2600, max: 3400 },
-    })
+    // Electron IPC 使用结构化克隆，不能直接传 Vue reactive Proxy。
+    // 显式构造纯对象，避免“An object could not be cloned”。
+    const payload: ChapterPlanInput = {
+      title: form.title,
+      pov: form.pov,
+      goal: form.goal,
+      obstacle: form.obstacle,
+      hook: form.hook,
+      beats: form.beats.map((beat) => ({
+        goal: beat.goal,
+        obstacle: beat.obstacle,
+        turn: beat.turn,
+      })),
+      wordTarget: form.wordTarget
+        ? { min: form.wordTarget.min, max: form.wordTarget.max }
+        : projectWordTarget(),
+      // 章卡表保存是作者显式操作：保存后本章区间作为 manual 合同。
+      wordTargetSource: 'manual',
+    }
+    await window.ink.outline.savePlan(projectId.value, chapterNo.value, payload)
     show.value = false
     await load()
     message.success(`第 ${chapterNo.value} 章章卡已保存`)
@@ -220,7 +244,10 @@ useDataRefresh(
               :min="1"
               @update:value="
                 (value) =>
-                  (form.wordTarget = { min: value ?? 2600, max: form.wordTarget?.max ?? 3400 })
+                  (form.wordTarget = {
+                    min: value ?? projectWordTarget().min,
+                    max: form.wordTarget?.max ?? projectWordTarget().max,
+                  })
               "
             />
             <n-input-number
@@ -228,7 +255,10 @@ useDataRefresh(
               :min="2"
               @update:value="
                 (value) =>
-                  (form.wordTarget = { min: form.wordTarget?.min ?? 2600, max: value ?? 3400 })
+                  (form.wordTarget = {
+                    min: form.wordTarget?.min ?? projectWordTarget().min,
+                    max: value ?? projectWordTarget().max,
+                  })
               "
             />
           </div>

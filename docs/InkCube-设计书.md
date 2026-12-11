@@ -169,7 +169,7 @@
 | 2 故事定位 | premise / 核心卖点 / 主线目标 / 对标作品 / 创作禁忌（均可跳过） | 提供 8 个"灵感骰子"；全部写入项目创作档案并参与蓝图生成 |
 | 3 文风层 | 8 个内置风格包 + `none`，**一次性选择**（弹确认框）；默认叙事视角 | 强提示：选错需重建项目；POV 写入蓝图与章卡偏好 |
 | 4 蓝图偏好 | 计划章卡数 / 预计卷数 / 节奏 / 给总编的补充说明 | 生成后停在 G-B；可逐条接受/改写/重生成（当前保留蓝图条目编辑，章卡会重生成） |
-| 5 预算与确认 | 每章字数区间、总章数、预算上限、**P4 评分门槛** | 预算默认 30 元/本；评分门槛默认 120、区间 90–140，创建项目时写入 `min_score`；确认后创建项目并生成蓝图 |
+| 5 预算与确认 | 每章字数区间、总章数、预算上限、**P4 评分门槛** | 预算默认 30 元/本；评分门槛默认 120、区间 90–140，创建项目时写入 `min_score`；确认后创建项目并生成蓝图。项目字数区间是自动章卡的合同，模型不得缩窄；只有作者在章卡表显式保存才可覆盖 |
 
 **反模式拦截**：第 3 步不提供"稍后再选"。风格包缺失会导致 P4 风格评审没有基准，因此必须显式选择 `none` 或具体包。第 5 步的评分门槛不是“参考值”，而是 P4/P8/P9 共用的真实门槛；向导、项目详情、质量台与夜航必须显示同一个数。
 
@@ -202,7 +202,7 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - 每次 AI 提交后，右侧抽屉自动滚到"阻断项"最少的卡；无阻断时显示"可归档"。
 - 任何阶段可按 `Ctrl+Z` 语义回退到"上一阶段"（非文本撤销），弹确认并写入 journal。
 
-**Headless 入口（0.1.44）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
+**Headless 入口（0.1.45）**：同一套 P0–P9 与门控可由 `inkcube generate` 在无 UI 下执行，用于 CI、批量脚本与真实模型回归；`inkcube init` 负责建项目与 G-A 确认。CLI 支持 DeepSeek / OpenAI / Anthropic / OpenCode，不另设简化门控，也不接受命令行明文 Key。
 
 ### 6.3 夜航（Night Run）
 
@@ -428,4 +428,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.44 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.45 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

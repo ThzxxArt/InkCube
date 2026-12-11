@@ -8,13 +8,29 @@ import {
 } from '@inkcube/domain'
 
 describe('word target', () => {
-  it('章卡 wordTarget 优先于项目缺省区间', () => {
+  it('只有作者显式设置的章卡 wordTarget 才优先于项目区间', () => {
     expect(
       resolveWordTarget(
-        { wordTarget: { min: 2600, max: 3000 } },
+        {
+          wordTarget: { min: 2600, max: 3000 },
+          wordTargetSource: 'manual',
+        },
         { wordsMin: 2600, wordsMax: 3400 },
       ),
     ).toEqual({ min: 2600, max: 3000 })
+    // 模型/蓝图生成或旧计划没有 manual 标记：项目设置始终是合同。
+    expect(
+      resolveWordTarget(
+        { wordTarget: { min: 2600, max: 3000 } },
+        { wordsMin: 2200, wordsMax: 3200 },
+      ),
+    ).toEqual({ min: 2200, max: 3200 })
+    expect(
+      resolveWordTarget(
+        { wordTarget: { min: 2600, max: 3000 }, wordTargetSource: 'project' },
+        { wordsMin: 2200, wordsMax: 3200 },
+      ),
+    ).toEqual({ min: 2200, max: 3200 })
     expect(resolveWordTarget(null, { wordsMin: 2600, wordsMax: 3400 })).toEqual({
       min: 2600,
       max: 3400,

@@ -815,7 +815,7 @@ describe('15 门控 × 4 夹具', () => {
         'PG-03',
         (c) => {
           c.project = undefined
-          c.plan = { wordTarget: { min: 9000, max: 10000 } }
+          c.plan = { wordTarget: { min: 9000, max: 10000 }, wordTargetSource: 'manual' }
         },
         true,
       ],
@@ -926,7 +926,11 @@ describe('15 门控 × 4 夹具', () => {
       context.project.wordsMin = 10
       context.project.wordsMax = 20000
     }
-    context.plan = { ...context.plan, wordTarget: { min: 9000, max: 9500 } }
+    context.plan = {
+      ...context.plan,
+      wordTarget: { min: 9000, max: 9500 },
+      wordTargetSource: 'manual',
+    }
     const blocking = evaluateGate('PG-03', context).filter((item) => item.severity === 'blocking')
     expect(blocking).toHaveLength(1)
     expect(blocking[0]?.message).toContain('门控允许')

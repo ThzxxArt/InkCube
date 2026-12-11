@@ -19,6 +19,8 @@ export interface WordTargetSettings {
 
 export interface WordTargetPlan {
   wordTarget?: { min?: number; max?: number } | null
+  /** manual 才是作者显式设置的本章合同；project/缺省跟随项目区间。 */
+  wordTargetSource?: 'project' | 'manual'
 }
 
 export interface WordCountInspection {
@@ -53,12 +55,15 @@ export function resolveWordTarget(
   plan: WordTargetPlan | null | undefined,
   settings: WordTargetSettings,
 ): WordTargetRange {
-  return (
-    validWordTarget(plan?.wordTarget) ?? {
-      min: Math.max(1, Math.floor(settings.wordsMin ?? 1)),
-      max: Math.max(2, Math.floor(settings.wordsMax ?? 2)),
-    }
-  )
+  const fromProject = {
+    min: Math.max(1, Math.floor(settings.wordsMin ?? 1)),
+    max: Math.max(2, Math.floor(settings.wordsMax ?? 2)),
+  }
+  // 模型/蓝图生成的章卡只带参考 target，必须跟随项目设置；否则模型把
+  // 2200–3200 缩成 2600–3000 后，稿件台和 PG-03 会一起漂移。
+  // 只有作者在章卡表显式保存的 wordTargetSource: manual 才作为本章合同。
+  if (plan?.wordTargetSource !== 'manual') return fromProject
+  return validWordTarget(plan.wordTarget) ?? fromProject
 }
 
 export function wordCountTolerance(max: number): number {

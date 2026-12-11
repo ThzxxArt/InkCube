@@ -926,6 +926,13 @@ export interface ChapterPlanInput {
   hook?: string
   beats: Array<{ goal: string; obstacle: string; turn: string }>
   wordTarget?: { min: number; max: number }
+  /**
+   * 章卡字数区间来源。
+   * - project：模型/蓝图自动生成，跟随项目设置；
+   * - manual：作者在章卡表显式修改，作为本章合同。
+   * 旧计划没有该字段时按 project 处理，避免模型缩窄区间后覆盖项目设置。
+   */
+  wordTargetSource?: 'project' | 'manual'
 }
 
 export interface BlueprintRequest {
