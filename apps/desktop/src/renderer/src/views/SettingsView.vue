@@ -131,14 +131,20 @@ async function loadProject(): Promise<void> {
   const id = projectId.value
   if (!window.ink || !id) return
   const token = ++projectLoadToken
-  const [detail, checkpoint] = await Promise.all([
-    window.ink.project.detail(id),
-    window.ink.checkpoint.settings(id),
-  ])
-  if (token !== projectLoadToken || projectId.value !== id) return
-  applyProjectDetail(detail)
-  checkpointEnabled.value = checkpoint.enabled
-  checkpointEvery.value = checkpoint.every
+  try {
+    const [detail, checkpoint] = await Promise.all([
+      window.ink.project.detail(id),
+      window.ink.checkpoint.settings(id),
+    ])
+    if (token !== projectLoadToken || projectId.value !== id) return
+    applyProjectDetail(detail)
+    checkpointEnabled.value = checkpoint.enabled
+    checkpointEvery.value = checkpoint.every
+  } catch (error) {
+    if (token === projectLoadToken && projectId.value === id) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  }
 }
 
 function applyProjectDetail(detail: ProjectDetail): void {

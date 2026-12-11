@@ -35,7 +35,16 @@ const base =
 rmSync(base, { recursive: true, force: true })
 mkdirSync(base, { recursive: true })
 const root = join(base, 'book')
-const tags = ['类维多利亚时代', '灵异', '克苏鲁元素', '收容物', '快节奏', '穿越', '金手指']
+const tags = [
+  '类维多利亚时代',
+  '灵异',
+  '克苏鲁元素',
+  '收容物',
+  '快节奏',
+  '穿越',
+  '金手指',
+  '规则怪谈',
+]
 const provider = createOpenCodeProvider({
   apiKey,
   baseUrl,

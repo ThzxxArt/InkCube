@@ -181,7 +181,8 @@ export const RULE_GUIDANCE: Record<string, RuleGuidance> = {
   },
   'R-C-02': {
     requirement: '已死亡、重伤或失能的人物不得无交代地常态行动；恢复必须有正文事件支撑。',
-    check: '账本 status + SEM-01/03 复核。',
+    check:
+      '账本 status + 名字后接主动作（说/走/推/看等）；遗体、遗物、追忆与死因叙述不单独判冲突，交由 SEM-01/03 复核。',
   },
   'R-C-03': {
     requirement:

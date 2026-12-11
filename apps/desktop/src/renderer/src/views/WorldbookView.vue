@@ -70,14 +70,23 @@ const ledgerTabs = [
   { id: 'taboo', label: '禁忌', count: () => ledger.value?.taboos.length ?? 0 },
 ] as const
 
+let loadToken = 0
 async function load(): Promise<void> {
-  if (window.ink && projectId.value) {
+  if (!window.ink || !projectId.value) return
+  const token = ++loadToken
+  const targetProject = projectId.value
+  try {
     const [nextEntities, nextLedger] = await Promise.all([
-      window.ink.worldbook.entities(projectId.value),
-      window.ink.worldbook.ledger(projectId.value),
+      window.ink.worldbook.entities(targetProject),
+      window.ink.worldbook.ledger(targetProject),
     ])
+    if (token !== loadToken || projectId.value !== targetProject) return
     entities.value = nextEntities
     ledger.value = nextLedger
+  } catch (error) {
+    if (token === loadToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 

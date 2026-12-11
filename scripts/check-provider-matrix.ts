@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * 真实 Provider 场景矩阵：OpenAI Chat / Responses / Anthropic Messages ×
- * 流式/非流式 × 思考关闭/开启（low/high/max）+ 384K 输出上限。
+ * 流式/非流式 × 思考关闭/开启（low/high/max）+ 模型输出上限探测
+ * （OpenCode Go 128K / DeepSeek 384K）。
  *
  * 仅显式提供真实 Key 时运行；默认不进入 CI。输出不包含密钥与请求正文。
  */
@@ -50,7 +51,9 @@ if (!apiKey) {
 
 const matrixProvider =
   process.env['INKCUBE_MATRIX_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
-const model = process.env['INKCUBE_MATRIX_MODEL']?.trim() || 'deepseek-flash'
+const model =
+  process.env['INKCUBE_MATRIX_MODEL']?.trim() ||
+  (matrixProvider === 'opencode' ? 'deepseek-v4.1-flash' : 'deepseek-flash')
 const baseUrl =
   process.env['INKCUBE_MATRIX_BASE']?.trim() ||
   (matrixProvider === 'opencode'
@@ -61,7 +64,9 @@ const anthropicBase =
   (matrixProvider === 'opencode'
     ? 'https://opencode.ai/inference/go/anthropic/v1'
     : 'https://api.deepseek.com/anthropic')
-const maxTokensProbe = Number(process.env['INKCUBE_MATRIX_MAX_TOKENS'] ?? 393_216)
+const maxTokensProbe = Number(
+  process.env['INKCUBE_MATRIX_MAX_TOKENS'] ?? (matrixProvider === 'opencode' ? 128_000 : 393_216),
+)
 const sessionId = process.env['INKCUBE_MATRIX_SESSION']?.trim()
 const jsonOutput = process.argv.includes('--json')
 

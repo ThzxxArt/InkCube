@@ -102,6 +102,19 @@ describe('ledger manual correction', () => {
       })
       expect(service.ledgerOverview(root).timeline[0]?.summary).toBe('沈砚藏起账本')
 
+      // 带 id 的纠错必须命中真实行；否则 UPDATE 0 行后仍会写审计并返回成功。
+      const auditBefore = readFileSync(join(root, 'state', 'ledger-audit.jsonl'), 'utf8')
+      expect(() =>
+        service.saveLedgerEntry(root, {
+          table: 'timeline',
+          id: 'missing-row',
+          data: { chapterNo: 2, storyTime: '清晨', summary: '不应写入', cast: [] },
+        }),
+      ).toThrow(/账本条目不存在/)
+      expect(service.ledgerOverview(root).timeline).toHaveLength(1)
+      expect(service.ledgerOverview(root).timeline[0]?.summary).toBe('沈砚藏起账本')
+      expect(readFileSync(join(root, 'state', 'ledger-audit.jsonl'), 'utf8')).toBe(auditBefore)
+
       service.saveLedgerEntry(root, {
         table: 'item',
         data: { name: '旧船票', owner: '沈砚', state: 'holding', chapterNo: 1 },

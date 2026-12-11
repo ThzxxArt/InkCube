@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.43] - 2026-12-11
+
+### Fixed
+
+- **命令面板旧结果覆盖新查询**：输入变化后旧检索晚到会把“新结果”覆盖成旧结果。现在检索带递增 token 与项目校验，清空/切项目会使在途请求失效。
+- **跨项目慢请求污染页面**：应用壳层、指挥台、章卡表、设定集、设置页在快速切书时，旧项目响应可能覆盖新项目成本、伏笔、实体、阶段、章卡或预算。现在统一校验项目与请求 token，旧响应丢弃。
+- **账本纠错命中 0 行仍提示成功**：带 `id` 的更新指向不存在条目时，SQLite `UPDATE` 不报错、审计照写、界面提示成功。现在先确认条目属于当前项目，不存在返回 `INK_PROJECT_NOT_FOUND`，且不写审计。
+- **OpenCode 矩阵默认输出上限错误**：`check:providers` 在 OpenCode 下仍默认探测 384K，超出 `deepseek-v4.1-flash` 的 128K 输出。现在按 provider 选择 128K/384K，并默认使用 `deepseek-v4.1-flash`。
+- **R-C-02 误杀遗体/遗物指涉**：旧实现只要正文出现已故角色名字就报“人物状态冲突”，真实 OpenCode Go 稿件因“老周的尸首”“看了看老周”被阻断，112 分无法归档。现在只匹配“名字 + 主动作”，静态指涉交给 P6 语义复核；同一稿件修复后 110.5 分归档。
+- **开书回归标签数不一致**：脚本实际只有 7 个标签，文档与发布说明写 8 个；补齐“规则怪谈”。
+- **配置示例版本过期**：移除 `0.1.29` / `0.1.34` 等写死版本，避免升级后继续误导。
+
+### Added
+
+- **页面级验收测试**：新增 `tests/e2e/acceptance.spec.ts`，覆盖书架、设置、章卡表、设定集、质量台、轨迹台、稿件台、夜航、插件市场、开书向导与跨项目竞态，共 14 个 Chromium 测试。
+- **账本纠错负例**：新增不存在 id 不写审计、不改变账本的回归断言。
+
+### Tests
+
+- 测试基线：**786 个 Vitest / 89 文件**；覆盖率语句 95.20% / 分支 89.25% / 函数 97.38% / 行 96.54%；Chromium E2E **85 个**（56 交互 + 14 验收 + 15 视觉基线）；真实 Electron **5 个 + 3 个真实模型 opt-in**。
+- 真实 OpenCode Go `deepseek-v4.1-flash`（1M 上下文 / 128K 输出）矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 128K 输出上限，**27/27 通过**。
+- 真实开书 P1→P2：134 秒、3 张章卡、37 个实体、8 个标签、严格模式通过。
+- 真实 P0–P9：low/high/max、流式/非流式、思考开/关、严格模式阻断、自动修订与 SIGINT 中断续跑；`flow-max` 124.5 分 / 1948 字 / 56 分钱归档，`flow-nonstream` 115.5 分 / 1454 字 / 10 分钱归档，`flow-interrupt` 120 分 / 1306 字 / 12 分钱归档。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引。
+- 插件 API、规则包、`.inkproject` 格式不变；无新增 IPC 或权限。
+- 账本更新不存在的 id 现在显式失败；正常新建/更新不变。
+
 ## [0.1.42] - 2026-12-10
 
 ### Added
@@ -1235,7 +1265,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.42...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.43...HEAD
+[0.1.43]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.43
 [0.1.42]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.42
 [0.1.41]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.41
 [0.1.40]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.40

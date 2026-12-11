@@ -370,19 +370,28 @@ function applyContributionTokens(list: readonly PluginUiContribution[]): void {
   for (const key of nextKeys) appliedTokenKeys.add(key)
 }
 
+let shellToken = 0
 async function loadShell(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  const targetProject = projectId.value
   const chapter = dockChapter.value
+  const token = ++shellToken
   try {
     const [nextCost, nextForeshadows, nextInvolved, rows, status, issues] = await Promise.all([
-      window.ink.cost.summary(projectId.value),
-      window.ink.worldbook.foreshadows(projectId.value),
-      window.ink.worldbook.involved(projectId.value, chapter),
-      window.ink.quality.list(projectId.value),
-      window.ink.pipeline.status(projectId.value, chapter),
-      window.ink.chapter.issues(projectId.value, chapter),
+      window.ink.cost.summary(targetProject),
+      window.ink.worldbook.foreshadows(targetProject),
+      window.ink.worldbook.involved(targetProject, chapter),
+      window.ink.quality.list(targetProject),
+      window.ink.pipeline.status(targetProject, chapter),
+      window.ink.chapter.issues(targetProject, chapter),
       pluginStore.refresh(),
     ])
+    // 切项目/切章后，旧项目的慢请求不能把成本、伏笔、实体与阶段写回新页面。
+    if (token !== shellToken || projectId.value !== targetProject) return
+    if (dockChapter.value !== chapter) {
+      scheduleShellRefresh()
+      return
+    }
     cost.value = nextCost
     foreshadows.value = nextForeshadows
     involved.value = nextInvolved

@@ -1,5 +1,5 @@
 # 用户覆盖层（示例）
-# 由 packages/kernel/src/config.ts 解析；桌面 0.1.29 启动尚未加载。
+# 由 packages/kernel/src/config.ts 解析；桌面启动尚未加载。
 # 实际位置：<userData>/config/inkcube.patch.yml
 # 规则：按 id 覆盖整行 config，替换而非深合并；保存前显示新旧差异。
 - id: gatepack-webnovel

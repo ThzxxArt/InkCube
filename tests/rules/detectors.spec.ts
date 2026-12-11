@@ -127,6 +127,16 @@ describe('67 条机检码逐码夹具', () => {
       expect(codes(text, context).has(code), code).toBe(true)
   })
 
+  it('R-C-02 只把已故角色的主动作视为状态冲突', () => {
+    const context: DetectionContext = {
+      ledger: { entities: [{ name: '老周', status: 'dead' }] },
+    }
+    expect(codes(`${title}门板上盖着粗麻布，底下是老周的尸首。`, context).has('R-C-02')).toBe(false)
+    expect(codes(`${title}陆昭看了看老周留下的账本。`, context).has('R-C-02')).toBe(false)
+    expect(codes(`${title}老周推门进来。`, context).has('R-C-02')).toBe(true)
+    expect(codes(`${title}老周说：“账不对。”`, context).has('R-C-02')).toBe(true)
+  })
+
   it('R-C 连续性组 12 条', () => {
     const entities = [
       { name: '沈砚', aliases: ['阿砚'], status: 'dead', locked: { eye: '左眼有疤' } },

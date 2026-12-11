@@ -631,6 +631,22 @@ function lockedConflict(field: string, canonical: string, paragraph: string): bo
   return paragraph.includes(`不是${canonical}`) || paragraph.includes(`并非${canonical}`)
 }
 
+/**
+ * 已死亡/退场角色被当成活人“行动”时才算状态冲突。
+ *
+ * 旧实现只要正文出现名字就报 R-C-02，导致“老周的尸首”“看了看老周”
+ * “老周的遗物”这类正常追忆/验尸段落被误杀。这里只匹配“名字 + 主动作”
+ * 的紧凑结构；死因、遗体、遗物等静态指涉交给 P6 语义校验判断。
+ */
+function deadNameActivelyMentioned(name: string, paragraphList: string[]): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const active = new RegExp(
+    `${escaped}(?:说|道|问|答|喊|叫|骂|笑|哭|走|跑|站|坐|躺|起身|起来|点头|摇头|伸手|皱眉|叹|喝|吃|睡|醒|看|望|推|拉|拿|握|转|回|来|去|出现|进来|出去|冲|退|跪|爬|抱|打|踢|追|逃|想|要|必须|决定|选择|开口|低声|沉声|冷笑)`,
+    'u',
+  )
+  return paragraphList.some((paragraph) => active.test(paragraph))
+}
+
 function detectContinuity(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const entities = context.ledger?.entities ?? []
@@ -639,7 +655,7 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     if (
       entity.status &&
       ['dead', 'retired', 'gone'].includes(entity.status) &&
-      text.includes(entity.name)
+      deadNameActivelyMentioned(entity.name, paragraphList)
     ) {
       out.push(finding('R-C-02', `人物状态冲突：${entity.name}`))
     }

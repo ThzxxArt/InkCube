@@ -39,9 +39,18 @@ function tagType(status: string): 'success' | 'warning' | 'info' | 'default' {
   return 'default'
 }
 
+let loadToken = 0
 async function load(): Promise<void> {
-  if (window.ink && projectId.value) {
-    rows.value = await window.ink.outline.list(projectId.value)
+  if (!window.ink || !projectId.value) return
+  const token = ++loadToken
+  const targetProject = projectId.value
+  try {
+    const next = await window.ink.outline.list(targetProject)
+    if (token === loadToken && projectId.value === targetProject) rows.value = next
+  } catch (error) {
+    if (token === loadToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 

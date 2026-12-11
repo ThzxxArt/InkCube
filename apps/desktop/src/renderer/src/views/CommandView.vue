@@ -150,17 +150,28 @@ function openChapter(chapterNo: number): void {
   void router.push(`/p/${projectId.value}/manuscript/${chapterNo}`)
 }
 
+let loadToken = 0
 async function loadData(): Promise<void> {
   if (!window.ink || !projectId.value) return
-  const [nextForeshadows, gate, rows] = await Promise.all([
-    window.ink.worldbook.foreshadows(projectId.value),
-    window.ink.blueprint.gate(projectId.value),
-    window.ink.quality.list(projectId.value),
-  ])
-  foreshadows.value = nextForeshadows
-  blueprintGate.value = gate
-  qualityRows.value = rows
-  await store.loadDetail()
+  const token = ++loadToken
+  const targetProject = projectId.value
+  try {
+    const [nextForeshadows, gate, rows] = await Promise.all([
+      window.ink.worldbook.foreshadows(targetProject),
+      window.ink.blueprint.gate(targetProject),
+      window.ink.quality.list(targetProject),
+    ])
+    // 快速切换项目时，旧项目的慢请求不能覆盖新项目看板。
+    if (token !== loadToken || projectId.value !== targetProject) return
+    foreshadows.value = nextForeshadows
+    blueprintGate.value = gate
+    qualityRows.value = rows
+    await store.loadDetail(targetProject)
+  } catch (error) {
+    if (token === loadToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  }
 }
 
 async function acceptBlueprint(): Promise<void> {

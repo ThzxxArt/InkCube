@@ -514,6 +514,30 @@ export const test = base.extend({
           events,
         }
       }
+      const appSettingsState = {
+        theme: 'dark',
+        fontScale: 100,
+        reducedMotion: false,
+        language: 'zh-CN',
+        autoSave: true,
+        pluginRegistryUrl: 'github-topic:inkcube-plugin',
+        autoCheckUpdates: true,
+        devMode: false,
+        backupRetention: 5,
+        chapterBudgetCents: 1500,
+        dayBudgetCents: 8000,
+        nightBudgetCents: 800,
+        budgetAction: 'pause',
+        backupDirectory: '',
+        logLevel: 'warn',
+        autoReviseRounds: 2,
+        unattendedMode: false,
+      }
+      const calls: Array<{ method: string; args: unknown[] }> = []
+      ;(window as unknown as { __calls?: typeof calls }).__calls = calls
+      const record = (method: string, ...args: unknown[]): void => {
+        calls.push({ method, args })
+      }
       ;(globalThis as unknown as { ink: unknown }).ink = {
         app: {
           info: async () => ({
@@ -522,6 +546,8 @@ export const test = base.extend({
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',
+            migrationVersion: 2,
+            logLevel: appSettingsState.logLevel,
           }),
           checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.30' }),
           openReleasePage: async () => undefined,
@@ -589,6 +615,7 @@ export const test = base.extend({
             }
           },
           update: async (id: string, settings: Record<string, unknown>) => {
+            record('project.update', id, settings)
             const selected = projectOf(id)
             return {
               ...selected,
@@ -603,8 +630,14 @@ export const test = base.extend({
               ...settings,
             }
           },
-          delete: async () => ({ movedTo: '/tmp/inkcube-demo/backups/deleted-demo' }),
-          copy: async () => ({ ...project, id: 'demo-copy', title: '雾港档案·副本' }),
+          delete: async (input: Record<string, unknown>) => {
+            record('project.delete', input)
+            return { movedTo: '/tmp/inkcube-demo/backups/deleted-demo' }
+          },
+          copy: async (input: Record<string, unknown>) => {
+            record('project.copy', input)
+            return { ...project, id: 'demo-copy', title: '雾港档案·副本' }
+          },
           createSample: async () => project,
           confirmStyle: async (id: string) => ({
             stylePack: projectOf(id).stylePack,
@@ -1005,7 +1038,9 @@ export const test = base.extend({
             })),
             wordTarget: { min: 2600, max: 3400 },
           }),
-          savePlan: async () => undefined,
+          savePlan: async (projectId: string, no: number, plan: Record<string, unknown>) => {
+            record('outline.savePlan', projectId, no, plan)
+          },
         },
         worldbook: {
           entities: async () => [
@@ -1050,10 +1085,10 @@ export const test = base.extend({
               status: 'active',
             },
           ],
-          save: async (_projectId: string, entity: { id?: string }) => ({
-            ...entity,
-            id: entity.id ?? 'new',
-          }),
+          save: async (_projectId: string, entity: { id?: string }) => {
+            record('worldbook.save', _projectId, entity)
+            return { ...entity, id: entity.id ?? 'new' }
+          },
           saveForeshadow: async (
             _projectId: string,
             input: {
@@ -1065,17 +1100,23 @@ export const test = base.extend({
               paidChapter?: number | null
               weight?: number
             },
-          ) => ({
-            id: `fs-${input.code}`,
-            code: input.code,
-            title: input.title ?? input.code,
-            state: input.state,
-            plantedChapter: input.plantedChapter ?? 1,
-            plannedPayoff: input.plannedPayoff ?? null,
-            paidChapter: input.paidChapter ?? null,
-            weight: input.weight ?? 1,
-          }),
-          saveLedger: async () => ({}),
+          ) => {
+            record('worldbook.saveForeshadow', _projectId, input)
+            return {
+              id: `fs-${input.code}`,
+              code: input.code,
+              title: input.title ?? input.code,
+              state: input.state,
+              plantedChapter: input.plantedChapter ?? 1,
+              plannedPayoff: input.plannedPayoff ?? null,
+              paidChapter: input.paidChapter ?? null,
+              weight: input.weight ?? 1,
+            }
+          },
+          saveLedger: async (_projectId: string, input: Record<string, unknown>) => {
+            record('worldbook.saveLedger', _projectId, input)
+            return {}
+          },
           reconcile: async (_projectId: string, chapter: number) => [
             {
               chapterNo: chapter,
@@ -1150,6 +1191,7 @@ export const test = base.extend({
             ],
             timeline: [
               {
+                id: 'tl-1',
                 chapterNo: 1,
                 storyTime: '雾港夜-01',
                 summary: '沈砚拿到账本',
@@ -1157,9 +1199,19 @@ export const test = base.extend({
                 cast: ['沈砚', '阿棠'],
               },
             ],
-            factions: [{ a: '沈砚', b: '老刁', relation: '敌对', since: 1, evidence: '码头对峙' }],
+            factions: [
+              {
+                id: 'fc-1',
+                a: '沈砚',
+                b: '老刁',
+                relation: '敌对',
+                since: 1,
+                evidence: '码头对峙',
+              },
+            ],
             powers: [
               {
+                id: 'pw-1',
                 owner: '沈砚',
                 name: '心眼',
                 level: '一阶',
@@ -1170,6 +1222,7 @@ export const test = base.extend({
             ],
             items: [
               {
+                id: 'it-1',
                 name: '账本',
                 owner: '沈砚',
                 state: 'holding',
@@ -1179,6 +1232,7 @@ export const test = base.extend({
             ],
             addresses: [
               {
+                id: 'ad-1',
                 from: '阿棠',
                 to: '沈砚',
                 term: '砚哥',
@@ -1186,17 +1240,25 @@ export const test = base.extend({
                 evidence: '雾里相认',
               },
             ],
-            taboos: [{ scope: 'world', rule: '雾中不得点燃明火', penalty: '触发巡夜人追捕' }],
+            taboos: [
+              { id: 'tb-1', scope: 'world', rule: '雾中不得点燃明火', penalty: '触发巡夜人追捕' },
+            ],
           }),
         },
         trace: {
           runs: async () => traceRuns,
           events: async (_projectId: string, runId: string) => traceEvents[runId] ?? [],
           detail: async (_projectId: string, runId: string) => traceDetail(runId),
-          replay: async () => 'run-replay',
-          fork: async () => 'run-fork',
+          replay: async (...args: unknown[]) => {
+            record('trace.replay', ...args)
+            return 'run-replay'
+          },
+          fork: async (...args: unknown[]) => {
+            record('trace.fork', ...args)
+            return 'run-fork'
+          },
           report: async () => '# Run 报告\n',
-          verify: async () => ({ trace: true, sequence: true }),
+          verify: async () => ({ trace: true, sequence: true, transaction: true }),
         },
         plugins: {
           list: async () => plugins,
@@ -1208,7 +1270,10 @@ export const test = base.extend({
           },
           install: async () => plugins,
           market: async () => market,
-          installMarket: async () => plugins,
+          installMarket: async (id: string) => {
+            record('plugins.installMarket', id)
+            return plugins
+          },
           uninstall: async (id: string) => plugins.filter((plugin) => plugin.id !== id),
           reload: async (id: string) => {
             const plugin = plugins.find((entry) => entry.id === id)
@@ -1473,26 +1538,12 @@ export const test = base.extend({
           }),
         },
         settings: {
-          get: async () => ({
-            theme: 'dark',
-            fontScale: 100,
-            reducedMotion: false,
-            language: 'zh-CN',
-            autoSave: true,
-            pluginRegistryUrl: 'github-topic:inkcube-plugin',
-            autoCheckUpdates: true,
-            devMode: false,
-            backupRetention: 5,
-            chapterBudgetCents: 1500,
-            dayBudgetCents: 8000,
-            nightBudgetCents: 800,
-            budgetAction: 'pause',
-            backupDirectory: '',
-            logLevel: 'warn',
-            autoReviseRounds: 2,
-            unattendedMode: false,
-          }),
-          save: async (settings: Record<string, unknown>) => settings,
+          get: async () => ({ ...appSettingsState }),
+          save: async (settings: typeof appSettingsState) => {
+            Object.assign(appSettingsState, settings)
+            record('settings.save', settings)
+            return { ...appSettingsState }
+          },
         },
         nightRun: {
           start: async () => ({
@@ -1674,10 +1725,26 @@ export const test = base.extend({
           }),
         },
         data: {
-          backup: async () => '/tmp/inkcube-demo/backups/inkcube.db',
+          backup: async (projectId: string) => {
+            record('data.backup', projectId)
+            return '/tmp/inkcube-demo/backups/inkcube.db'
+          },
+          maintain: async (projectId: string) => {
+            record('data.maintain', projectId)
+            return {
+              integrity: 'ok',
+              foreignKeys: 'ok',
+              tables: 26,
+              sizeBytes: 4096,
+              durationMs: 12,
+            }
+          },
           exportAll: async () => '/tmp/inkcube-data.zip',
           openDirectory: async () => undefined,
-          diagnostic: async () => '/tmp/inkcube-diagnostic.zip',
+          diagnostic: async (projectId?: string) => {
+            record('data.diagnostic', projectId)
+            return '/tmp/inkcube-diagnostic.zip'
+          },
         },
         search: {
           query: async () => [

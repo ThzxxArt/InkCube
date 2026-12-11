@@ -18,6 +18,7 @@ const loading = ref(false)
 const inputRef = ref<InputInst | null>(null)
 const projectId = computed(() => projectStore.activeProject?.id)
 let timer: ReturnType<typeof setTimeout> | undefined
+let searchToken = 0
 
 interface PaletteCommand {
   key: string
@@ -143,13 +144,17 @@ const entityResults = computed(() => {
     .slice(0, 8)
 })
 
+let jumpToken = 0
 async function loadJumpTargets(): Promise<void> {
-  if (!window.ink || !projectId.value) return
+  const targetProject = projectId.value
+  if (!window.ink || !targetProject) return
+  const token = ++jumpToken
   try {
     const [nextChapters, nextEntities] = await Promise.all([
-      window.ink.outline.list(projectId.value),
-      window.ink.worldbook.entities(projectId.value),
+      window.ink.outline.list(targetProject),
+      window.ink.worldbook.entities(targetProject),
     ])
+    if (token !== jumpToken || projectId.value !== targetProject) return
     chapters.value = nextChapters.map((chapter) => ({
       chapterNo: chapter.chapterNo,
       title: chapter.title,
@@ -161,8 +166,10 @@ async function loadJumpTargets(): Promise<void> {
       kind: entity.kind,
     }))
   } catch {
-    chapters.value = []
-    entities.value = []
+    if (token === jumpToken) {
+      chapters.value = []
+      entities.value = []
+    }
   }
 }
 
@@ -182,6 +189,8 @@ watch(query, (value) => {
   if (timer) clearTimeout(timer)
   const trimmed = value.trim()
   if (!trimmed || !projectId.value) {
+    // 清空/切项目后，正在飞的旧检索必须失效，不能把旧结果写回空面板。
+    searchToken += 1
     hits.value = []
     loading.value = false
     return
@@ -191,16 +200,20 @@ watch(query, (value) => {
 })
 
 async function search(value: string): Promise<void> {
-  if (!window.ink || !projectId.value) {
+  const targetProject = projectId.value
+  if (!window.ink || !targetProject) {
     loading.value = false
     return
   }
+  const token = ++searchToken
   try {
-    hits.value = await window.ink.search.query(projectId.value, value, 20)
+    const next = await window.ink.search.query(targetProject, value, 20)
+    if (token !== searchToken || projectId.value !== targetProject) return
+    hits.value = next
   } catch {
-    hits.value = []
+    if (token === searchToken) hits.value = []
   } finally {
-    loading.value = false
+    if (token === searchToken) loading.value = false
   }
 }
 

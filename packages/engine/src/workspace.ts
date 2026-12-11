@@ -36,6 +36,7 @@ import type {
   GateReport,
   LedgerConflict,
   LedgerEntryInput,
+  LedgerTable,
   OutlineRow,
   PipelineStage,
   ProjectCopyInput,
@@ -3020,6 +3021,24 @@ export class WorkspaceService {
     }
     const id = input.id ?? randomUUID()
     const chapterNo = number('chapterNo', 1)
+    if (input.id) {
+      const tableName: Record<LedgerTable, string> = {
+        timeline: 'ledger_timeline',
+        faction: 'ledger_faction',
+        power: 'ledger_power',
+        item: 'ledger_item',
+        address: 'ledger_address',
+        taboo: 'ledger_taboo',
+      }
+      const existing = db
+        .prepare(`SELECT 1 FROM "${tableName[input.table]}" WHERE project_id = ? AND id = ?`)
+        .get(handle.id, id)
+      // 带 id 的纠错必须是真实存在的行；否则 UPDATE 0 行后仍写审计并返回成功，
+      // 界面会以为已保存，实际账本没有任何变化。
+      if (!existing) {
+        throw new InkError('INK_PROJECT_NOT_FOUND', `账本条目不存在或已被删除：${id}`)
+      }
+    }
     db.transaction(() => {
       switch (input.table) {
         case 'timeline': {
