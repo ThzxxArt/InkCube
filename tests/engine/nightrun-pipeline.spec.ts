@@ -1021,6 +1021,82 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('8000 字以上长章最多做 5 轮长度修复，而不是固定 3 轮', async () => {
+    const { service, root, project } = setup()
+    try {
+      const settings = {
+        ...service.projectSettings(root),
+        wordsMin: 8000,
+        wordsMax: 9000,
+      }
+      const longPlan = { ...plan, wordTarget: { min: 8000, max: 9000 } }
+      const progress: string[] = []
+      let repairCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            repairCalls += 1
+            return {
+              text: `${DRAFT}\n\n${'补'.repeat(repairCalls * 200)}`,
+              costCents: 1,
+            }
+          }
+          return base.complete(request)
+        },
+      }
+      await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model,
+          plan: longPlan,
+          onProgress: (message) => progress.push(message),
+        },
+        settings,
+      )
+      expect(repairCalls).toBe(5)
+      expect(progress.some((message) => message.includes('字数/结构修复第 1/5 轮'))).toBe(true)
+      expect(progress.some((message) => message.includes('字数/结构修复第 5/5 轮'))).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('300–500 字微章的修复预算不再被 900 token 地板推高', async () => {
+    const { service, root, project } = setup()
+    try {
+      const settings = {
+        ...service.projectSettings(root),
+        wordsMin: 300,
+        wordsMax: 500,
+      }
+      const longPlan = { ...plan, wordTarget: { min: 300, max: 500 } }
+      let repairMaxTokens = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            repairMaxTokens = request.maxTokens
+            return { text: `${DRAFT}\n\n补齐一段动作与对话。`, costCents: 1 }
+          }
+          return base.complete(request)
+        },
+      }
+      await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model, plan: longPlan },
+        settings,
+      )
+      expect(repairMaxTokens).toBeGreaterThan(0)
+      expect(repairMaxTokens).toBeLessThanOrEqual(600)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('初稿超字数时先做一次长度修复，再进入 P4', async () => {
     const { service, root, project } = setup()
     try {

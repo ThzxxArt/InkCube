@@ -373,6 +373,11 @@ export function systemPromptFor(
         '## 风格目标（按风格包定性说明写作）',
         style,
         '- 写作时以定性说明为主、参考指标为辅；不得为了凑指标删改剧情、人物动机与章卡节拍。',
+        ...(input.styleTargets && Object.keys(input.styleTargets).length > 0
+          ? [
+              '- 段落呼吸按参考区间执行：常态段落保持 2–4 句，只有发现、威胁、摊牌等关键处才独立成段并使用短句；禁止全章一句一段，也不得为凑段长把不同场景硬并成一段。',
+            ]
+          : []),
         '',
         '## 质量目标（15 维评分口径）',
         dimensions,
@@ -382,6 +387,8 @@ export function systemPromptFor(
         `- 第一行必须是「# 第${input.chapterNo}章 标题」；标题使用章卡 title。正文中不得再出现其他 # 标题。`,
         `- 字数硬约束：${wordTarget.min}–${wordTarget.max} 字（按去空白字符计），建议写到 ${wordMidpoint} 字附近；低于下限或高于上限都会被 PG-03 阻断。`,
         '- 至少 2 个场景，场景之间只用单独一行「……」。',
+        '- 开篇前 300 字必须让读者知道主角本章想要什么（明确目标/欲望句），不能只写动作链。',
+        '- 落笔前先核对日期、时间、人数、编号与金额：绝对日期与「今天/明天/昨天」只能选一种参照，章内所有引用必须能互相对账；无法自洽的细节不要写。',
         '- 章末最后一段必须落实章卡 hook；不得总结收尾。',
         '- 修订模式下输出修订后的完整正文，不要只输出补丁；必须逐条解决用户消息中的 issues。',
       ].join('\n')
@@ -397,6 +404,8 @@ export function systemPromptFor(
         '- 任何 blocking 必须给出正文逐字引文；跨章冲突必须指出与前文章节或账本哪条事实冲突。',
         '- 不得把文风偏好升级为 blocking；只有事实矛盾、规则违背、读者无法理解或无法定位的硬伤才是 blocking。',
         '- 机检维度（R-W-08/10/13/14/15）以机检为准；模型不得用印象覆盖机检。',
+        '- R-P-05 的 blocking 阈值是节拍覆盖率 <80%；恰好 80% 不得标 blocking，最多给 advisory。',
+        '- R-P-08 只有在全章确实找不到主角目标/欲望句时才标 blocking；能从开篇动作明确推断目标时不要硬判。',
         '- R-P/R-L 是启发式叙事/语言机检；若你核对正文后确认是误报，必须写入 machineOverrides 并给出正文引文，不要再用同一 code 输出 blocking issue。',
         '- machineOverrides 只能覆盖 R-P-*/R-L-*；R-F（格式）、R-C（连续性）、R-X（合规）与 R-W（评分）不可覆盖。',
         '',
@@ -421,6 +430,7 @@ export function systemPromptFor(
         '- 字段缺失或类型不符时系统会要求一次结构修复；请直接输出完整对象，不要省略键。',
         '- proofs 恰好 3 条，quote 必须逐字出现在本章正文中且不少于 12 字。',
         '- issue 的 code 必须来自规则包；anchor.quote 必须逐字可定位。',
+        '- severity 必须与 message 结论一致：若 message 认为未达到 blocking 阈值或只是建议，severity 必须写 advisory；不得“口头说不阻断、字段仍写 blocking”。',
         '- styleReview 必填；verdict=deviates 时 issues 中至少有一条 R-S issue，且 anchor.quote 必须能定位。',
       ].join('\n')
     case 'continuity':

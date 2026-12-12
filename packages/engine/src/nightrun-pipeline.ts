@@ -376,7 +376,7 @@ export class NightChapterPipeline {
     // 之后的“压缩”修复反而没有可压缩空间。正文上限按目标字数的 0.9 倍 token 估算。
     const draftMaxTokens = Math.min(
       input.maxOutputTokens ?? 16_000,
-      Math.max(600, Math.ceil(wordTarget.max * 0.9)),
+      Math.max(160, Math.ceil(wordTarget.max * 0.9)),
     )
     const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
     const draftRequest = buildRoleRequest(
@@ -467,17 +467,21 @@ export class NightChapterPipeline {
     // 字数和结构（段落数/长段/转场）；否则 PG-03 会在 P4 前反复挡住同一篇稿子。
     if (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0) {
       const repairNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+      // 8000+ 字长章单次修复通常只能补 1–2k 字，固定 3 轮会在 6–7k 处停住。
+      // 给长章更多轮次，仍以“每轮必须更接近门控”为收敛条件。
+      const repairRounds = wordTarget.max >= 5000 ? 5 : 3
       for (
         let repairRound = 1;
-        repairRound <= 3 && (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0);
+        repairRound <= repairRounds &&
+        (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0);
         repairRound += 1
       ) {
         const currentWords = draftWords
         const currentStructure = draftStructure
         const overTarget = currentWords.chars > wordTarget.max
         const repairBudget = overTarget
-          ? Math.max(600, Math.ceil(wordTarget.max * 0.85))
-          : Math.max(900, Math.ceil(wordTarget.min * 1.2))
+          ? Math.max(160, Math.ceil(wordTarget.max * 0.85))
+          : Math.max(160, Math.ceil(wordTarget.max * 1.15))
         const repairMaxTokens = Math.min(input.maxOutputTokens ?? 16_000, repairBudget)
         const hints: string[] = []
         if (currentWords.gateState === 'over') {
@@ -542,7 +546,7 @@ export class NightChapterPipeline {
           { revise: true, contextTokens: input.contextTokens, reservedOut: repairMaxTokens },
         )
         progress(
-          `第 ${chapterNo} 章：字数/结构修复第 ${repairRound}/3 轮（当前 ${currentWords.chars} 字 / ${currentStructure.paragraphs} 段，目标 ${wordTarget.min}–${wordTarget.max}）`,
+          `第 ${chapterNo} 章：字数/结构修复第 ${repairRound}/${repairRounds} 轮（当前 ${currentWords.chars} 字 / ${currentStructure.paragraphs} 段，目标 ${wordTarget.min}–${wordTarget.max}）`,
         )
         try {
           const repairResponse = await model.complete({

@@ -111,9 +111,12 @@ export function visibleOutputBudget(input: ModelBudgetInput): number {
       break
   }
 
+  // 正文预算的下限必须跟目标字数走：固定 600 会让 300–500 字微章拿到
+  // 600 token 的可见预算，模型稳定超写到 600 字以上，P3 门控反复失败。
+  const draftFloor = Math.min(600, Math.max(120, Math.ceil(wordTarget * 0.9)))
   const dynamic = clamp(
     Math.ceil(visible),
-    input.purpose === 'draft' || input.purpose === 'revise' ? 600 : 1200,
+    input.purpose === 'draft' || input.purpose === 'revise' ? draftFloor : 1200,
     52_000,
   )
   // 调用方的 maxTokens 作为下限，避免旧调用点传了更大的值却被新公式压低。

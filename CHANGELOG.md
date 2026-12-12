@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.50] - 2026-12-12
+
+### Added
+
+- **真实模型 QA 矩阵**：新增 `pnpm check:qa`，覆盖 300–500、600–800、900–1200、1500–1800、2200–3200、3500–4000、4800–5200、8000–9000 字，流式/非流式、思考开/关、effort low/high/max、严格/非严格风格与两章连续生成；结果区分“归档 / 门控阻断 / 流水线故障”，阻断必须带可行动 blocker 或分数原因。
+- **开书回归可配置**：`check-onboarding` 新增 `INKCUBE_ONBOARDING_CHAPTERS`、`_VOLUMES`、`_WORDS_MIN`、`_WORDS_MAX`，可用同一脚本压测 10/50 张章卡与不同字数区间。
+
+### Fixed
+
+- **微章被 600 token 地板顶到超写**：`visibleOutputBudget` 的正文下限改为随目标字数缩放（`min(600, max(120, 0.9×max))`），300–500 字目标不再固定拿 600 token 可见预算；P3/P5 的 `draftMaxTokens` 与修复预算同步去掉 600/900 固定地板，下修目标时按目标上限 1.15 倍计算，微章不会因修复调用再次超写。
+- **5000 字以上长章修复轮次不足**：P3 字数/结构修复从固定 3 轮改为 `max >= 5000` 时最多 5 轮，仍要求每轮必须更接近门控才接受。
+- **严格/长章提示走偏**：执笔 system 增加“常态段落 2–4 句、禁止全章一句一段”“开篇 300 字内明确主角目标”“日期/时间/人数/编号/金额章内可对账”；评审 system 明确 R-P-05 恰好 80% 不得 blocking、R-P-08 不得从动作硬判，以及 severity 必须与 message 结论一致。
+- **夜航记录类型缺字段**：`NightRunChapterRecord` 补齐 `scorePassed` / `scoreAvailable` / `blockingCodes` / `attempts`，日报、QA 矩阵与 UI 不再依赖未声明运行时字段。
+
+### Tests
+
+- 新增微章预算、长章 5 轮修复、素材/角色提示边界与 QA 矩阵断言；Vitest **859 个 / 95 文件**。
+- 覆盖率：语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
+- 真实 OpenCode Go `deepseek-v4.1-flash` QA：
+  - 首轮 13 场景 **10 归档 / 3 门控阻断**；阻断分别为严格模式 R-S-08、R-C-06、两章连续第 2 章 R-C-06/R-C-07，均有可定位 issue，无静默失败。
+  - 修复后复跑：900–1200 `stream/on/low` **1180 字 / 120 分归档**；3500–4000 `non-stream/on/high` **3855 字 / 116.5 分归档**；900–1200 两章 **1150 字 / 123 分 + 1050 字 / 117 分归档**。
+  - 300–500 微章首轮 488 字 / 118 分被 R-P-05 阻断；修复预算下限后最终 **504 字 / 120 分归档**；8000–9000 长章 **7984 字**，被 R-W-14（段落数 165 > 80）正确阻断；严格风格 900–1200 首轮被 R-S-08/R-S-01 阻断，2 轮自动修订后 **1158 字 / 110 分归档**。
+  - 3500–4000 `non-stream/on/high` 自动修订 2 轮后 **3890 字 / 124 分归档**。
+  - 开书 10 张章卡（`stream/on/low`）与 50 张章卡（`non-stream/off/low`）均完成，素材事实 0 缺失；风格评审跑偏稿 5 条可定位 R-S、严格模式 3 条 blocking、贴合稿 0 条 R-S / 124.5 分 / aligned。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变。
+- 规则包保持 **1.0.4**；本版只调整提示词纪律、输出预算下限与修复轮次，不改变门控阈值、评分权重或规则码严重度。
+
 ## [0.1.49] - 2026-12-12
 
 ### Added
@@ -1425,7 +1455,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.49...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.50...HEAD
+[0.1.50]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.50
 [0.1.49]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.49
 [0.1.48]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.48
 [0.1.47]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.47

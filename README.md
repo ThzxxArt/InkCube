@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-856%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.49-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-859%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.26%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.50-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.49**：开书素材完整注入——第 4 步可一次上传或拖入多个大纲/设定文件（txt / md / json / yaml / docx），原文写入项目 `materials/` 并带 SHA256 manifest；P1 蓝图与 P2 章卡同时读取全文，超出模型上下文时在调用前报错而不是静默截断。素材按摘要去重、支持全量替换，`untrusted` 边界只隔离指令，不隔离作者事实。
+> **正式发行版 · v0.1.50**：真实模型全面 QA——新增可复跑的 300–9000 字矩阵，覆盖流式/非流式、思考开/关、effort low/high/max、严格风格与两章连续；修复 300–500 字微章被 600 token 地板顶到超写、5000 字以上长章修复轮次不足，以及执笔/评审提示中段落呼吸、目标句、日期对账与 R-P-05/R-P-08 边界。真实回归归档 300–500、900–1200、1500–1800、2200–3200、3500–4000、4800–5200 字；8000+ 长章被 R-W-14 明确阻断，无静默通过。
 
 ---
 
@@ -412,8 +412,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **856 个测试 / 95 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.22%** / 分支 **88.93%** / 函数 **97.38%** / 行 **96.49%** |
+| Vitest | **859 个测试 / 95 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -425,20 +425,23 @@ inkcube/
 ```bash
 OPENCODE_API_KEY=... INKCUBE_MATRIX_PROVIDER=opencode pnpm check:providers
 OPENCODE_API_KEY=... pnpm check:onboarding
+OPENCODE_API_KEY=... pnpm check:qa
 OPENCODE_API_KEY=... INKCUBE_STYLE_THINKING=on INKCUBE_STYLE_EFFORT=max pnpm check:style
 DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
   --config playwright.electron.config.ts tests/electron/real-deepseek.spec.ts
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
+# 可选：INKCUBE_QA_SCENARIOS=tiny-600-low-stream,standard-2200-low-stream 只跑指定 QA 场景
+# 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
 
-**v0.1.49 开书素材完整注入（2026-12-12）：**
+**v0.1.50 真实模型 QA 与边界修复（2026-12-12）：**
 
-- **多文件上传**：开书向导第 4 步支持一次选择或拖入 1–20 份完整大纲/设定文件，支持 txt / md / json / yaml / docx；docx 只读取正文，不执行宏或嵌入对象。
-- **完整进入 P1/P2**：素材原文以 `author_material_*` required 块同时进入蓝图 P1 与章卡 P2；`untrusted` 边界只限制其中的指令，人物、地点、规则与卷章结构仍作为作者事实来源。
-- **可核对落盘**：项目 `materials/manifest.json` 记录每份文件的名字、类型、字数、token 估算、SHA256 与存储路径；文件缺失、摘要不一致或路径越界都会阻断生成。
-- **预算前置**：按当前模型上下文与最大输出预留校验，放不下时在调用模型前返回 `INK_LLM_CONTEXT_OVERFLOW` 并指出素材字数；不会静默截断。
-- **重试一致**：向导保存使用全量替换，删除素材后重试不会残留旧设定；复制项目会一并复制 `materials/`。
+- **QA 矩阵**：新增 `pnpm check:qa`，覆盖 300–500 / 600–800 / 900–1200 / 1500–1800 / 2200–3200 / 3500–4000 / 4800–5200 / 8000–9000 字，以及流式/非流式、思考开/关、effort low/high/max、严格风格和两章连续。
+- **微章预算修复**：正文可见预算下限改为随目标字数缩放，300–500 字不再固定拿 600 token；最终 **504 字 / 120 分归档**（首轮 488 字曾因 R-P-05 被阻断）。
+- **长章修复轮次**：5000 字以上 P3 字数/结构修复最多 5 轮；8000+ 长章若段落数仍超 80，由 R-W-14 明确阻断。
+- **提示词纪律**：执笔增加段落呼吸、开篇目标句与日期/人数/编号对账；评审明确 R-P-05 恰好 80% 不得 blocking、R-P-08 不得从动作硬判、severity 必须与 message 一致。
+- **真实回归**：900–1200 `stream/on/low` 1180 字/120 分、3500–4000 非流式/on/high 3855 字/116.5 分、两章连续 1150+1050 字归档；严格风格 2 轮自动修订后 1158 字/110 分归档。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -474,7 +477,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.49** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.50** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

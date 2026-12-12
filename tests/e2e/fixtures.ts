@@ -554,7 +554,7 @@ export const test = base.extend({
         app: {
           info: async () => ({
             name: 'InkCube',
-            version: '0.1.49',
+            version: '0.1.50',
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',
@@ -562,7 +562,7 @@ export const test = base.extend({
             rulepackVersion,
             logLevel: appSettingsState.logLevel,
           }),
-          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.49' }),
+          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.50' }),
           openReleasePage: async () => undefined,
         },
         runtime: {

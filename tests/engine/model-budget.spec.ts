@@ -175,6 +175,32 @@ describe('动态模型输出预算', () => {
     expect(shortPlan.totalTokens).toBe(1200)
   })
 
+  it('300–500 字微章不再被 600 token 地板顶到超写', () => {
+    const micro = computeModelBudget({
+      purpose: 'draft',
+      wordTargetMax: 500,
+      requestedTokens: 450,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(micro.visibleTokens).toBe(525)
+    expect(micro.totalTokens).toBe(525)
+    const minMicro = visibleOutputBudget({
+      purpose: 'revise',
+      wordTargetMax: 300,
+      modelMaxOutput: MODEL_MAX,
+    })
+    expect(minMicro).toBe(315)
+    const normal = computeModelBudget({
+      purpose: 'draft',
+      wordTargetMax: 1000,
+      requestedTokens: 900,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(normal.visibleTokens).toBe(1050)
+  })
+
   it('调用方预算作为下限，Agent/模型上限只做天花板', () => {
     const requested = computeModelBudget({
       purpose: 'plan',

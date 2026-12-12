@@ -36,6 +36,14 @@ export interface NightRunChapterRecord {
   words: number
   rejected: number
   costCents: number
+  /** 分数是否达到门槛；false 时即使 gatePass 也可能被暂停。 */
+  scorePassed?: boolean
+  /** false 表示 P3/P5 前置门控阻断，本轮没有 P4 评分。 */
+  scoreAvailable?: boolean
+  /** 当前轮阻断码，用于日报与 QA 定位。 */
+  blockingCodes?: string[]
+  /** 本章实际尝试次数（含首次生成与自动修订）。 */
+  attempts?: number
   status: 'done' | 'skipped' | 'paused'
 }
 

@@ -53,8 +53,30 @@ const expectedMaterialFacts = (process.env['INKCUBE_ONBOARDING_EXPECT'] ?? '')
   .map((value) => value.trim())
   .filter(Boolean)
 const minScore = Number(process.env['INKCUBE_ONBOARDING_MIN_SCORE'] ?? 120)
+const chapterCards = Number(process.env['INKCUBE_ONBOARDING_CHAPTERS'] ?? 3)
+const volumeCount = Number(process.env['INKCUBE_ONBOARDING_VOLUMES'] ?? 6)
+const wordsMin = Number(process.env['INKCUBE_ONBOARDING_WORDS_MIN'] ?? 2200)
+const wordsMax = Number(process.env['INKCUBE_ONBOARDING_WORDS_MAX'] ?? 3200)
 if (!Number.isInteger(minScore) || minScore < 90 || minScore > 140) {
   process.stderr.write('INKCUBE_ONBOARDING_MIN_SCORE 必须在 [90,140]\n')
+  process.exit(1)
+}
+if (!Number.isInteger(chapterCards) || chapterCards < 1 || chapterCards > 50) {
+  process.stderr.write('INKCUBE_ONBOARDING_CHAPTERS 必须在 [1,50]\n')
+  process.exit(1)
+}
+if (!Number.isInteger(volumeCount) || volumeCount < 1 || volumeCount > 20) {
+  process.stderr.write('INKCUBE_ONBOARDING_VOLUMES 必须在 [1,20]\n')
+  process.exit(1)
+}
+if (
+  !Number.isInteger(wordsMin) ||
+  !Number.isInteger(wordsMax) ||
+  wordsMin < 1 ||
+  wordsMax > 60_000 ||
+  wordsMin >= wordsMax
+) {
+  process.stderr.write('INKCUBE_ONBOARDING_WORDS_MIN/MAX 必须是合法字数区间\n')
   process.exit(1)
 }
 const base =
@@ -99,8 +121,8 @@ try {
     platform: 'fanqie',
     stylePack: 'cold-suspense',
     totalChapters: 600,
-    wordsMin: 2200,
-    wordsMax: 3200,
+    wordsMin,
+    wordsMax,
     minScore,
     budgetCents: 10_000,
     rootPath: root,
@@ -174,8 +196,8 @@ try {
       },
     },
     {
-      chapterCount: 3,
-      volumeCount: 6,
+      chapterCount: chapterCards,
+      volumeCount,
       premise:
         '穿越成雾港最底层的夜巡人，他手里那本会自动收录怪物的《雾港档案》，是这座终年不散浓雾的城市里唯一能把“它们”关进纸页的东西。',
       sellingPoint: '金手指自带倒计时；一个怪谈一桩案；城市即谜题。',
@@ -201,6 +223,10 @@ try {
       {
         scenario: `${stream ? 'stream' : 'non-stream'}/${thinkingMode}/${effort}`,
         minScore: detail.minScore,
+        chapterCards,
+        volumeCount,
+        wordsMin,
+        wordsMax,
         elapsedSec: Math.round((Date.now() - started) / 1000),
         contextTokens,
         maxOutputTokens,
@@ -229,7 +255,7 @@ try {
       2,
     )}\n`,
   )
-  if (plans.length !== 3) process.exitCode = 1
+  if (plans.length !== chapterCards) process.exitCode = 1
   if (missingFacts.length > 0) process.exitCode = 1
 } finally {
   service.closeAll()
