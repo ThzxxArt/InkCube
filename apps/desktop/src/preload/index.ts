@@ -141,6 +141,13 @@ const api: InkBridge = {
     pickFile: (filters) => ipcRenderer.invoke(IPC_CHANNELS.fsPickFile, filters),
     reveal: (path) => ipcRenderer.invoke(IPC_CHANNELS.fsReveal, path),
   },
+  materials: {
+    inspect: (files) => ipcRenderer.invoke(IPC_CHANNELS.materialsInspect, files),
+    save: (projectId, files, replace) =>
+      ipcRenderer.invoke(IPC_CHANNELS.materialsSave, projectId, files, replace),
+    list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.materialsList, projectId),
+    discard: (tokens) => ipcRenderer.invoke(IPC_CHANNELS.materialsDiscard, tokens),
+  },
   import: {
     preview: (filePath, chapterRegex, includePreamble) =>
       ipcRenderer.invoke(IPC_CHANNELS.importPreview, filePath, chapterRegex, includePreamble),

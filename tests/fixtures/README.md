@@ -2,10 +2,11 @@
 
 ## 当前状态
 
-当前版本的 `tests/fixtures/` **只有本说明文件**；门控、导入、归档、bundle 等夹具都在对应 `tests/**/*.spec.ts` 中内联构造，不依赖本目录的静态文件。
+当前版本的 `tests/fixtures/` 只有本说明文件与 `materials/` 开书素材样本；门控、导入、归档、bundle 等夹具都在对应 `tests/**/*.spec.ts` 中内联构造，不依赖本目录的静态文件。
 
 | 夹具 | 实际位置 |
 | --- | --- |
+| 开书大纲/设定素材 | `tests/fixtures/materials/outline.md`、`world-setting.md` |
 | 15 门控 × 4 类（60 条） | `tests/gates/gates.spec.ts` 的 `fixtures` 数组 |
 | 归档崩溃/恢复分类 | `tests/engine/archive.spec.ts` |
 | bundle 大文件/流式/篡改 | `tests/engine/bundle.spec.ts` |

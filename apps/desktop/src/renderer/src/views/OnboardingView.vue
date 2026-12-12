@@ -2,8 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
-import type { Genre, Platform, StylePackId } from '@inkcube/contract'
-import type { ModelActivity } from '@inkcube/contract'
+import { MATERIAL_LIMITS } from '@inkcube/contract'
+import type {
+  Genre,
+  MaterialCandidate,
+  ModelActivity,
+  Platform,
+  ProjectMaterialKind,
+  StylePackId,
+} from '@inkcube/contract'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSyncStore } from '@/stores/sync'
@@ -48,6 +55,19 @@ const progress = ref('')
 const generated = ref(false)
 const createdProjectId = ref('')
 const modelActivity = ref<ModelActivity | null>(null)
+const materialInput = ref<HTMLInputElement | null>(null)
+const materials = ref<MaterialCandidate[]>([])
+const materialBusy = ref(false)
+const materialDragging = ref(false)
+const materialsSaved = ref(false)
+const hasSavedMaterials = ref(false)
+const materialKindOptions = [
+  { label: '大纲', value: 'outline' },
+  { label: '设定', value: 'setting' },
+  { label: '其他资料', value: 'other' },
+]
+const materialChars = computed(() => materials.value.reduce((sum, item) => sum + item.chars, 0))
+const materialTokens = computed(() => materials.value.reduce((sum, item) => sum + item.tokens, 0))
 const blueprintStages = computed(() =>
   expandStageStatuses(createdProjectId.value ? sync.progressFor(createdProjectId.value, 1) : null),
 )
@@ -250,6 +270,23 @@ async function finish(): Promise<void> {
       createdProjectId.value = id
     }
     if (window.ink) await window.ink.project.confirmStyle(id, strictStyle.value)
+    if (
+      !materialsSaved.value &&
+      (materials.value.length > 0 || hasSavedMaterials.value) &&
+      window.ink?.materials
+    ) {
+      progress.value =
+        materials.value.length > 0
+          ? `正在保存 ${materials.value.length} 份作者素材…`
+          : '正在移除已保存的作者素材…'
+      await window.ink.materials.save(
+        id,
+        materials.value.map((material) => ({ token: material.token, kind: material.kind })),
+        true,
+      )
+      materialsSaved.value = true
+      hasSavedMaterials.value = materials.value.length > 0
+    }
     progress.value = '项目已创建，正在生成蓝图与章卡…'
     if (window.ink) {
       const llm = await window.ink.llm.status()
@@ -272,7 +309,9 @@ async function finish(): Promise<void> {
           tags: cleanedTags.length ? cleanedTags : undefined,
         })
         generated.value = true
-        progress.value = `蓝图完成：${report.volumes} 卷 / ${report.chapters} 张章卡 / ${report.entities} 个实体`
+        progress.value = `蓝图完成：${report.volumes} 卷 / ${report.chapters} 张章卡 / ${report.entities} 个实体${
+          report.materials ? ` / 已注入 ${report.materials} 份素材` : ''
+        }`
         await projectStore.load()
         message.success('蓝图已生成，已停在 G-B 人工确认')
       } else {
@@ -297,6 +336,93 @@ async function pickDirectory(): Promise<void> {
   if (selected) rootPath.value = selected
 }
 
+function openMaterialPicker(): void {
+  if (creating.value || materialBusy.value) return
+  materialInput.value?.click()
+}
+
+async function ingestMaterialFiles(files: File[]): Promise<void> {
+  if (!files.length) return
+  if (!window.ink?.materials) {
+    error.value = '当前运行环境不支持素材上传'
+    return
+  }
+  materialBusy.value = true
+  error.value = null
+  try {
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+    if (totalBytes > MATERIAL_LIMITS.maxBatchBytes) {
+      error.value = `单次素材总大小超过 ${Math.round(
+        MATERIAL_LIMITS.maxBatchBytes / 1024 / 1024,
+      )} MB，请分批选择`
+      return
+    }
+    const inputs = await Promise.all(
+      files.map(async (file) => ({
+        name: file.name,
+        data: new Uint8Array(await file.arrayBuffer()),
+      })),
+    )
+    const candidates = await window.ink.materials.inspect(inputs)
+    const known = new Set(materials.value.map((item) => item.digest))
+    const added: MaterialCandidate[] = []
+    const duplicated: MaterialCandidate[] = []
+    for (const candidate of candidates) {
+      if (known.has(candidate.digest)) {
+        duplicated.push(candidate)
+        continue
+      }
+      known.add(candidate.digest)
+      added.push(candidate)
+    }
+    materials.value.push(...added)
+    if (duplicated.length && window.ink.materials) {
+      await window.ink.materials.discard(duplicated.map((item) => item.token))
+    }
+    if (added.length) {
+      materialsSaved.value = false
+      message.success(`已加入 ${added.length} 份素材，将完整注入蓝图与章卡生成`)
+    } else if (duplicated.length) {
+      message.info('相同内容的素材已在列表中')
+    }
+  } catch (cause) {
+    error.value = friendlyError(cause)
+  } finally {
+    materialBusy.value = false
+  }
+}
+
+function onMaterialInput(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  input.value = ''
+  void ingestMaterialFiles(files)
+}
+
+function onMaterialDrop(event: DragEvent): void {
+  materialDragging.value = false
+  const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : []
+  void ingestMaterialFiles(files)
+}
+
+async function removeMaterial(index: number): Promise<void> {
+  const [removed] = materials.value.splice(index, 1)
+  if (!removed) return
+  materialsSaved.value = false
+  await window.ink?.materials?.discard([removed.token])
+}
+
+function updateMaterialKind(index: number, kind: ProjectMaterialKind): void {
+  const material = materials.value[index]
+  if (!material) return
+  material.kind = kind
+  materialsSaved.value = false
+}
+
+function onMaterialKindChange(index: number, kind: ProjectMaterialKind): void {
+  updateMaterialKind(index, kind)
+}
+
 function prev(): void {
   if (step.value > 0) step.value -= 1
 }
@@ -317,6 +443,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribeActivity?.()
+  if (materials.value.length > 0) {
+    void window.ink?.materials?.discard(materials.value.map((material) => material.token))
+  }
 })
 </script>
 
@@ -515,6 +644,73 @@ onBeforeUnmount(() => {
                   :rows="3"
                   placeholder="例如：所有反转必须有前文物证；不要提前揭示账本作者。"
               /></label>
+              <div class="wizard-span-2 material-upload">
+                <div
+                  class="material-drop"
+                  :class="{ dragging: materialDragging, busy: materialBusy }"
+                  role="button"
+                  tabindex="0"
+                  @click="openMaterialPicker"
+                  @keydown.enter.prevent="openMaterialPicker"
+                  @keydown.space.prevent="openMaterialPicker"
+                  @dragover.prevent="materialDragging = true"
+                  @dragleave.prevent="materialDragging = false"
+                  @drop.prevent="onMaterialDrop"
+                >
+                  <input
+                    ref="materialInput"
+                    class="material-file-input"
+                    type="file"
+                    multiple
+                    accept=".txt,.md,.markdown,.json,.yaml,.yml,.docx"
+                    @click.stop
+                    @change="onMaterialInput"
+                  />
+                  <span class="material-drop-icon" aria-hidden="true">＋</span>
+                  <div>
+                    <strong>已有大纲 / 设定文件</strong>
+                    <p>
+                      可一次选择或拖入多个文件（txt / md / json / yaml /
+                      docx）。文件会被完整读取并注入 P1 蓝图与 P2
+                      章卡提示词，不再只靠模型猜你的设定。
+                    </p>
+                  </div>
+                  <span class="material-drop-action">{{
+                    materialBusy ? '解析中…' : '选择文件'
+                  }}</span>
+                </div>
+                <div v-if="materials.length" class="material-list">
+                  <div
+                    v-for="(material, index) in materials"
+                    :key="material.token"
+                    class="material-row"
+                  >
+                    <div class="material-main">
+                      <div class="material-title">
+                        <strong>{{ material.name }}</strong>
+                        <span class="ink-chip">{{ material.format }}</span>
+                      </div>
+                      <p>{{ material.preview || '（无预览）' }}</p>
+                    </div>
+                    <n-select
+                      :value="material.kind"
+                      size="small"
+                      :options="materialKindOptions"
+                      style="width: 104px"
+                      @update:value="(kind) => onMaterialKindChange(index, kind)"
+                    />
+                    <span class="material-meta"
+                      >{{ material.chars }} 字 · 约 {{ material.tokens }} tokens</span
+                    >
+                    <n-button size="tiny" quaternary @click="removeMaterial(index)">移除</n-button>
+                  </div>
+                  <div class="material-summary">
+                    共 {{ materials.length }} 份 · {{ materialChars }} 字 · 约
+                    {{ materialTokens }}
+                    tokens；生成前会按当前模型上下文校验，放不下会直接报错而不是静默截断。
+                  </div>
+                </div>
+              </div>
             </div>
             <p class="panel-note">
               蓝图生成后停在 G-B；可在指挥台就地编辑人物、规则、卷结构，再接受或保留修改重生成。
@@ -613,6 +809,9 @@ onBeforeUnmount(() => {
           <div class="wizard-preview-list">
             <span>视角 · {{ pov }}</span>
             <span>更新 · {{ updateCadence || '未定' }}</span>
+            <span v-if="materials.length"
+              >素材 · {{ materials.length }} 份 / {{ materialChars }} 字</span
+            >
             <span v-if="referenceWorks.length">对标 · {{ referenceWorks.join('、') }}</span>
             <span v-if="forbidden.length">禁忌 · {{ forbidden.join('、') }}</span>
           </div>

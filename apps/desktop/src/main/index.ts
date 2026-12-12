@@ -36,6 +36,7 @@ import {
   DEFAULT_PLUGIN_REGISTRY_SOURCE,
   IPC_CHANNELS,
   InkError,
+  MATERIAL_LIMITS,
   RULEPACK_VERSION,
   compareVersions,
   parsePluginRegistrySource,
@@ -85,6 +86,10 @@ import {
   type LlmStatus,
   type LlmTestResult,
   type LlmModelLimit,
+  type MaterialCandidate,
+  type MaterialFileInput,
+  type ProjectMaterialImportInput,
+  type ProjectMaterialImportResult,
   type MarketPlugin,
   type ModelCapability,
   type DataChangedEvent,
@@ -138,6 +143,7 @@ import {
   fetchGitHubTopicMarket,
   fetchMarketIndex,
   parseMarketIndex,
+  inspectMaterialFile,
   isRetryableEmptyOutput,
   planEmptyOutputRetry,
   readProjectExport,
@@ -193,12 +199,14 @@ import {
   pluginPermissionKeys,
 } from './plugin-permissions'
 import { validateIpcArgs } from './ipc-validation'
+import { MaterialDraftCache } from './material-cache'
 import { ProjectOperationLocks, allowsDraftSaveWhileActive } from './operation-locks'
 import type { ProjectOperationKind, ProjectOperationMeta } from './operation-locks'
 
 const { autoUpdater } = electronUpdater
 
 let workspace: WorkspaceService
+const materialDrafts = new MaterialDraftCache()
 let secrets: SecretService
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -381,6 +389,7 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.blueprintGenerate,
   IPC_CHANNELS.blueprintConfirm,
   IPC_CHANNELS.blueprintSave,
+  IPC_CHANNELS.materialsSave,
   IPC_CHANNELS.worldbookSave,
   IPC_CHANNELS.worldbookSaveForeshadow,
   IPC_CHANNELS.worldbookSaveLedger,
@@ -437,6 +446,7 @@ const PROJECT_SCOPED_MUTATIONS = new Set<string>([
   IPC_CHANNELS.blueprintGenerate,
   IPC_CHANNELS.blueprintConfirm,
   IPC_CHANNELS.blueprintSave,
+  IPC_CHANNELS.materialsSave,
   IPC_CHANNELS.worldbookSave,
   IPC_CHANNELS.worldbookSaveForeshadow,
   IPC_CHANNELS.worldbookSaveLedger,
@@ -520,6 +530,7 @@ function scopesForChannel(channel: string): DataScope[] {
     return ['pipeline', 'project', 'quality', 'chapter', 'outline', 'worldbook', 'cost', 'trace']
   }
   if (channel.startsWith('ink:checkpoint:')) return ['checkpoint', 'project']
+  if (channel.startsWith('ink:materials:')) return ['project', 'outline']
   if (channel.startsWith('ink:import:')) return ['project', 'outline']
   if (channel.startsWith('ink:plugins:')) return ['plugins']
   if (
@@ -3032,6 +3043,9 @@ async function runBlueprint(
     const project = requireProject(projectId)
     const settings = workspace.projectSettings(root)
     const meta = workspace.detail(root).meta
+    const llmSettings = loadLlmSettings(llmSettingsPath())
+    const blueprintModelId = request.drafterModel ?? llmSettings.models.drafter
+    const blueprintLimit = limitForAnyModel(blueprintModelId)
     const costSummary = workspace.costSummary(root)
     const dayRemaining = globalDayRemainingCents()
     const budgetLimit = Math.max(
@@ -3094,6 +3108,8 @@ async function runBlueprint(
       notes: request.notes ?? meta?.notes,
       tags: request.tags ?? meta?.tags,
       preserveEdits: request.preserveEdits,
+      contextTokens: blueprintLimit.context,
+      maxOutputTokens: blueprintLimit.maxOutput,
       onProgress: (message) => {
         sendToRenderer(IPC_CHANNELS.blueprintProgress, message)
         activity.stage(message)
@@ -5044,6 +5060,69 @@ function registerIpc(): void {
   )
   handle(IPC_CHANNELS.fsReveal, (_event, path: string) => {
     shell.showItemInFolder(resolve(path))
+  })
+  handle(
+    IPC_CHANNELS.materialsInspect,
+    async (_event, files: MaterialFileInput[]): Promise<MaterialCandidate[]> => {
+      if (!Array.isArray(files) || files.length === 0) return []
+      if (files.length > MATERIAL_LIMITS.maxFiles) {
+        throw new InkError(
+          'INK_PROJECT_INVALID_FIELD',
+          `单次最多选择 ${MATERIAL_LIMITS.maxFiles} 份素材`,
+        )
+      }
+      const batchBytes = files.reduce((sum, file) => sum + file.data.byteLength, 0)
+      if (batchBytes > MATERIAL_LIMITS.maxBatchBytes) {
+        throw new InkError(
+          'INK_PROJECT_INVALID_FIELD',
+          `单次素材总大小超过 ${Math.round(MATERIAL_LIMITS.maxBatchBytes / 1024 / 1024)} MB，请分批选择`,
+        )
+      }
+      // 先全部解析成功再写入缓存，避免第 N 个文件失败时前 N-1 个 token
+      // 留在缓存里，渲染进程却拿不到 token 无法 discard。
+      const drafts = await Promise.all(
+        files.map((file) => inspectMaterialFile(file.name, file.data)),
+      )
+      const candidates: MaterialCandidate[] = []
+      try {
+        for (const draft of drafts) candidates.push(materialDrafts.put(draft))
+      } catch (error) {
+        materialDrafts.discard(candidates.map((candidate) => candidate.token))
+        throw error
+      }
+      return candidates
+    },
+  )
+  handle(
+    IPC_CHANNELS.materialsSave,
+    (
+      _event,
+      projectId: string,
+      files: ProjectMaterialImportInput[],
+      replace?: boolean,
+    ): ProjectMaterialImportResult => {
+      const root = rootFor(projectId)
+      const drafts = materialDrafts.getMany(files)
+      const result = replace
+        ? workspace.replaceMaterials(root, drafts)
+        : workspace.saveMaterials(root, drafts)
+      appLog('info', 'materials.saved', {
+        projectId,
+        files: result.files.map((file) => ({
+          id: file.id,
+          kind: file.kind,
+          chars: file.chars,
+          digest: file.digest,
+        })),
+      })
+      return result
+    },
+  )
+  handle(IPC_CHANNELS.materialsList, (_event, projectId: string) =>
+    workspace.materials(rootFor(projectId)),
+  )
+  handle(IPC_CHANNELS.materialsDiscard, (_event, tokens: string[]): void => {
+    materialDrafts.discard(tokens)
   })
   handle(
     IPC_CHANNELS.importPreview,

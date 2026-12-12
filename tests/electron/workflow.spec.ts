@@ -93,6 +93,13 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     await page.getByRole('button', { name: '下一步' }).click()
     await page.locator('.switch-row .n-checkbox').click()
     await page.getByRole('button', { name: '下一步' }).click()
+    await page.locator('.material-file-input').setInputFiles({
+      name: '开书设定.md',
+      mimeType: 'text/markdown',
+      buffer: readFileSync(join(root, 'tests/fixtures/materials/world-setting.md')),
+    })
+    await expect(page.locator('.material-row')).toContainText('开书设定.md')
+    await expect(page.locator('.material-summary')).toContainText('共 1 份')
     await page.getByRole('button', { name: '下一步' }).click()
     await page.locator('.field', { hasText: '评分门槛' }).locator('input').fill('133')
     await page.getByRole('button', { name: '创建项目并生成蓝图' }).click()
@@ -115,6 +122,29 @@ test('真实 Electron：开书向导 → 编辑自动保存 → 全 IPC 工作�
     expect(projectDetail.minScore).toBe(133)
     await expect(page.locator('.page-header')).toContainText('指挥台')
     expect(existsSync(join(projectRoot, 'inkcube.db'))).toBe(true)
+
+    // 开书素材真实 IPC：解析 -> 保存到 materials/ -> 回读清单。
+    const materialResult = await page.evaluate(
+      async ({ id, text }) => {
+        const ink = (globalThis as unknown as { ink: InkBridge }).ink
+        const [candidate] = await ink.materials.inspect([
+          { name: '补充设定.md', data: new TextEncoder().encode(text) },
+        ])
+        if (!candidate) throw new Error('素材解析失败')
+        const saved = await ink.materials.save(id, [{ token: candidate.token, kind: 'setting' }])
+        const listed = await ink.materials.list(id)
+        return { candidate, saved, listed }
+      },
+      { id: projectId, text: '雾港硬规则：雾灯必须以鲸油为燃料。' },
+    )
+    expect(materialResult.candidate.chars).toBeGreaterThan(0)
+    expect(materialResult.saved.files[0]?.kind).toBe('setting')
+    expect(materialResult.listed.map((item) => item.name)).toEqual(
+      expect.arrayContaining(['开书设定.md', '补充设定.md']),
+    )
+    expect(
+      readdirSync(join(projectRoot, 'materials')).some((name) => name.startsWith('mat-')),
+    ).toBe(true)
 
     // 设置页真实表单保存 + 顶栏主题切换持久化。
     await page.goto(`${appUrl}#/settings`)

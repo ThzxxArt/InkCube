@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-12（0.1.48 锁文件复核） |
+| 版本核对日 | 2026-12-12（0.1.49 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.48 锁文件）
+## 2. 技术选型与版本矩阵（0.1.49 锁文件）
 
-> 下表只列 **0.1.48 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.49 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.48 实现）
+## 3. 进程与运行时拓扑（0.1.49 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -186,7 +186,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.48 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.49 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -279,7 +279,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.48 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
+> **0.1.49 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -321,7 +321,7 @@ trust:
   checksum: 'sha256:...'
 ```
 
-> 示例里的 `$project` 在 0.1.48 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
+> 示例里的 `$project` 在 0.1.49 桌面会解析到 `userData`，不是当前书目录；按书作用域尚未实现（`docs/deviations.md` #7）。
 
 ### 5.3 生命周期与故障策略
 
@@ -334,7 +334,7 @@ trust:
 | reload | 手动重载 / 开发模式文件监听 | 局部重载；连续 3 次失败降级为"禁用并告警" |
 | unload | 发送 `dispose`，逆序执行 disposer；runtime 超时/失败时按 `pluginId` 兜底清理注册表 | 超时 5s 强杀子进程并清理插件行与 UI 贡献点 |
 
-**当前监护边界**：0.1.48 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
+**当前监护边界**：0.1.49 没有心跳/内存/CPU watchdog，也不会自动重启崩溃插件。插件退出后标记 `failed`、立即回收贡献点并拒绝挂起调用；需要用户在插件台手动重载（ADR-0006）。
 
 ### 5.4 插件市场（Registry）
 
@@ -391,7 +391,7 @@ interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'
 
 **不变量**：未携带 `tools` 时 `reasoning_content` 只进轨迹、不回灌 messages；携带 `tools` 时必须完整回灌，否则 DeepSeek 会返回 400。每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
 
-**Transport 语义（0.1.48）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
+**Transport 语义（0.1.49）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
 
 ### 6.2 `ctx.tools` — 工具注册表
 
@@ -525,7 +525,7 @@ buildRoleRequest(role, input, options) => {
 - 修订（P5）必须携带当前章正文，不允许只带 issue 让模型凭空重写；
 - P4 评审在调用模型前先计算机检分，作为只读事实块交给评审官。
 
-### 6.7 Headless CLI（0.1.48）
+### 6.7 Headless CLI（0.1.49）
 
 `apps/cli` 复用与桌面相同的 `WorkspaceService`、`NightChapterPipeline`、门控、成本与轨迹，不另写一套“简化生成”逻辑：
 
@@ -679,7 +679,7 @@ loop:
 - **结构化输出修复（0.1.47）**：蓝图 P1/P2、单章 P2、P4、P6、P7、P8 的 JSON 解析失败时，统一由 `parseWithRepair()` 携带校验错误与上一次输出做一次定向修复；修复不改变门控、不补造证据，第二次仍失败立即阻断。P4 的 `machineOverrides` 必须同时带原因与正文引文，缺证据会触发修复而不是静默放行。
 - **规则包版本单一来源（0.1.47）**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 `1.0.4`；`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 的基础区间再按题材修正。`lintText` 与 `detectAll` 统一消费规则包 `codes/overrides` 的严重度覆盖。
 - **长推理与计费（0.1.47）**：非流式响应不再套用 SSE 的 2 分钟正文空闲超时，改用请求总超时；Anthropic 兼容流式响应在 `message_start` 返回全 0 usage 时，会从 `message_delta` 合并 `input_tokens`/缓存 token，避免成本与预算长期低估。
-- **版本元数据与请求默认值（0.1.48）**：`AppInfo` 由主进程返回 `RULEPACK_VERSION` 与 store 的 `SCHEMA_VERSION`，侧栏、设置页与诊断包不再写死规则包/schema 版本；请求默认超时、目录超时、重试次数与退避统一由 `@inkcube/contract` 常量提供，桌面设置、CLI、Provider 与文档共享同一组值。
+- **版本元数据与请求默认值（0.1.49）**：`AppInfo` 由主进程返回 `RULEPACK_VERSION` 与 store 的 `SCHEMA_VERSION`，侧栏、设置页与诊断包不再写死规则包/schema 版本；请求默认超时、目录超时、重试次数与退避统一由 `@inkcube/contract` 常量提供，桌面设置、CLI、Provider 与文档共享同一组值。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。同正文重评/补评时，幂等分支仍更新 `chapter.title` / `chapter.score`，不新增 revision，也不换 `txid`。
 - 夜航单章在模型调用前检查 G-C 归档抽查与 G-B 蓝图确认；未确认时直接抛 `INK_GATE_BLOCKED`，不产生模型成本。
 - 任务书 digest：`sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`；提交时校验，不匹配 → `INK_BRIEF_STALE`。
@@ -699,12 +699,14 @@ loop:
 
 | 层 | 载体 | 角色 | 写入者 |
 | --- | --- | --- | --- |
-| 真相层 | `chapters/chapter-NNN.md`、`outline/*.yaml` | 人类可读、可 git、可外部编辑 | `WorkspaceService` 写路径 / 归档事务 |
+| 真相层 | `chapters/chapter-NNN.md`、`outline/*.yaml`、`materials/manifest.json`（作者素材原文与摘要） | 人类可读、可 git、可外部编辑 | `WorkspaceService` 写路径 / 归档事务 |
 | 索引层 | SQLite（`inkcube.db`） | 查询、聚合、并发、UI 数据源 | `WorkspaceService` / store 迁移 |
 | 影子层 | `state/*.yaml` 镜像 | 便于外部工具与 diff 审阅 | 归档事务同步写出（非必需） |
 | 轨迹层 | `run_event`（append-only） | 审计、回放、成本 | trace 服务（仅 insert） |
 
 > 为什么不是"纯 YAML"（参考引擎做法）或"纯 DB"：纯 YAML 在 600 章时 `status` 需要扫描 1MB+ 文本（参考引擎自己披露过 p95 1.7s 的问题），纯 DB 则让作者失去可 git、可手改、可迁移的文本资产。**文件为真相 + DB 为索引**是长篇场景的最优折中。
+
+开书素材固定为 `materials/manifest.json` + `materials/mat-NNN-<stem>.txt`：manifest 使用 `inkcube/materials@1`，记录 `id/name/kind/format/chars/tokens/digest/importedAt/preview/file`；正文保存归一化纯文本（docx 解包后同样落文本，不保存二进制）。`loadProjectMaterials()` 会校验 manifest 路径必须位于 `materials/`、文件摘要与清单一致，并按实际文本重算 `chars/tokens`；任一不一致返回 `INK_SCHEMA_DIGEST_MISMATCH`/`INK_PATH_OUT_OF_SCOPE`，不会把可疑内容注入提示词。
 
 ### 9.2 核心表（节选 DDL，完整版见 `migrations/0001_init.sql` + `0002_project_meta.sql`）
 
@@ -968,7 +970,7 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 
 ```text
 app · runtime · model · sync · project · style · chapter · quality · outline
-blueprint · worldbook · trace · fs · import · export · cost · settings
+blueprint · worldbook · trace · fs · materials · import · export · cost · settings
 pipeline · run · events · plugins · nightRun · checkpoint · secrets · llm
 data · search
 ```
@@ -977,6 +979,7 @@ data · search
 - 参数在**主进程入口处**用 zod 校验（`INK_IPC_INVALID`），renderer 侧校验只用于体验优化。
 - preload 只暴露 `window.ink`，不暴露 `ipcRenderer` 本体；`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`。
 - IPC 通道集中在 `IPC_CHANNELS`；类型化事件包括 `ink:model:activity`、`ink:pipeline:progress`、`ink:data:changed`、`ink:runtime:*` 与章节/蓝图/夜航进度。
+- 开书素材（0.1.49）走 `materials.inspect` / `save` / `list` / `discard` 四个通道：渲染进程用 `<input type=file>` 或拖拽把 `Uint8Array` 交给主进程，主进程解析后只在内存缓存正文并返回 `token + 元数据`；项目创建后 `save` 才把归一化文本写入 `materials/`。`save(projectId, files, replace)` 的 `replace=true` 供开书向导全量替换，删除素材后重试不会残留旧文件。
 
 ### 11.2 UI 贡献点（渲染侧"一切皆插件"）
 
@@ -1025,7 +1028,7 @@ type Scope =
 
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
-- **0.1.48 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
+- **0.1.49 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
 - **0.1.31 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。

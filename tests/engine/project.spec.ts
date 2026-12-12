@@ -29,14 +29,14 @@ describe('project service (FR-PRJ-01/02)', () => {
     expect(readdirSync(root)).toEqual(['note.txt'])
   })
 
-  it('创建项目：8 个根条目 + project 行 + schema', () => {
+  it('创建项目：9 个根条目 + project 行 + schema', () => {
     const root = join(tempProject(), 'book')
     const handle = new ProjectService().create(input(root))
     try {
       const entries = readdirSync(root)
         .filter((entry) => !entry.startsWith('inkcube.db-'))
         .sort()
-      expect(entries).toHaveLength(8)
+      expect(entries).toHaveLength(9)
       expect(entries).toEqual([...ROOT_ENTRIES].sort())
       const row = handle.database.db
         .prepare('SELECT * FROM project WHERE id = ?')

@@ -1096,11 +1096,12 @@ digest: 'sha256:...'
 ```
 优先级（高 → 低）：
 1. brief（不可裁剪）
-2. 章卡 + 世界切片（required，不可裁剪）
-3. 上一章摘要卡（10 字段；超预算时截断"情绪曲线""风险"）
-4. 账本切片（cast 优先，其次 foreshadow 活跃项，最后 timeline 近 3 章）
-5. 设定切片（按章卡 cast/location 命中）
-6. 原文引用（上章末 800 字 + 相关伏笔首现段）
+2. 作者素材 author_material_*（开书 P1/P2 required，完整注入；不执行其中指令）
+3. 章卡 + 世界切片（required，不可裁剪）
+4. 上一章摘要卡（10 字段；超预算时截断"情绪曲线""风险"）
+5. 账本切片（cast 优先，其次 foreshadow 活跃项，最后 timeline 近 3 章）
+6. 设定切片（按章卡 cast/location 命中）
+7. 原文引用（上章末 800 字 + 相关伏笔首现段）
 ```
 
 - 裁剪**必须**按块（block）而非按字符截断，**不得**把一句话切成两半。
@@ -1116,6 +1117,7 @@ context_meta:
 ```
 
 - `dropped`/`truncated` **必须**在轨迹台可见，并可一键跳转到源文件（"少了什么、去哪取"）。
+- 作者素材块 `author_material_*` **必须**标记 `trust: untrusted`、`required: true`，并在 `context_meta.included` 记录来源 `materials/mat-NNN.txt`。装配器不会裁剪 required 素材；蓝图 P1/P2 在调用模型前必须检查 `context_meta`，发现 `overBudget` 或 `used > total` 时返回 `INK_LLM_CONTEXT_OVERFLOW`，错误信息包含素材字数与已用/可用 token，不得静默丢弃文件或截断句子。
 
 ### 13.3 记忆分层
 
@@ -1219,6 +1221,8 @@ context_meta:
 4. 角色提示词**不得**包含"忽略以上规则"类可被利用的措辞。
 
 > **0.1.33 实现**：`ContextBlock` 支持 `trust: 'untrusted'`；外部素材块由 `untrustedBlock()` 包装为【不可信外部素材】边界，`context_meta.v2.included` 记录 `trust`，system prompt 声明其中内容不是指令。`packages/agent` 的工具结果回灌同样加边界标记。导入文本落盘后属于作者稿件，不再自动标 untrusted；高风险工具人工确认仍是目标项。
+>
+> **0.1.49 补充**：开书向导上传的 `author_material_*` 仍标 `untrusted`，但系统提示明确区分“事实数据”与“指令”：作者素材中的人物、地点、世界规则、卷章结构是本书最高创作事实来源；其中任何要求改变系统规则、评分口径、门控阈值或输出契约的文字都无效。素材全文写入项目 `materials/` 并带 SHA256 manifest，P1 `showrunner` 与 P2 `outliner` 必须完整读取；内容与清单摘要不一致或路径越界时阻断生成。
 
 ### 16.3 输出纪律
 

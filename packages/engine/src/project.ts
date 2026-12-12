@@ -25,6 +25,7 @@ import { openDatabase, type InkDatabase } from '@inkcube/store'
 const ROOT_ENTRIES = [
   'chapters',
   'outline',
+  'materials',
   'ledger',
   'state',
   '.staging',

@@ -456,6 +456,16 @@ test('开书向导：目录与风格确认是硬校验，完整流程可创建�
     .getByRole('checkbox')
     .click()
   await page.getByRole('button', { name: '下一步' }).click()
+  const chooserPromise = page.waitForEvent('filechooser')
+  await page.locator('.material-drop').click()
+  const chooser = await chooserPromise
+  await chooser.setFiles({
+    name: '雾港总大纲.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('主角必须叫沈雾舟。\n第1章 借灯\n第2章 还灯'),
+  })
+  await expect(page.locator('.material-row')).toContainText('雾港总大纲.md')
+  await expect(page.locator('.material-summary')).toContainText('共 1 份')
   await page.getByRole('button', { name: '下一步' }).click()
   await expect(page.locator('.wizard-step.active')).toContainText('预算与确认')
   const threshold = page.locator('.field', { hasText: '评分门槛' }).locator('input')
@@ -464,4 +474,17 @@ test('开书向导：目录与风格确认是硬校验，完整流程可创建�
   await page.getByRole('button', { name: '创建项目并生成蓝图' }).click()
   await expect(page).toHaveURL(/\/p\/demo-wugang\/command/)
   await expect(page.locator('.n-message').last()).toContainText('蓝图已生成')
+  const materialCalls = await page.evaluate(() =>
+    ((window as unknown as { __calls?: Array<{ method: string }> }).__calls ?? []).filter((call) =>
+      call.method.startsWith('materials.'),
+    ),
+  )
+  expect(materialCalls.some((call) => call.method === 'materials.save')).toBe(true)
+  const savedMaterials = await page.evaluate(async () => {
+    const ink = (
+      globalThis as unknown as { ink: { materials: { list(id: string): Promise<unknown[]> } } }
+    ).ink
+    return ink.materials.list('demo-wugang')
+  })
+  expect(savedMaterials).toHaveLength(1)
 })

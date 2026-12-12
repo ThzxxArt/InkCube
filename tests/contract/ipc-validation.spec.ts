@@ -186,6 +186,27 @@ describe('IPC 参数校验', () => {
       ).toThrow(InkError)
     }
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, ['yes'])).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.materialsInspect, [
+        [{ name: '设定.md', data: new Uint8Array([1, 2, 3]) }],
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.materialsInspect, [[{ name: '设定.md', data: '文本' }]]),
+    ).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.materialsSave, [
+        projectId,
+        [{ token: 'token-1', kind: 'setting' }],
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.materialsSave, [
+        projectId,
+        [{ token: 'token-1', kind: 'unknown' }],
+      ]),
+    ).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.materialsDiscard, [['token-1']])).not.toThrow()
   })
 
   it('可选尾参缺失时按 undefined 处理', () => {

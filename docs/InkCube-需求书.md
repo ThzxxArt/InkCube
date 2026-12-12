@@ -123,7 +123,7 @@
 | 编号 | 需求 | 优先级 | 追溯 |
 | --- | --- | --- | --- |
 | FR-PRJ-01 | 用户**必须**能新建项目：指定书名、题材（12 类之一）、平台（fanqie/qidian/qimao/jinjiang/none）、目标章数、单章字数区间、预算、项目目录 | M | §9.2 `project` |
-| FR-PRJ-02 | 项目**必须**是"目录即项目"：`chapters/`、`outline/`、`ledger/`、`state/`、`.staging/`、`backups/`、`journal.jsonl`、`inkcube.db` 同处一根目录；`root_path` 唯一 | M | §9.1、§9.2 |
+| FR-PRJ-02 | 项目**必须**是"目录即项目"：`chapters/`、`outline/`、`materials/`、`ledger/`、`state/`、`.staging/`、`backups/`、`journal.jsonl`、`inkcube.db` 同处一根目录；`root_path` 唯一 | M | §9.1、§9.2 |
 | FR-PRJ-03 | 书架**必须**支持列出/排序（最近活动/质量/进度/创建时间）/筛选（题材、状态） | M | §7.1 设计书 |
 | FR-PRJ-04 | 删除项目**必须**二次确认（输入书名）并移入应用数据目录的回收区（`backups/deleted-<ts>-<id>/`），**不得**直接销毁 | M | §8.3 备份策略 |
 | FR-PRJ-05 | 用户**应当**能"复制项目"作为新书起点（复制 `outline/`、`plans/`、`ledger/` 与账本表，不复制 `chapters/`） | S | §9.1 |
@@ -132,7 +132,7 @@
 | FR-PRJ-08 | 多项目并行时写锁**必须**按项目隔离；同一项目内生成/阶段/夜航/蓝图互斥，不同项目可并行；每日预算按全部项目当日成本合计，后台运行状态在书架与切换器可见 | M | §6.3、ADR-0013 |
 | FR-PRJ-09 | 应用**必须**能查询主进程当前运行的项目任务；渲染进程重载或切换项目后恢复运行状态与中止入口；单章生成/阶段任务运行期间允许保存其他章节草稿，夜航/蓝图仍锁全书 | M | §6.3、ADR-0014 |
 
-**AC-PRJ-01**：Given 空书架，When 新建项目并填完 6 个字段，Then 根目录出现 8 个条目（含 `journal.jsonl`），`project` 表落 1 行，`schema_version=1`；重复同路径创建返回 `INK_PROJECT_EXISTS` 且不写入任何文件。
+**AC-PRJ-01**：Given 空书架，When 新建项目并填完 6 个字段，Then 根目录出现 9 个条目（含 `journal.jsonl` 与 `materials/`），`project` 表落 1 行，`schema_version=1`；重复同路径创建返回 `INK_PROJECT_EXISTS` 且不写入任何文件。
 **AC-PRJ-02**：Given 已有项目，When 另一实例同时打开同一 `root_path`，Then 第二实例进入只读模式并提示"项目已被占用"（`INK_LOCK_HELD`），**不得**双写。当前桌面实现改用 Electron 单实例锁聚焦已运行窗口，见 `docs/deviations.md` #1。
 **AC-PRJ-03**：Given 书架有 A/B 两本书且 A 正在生成，When 从 B 的顶栏切换器选择 A，Then URL、顶栏与页面数据都只属于 A；B 的未保存草稿先写回 B，B 的写操作不被 A 的运行锁阻塞。
 **AC-PRJ-04**：Given A 书正在生成，When 渲染进程重载，Then 顶栏、书架与项目切换器从主进程快照恢复 A 的运行任务并可中止；B 书保持空闲；取消后运行锁释放，草稿保存恢复。
@@ -145,10 +145,11 @@
 | FR-ONB-02 | 第 3 步**必须**写入 `style_pack`（含布尔 `strict`，`strict=true` 时 P4 已确认的 `R-S-*` 偏离由 PG-14 升 blocking），作为 P4 风格评审与 PG-14 的依据；未选不得进入下一步；确认后**必须**停在 **G-A** 一次性确认（可改可退，确认即锁定） | M | 规则书 §8、§4 PG-14 |
 | FR-ONB-03 | 向导**必须**产出蓝图（`outline/blueprint.yaml`：卷结构、主线、主要人物 ≤12、核心设定 ≤20、前 10 章章卡骨架） | M | §6.1 |
 | FR-ONB-04 | 蓝图生成后**必须**停在人工闸门 **G-B**：接受 / 就地改 / 重生成；`preserveEdits` 当前保留用户已改的蓝图条目，但同章章卡会被重新生成覆盖 | M | §6.4 |
-| FR-ONB-05 | 向导**应当**支持"从既有稿件导入开书"（见 FR-IO-01） | S | §6.1 |
+| FR-ONB-05 | 向导**应当**支持"从既有稿件导入开书"（见 FR-IO-01），并允许在第 4 步上传一个或多个完整大纲/设定文件（txt / md / json / yaml / docx）；素材原文**必须**完整进入蓝图 P1 与章卡 P2 提示词，落盘到项目 `materials/` 并带 manifest 摘要 | S | §6.1、架构书 §13.2 |
 | FR-ONB-06 | 第 1–2 步的创作档案**必须**写入项目 `meta_json` 并在项目详情回读；premise / 卖点 / 主线 / 对标 / 禁忌 / POV / 标签 / 补充说明**必须**作为蓝图生成输入 | M | §6.1、§9.2 架构书 |
 
 **AC-ONB-01**：Given 第 2 步已完成，When 用户在第 3 步点"下一步"而未选风格包，Then 下一步按钮禁用并显示理由文案，`style_pack` 不被写入默认值。
+**AC-ONB-02**：Given 用户在第 4 步上传 1–20 份大纲/设定文件，When 创建项目并生成蓝图，Then 文件原文写入项目 `materials/` 且 manifest 记录 `chars`/`tokens`/`digest`，P1 showrunner 与 P2 outliner 的 user 消息都包含每份素材全文；若素材超出当前模型上下文，必须在调用模型前返回 `INK_LLM_CONTEXT_OVERFLOW` 并指出素材字数，不得静默截断或丢弃文件。
 
 ### 3.3 流水线执行（PIPE）
 
@@ -409,7 +410,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.48 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.49 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。
@@ -478,6 +479,7 @@
 
 | FR | 架构模块/服务 | 关键测试 | 里程碑 |
 | --- | --- | --- | --- |
+| FR-ONB-03/05 | `BlueprintPipeline` + `materials/` manifest | `tests/engine/blueprint-materials.spec.ts`、`tests/engine/materials.spec.ts` | M2 |
 | FR-PIPE-04/05 | `WorkspaceService` + journal + `ctx.workspace` | `tests/engine/archive.spec.ts` | M1 |
 | FR-GATE-01..03 | `ctx.gates` + `ctx.rules` | `tests/gates/gates.spec.ts`（60 夹具 = 15 门控 × 4 类） | M1 |
 | FR-GATE-06/07 | `machine_score` + 评分器 | `tests/engine/scoring.spec.ts` | M1 |

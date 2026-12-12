@@ -306,6 +306,53 @@ describe('角色上下文装配', () => {
     expect(narrativeRulesForRole('drafter').length).toBeGreaterThanOrEqual(25)
   })
 
+  it('作者素材：蓝图/章卡/世界观角色看到全文，执笔与评审不重复注入', () => {
+    const materials = [
+      {
+        id: 'mat-001',
+        name: '总大纲.md',
+        kind: 'outline' as const,
+        format: 'markdown' as const,
+        chars: 20,
+        tokens: 20,
+        digest: 'sha256:outline',
+        importedAt: '2026-12-12T00:00:00.000Z',
+        preview: '主角沈雾舟',
+        content: '主角沈雾舟，提灯夜巡人。',
+      },
+      {
+        id: 'mat-002',
+        name: '世界设定.md',
+        kind: 'setting' as const,
+        format: 'markdown' as const,
+        chars: 20,
+        tokens: 20,
+        digest: 'sha256:setting',
+        importedAt: '2026-12-12T00:00:00.000Z',
+        preview: '鲸油',
+        content: '雾灯必须以鲸油为燃料。',
+      },
+    ]
+    const input = roleInput({ materials })
+    for (const role of ['showrunner', 'outliner', 'worldsmith'] as const) {
+      const request = buildRoleRequest(role, input, { reservedOut: 4000, contextTokens: 60_000 })
+      expect(request.system).toContain('作者素材使用纪律')
+      expect(request.prompt).toContain('### author_material_01')
+      expect(request.prompt).toContain('沈雾舟')
+      expect(request.prompt).toContain('鲸油')
+      const blocks = request.contextMeta.included.filter((item) =>
+        item.block.startsWith('author_material_'),
+      )
+      expect(blocks).toHaveLength(2)
+      expect(blocks.every((item) => item.trust === 'untrusted')).toBe(true)
+    }
+    for (const role of ['drafter', 'reviewer'] as const) {
+      const request = buildRoleRequest(role, input, { reservedOut: 4000, contextTokens: 60_000 })
+      expect(request.system).not.toContain('## 作者素材使用纪律')
+      expect(request.prompt).not.toContain('author_material_')
+    }
+  })
+
   it('上下文块按角色裁剪：评审官不需要修订指令，执笔不需要当前正文', () => {
     const reviewer = contextBlocksFor('reviewer', roleInput()).map((block) => block.id)
     const drafter = contextBlocksFor('drafter', roleInput()).map((block) => block.id)

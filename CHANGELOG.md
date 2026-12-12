@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.49] - 2026-12-12
+
+### Added
+
+- **开书素材上传**：开书向导第 4 步支持一次选择或拖入 1–20 份完整大纲/设定文件，支持 `.txt` / `.md` / `.markdown` / `.json` / `.yaml` / `.yml` / `.docx`；docx 只解析 `word/document.xml`，不执行宏或嵌入对象。
+- **素材完整进入 P1/P2**：`materials/` 落盘归一化全文，P1 `showrunner` 与 P2 `outliner` 都收到 `author_material_*` required 块；`materialGuidance` 明确作者事实是最高创作依据，`untrusted` 只隔离其中的指令。
+- **素材清单与完整性**：`materials/manifest.json` 记录名字、类型、格式、字数、token 估算、SHA256、导入时间与相对路径；读取时校验路径边界、文件存在与摘要，并按实际文本重算 `chars/tokens`。
+- **预算前置**：`BlueprintGenerateOptions` 增加 `contextTokens` / `maxOutputTokens`；装配后若 required 素材超预算，在调用模型前返回 `INK_LLM_CONTEXT_OVERFLOW`，错误包含素材字数与已用/可用 token。
+- **全量替换与复制**：`materials.save(..., replace=true)` 用于开书重试；删除素材后重试不会残留旧设定；复制项目会复制 `materials/`。
+
+### Fixed
+
+- **删除素材后仍被注入**：首次保存后移除文件再重试时，旧 `materials/` 会被全量替换，P1/P2 不再读取已删除的设定。
+- **manifest 路径越界**：素材清单中的 `file` 必须是 `materials/` 下的相对路径，拒绝绝对路径、盘符与 `..`；文件摘要不一致或缺失时阻断生成。
+- **上下文只报错不说明**：素材超预算时不再让网关返回模糊 400，而是在本地装配阶段给出可行动错误与字数明细。
+- **素材解析部分失败泄漏 token**：`materials.inspect` 先全部解析成功再写缓存，任一份失败会回滚本次已写入 token；缓存同时限制单批 20 份与 200 万字。
+
+### Tests
+
+- 新增素材解析、GB18030/UTF-16、DOCX、去重、全量替换、manifest 路径越界/损坏、文件缺失、上限、缓存 TTL、IPC 校验与 P1/P2 注入断言。
+- 新增 Electron 真实开书向导文件上传、`materials.inspect/save/list` IPC 与 `materials/` 落盘断言。
+- 真实 OpenCode Go `deepseek-v4.1-flash`：Provider 矩阵 **27/27**；开书素材回归 `stream/on/high`、`stream/on/max`、`stream/on/low`、`non-stream/off/low`、`non-stream/on/high` 均验证 P1/P2 注入与素材事实覆盖；P0–P9 `stream/on/low` **115 分 / 1315 字 / 41 分钱归档**；风格评审跑偏稿 4 条可定位 R-S、严格模式 2 条 blocking、贴合稿 0 条 R-S。
+- 测试基线：Vitest **856 个 / 95 文件**；覆盖率语句 **95.22%** / 分支 **88.93%** / 函数 **97.38%** / 行 **96.49%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变。
+- 规则包版本保持 **1.0.4**；本版不改变门控、评分、豁免或归档语义。
+- 旧项目没有 `materials/` 时按空素材处理；首次保存会懒创建目录。
+
 ## [0.1.48] - 2026-12-12
 
 ### Added
@@ -1395,7 +1425,8 @@
 - SQLite 驱动使用 `better-sqlite3@13.2.0`；Electron 运行时需先执行 `pnpm rebuild:electron` 重建原生 ABI（单测/CI 使用 Node ABI）。
 - `pnpm dev` 需要 Electron 二进制；CI 使用 `--ignore-scripts` 时只做类型检查与单测。
 
-[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.48...HEAD
+[Unreleased]: https://github.com/ThzxxArt/InkCube/compare/v0.1.49...HEAD
+[0.1.49]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.49
 [0.1.48]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.48
 [0.1.47]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.47
 [0.1.46]: https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.46

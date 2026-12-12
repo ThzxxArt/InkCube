@@ -301,6 +301,60 @@ export interface ProjectSettingsInput {
   totalChapters?: number
 }
 
+/** 开书素材类型：大纲、设定集或其他作者资料。 */
+export type ProjectMaterialKind = 'outline' | 'setting' | 'other'
+/** 归一化后的素材格式；原件不落盘，只保存可注入的纯文本。 */
+export type ProjectMaterialFormat = 'text' | 'markdown' | 'json' | 'yaml' | 'docx'
+
+/** 渲染进程读取用户选择的文件后交给主进程解析；data 只存在于内存。 */
+export interface MaterialFileInput {
+  name: string
+  data: Uint8Array
+}
+
+/** 主进程解析后的素材候选；token 用于稍后保存到新建项目。 */
+export interface MaterialCandidate {
+  token: string
+  name: string
+  kind: ProjectMaterialKind
+  format: ProjectMaterialFormat
+  bytes: number
+  chars: number
+  tokens: number
+  digest: string
+  preview: string
+}
+
+export interface ProjectMaterial {
+  id: string
+  name: string
+  kind: ProjectMaterialKind
+  format: ProjectMaterialFormat
+  chars: number
+  tokens: number
+  digest: string
+  importedAt: string
+  preview: string
+}
+
+export interface ProjectMaterialImportInput {
+  token: string
+  kind?: ProjectMaterialKind
+}
+
+export interface ProjectMaterialImportResult {
+  files: ProjectMaterial[]
+  totalChars: number
+  totalTokens: number
+}
+
+export const MATERIAL_LIMITS = {
+  maxFiles: 20,
+  maxFileBytes: 16 * 1024 * 1024,
+  maxBatchBytes: 64 * 1024 * 1024,
+  maxTotalChars: 2_000_000,
+} as const
+
 export interface ProjectCopyInput {
   projectId: string
   title: string
@@ -968,6 +1022,9 @@ export interface BlueprintReport {
   costCents: number
   blueprintPath: string
   logline: string
+  /** 本次蓝图生成注入的作者素材份数与总字数。 */
+  materials?: number
+  materialChars?: number
 }
 
 export interface BlueprintWorldRule {
@@ -1908,6 +1965,10 @@ export const IPC_CHANNELS = {
   fsPickDirectory: 'ink:fs:pick-directory',
   fsPickFile: 'ink:fs:pick-file',
   fsReveal: 'ink:fs:reveal',
+  materialsInspect: 'ink:materials:inspect',
+  materialsSave: 'ink:materials:save',
+  materialsList: 'ink:materials:list',
+  materialsDiscard: 'ink:materials:discard',
   importPreview: 'ink:import:preview',
   importCommit: 'ink:import:commit',
   exportProject: 'ink:export:project',
@@ -2109,6 +2170,17 @@ export interface InkBridge {
     pickDirectory(): Promise<string | null>
     pickFile(filters?: Array<{ name: string; extensions: string[] }>): Promise<string | null>
     reveal(path: string): Promise<void>
+  }
+  materials: {
+    /** 解析用户选择的文件；只在内存中保留完整文本，返回 token 供保存。 */
+    inspect(files: MaterialFileInput[]): Promise<MaterialCandidate[]>
+    save(
+      projectId: string,
+      files: ProjectMaterialImportInput[],
+      replace?: boolean,
+    ): Promise<ProjectMaterialImportResult>
+    list(projectId: string): Promise<ProjectMaterial[]>
+    discard(tokens: string[]): Promise<void>
   }
   import: {
     preview(

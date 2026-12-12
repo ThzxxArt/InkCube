@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { InkError } from '@inkcube/contract'
+import { InkError, MATERIAL_LIMITS } from '@inkcube/contract'
 import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
 import { parseModelJson } from './model-json.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import type { ContextMetaV2 } from './context.js'
+import type { MaterialSnapshot } from './materials.js'
 import type { ModelBudgetHint } from './model-budget.js'
 import { buildRoleRequest } from './role-context.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
@@ -43,6 +44,12 @@ export interface BlueprintGenerateOptions {
   notes?: string
   tags?: string[]
   preserveEdits?: boolean
+  /** 当前模型上下文预算；桌面端传入真实能力，测试可传小值验证溢出。 */
+  contextTokens?: number
+  /** 模型最大输出；用于在装配上下文时预留真实输出空间。 */
+  maxOutputTokens?: number
+  /** 作者上传的大纲/设定；缺省从项目 materials/ 读取。 */
+  materials?: MaterialSnapshot[]
   onProgress?: (message: string) => void
 }
 
@@ -101,6 +108,17 @@ export class BlueprintPipeline {
     const chapterCount = Math.max(1, Math.min(50, Math.round(options.chapterCount)))
     const progress = options.onProgress ?? (() => undefined)
     let costCents = 0
+    const materials = options.materials ?? this.workspace.materialSnapshots(root)
+    const materialChars = materials.reduce((sum, material) => sum + material.chars, 0)
+    if (materialChars > MATERIAL_LIMITS.maxTotalChars) {
+      throw new InkError(
+        'INK_LLM_CONTEXT_OVERFLOW',
+        `作者素材共 ${materialChars} 字，超过单次开书上限 ${MATERIAL_LIMITS.maxTotalChars} 字；请拆分文件或删减素材后重试`,
+      )
+    }
+    if (materials.length > 0) {
+      progress(`P1：读取 ${materials.length} 份作者素材（${materialChars} 字）`)
+    }
 
     progress('P1：生成全书蓝图')
     let previous: ReturnType<WorkspaceService['blueprintDetail']> = null
@@ -120,9 +138,14 @@ export class BlueprintPipeline {
         settings,
         previousBlueprint: previous,
         authorPreferences: blueprintPreferences(chapterCount, options),
+        ...(materials.length > 0 ? { materials } : {}),
       },
-      { reservedOut: 6000 },
+      {
+        reservedOut: blueprintReservedOut(options, 6000),
+        ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}),
+      },
     )
+    assertContextFits(blueprintRequest.contextMeta, 'P1 蓝图', materialChars)
     const blueprintCompletion: BlueprintModelRequest = {
       purpose: 'blueprint',
       system: blueprintRequest.system,
@@ -177,13 +200,16 @@ export class BlueprintPipeline {
             chapterNo: missing[0] ?? startNo,
             settings,
             blueprint,
+            ...(materials.length > 0 ? { materials } : {}),
             extraBlocks: [planBatchBlock(startNo, endNo, missing, settings)],
           },
           {
-            reservedOut: plansReservedTokens(missing.length),
+            reservedOut: blueprintReservedOut(options, plansReservedTokens(missing.length)),
             planBatch: { startNo, endNo, count: missing.length, missing },
+            ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}),
           },
         )
+        assertContextFits(plansRequest.contextMeta, `P2 章卡 ${startNo}–${endNo}`, materialChars)
         const plansCompletion: BlueprintModelRequest = {
           purpose: 'plans',
           system: plansRequest.system,
@@ -240,13 +266,16 @@ export class BlueprintPipeline {
               chapterNo: no,
               settings,
               blueprint,
+              ...(materials.length > 0 ? { materials } : {}),
               extraBlocks: [planBatchBlock(no, no, [no], settings)],
             },
             {
-              reservedOut: plansReservedTokens(1),
+              reservedOut: blueprintReservedOut(options, plansReservedTokens(1)),
               planBatch: { startNo: no, endNo: no, count: 1 },
+              ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}),
             },
           )
+          assertContextFits(request.contextMeta, `P2 第 ${no} 章章卡`, materialChars)
           const singleCompletion: BlueprintModelRequest = {
             purpose: 'plans',
             system: request.system,
@@ -355,8 +384,32 @@ export class BlueprintPipeline {
       costCents,
       blueprintPath,
       logline: blueprint.logline,
+      ...(materials.length > 0 ? { materials: materials.length, materialChars } : {}),
     }
   }
+}
+
+function blueprintReservedOut(options: BlueprintGenerateOptions, minimum: number): number {
+  if (!options.maxOutputTokens) return minimum
+  const context = options.contextTokens ?? 256_000
+  return Math.max(minimum, Math.min(options.maxOutputTokens, Math.max(0, context - 8000)))
+}
+
+/**
+ * 素材块是 required：预算不够时装配器仍会保留并在 context_meta 标记
+ * overBudget。这里在真正调用模型前失败，避免把超上下文请求发给网关。
+ */
+function assertContextFits(meta: ContextMetaV2, label: string, materialChars: number): void {
+  const overBudget = meta.included.find((item) => item.overBudget)
+  if (!overBudget && meta.budget.used <= meta.budget.total) return
+  const detail = overBudget ? `块 ${overBudget.block} 需要 ${overBudget.tokens} tokens` : ''
+  throw new InkError(
+    'INK_LLM_CONTEXT_OVERFLOW',
+    `${label} 上下文不足：已用 ${meta.budget.used} / ${meta.budget.total} tokens${
+      detail ? `（${detail}）` : ''
+    }；作者素材 ${materialChars} 字。请减少素材、拆分文件，或在设置页调大模型上下文上限后重试`,
+    { used: meta.budget.used, total: meta.budget.total, materialChars },
+  )
 }
 
 function blueprintPreferences(chapterCount: number, options: BlueprintGenerateOptions): string {

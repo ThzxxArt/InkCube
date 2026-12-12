@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { SCORE_DIMENSIONS } from '@inkcube/domain'
-import { WorkspaceService } from '@inkcube/engine'
+import { inspectMaterialFile, WorkspaceService } from '@inkcube/engine'
 import type { InkDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
@@ -60,7 +60,7 @@ function setup() {
 }
 
 describe('workspace real project chain', () => {
-  it('项目详情 / 设置更新 / 复制 / 删除回收', () => {
+  it('项目详情 / 设置更新 / 复制 / 删除回收', async () => {
     const { base, root, service } = setup()
     try {
       const project = service.create(createInput(root))
@@ -107,6 +107,11 @@ describe('workspace real project chain', () => {
         { op: 'entity.upsert', kind: '人物', name: '沈砚', aliases: ['阿砚'], summary: '主角' },
       ])
       service.saveBlueprint(root, { schema: 'inkcube/blueprint@1', logline: '雾港' })
+      const material = await inspectMaterialFile(
+        '世界设定.md',
+        new TextEncoder().encode('雾灯必须以鲸油为燃料。'),
+      )
+      service.saveMaterials(root, [material])
       const copyRoot = join(base, 'copy')
       const copied = service.copyProject({
         projectId: project.id,
@@ -121,6 +126,8 @@ describe('workspace real project chain', () => {
       expect(readFileSync(join(copyRoot, 'outline/blueprint.yaml'), 'utf8')).toContain('雾港')
       expect(service.outline(copyRoot)).toHaveLength(1)
       expect(readFileSync(join(copyRoot, 'plans/ch001.chapter.yaml'), 'utf8')).toContain('找到账本')
+      expect(service.materials(copyRoot).map((item) => item.name)).toEqual(['世界设定.md'])
+      expect(service.materialSnapshots(copyRoot)[0]?.content).toContain('鲸油')
       expect(service.entities(copyRoot).map((entity) => entity.name)).toContain('沈砚')
       expect(service.quality(copyRoot)).toHaveLength(1)
       expect(service.quality(copyRoot)[0]).toMatchObject({

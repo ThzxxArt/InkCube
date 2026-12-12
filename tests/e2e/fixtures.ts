@@ -545,6 +545,7 @@ export const test = base.extend({
         unattendedMode: false,
       }
       const calls: Array<{ method: string; args: unknown[] }> = []
+      const savedMaterials: Array<Record<string, unknown>> = []
       ;(window as unknown as { __calls?: typeof calls }).__calls = calls
       const record = (method: string, ...args: unknown[]): void => {
         calls.push({ method, args })
@@ -553,7 +554,7 @@ export const test = base.extend({
         app: {
           info: async () => ({
             name: 'InkCube',
-            version: '0.1.48',
+            version: '0.1.49',
             electron: '45.5.0',
             node: '24.9.0',
             platform: 'linux',
@@ -561,7 +562,7 @@ export const test = base.extend({
             rulepackVersion,
             logLevel: appSettingsState.logLevel,
           }),
-          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.48' }),
+          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.49' }),
           openReleasePage: async () => undefined,
         },
         runtime: {
@@ -1502,6 +1503,52 @@ export const test = base.extend({
           pickDirectory: async () => '/tmp/inkcube-demo',
           pickFile: async () => '/tmp/inkcube-demo/import.txt',
           reveal: async () => undefined,
+        },
+        materials: {
+          inspect: async (files: Array<{ name: string; data: Uint8Array }>) => {
+            record(
+              'materials.inspect',
+              files.map((file) => file.name),
+            )
+            return files.map((file) => {
+              const token = `material-${calls.length}-${file.name}`
+              const text = new TextDecoder().decode(file.data)
+              return {
+                token,
+                name: file.name,
+                kind: /设定|人物|世界/u.test(file.name) ? 'setting' : 'outline',
+                format: file.name.endsWith('.md') ? 'markdown' : 'text',
+                bytes: file.data.byteLength,
+                chars: [...text.replace(/\s/gu, '')].length,
+                tokens: [...text].length,
+                digest: `sha256:${token}`,
+                preview: text.slice(0, 80),
+              }
+            })
+          },
+          save: async (projectId: string, files: Array<{ token: string }>, replace?: boolean) => {
+            record('materials.save', projectId, files, replace)
+            const saved = files.map((file, index) => ({
+              id: `mat-${String(index + 1).padStart(3, '0')}`,
+              name: `素材-${index + 1}.md`,
+              kind: 'outline',
+              format: 'markdown',
+              chars: 100,
+              tokens: 100,
+              digest: file.token,
+              importedAt: now,
+              preview: '测试素材',
+            }))
+            if (replace) savedMaterials.splice(0)
+            savedMaterials.push(...saved)
+            return {
+              files: saved,
+              totalChars: savedMaterials.reduce((sum, item) => sum + Number(item.chars ?? 0), 0),
+              totalTokens: savedMaterials.reduce((sum, item) => sum + Number(item.tokens ?? 0), 0),
+            }
+          },
+          list: async () => savedMaterials,
+          discard: async () => undefined,
         },
         import: {
           preview: async () => ({

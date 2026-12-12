@@ -84,6 +84,20 @@ const nightRun = z.object({
   reviewerModel: optionalText,
 })
 
+const materialFile = z.object({
+  name: z.string().trim().min(1).max(260),
+  data: z.instanceof(Uint8Array),
+})
+const materialKind = z.enum(['outline', 'setting', 'other'])
+const materialImport = z
+  .array(
+    z.object({
+      token: z.string().min(1).max(200),
+      kind: materialKind.optional(),
+    }),
+  )
+  .max(20)
+
 const llmLimit = z.object({
   context: z.number().int().min(1).max(10_000_000),
   maxOutput: z.number().int().min(1).max(10_000_000),
@@ -637,6 +651,18 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         return
       case IPC_CHANNELS.fsReveal:
         exact(channel, args, [z.string().trim().min(1).max(4096)])
+        return
+      case IPC_CHANNELS.materialsInspect:
+        exact(channel, args, [z.array(materialFile).max(20)])
+        return
+      case IPC_CHANNELS.materialsSave:
+        exact(channel, args, [projectId, materialImport, z.boolean().optional()])
+        return
+      case IPC_CHANNELS.materialsList:
+        exact(channel, args, [projectId])
+        return
+      case IPC_CHANNELS.materialsDiscard:
+        exact(channel, args, [z.array(z.string().min(1).max(200)).max(20)])
         return
       case IPC_CHANNELS.importPreview:
         exact(channel, args, [

@@ -42,6 +42,8 @@ import type {
   ProjectCopyInput,
   ProjectDeleteInput,
   ProjectDetail,
+  ProjectMaterial,
+  ProjectMaterialImportResult,
   ProjectSettingsInput,
   ProjectSummary,
   RecoveryStatus,
@@ -87,6 +89,13 @@ import {
   type PluginGateDefinition,
 } from './gates.js'
 import type { RawChapter } from './import.js'
+import {
+  listProjectMaterials,
+  loadProjectMaterials,
+  saveMaterialDrafts,
+  type MaterialDraft,
+  type MaterialSnapshot,
+} from './materials.js'
 import type { NightRunReport } from './nightrun.js'
 import { parseSemanticPass } from './model-json.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
@@ -454,7 +463,7 @@ export class WorkspaceService {
     this.bindProject(handle.id, handle.rootPath)
     this.register(handle.rootPath)
     this.confirmStyle(handle.rootPath)
-    for (const directory of ['outline', 'plans', 'ledger']) {
+    for (const directory of ['outline', 'plans', 'ledger', 'materials']) {
       const from = join(sourceRoot, directory)
       if (existsSync(from)) cpSync(from, join(handle.rootPath, directory), { recursive: true })
     }
@@ -4365,6 +4374,36 @@ export class WorkspaceService {
     if (hasBlocking) {
       throw new InkError('INK_GATE_BLOCKED', 'P6 机检仍有 blocking 命中，不能进入 P7 及后续阶段')
     }
+  }
+
+  /** 项目素材清单（不含全文）；设置页/诊断/未来资料视图使用。 */
+  materials(rootPathInput: string): ProjectMaterial[] {
+    const { root } = this.handleFor(rootPathInput)
+    return listProjectMaterials(root)
+  }
+
+  /** 保存开书向导上传的素材并返回去重后的项目清单。 */
+  saveMaterials(
+    rootPathInput: string,
+    drafts: readonly MaterialDraft[],
+  ): ProjectMaterialImportResult {
+    const { root } = this.handleFor(rootPathInput)
+    return saveMaterialDrafts(root, drafts)
+  }
+
+  /** 开书向导全量替换素材；用户删除文件后重试时不会残留旧设定。 */
+  replaceMaterials(
+    rootPathInput: string,
+    drafts: readonly MaterialDraft[],
+  ): ProjectMaterialImportResult {
+    const { root } = this.handleFor(rootPathInput)
+    return saveMaterialDrafts(root, drafts, { replace: true })
+  }
+
+  /** 读取素材全文；蓝图与章节提示词装配使用。 */
+  materialSnapshots(rootPathInput: string): MaterialSnapshot[] {
+    const { root } = this.handleFor(rootPathInput)
+    return loadProjectMaterials(root)
   }
 
   saveBlueprint(rootPathInput: string, blueprint: Record<string, unknown>): string {

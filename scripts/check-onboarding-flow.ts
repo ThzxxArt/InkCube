@@ -5,8 +5,8 @@
  * 只在显式提供 OPENCODE_API_KEY / INKCUBE_LLM_API_KEY 时运行，默认不进入 CI。
  * 覆盖 v0.1.42 修复的批量章卡契约、少给/多给补生成、8 个作品标签与严格模式。
  */
-import { mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import {
   DEFAULT_LLM_CATALOG_TIMEOUT_MS,
   DEFAULT_LLM_MAX_RETRIES,
@@ -15,7 +15,12 @@ import {
   type LlmReasoningEffort,
   type LlmThinkingMode,
 } from '@inkcube/contract'
-import { computeModelBudget, BlueprintPipeline, WorkspaceService } from '@inkcube/engine'
+import {
+  computeModelBudget,
+  BlueprintPipeline,
+  WorkspaceService,
+  inspectMaterialFile,
+} from '@inkcube/engine'
 import { createOpenCodeProvider } from '@inkcube/providers'
 
 const apiKey =
@@ -37,6 +42,16 @@ const effort: LlmReasoningEffort =
       ? 'high'
       : 'max'
 const stream = process.env['INKCUBE_ONBOARDING_STREAM'] !== '0'
+const contextTokens = Number(process.env['INKCUBE_ONBOARDING_CONTEXT'] ?? 1_048_576)
+const maxOutputTokens = Number(process.env['INKCUBE_ONBOARDING_MAX_OUTPUT'] ?? 128_000)
+const materialPaths = (process.env['INKCUBE_ONBOARDING_MATERIALS'] ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+const expectedMaterialFacts = (process.env['INKCUBE_ONBOARDING_EXPECT'] ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
 const minScore = Number(process.env['INKCUBE_ONBOARDING_MIN_SCORE'] ?? 120)
 if (!Number.isInteger(minScore) || minScore < 90 || minScore > 140) {
   process.stderr.write('INKCUBE_ONBOARDING_MIN_SCORE 必须在 [90,140]\n')
@@ -103,6 +118,16 @@ try {
     },
   })
   service.confirmStyle(root, true)
+  if (materialPaths.length > 0) {
+    const drafts = await Promise.all(
+      materialPaths.map(async (path) => inspectMaterialFile(basename(path), readFileSync(path))),
+    )
+    const saved = service.saveMaterials(root, drafts)
+    progress.push({
+      at: new Date().toISOString(),
+      message: `materials: ${saved.files.length} files / ${saved.totalChars} chars / ${saved.totalTokens} tokens`,
+    })
+  }
   const started = Date.now()
   const report = await new BlueprintPipeline(service).generate(
     root,
@@ -114,7 +139,7 @@ try {
           purpose: request.purpose,
           ...(request.budget ?? {}),
           requestedTokens: request.maxTokens,
-          modelMaxOutput: 128_000,
+          modelMaxOutput: maxOutputTokens,
           thinkingMode,
           reasoningEffort: effort,
           supportsThinking: true,
@@ -160,18 +185,35 @@ try {
       pov: '第三人称限制视角',
       tags,
       notes: '克苏鲁质感＋收容物图鉴＋维多利亚风城市悬疑。',
+      contextTokens,
+      maxOutputTokens,
       onProgress: (message) => progress.push({ at: new Date().toISOString(), message }),
     },
   )
   const plans = service.outline(root)
   const detail = service.detail(root)
+  const blueprint = service.blueprintDetail(root)
+  const blueprintText = JSON.stringify(blueprint)
+  const missingFacts = expectedMaterialFacts.filter((fact) => !blueprintText.includes(fact))
+  const materials = service.materials(root)
   process.stdout.write(
     `${JSON.stringify(
       {
         scenario: `${stream ? 'stream' : 'non-stream'}/${thinkingMode}/${effort}`,
         minScore: detail.minScore,
         elapsedSec: Math.round((Date.now() - started) / 1000),
+        contextTokens,
+        maxOutputTokens,
         report,
+        materials: materials.map((material) => ({
+          id: material.id,
+          name: material.name,
+          kind: material.kind,
+          chars: material.chars,
+          tokens: material.tokens,
+        })),
+        expectedMaterialFacts,
+        missingFacts,
         planCount: plans.length,
         plans: plans.map((plan) => ({
           no: plan.chapterNo,
@@ -188,6 +230,7 @@ try {
     )}\n`,
   )
   if (plans.length !== 3) process.exitCode = 1
+  if (missingFacts.length > 0) process.exitCode = 1
 } finally {
   service.closeAll()
 }
