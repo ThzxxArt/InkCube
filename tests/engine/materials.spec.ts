@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
@@ -271,8 +271,15 @@ describe('开书素材解析与落盘', () => {
     const draft = await inspectMaterialFile('设定.md', encoder.encode('雾灯'))
     saveMaterialDrafts(root, [draft])
     expect(materialFilesOnDisk(root).some((name) => name.endsWith('.txt'))).toBe(true)
-    const textFile = materialFilesOnDisk(root).find((name) => name.endsWith('.txt'))!
-    rmSync(join(root, 'materials', textFile))
+    const manifest = readMaterialManifest(root)
+    writeFileSync(
+      join(root, 'materials', 'manifest.json'),
+      JSON.stringify({
+        ...manifest,
+        files: manifest.files.map((entry) => ({ ...entry, file: 'materials/missing.txt' })),
+      }),
+      'utf8',
+    )
     expect(() => loadProjectMaterials(root)).toThrow(/素材文件缺失/u)
   })
 
