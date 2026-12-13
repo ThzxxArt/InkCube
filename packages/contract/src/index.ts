@@ -520,6 +520,19 @@ export interface ChapterGenerationState {
 }
 
 /**
+ * 整章生成进度事件。
+ *
+ * 主进程允许不同项目并行生成；只传一行文本会让 A 书的进度出现在 B 书页面。
+ * 事件必须带 projectId + chapterNo，渲染层按当前项目/章节过滤。
+ */
+export interface ChapterGenerateProgressEvent {
+  projectId: string
+  chapterNo: number
+  message: string
+  at: string
+}
+
+/**
  * 模型实时活动事件。
  *
  * 长任务里单次模型调用可能持续数分钟；只发“阶段开始”会让界面长时间静止。
@@ -2098,7 +2111,8 @@ export interface InkBridge {
     ): Promise<ChapterGenerateReport>
     /** 本章最近一次生成的进度/尝试快照；页面切换后仍可恢复自动修订面板。 */
     generation(projectId: string, chapterNo: number): Promise<ChapterGenerationState | null>
-    onGenerateProgress(listener: (message: string) => void): () => void
+    /** 进度事件带项目与章节，页面必须过滤后再写入，避免多项目并行时串台。 */
+    onGenerateProgress(listener: (event: ChapterGenerateProgressEvent) => void): () => void
     revise(
       projectId: string,
       chapterNo: number,

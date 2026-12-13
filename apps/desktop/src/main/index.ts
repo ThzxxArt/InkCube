@@ -48,6 +48,7 @@ import {
   type BlueprintRequest,
   type ChapterArchiveComparison,
   type ChapterGenerateAttempt,
+  type ChapterGenerateProgressEvent,
   type ChapterGenerateReport,
   type ChapterGenerationState,
   type ChapterGenerateRequest,
@@ -616,6 +617,17 @@ function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
   ) {
     broadcastDataChanged('ink:pipeline:stage', [event.projectId, event.chapterNo], null)
   }
+}
+
+/** 整章生成进度必须带项目/章节，多个项目并行时渲染层才能过滤。 */
+function sendChapterGenerateProgress(projectId: string, chapterNo: number, message: string): void {
+  const payload: ChapterGenerateProgressEvent = {
+    projectId,
+    chapterNo,
+    message,
+    at: new Date().toISOString(),
+  }
+  sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, payload)
 }
 
 async function runWithStage<T>(
@@ -3189,7 +3201,7 @@ async function generateChapter(
     stopReason: null,
   })
   const reportProgress = (message: string): void => {
-    sendToRenderer(IPC_CHANNELS.chapterGenerateProgress, message)
+    sendChapterGenerateProgress(projectId, chapterNo, message)
     activity.stage(message)
     appendChapterGenerationLog(projectId, chapterNo, message)
   }
@@ -4690,12 +4702,13 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.runCancel, (_event, runId: string) => {
     const operationController = activeOperationControllers.get(runId)
     if (operationController && runId.startsWith('chapter:')) {
+      const keyMatch = /^chapter:(.+):(\d+)$/u.exec(runId)
+      const cancelMessage = '已请求中止：等待当前阶段完成并落盘…再次点击可强制中止'
       if (!cancelRequests.has(runId)) {
         cancelRequests.add(runId)
-        sendToRenderer(
-          IPC_CHANNELS.chapterGenerateProgress,
-          '已请求中止：等待当前阶段完成并落盘…再次点击可强制中止',
-        )
+        if (keyMatch?.[1] && keyMatch[2]) {
+          sendChapterGenerateProgress(keyMatch[1], Number(keyMatch[2]), cancelMessage)
+        }
         return
       }
       // 第二次点击：用户确认强制中止。

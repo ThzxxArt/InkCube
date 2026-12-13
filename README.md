@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-890%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-901%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.53-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.54-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.53**：针对 v0.1.51 / v0.1.52 做全面回归与修复——修正文风雷达长独白超过 500 字时对话占比被截断、修订罗盘 1:1 改写被重复计数、切换版本/项目后旧报告残留、关注引文超过 500 字导致工具校验失败，以及官方内置插件通过市场升级后工具桥误判为第三方；新增 CRLF、超大段数兜底、长独白与可信升级链测试。真实 OpenCode Go `deepseek-v4.1-flash` 跑完整 15 场景 QA 矩阵与 Provider 矩阵。
+> **正式发行版 · v0.1.54**：指挥台从“阶段编排页”升级为日常写作驾驶舱——首屏直接显示下一章状态与生成参数，空白章可一键续写，已有草稿优先继续写，G-B/G-C、失败任务与逾期伏笔集中到“需要处理”队列；新增全书章节推进表。稿件台重组主次操作、空章禁用 P4–P8、生成完成给出“继续下一章/定位批注”，并修复跨项目生成进度串台与归档后“下一步”误指质量台。
 
 ---
 
@@ -413,9 +413,9 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **890 个测试 / 97 个文件**，全部通过 |
+| Vitest | **901 个测试 / 99 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%** |
-| Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
+| Chromium E2E | **88 个**（59 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **29 条** |
@@ -428,22 +428,27 @@ OPENCODE_API_KEY=... INKCUBE_MATRIX_PROVIDER=opencode pnpm check:providers
 OPENCODE_API_KEY=... pnpm check:onboarding
 OPENCODE_API_KEY=... pnpm check:qa
 OPENCODE_API_KEY=... INKCUBE_STYLE_THINKING=on INKCUBE_STYLE_EFFORT=max pnpm check:style
-DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
+DEEPSEEK_TEST_PROVIDER=opencode \
+DEEPSEEK_TEST_BASE_URL=https://opencode.ai/inference/go/openai/v1 \
+DEEPSEEK_TEST_ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic/v1 \
+DEEPSEEK_TEST_MODEL=deepseek-v4.1-flash DEEPSEEK_API_KEY=... INKCUBE_LLM_API_KEY=... \
+xvfb-run -a pnpm exec playwright test \
   --config playwright.electron.config.ts tests/electron/real-deepseek.spec.ts
+# 可选：DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
 # 可选：INKCUBE_QA_SCENARIOS=tiny-600-low-stream,standard-2200-low-stream 只跑指定 QA 场景
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
-# DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
 
-**v0.1.53 回归修复与完整 QA（2026-12-13）：**
+**v0.1.54 指挥台 / 稿件台操作体验（2026-12-13）：**
 
-- **文风雷达**：对话引号统计改为成对扫描，超过 500 字的独白不再被截断；支持 `“”` / `「」` / `『』` / ASCII 双引号，未闭合引号不计入。
-- **修订罗盘**：1:1 改写不再重复计算段落；切换版本/章节/项目会清空旧报告，加载与工具调用带请求令牌；关注引文上限从 500 提到 2,000 字，长锚点不再阻塞整次对比。
-- **插件工具桥**：官方内置插件通过市场升级为 installed 后仍按官方仓库可信，不再误判为第三方；第三方仓库或无 repository 的安装包仍被拒绝。
-- **P4 风格评审**：真实风格包项目强制要求 `styleReview`，缺失时先结构修复、仍缺失则 P4 失败；评审输出预算 16K → 24K，避免 high effort 截断后静默通过；`check:style` 同时校验跑偏稿 deviates 与贴合稿 aligned。真实复跑：跑偏稿 29.5 分 / 5 条 R-S、严格 28.5 分 / 4 条 blocking、贴合稿 113.5 分 / 0 条 R-S / aligned。
-- **真实模型回归**：OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27**；完整 15 场景 QA 矩阵 **15/15 流水线正确，9 归档 / 6 干净阻断**（300–9000 字、流式/非流式、思考 off/low/high/max、严格风格与两章连续）；自动修订、开书与风格评审结果见发布说明。
-- **测试基线**：Vitest **890 个 / 97 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
+- **下一章驾驶舱**：首屏显示下一待写章、状态、草稿字数、P4 评分、阻断数、目标字数、门槛、自动修订轮数与剩余预算；空白章直接生成，已有草稿优先“继续写”，避免误覆盖。
+- **需要处理队列 + 章节推进表**：G-B/G-C、失败任务、未清门控章与逾期伏笔集中处理；全书章节的状态、字数、评分、阻断与主操作一表可见，下一章高亮。
+- **稿件台操作栏**：主操作（生成 / 提交门控 / 保存 / 中止）与版本、快照、diff、专注分区；生成按钮常驻参数提示；空正文禁用 P4–P8，避免空章白跑付费模型。
+- **生成结果闭环**：归档后显示“继续第 N+1 章 / 回指挥台”；未归档显示阻断码与“定位批注”；归档完成横幅不再让作者自己找下一章。
+- **缺陷修复**：生成进度事件带 `projectId + chapterNo`，多项目并行不再串进度；底部“下一步”归档后指向下一章而非质量台，P0/P1 文案不再假装提交；单章流水线跟随后台归档；文风雷达/修订罗盘默认打开下一待写章而不是最后已归档章。
+- **真实模型回归**：OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27**；15 场景 QA **15/15 流水线正确，7 归档 / 8 干净门控阻断**；真实 Electron opt-in 单章 **982 字 / 110 分归档**。
+- **测试基线**：Vitest **901 个 / 99 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **88 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -479,7 +484,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.53** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.54** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

@@ -12,6 +12,7 @@ import type {
 } from '@inkcube/contract'
 import { nextStages, STAGE_INDEX } from '@inkcube/domain'
 import StageRail from '@/components/StageRail.vue'
+import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useGateStore } from '@/stores/gates'
 import { useSyncStore } from '@/stores/sync'
 import { expandStageStatuses } from '@/utils/stage-progress'
@@ -20,6 +21,8 @@ const props = defineProps<{
   projectId: string
   archivedChapters: number
   totalChapters: number
+  /** 指挥台已有自己的 G-C 横幅时，避免单章流水线重复渲染同一闸门。 */
+  showCheckpoint?: boolean
 }>()
 
 const message = useMessage()
@@ -56,7 +59,10 @@ const remoteLive = computed(() =>
     : null,
 )
 const actionsDisabled = computed(
-  () => Boolean(busy.value) || Boolean(checkpoint.value?.pending) || operationBusy.value,
+  () =>
+    Boolean(busy.value) ||
+    (props.showCheckpoint !== false && Boolean(checkpoint.value?.pending)) ||
+    operationBusy.value,
 )
 const liveStatuses = computed(() => expandStageStatuses(liveProgress.value))
 const liveStatusLabel = computed(() => {
@@ -310,6 +316,16 @@ watch(chapterNo, () => {
   void load()
 })
 watch(
+  () => props.archivedChapters,
+  (next, previous) => {
+    // 后台归档让 archived 增长时，只有当前正停在“上一章下一章”的位置才自动跟随，
+    // 避免用户手动选看旧章时被强行拉走。
+    if (next <= previous) return
+    if (chapterNo.value !== previous + 1) return
+    chapterNo.value = Math.min(props.totalChapters, next + 1)
+  },
+)
+watch(
   liveProgress,
   (event) => {
     if (event && event.status !== 'running') void load()
@@ -319,6 +335,13 @@ watch(
 
 onMounted(() => window.addEventListener('inkcube:submit-stage', submitCurrent))
 onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitCurrent))
+
+useDataRefresh(
+  ['checkpoint', 'pipeline', 'project'],
+  () => load(),
+  180,
+  () => props.projectId,
+)
 </script>
 
 <template>
@@ -349,7 +372,7 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
       <n-button size="tiny" secondary @click="followRemote">跟随运行章</n-button>
     </div>
 
-    <div v-if="checkpoint?.pending" class="checkpoint-banner">
+    <div v-if="showCheckpoint !== false && checkpoint?.pending" class="checkpoint-banner">
       <div>
         <strong>G-C 归档抽查</strong>
         <span class="ink-muted"
@@ -371,7 +394,11 @@ onBeforeUnmount(() => window.removeEventListener('inkcube:submit-stage', submitC
       <n-tag v-if="status?.blockingCount" size="small" :bordered="false" type="error"
         >阻断 {{ status.blockingCount }}</n-tag
       >
-      <n-tag v-if="status?.score !== undefined" size="small" :bordered="false" type="success"
+      <n-tag
+        v-if="status?.score !== undefined && status?.score !== null"
+        size="small"
+        :bordered="false"
+        type="success"
         >评分 {{ status.score }}</n-tag
       >
       <span class="ink-muted">{{ status?.updatedAt }}</span>

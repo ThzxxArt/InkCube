@@ -301,6 +301,74 @@ test('指挥台显示后台运行任务并可跟随章节', async ({ page }) => 
   await expect(page).toHaveURL(/\/manuscript\/6/)
 })
 
+test('指挥台显示下一章驾驶舱与章节推进表', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.command-hero')
+  await expect(page.locator('.command-hero')).toContainText('第 4 章')
+  await expect(page.locator('.command-hero')).toContainText('继续写第 4 章')
+  await expect(page.locator('.command-hero')).toContainText('目标 2600–3400 字')
+  await expect(page.locator('.command-chapter-table tbody tr')).toHaveCount(6)
+  await expect(page.locator('.command-chapter-table tbody tr.is-next')).toContainText('#004')
+  await expect(page.locator('.command-chapter-table tbody tr.is-next')).toContainText('继续写')
+  await page.locator('.command-chapter-table tbody tr', { hasText: '#004' }).click()
+  await expect(page).toHaveURL(/\/manuscript\/4/)
+})
+
+test('指挥台通过 G-C 后生成下一章并推进归档', async ({ page }) => {
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setArchived?: (value: number) => void
+      __setCheckpointPending?: (value: boolean) => void
+      __emitDataChanged?: (event: unknown) => void
+    }
+    state.__setArchived?.(4)
+    state.__setCheckpointPending?.(true)
+    state.__emitDataChanged?.({
+      channel: 'test:seed',
+      scopes: ['project'],
+      projectId: 'demo-wugang',
+      at: new Date().toISOString(),
+    })
+    location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.command-hero')
+  await expect(page.locator('.command-hero')).toContainText('第 5 章')
+  await expect(page.locator('.gc-banner')).toContainText('G-C 归档抽查')
+  await expect(page.locator('.command-hero')).toContainText('先处理闸门')
+  await page.getByRole('button', { name: '通过 G-C' }).click()
+  await expect(page.locator('.gc-banner')).toBeHidden()
+  await expect(page.locator('.command-hero')).toContainText('生成第 5 章')
+  await page.getByRole('button', { name: '生成第 5 章' }).click()
+  await page.waitForSelector('.generate-modal')
+  await expect(page.locator('.generate-modal')).toContainText('第 5 章')
+  await expect(page.locator('.generate-modal')).toContainText('2600–3400 字')
+  await page.getByRole('button', { name: '开始生成' }).click()
+  await expect(page.locator('.command-result')).toContainText('第 5 章已归档')
+  await expect(page.locator('.command-hero')).toContainText('第 6 章')
+  await page.getByRole('button', { name: '继续第 6 章' }).click()
+  await expect(page).toHaveURL(/\/manuscript\/6/)
+})
+
+test('稿件台空章禁用阶段动作，只保留生成入口', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/5')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setChapterText?: (no: number, text: string) => void
+    }
+    state.__setChapterText?.(6, '')
+    location.hash = '#/p/demo-wugang/manuscript/6'
+  })
+  await page.waitForSelector('.ink-editor-content')
+  await expect(page).toHaveURL(/\/manuscript\/6/)
+  for (const name of ['评审 P4', '修订 P5', '一致性 P6', '语义 P6', '同步账本 P7', '定稿 P8']) {
+    await expect(page.getByRole('button', { name })).toBeDisabled()
+  }
+  await expect(page.getByRole('button', { name: '提交 P4 门控' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '生成这一章' })).toBeEnabled()
+})
+
 test('指挥台评分图显示门槛并可跳到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.score-chart')
@@ -361,8 +429,12 @@ test('稿件台草稿保存、章节导航与专注模式', async ({ page }) => 
 test('归档后单章流水线自动切到下一章', async ({ page }) => {
   await page.goto('/#/')
   await page.evaluate(() => {
-    const state = window as unknown as { __setPipelineStage?: (value: string) => void }
+    const state = window as unknown as {
+      __setPipelineStage?: (value: string) => void
+      __setCheckpointPending?: (value: boolean) => void
+    }
     state.__setPipelineStage?.('P9')
+    state.__setCheckpointPending?.(true)
     location.hash = '#/p/demo-wugang/command'
   })
   await page.waitForSelector('.pipeline-board')
@@ -693,7 +765,12 @@ test('章卡编辑弹窗保存节拍', async ({ page }) => {
 })
 
 test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
-  await page.goto('/#/p/demo-wugang/command')
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as { __setCheckpointPending?: (value: boolean) => void }
+    state.__setCheckpointPending?.(true)
+    location.hash = '#/p/demo-wugang/command'
+  })
   await page.waitForSelector('.pipeline-board')
   const foreshadowCard = page.locator('.stat-card', { hasText: '未回收伏笔' })
   await expect(foreshadowCard).toContainText('2')
@@ -1027,11 +1104,16 @@ test('插件重载写入生命周期日志', async ({ page }) => {
 })
 
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
-  await page.goto('/#/p/demo-wugang/command')
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as { __setBlueprintExists?: (value: boolean) => void }
+    state.__setBlueprintExists?.(false)
+    location.hash = '#/p/demo-wugang/command'
+  })
   await page.waitForSelector('.page-header')
-  await page.getByRole('button', { name: '生成蓝图' }).click()
-  await expect(page.locator('.next-panel')).toContainText('3 卷')
-  await expect(page.locator('.next-panel')).toContainText('10 张章卡')
+  await page.getByRole('button', { name: '生成蓝图与章卡' }).click()
+  await expect(page.locator('.command-blueprint-result')).toContainText('3 卷')
+  await expect(page.locator('.command-blueprint-result')).toContainText('10 张章卡')
   await expect(page.locator('.gb-banner')).toContainText('G-B 蓝图确认')
   await page.getByRole('button', { name: '就地编辑' }).click()
   await page.waitForSelector('.blueprint-modal')
@@ -1048,6 +1130,8 @@ test('稿件台生成这一章并更新状态', async ({ page }) => {
   await page.waitForSelector('.ink-editor-content')
   await page.getByRole('button', { name: '生成这一章' }).click()
   await expect(page.locator('.generation-progress')).toContainText('已归档')
+  await expect(page.locator('.generation-result')).toContainText('第 4 章已归档')
+  await expect(page.locator('.generation-result')).toContainText('继续第 5 章')
 })
 
 test('流程运行中 P3/P5 落盘后稿件台实时显示正文', async ({ page }) => {

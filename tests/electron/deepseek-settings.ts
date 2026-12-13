@@ -22,6 +22,10 @@ function familyFromEnv(): DeepseekFamily {
   return 'chat'
 }
 
+function providerFromEnv(): 'deepseek' | 'opencode' {
+  return process.env['DEEPSEEK_TEST_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
+}
+
 function thinkingModeFromEnv(): LlmThinkingMode {
   const value = process.env['DEEPSEEK_TEST_THINKING']?.trim()
   if (value === 'off' || value === 'on' || value === 'adaptive') return value
@@ -66,6 +70,31 @@ export function deepseekSettings(config: DeepseekTestConfig): LlmSaveRequest {
     retryDelayMs: 800,
   }
   const models = { drafter: config.model, reviewer: config.reviewerModel }
+  if (providerFromEnv() === 'opencode') {
+    const family =
+      config.family === 'responses'
+        ? 'openai-responses'
+        : config.family === 'anthropic'
+          ? 'anthropic'
+          : 'openai'
+    return {
+      provider: 'opencode',
+      baseUrl: family === 'anthropic' ? config.anthropicBaseUrl : config.baseUrl,
+      modelsUrl: '',
+      apiVersion: '2026-10-21',
+      openaiMode: 'chat',
+      opencodeFamily: family,
+      models,
+      maxTokensField: 'max_tokens',
+      stream: config.stream,
+      thinking,
+      limits: { drafter: null, reviewer: null },
+      auth: { scheme: 'bearer', header: 'authorization', prefix: 'Bearer ' },
+      headers: {},
+      request,
+      modelOverrides: [],
+    }
+  }
   if (config.family === 'anthropic') {
     return {
       provider: 'anthropic',
@@ -105,5 +134,5 @@ export function deepseekSettings(config: DeepseekTestConfig): LlmSaveRequest {
 }
 
 export function deepseekScenarioLabel(config: DeepseekTestConfig): string {
-  return `${config.family}/${config.stream ? 'stream' : 'non-stream'}/${config.thinkingMode}/${config.effort}`
+  return `${providerFromEnv()}/${config.family}/${config.stream ? 'stream' : 'non-stream'}/${config.thinkingMode}/${config.effort}`
 }

@@ -164,7 +164,7 @@
 | FR-PIPE-07 | 人工 P5 修订**不设硬轮次上限**，轮数只用于显示/审计；自动修订轮次由 `autoReviseRounds`（0–5）控制，超限停止自动重试并保留草稿；自动修订**必须**复用首次生成的章卡，不得每轮重生成 P2；P5 **必须**记录修订前评分、blocker 码与锚点基线，并保留分数回归、新增 blocker 与“未触及原问题段落”检查；自动修订连续两轮阻断码相同且分数未提升时**必须**停止空转 | M | §8.4 |
 | FR-PIPE-08 | 已归档章**必须**只读；要修改必须先"重开"（回 P3）并走 **G-D**（原因必填，写 journal） | M | §7.3 设计书 |
 | FR-PIPE-09 | 任务书提交时**必须**校验 digest（`briefTemplate + rulepackVersion + stylePack + projectSeed`），不匹配返回 `INK_BRIEF_STALE` 并禁止提交 | M | §8.4 |
-| FR-PIPE-10 | 引擎**必须**提供 headless 模式（无 UI）跑完整 P0–P9，供 CI、批量脚本与真实模型回归使用；CLI `inkcube init` 负责建项目与 G-A，`inkcube generate` 复用 `NightChapterPipeline`，支持单章/多章、流式/非流式、思考开关与推理强度 | M | §16、架构书 §6.7 |
+| FR-PIPE-10 | 引擎**必须**提供 headless 模式（无 UI）跑完整 P0–P9，供 CI、批量脚本与真实模型回归使用；CLI `inkcube init` 负责建项目与 G-A，`inkcube generate` 复用 `NightChapterPipeline`，支持单章/多章、流式/非流式、思考开关与推理强度；桌面指挥台**应当**能直接续写下一章，并在归档后把下一章推进到驾驶舱 | M | §16、架构书 §6.7、设计书 §7.2 |
 
 **AC-PIPE-01**：Given 一章处于 P4 且 PG-07 得分 108，When 引擎尝试归档，Then 拒绝并返回 `INK_GATE_BLOCKED`，`chapter.status` 保持 P4。
 **AC-PIPE-02**：Given 归档事务已到第 5 步（rename 后 DB 未 commit）时进程被 `SIGKILL`，When 重启，Then journal 识别为 `partial`，文件与 DB 恢复到事务前状态，`chapter.status` 不为 `done`，且 UI 显示 `needsHumanReview` 横幅。
@@ -193,7 +193,7 @@
 | --- | --- | --- | --- |
 | FR-MS-01 | 编辑器**必须**为三段式：左（章卡/节拍）· 中（正文）· 右（批注/问题/引用）；窄屏或专注写作模式可折叠左右栏 | M | §7.3 设计书 |
 | FR-MS-02 | 编辑器**必须**可被插件替换（`ctx.ui.register('editor.provider')`），默认 Tiptap 3，存储格式为 Markdown；当前只提供纯文本回退，见 `docs/deviations.md` #2 | M | §11.2 |
-| FR-MS-03 | 顶部条**必须**显示引擎口径字数、目标区间与进度、章节状态、版本下拉、"与上次归档对比"、保存状态与上一章/下一章导航 | M | §7.3 |
+| FR-MS-03 | 顶部条**必须**显示引擎口径字数、目标区间与进度、章节状态、版本下拉、"与上次归档对比"、保存状态与上一章/下一章导航；操作栏**应当**区分主操作（生成 / 提交门控 / 保存）与次级操作（版本 / 快照 / diff / 专注），并在生成按钮旁显示目标字数、评分门槛与自动修订轮数 | M | §7.3 |
 | FR-MS-04 | 每条 issue **必须**带锚点 `{paragraph, offsetFrom, offsetTo, quote}`；正文变更导致失配时**必须**显示"锚点失效"，**不得**静默移动 | M | §7.3 |
 | FR-MS-05 | AI 修订**必须**以建议模式呈现（红删绿增），支持逐段接受/拒绝；拒绝**必须**记录理由 | M | §7.3 |
 | FR-MS-06 | 保存**必须**写 `revision`（不可变历史），并记录 `actor`（`agent:*` / `human:*` / `engine`） | M | §9.2 |
@@ -410,7 +410,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.53 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.54 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。

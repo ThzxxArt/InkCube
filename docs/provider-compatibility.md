@@ -628,3 +628,29 @@ CLI `init` + `generate`，`stream/on/low`，900–1400 字、门槛 90、严格�
 - P4 风格评审修复后复跑：跑偏稿 29.5 分 / 5 条 R-S / deviates；严格 28.5 分 / 4 条 blocking；贴合稿 **113.5 分 / 0 条 R-S / aligned / gatePass=true**。
 - 开书 `stream/on/low` 3 张章卡 91 秒完成、`missingFacts=0`。
 - 全矩阵脚本账面成本 733 分（约 ¥7.33），自动修订与风格评审另计；实际账单以供应商为准。
+
+## 23. v0.1.54 指挥台 / 稿件台回归与真实 QA（2026-12-13）
+
+使用 OpenCode Go（`https://opencode.ai/inference/go/openai/v1`）与 `deepseek-v4.1-flash`（1,000,000 上下文 / 128,000 最大输出）。
+
+- Provider 矩阵：OpenAI Chat / OpenAI Responses / Anthropic Messages × 流式/非流式 × 思考 off/low/high/max + 128K 输出探测，**27/27 通过**；关闭思考后 reasoning 与 reasoningTokens 均为 0，非流式只回放一次聚合正文增量。
+- 15 场景 QA 矩阵：
+  - 300–500 非流式/off：517 字 / 120.5 分，GATED R-P-05；
+  - 600–800 非流式/off：830 字 / 110.5 分，GATED R-P-05；
+  - 600–800 流式/on/low 严格：789 字 / 119 分，GATED R-S-08 / R-S-02；
+  - 900–1200 流式/on/low：1174 字 / 119 分，归档；
+  - 900–1200 非流式/on/high：1184 字 / 114 分，GATED R-L-11；
+  - 1500–1800 非流式/off：1768 字 / 123 分，归档；
+  - 1500–1800 流式/on/high 严格：1585 字 / 125.5 分，归档；
+  - 2200–3200 流式/on/low 严格：2565 字 / 119.5 分，GATED INK_SCORE_BELOW_THRESHOLD；
+  - 2200–3200 流式/on/max：2664 字 / 118.5 分，归档；
+  - 3500–4000 流式/on/low：3836 字 / 125.5 分，归档；
+  - 3500–4000 非流式/on/high：3966 字 / 130 分，归档；
+  - 4800–5200 非流式/off：4942 字 / 0 分，GATED R-W-14；
+  - 4800–5200 流式/on/high：5064 字 / 126 分，归档；
+  - 8000–9000 非流式/off：7812 字 / 0 分，GATED R-W-14；
+  - 900–1200 两章连续 流式/on/low 严格：第 1 章 1209 字 / 124.5 分归档，第 2 章 920 字 / 119 分，GATED R-S-08；
+- 15/15 流水线正确，**7 归档 / 8 干净门控阻断**；脚本账面成本 677 分（约 ¥6.77）。
+- 开书 `stream/on/low`、900–1200 字、3 张章卡、3 卷：73 秒完成，25 个实体，`missingFacts=0`，账面 2 分钱。
+- P4 风格评审 `stream/on/high`：跑偏稿 29.5 分 / 4 条 R-S / `deviates`；严格 32.5 分 / 3 条 PG-14 blocking；贴合稿 111.5 分 / 0 条 R-S / `aligned`，中文 summary 非空。
+- 真实 Electron opt-in（OpenCode provider / chat / stream / thinking on / low）：700–1000 字单章 982 字 / 110 分归档，P0–P9 全部 passed，4.9 分钟 / 14 分钱。

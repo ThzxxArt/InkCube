@@ -3,14 +3,17 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NTag, useMessage } from 'naive-ui'
 import type {
+  BlueprintGateStatus,
   ChapterArchiveComparison,
   ChapterGenerateAttempt,
+  ChapterGenerateReport,
   ChapterGenerateStopReason,
   ChapterIssue,
   ChapterPlanInput,
   ChapterRevisionDetail,
   ChapterRevisionStats,
   ChapterRevisionSummary,
+  CheckpointStatus,
   ModelActivity as ModelActivityEvent,
   ReviewDetail,
   WorldEntity,
@@ -41,6 +44,7 @@ import { useSyncStore } from '@/stores/sync'
 import { useUiStore } from '@/stores/ui'
 import { entityKindClass } from '@/utils/entity-kind'
 import { friendlyError } from '@/utils/errors'
+import { isChapterProgressFor } from '@/utils/chapter-progress'
 
 const message = useMessage()
 const route = useRoute()
@@ -109,6 +113,9 @@ const generationProgress = ref('')
 const generationLog = ref<string[]>([])
 const generationAttempts = ref<ChapterGenerateAttempt[]>([])
 const generationStopReason = ref<ChapterGenerateStopReason | null>(null)
+const generationReport = ref<ChapterGenerateReport | null>(null)
+const checkpoint = ref<CheckpointStatus | null>(null)
+const blueprintGate = ref<BlueprintGateStatus | null>(null)
 const modelActivity = ref<ModelActivityEvent | null>(null)
 const PIPELINE_STAGES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const
 const currentStageProgress = computed(() => sync.progressFor(projectId.value, chapterNo.value))
@@ -143,6 +150,24 @@ const operationBusy = computed(
     Boolean(stageBusy.value) ||
     pipelineRunning.value ||
     projectOperationBusy.value,
+)
+const totalChapters = computed(() =>
+  Math.max(1, projectStore.activeProject?.totalChapters ?? chapterNo.value),
+)
+const hasNextChapter = computed(() => chapterNo.value < totalChapters.value)
+const hasText = computed(() => chars.value > 0)
+const minScore = computed(() => projectStore.detail?.minScore ?? 120)
+const autoReviseRounds = computed(() => settingsStore.appSettings.autoReviseRounds)
+const generationBlockedReason = computed(() => {
+  if (blueprintGate.value?.pending) return 'G-B 蓝图待确认：请先在指挥台接受蓝图'
+  if (checkpoint.value?.pending) {
+    return `G-C 待确认：第 ${checkpoint.value.chapterNo ?? '?'} 章归档抽查未通过`
+  }
+  return ''
+})
+const generationHint = computed(
+  () =>
+    `目标 ${targetMin.value}–${targetMax.value} 字 · 门槛 ${minScore.value} · 自动修订 ${autoReviseRounds.value} 轮`,
 )
 const remotePipeline = computed(() => {
   const event = runningPipeline.value
@@ -348,11 +373,22 @@ async function refreshAncillary(): Promise<void> {
     window.ink.chapter.revisionStats(targetProject, targetChapter),
     window.ink.outline.list(targetProject),
     window.ink.quality.detail(targetProject, targetChapter),
+    window.ink.checkpoint.status(targetProject),
+    window.ink.blueprint.gate(targetProject),
   ])
   if (token !== ancillaryToken || projectId.value !== targetProject) return
   // 单项读取失败时保留旧值，不能因为 compare/统计失败把章卡和评分一起清空。
-  const [nextPlan, nextIssues, nextComparison, nextInvolved, nextStats, nextOutline, nextReview] =
-    results
+  const [
+    nextPlan,
+    nextIssues,
+    nextComparison,
+    nextInvolved,
+    nextStats,
+    nextOutline,
+    nextReview,
+    nextCheckpoint,
+    nextBlueprint,
+  ] = results
   if (nextPlan?.status === 'fulfilled' && nextPlan.value) plan.value = nextPlan.value
   if (nextIssues?.status === 'fulfilled') issues.value = nextIssues.value
   if (nextComparison?.status === 'fulfilled') comparison.value = nextComparison.value
@@ -366,6 +402,8 @@ async function refreshAncillary(): Promise<void> {
     }))
   }
   if (nextReview?.status === 'fulfilled') reviewDetail.value = nextReview.value
+  if (nextCheckpoint?.status === 'fulfilled') checkpoint.value = nextCheckpoint.value
+  if (nextBlueprint?.status === 'fulfilled') blueprintGate.value = nextBlueprint.value
   try {
     await loadRevisions()
   } catch {
@@ -472,6 +510,10 @@ function flushAutosave(): void {
 
 async function submit(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再提交 P4 门控')
+    return
+  }
   try {
     if (!(await saveIfDirty())) return
     const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
@@ -494,6 +536,10 @@ async function submit(): Promise<void> {
 
 async function review(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再运行 P4 评审')
+    return
+  }
   stageBusy.value = 'review'
   stageMessage.value = 'P4 评审中…'
   try {
@@ -514,6 +560,10 @@ async function review(): Promise<void> {
 
 async function revise(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再运行 P5 修订')
+    return
+  }
   stageBusy.value = 'revise'
   stageMessage.value = 'P5 生成修订建议中…'
   try {
@@ -598,6 +648,13 @@ function locateIssue(issue: ChapterIssue): void {
     return
   }
   message.warning('锚点失效：正文中已找不到引文，请人工核对')
+}
+
+function focusIssues(): void {
+  const panel =
+    document.querySelector<HTMLElement>('.manuscript-right') ??
+    document.querySelector<HTMLElement>('.stage-toolbar')
+  panel?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function anchorState(issue: ChapterIssue): '有效' | '失效' | '无锚点' {
@@ -735,6 +792,10 @@ async function confirmReject(): Promise<void> {
 
 async function check(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再运行 P6 一致性校验')
+    return
+  }
   stageBusy.value = 'check'
   stageMessage.value = 'P6 一致性校验中…'
   try {
@@ -754,6 +815,10 @@ async function check(): Promise<void> {
 
 async function semanticCheck(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再运行 P6 语义校验')
+    return
+  }
   stageBusy.value = 'semantic'
   stageMessage.value = 'P6 语义校验中…'
   try {
@@ -776,6 +841,10 @@ async function semanticCheck(): Promise<void> {
 
 async function syncLedger(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再同步 P7 账本')
+    return
+  }
   stageBusy.value = 'ledger'
   stageMessage.value = 'P7 账本同步中…'
   try {
@@ -797,6 +866,10 @@ async function syncLedger(): Promise<void> {
 
 async function finalize(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再定稿 P8')
+    return
+  }
   stageBusy.value = 'finalize'
   stageMessage.value = 'P8 摘要与定稿中…'
   try {
@@ -863,6 +936,10 @@ function syncGenerationPolling(): void {
 
 async function generate(): Promise<void> {
   if (!projectId.value || !window.ink || operationBusy.value || isDone.value) return
+  if (generationBlockedReason.value) {
+    message.warning(generationBlockedReason.value)
+    return
+  }
   if (!(await saveIfDirty())) return
   const runProjectId = projectId.value
   const runChapterNo = chapterNo.value
@@ -874,17 +951,18 @@ async function generate(): Promise<void> {
   generationLog.value = []
   generationAttempts.value = []
   generationStopReason.value = null
+  generationReport.value = null
   modelActivity.value = null
-  const unsubscribe = window.ink.chapter.onGenerateProgress((progress) => {
-    // 切到别的章后，旧章进度继续写面板会污染新章；只接受发起章的事件。
-    if (!isCurrentRun()) return
-    generationProgress.value = progress
-    generationLog.value = [...generationLog.value.slice(-7), progress]
+  const unsubscribe = window.ink.chapter.onGenerateProgress((event) => {
+    // 进度事件带 projectId/chapterNo；多项目并行时不能把别的书写进本章。
+    if (!isCurrentRun() || !isChapterProgressFor(event, runProjectId, runChapterNo)) return
+    generationProgress.value = event.message
+    generationLog.value = [...generationLog.value.slice(-7), event.message]
   })
   try {
     const report = await window.ink.chapter.generate(runProjectId, runChapterNo, {
-      minScore: projectStore.detail?.minScore ?? 120,
-      autoRevise: true,
+      minScore: minScore.value,
+      autoRevise: autoReviseRounds.value > 0,
     })
     // 生成期间可能已切章：旧章结果由主进程快照保存，不能覆盖当前章正文。
     if (!isCurrentRun()) return
@@ -892,6 +970,7 @@ async function generate(): Promise<void> {
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
+    generationReport.value = report
     generationAttempts.value = report.attempts ?? []
     generationStopReason.value = report.stopReason ?? null
     generationProgress.value = report.archived
@@ -917,6 +996,15 @@ async function generate(): Promise<void> {
       /abort|中止|INK_RUN_CANCELLED/u.test(messageText)
     generationProgress.value = aborted ? '已中止：当前阶段产物已保留' : ''
     message[aborted ? 'info' : 'error'](aborted ? '已中止，当前阶段已完成并落盘' : messageText)
+    // 流水线可能在 P3/P5 已经落盘新正文；失败后也要回读，不能只显示旧稿。
+    try {
+      await loadGenerationState()
+      await chapterStore.load(runProjectId, runChapterNo)
+      if (isCurrentRun() && chapterStore.current?.text) text.value = chapterStore.current.text
+      await refreshAncillary()
+    } catch {
+      // 回读失败不覆盖原始错误。
+    }
   } finally {
     unsubscribe()
     generating.value = false
@@ -1001,7 +1089,7 @@ watch(runningPipeline, (event) => {
 })
 
 useDataRefresh(
-  ['chapter', 'pipeline'],
+  ['chapter', 'pipeline', 'checkpoint'],
   async () => {
     if (!projectId.value || !window.ink) return
     const last = sync.lastByProject[projectId.value] ?? sync.last
@@ -1106,6 +1194,9 @@ watch(
     generationLog.value = []
     generationAttempts.value = []
     generationStopReason.value = null
+    generationReport.value = null
+    checkpoint.value = null
+    blueprintGate.value = null
     saveState.value = 'saved'
     saveError.value = ''
 
@@ -1194,7 +1285,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="page manuscript-page" :class="{ 'manuscript-focus': focusMode }">
-    <header class="page-header">
+    <header class="page-header manuscript-header">
       <div>
         <p class="eyebrow">Manuscript · 第 {{ chapterNo }} 章</p>
         <h1>{{ title }}</h1>
@@ -1206,7 +1297,7 @@ onBeforeUnmount(() => {
           · 人工修订 {{ revisionStats.manual }} 轮 · 自动修订 {{ revisionStats.auto }} 轮
         </p>
       </div>
-      <div class="page-actions">
+      <div class="page-actions manuscript-nav">
         <n-button
           size="small"
           secondary
@@ -1223,11 +1314,7 @@ onBeforeUnmount(() => {
           placeholder="选择章节"
           @update:value="goChapter"
         />
-        <n-button
-          size="small"
-          secondary
-          :disabled="chapterNo >= (projectStore.activeProject?.totalChapters ?? chapterNo)"
-          @click="goChapter(nextChapter)"
+        <n-button size="small" secondary :disabled="!hasNextChapter" @click="goChapter(nextChapter)"
           >下一章</n-button
         >
         <n-tag :bordered="false" :type="targetState === 'ok' ? 'success' : 'warning'"
@@ -1241,6 +1328,46 @@ onBeforeUnmount(() => {
             isDone ? '已归档' : saveState === 'saving' ? '保存中' : dirty ? '未保存' : '已保存'
           }}</n-tag
         >
+      </div>
+    </header>
+
+    <section class="panel manuscript-commandbar">
+      <div class="manuscript-command-primary">
+        <template v-if="!isDone">
+          <n-button
+            type="primary"
+            :disabled="operationBusy"
+            :loading="generating"
+            :title="generationHint"
+            @click="generate"
+            >生成这一章</n-button
+          >
+          <n-button
+            secondary
+            :disabled="operationBusy || !hasText"
+            :title="hasText ? '提交本章 P4 门控' : '正文为空，先生成或粘贴正文'"
+            @click="submit"
+            >提交 P4 门控</n-button
+          >
+          <n-button secondary :loading="saveState === 'saving'" :disabled="!canEdit" @click="save"
+            >保存草稿</n-button
+          >
+          <n-button
+            v-if="generating || pipelineRunning"
+            type="warning"
+            secondary
+            data-allow-busy
+            @click="cancelGeneration"
+            >{{ pipelineRunning && !generating ? '中止当前流程' : '中止生成' }}</n-button
+          >
+          <span class="generate-hint" :title="generationHint">{{ generationHint }}</span>
+        </template>
+        <template v-else>
+          <n-button type="warning" secondary @click="showReopen = true">重开（P3）</n-button>
+          <span class="ink-muted">已归档章只读；如需修改请先重开并填写原因。</span>
+        </template>
+      </div>
+      <div class="manuscript-command-secondary">
         <n-select
           v-model:value="selectedRevision"
           :options="revisionOptions"
@@ -1256,33 +1383,8 @@ onBeforeUnmount(() => {
         <n-button secondary @click="showDiff = !showDiff">{{
           showDiff ? '隐藏 diff' : '查看 diff'
         }}</n-button>
-        <n-button v-if="isDone" type="warning" secondary @click="showReopen = true"
-          >重开（P3）</n-button
-        >
-        <n-button v-else :loading="saveState === 'saving'" :disabled="!canEdit" @click="save"
-          >保存草稿</n-button
-        >
-        <n-button
-          v-if="!isDone"
-          :disabled="operationBusy"
-          :loading="generating"
-          secondary
-          @click="generate"
-          >生成这一章</n-button
-        >
-        <n-button
-          v-if="generating || pipelineRunning"
-          type="warning"
-          secondary
-          data-allow-busy
-          @click="cancelGeneration"
-          >{{ pipelineRunning && !generating ? '中止当前流程' : '中止生成' }}</n-button
-        >
-        <n-button v-if="!isDone" type="primary" :disabled="operationBusy" @click="submit"
-          >提交 P4 门控</n-button
-        >
       </div>
-    </header>
+    </section>
 
     <div class="word-target" :class="`is-${targetState}`">
       <div class="word-target-meta">
@@ -1300,6 +1402,34 @@ onBeforeUnmount(() => {
         <b :style="{ left: `${targetMinPercent}%` }" />
       </div>
     </div>
+
+    <div
+      v-if="!isDone && generationBlockedReason"
+      class="remote-stage-banner manuscript-block-banner"
+    >
+      <span class="remote-stage-dot idle" />
+      <span>{{ generationBlockedReason }}；处理前生成会被引擎拒绝。</span>
+      <n-button size="tiny" secondary @click="router.push(`/p/${projectId}/command`)"
+        >去指挥台</n-button
+      >
+    </div>
+
+    <section v-if="isDone && !generationReport" class="panel chapter-complete">
+      <div>
+        <p class="eyebrow">Archived</p>
+        <strong>第 {{ chapterNo }} 章已归档</strong>
+        <span class="ink-muted"
+          >{{ chars }} 字 · {{ reviewDetail ? `${reviewDetail.total} 分` : '只读' }} ·
+          当前为只读状态</span
+        >
+      </div>
+      <div class="page-actions">
+        <n-button v-if="hasNextChapter" type="primary" @click="goChapter(nextChapter)"
+          >继续写第 {{ nextChapter }} 章</n-button
+        >
+        <n-button secondary @click="router.push(`/p/${projectId}/command`)">回到指挥台</n-button>
+      </div>
+    </section>
 
     <div v-if="remoteNotice" class="remote-stage-banner">
       <span class="remote-stage-dot" :class="{ idle: !remotePipeline }" />
@@ -1329,6 +1459,45 @@ onBeforeUnmount(() => {
     <p v-else-if="generationProgress" class="panel-note generation-progress">
       {{ generationProgress }}
     </p>
+    <section
+      v-if="generationReport"
+      class="panel generation-result"
+      :class="{ success: generationReport.archived, blocked: !generationReport.archived }"
+    >
+      <div>
+        <p class="eyebrow">刚刚完成</p>
+        <h2>
+          第 {{ generationReport.chapterNo }} 章{{
+            generationReport.archived ? '已归档' : '未归档'
+          }}
+        </h2>
+        <p class="ink-muted">
+          {{
+            generationReport.scoreAvailable === false
+              ? '未进入 P4 评分'
+              : `${generationReport.score} 分 / 门槛 ${generationReport.minScore ?? minScore}`
+          }}
+          · 阻断 {{ generationReport.blocking }} 项 · 成本 ¥{{
+            (generationReport.costCents / 100).toFixed(2)
+          }}
+        </p>
+        <p v-if="generationReport.blockingCodes?.length" class="mono ink-muted">
+          {{ generationReport.blockingCodes.join(' · ') }}
+        </p>
+      </div>
+      <div class="page-actions">
+        <n-button
+          v-if="generationReport.archived && hasNextChapter"
+          type="primary"
+          @click="goChapter(nextChapter)"
+          >继续第 {{ nextChapter }} 章</n-button
+        >
+        <n-button v-if="!generationReport.archived" type="warning" secondary @click="focusIssues"
+          >定位批注</n-button
+        >
+        <n-button secondary @click="router.push(`/p/${projectId}/command`)">回指挥台</n-button>
+      </div>
+    </section>
     <section
       v-if="generationAttempts.length || generationStopReason || generationLog.length"
       class="panel generation-attempts"
@@ -1373,42 +1542,42 @@ onBeforeUnmount(() => {
     <div class="stage-toolbar panel">
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'review'"
         @click="review"
         >评审 P4</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'revise'"
         @click="revise"
         >修订 P5</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'check'"
         @click="check"
         >一致性 P6</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'semantic'"
         @click="semanticCheck"
         >语义 P6</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'ledger'"
         @click="syncLedger"
         >同步账本 P7</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'finalize'"
         @click="finalize"
         >定稿 P8</n-button

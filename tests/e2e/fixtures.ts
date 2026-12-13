@@ -93,7 +93,7 @@ export const test = base.extend({
           chapterTexts.get(`${projectId}:${no}`) ??
           chapterTexts.get(String(no)) ??
           defaultChapterText(projectId, no),
-        status: no <= (projectId === secondProject.id ? 10 : 3) ? 'done' : 'P4',
+        status: no <= projectOf(projectId).archivedChapters ? 'done' : 'P4',
         wordCount: 2680,
         score: 118,
         contentHash: 'sha256-demo',
@@ -121,8 +121,20 @@ export const test = base.extend({
         'R-W-15': 3,
       }
       let pipelineStage = 'P4'
-      let checkpointPending = true
+      let checkpointPending = false
+      let blueprintExists = true
       let blueprintPending = false
+      ;(
+        window as unknown as { __setCheckpointPending?: (value: boolean) => void }
+      ).__setCheckpointPending = (value: boolean) => {
+        checkpointPending = value
+      }
+      ;(
+        window as unknown as { __setBlueprintExists?: (value: boolean) => void }
+      ).__setBlueprintExists = (value: boolean) => {
+        blueprintExists = value
+        blueprintPending = false
+      }
       ;(window as unknown as { __setPipelineStage?: (value: string) => void }).__setPipelineStage =
         (value: string) => {
           pipelineStage = value
@@ -768,16 +780,41 @@ export const test = base.extend({
               text,
             }
           },
-          generate: async (_projectId: string, no: number) => ({
-            chapterNo: no,
-            score: 128,
-            archived: true,
-            gatePass: true,
-            costCents: 7,
-            blocking: 0,
-            status: 'done',
-          }),
-          onGenerateProgress: () => () => undefined,
+          generate: async (_projectId: string, no: number) => {
+            const target = projectOf(_projectId)
+            const emit = (
+              window as unknown as {
+                __emitChapterProgress?: (event: {
+                  projectId: string
+                  chapterNo: number
+                  message: string
+                  at: string
+                }) => void
+              }
+            ).__emitChapterProgress
+            emit?.({
+              projectId: _projectId,
+              chapterNo: no,
+              message: `第 ${no} 章模拟生成中`,
+              at: now,
+            })
+            target.archivedChapters = Math.max(target.archivedChapters, no)
+            return {
+              chapterNo: no,
+              score: 128,
+              archived: true,
+              gatePass: true,
+              costCents: 7,
+              blocking: 0,
+              status: 'done',
+            }
+          },
+          onGenerateProgress: (listener: (event: unknown) => void) => {
+            ;(
+              window as unknown as { __emitChapterProgress?: (event: unknown) => void }
+            ).__emitChapterProgress = listener
+            return () => undefined
+          },
           revise: async (projectId: string, no: number) => ({
             text: chapter(projectId, no).text,
             costCents: 5,
@@ -982,15 +1019,18 @@ export const test = base.extend({
           }),
         },
         quality: {
-          list: async () =>
-            [1, 2, 3, 4, 5, 6].map((no) => ({
+          list: async (projectId: string) => {
+            const target = projectOf(projectId)
+            const archived = target.archivedChapters
+            const base = target.id === secondProject.id ? 110 : 118
+            return [1, 2, 3, 4, 5, 6].map((no) => ({
               chapterNo: no,
               title: no === 4 ? '雾里的第七码头' : `第${no}章`,
-              status: no <= 3 ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
+              status: no <= archived ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
               wordCount: no <= 4 ? 3000 + no * 10 : 0,
-              score: no <= 4 ? 118 + no : null,
-              blockingCount: no === 4 ? 1 : 0,
-              modelScore: no <= 4 ? 118 + no : null,
+              score: no <= 4 ? base + no : null,
+              blockingCount: no === 4 && target.id === project.id ? 1 : 0,
+              modelScore: no <= 4 ? base + no : null,
               machineTotal: no <= 4 ? 26 : null,
               groupA: no <= 4 ? 72 : null,
               groupB: no <= 4 ? 38 : null,
@@ -998,7 +1038,8 @@ export const test = base.extend({
               manualRounds: no === 4 ? 2 : no <= 3 ? 1 : 0,
               autoRounds: no === 4 ? 1 : no <= 3 ? 0 : 0,
               costCents: no <= 4 ? 9 + no * 7 : 0,
-            })),
+            }))
+          },
           detail: async () => ({
             chapterNo: 4,
             total: 128,
@@ -1019,8 +1060,11 @@ export const test = base.extend({
           report: async () => '# 雾港档案 审稿报告\n',
         },
         outline: {
-          list: async (projectId: string) =>
-            [1, 2, 3, 4, 5, 6].map((no) => ({
+          list: async (projectId: string) => {
+            const target = projectOf(projectId)
+            const archived = target.archivedChapters
+            const base = target.id === secondProject.id ? 110 : 118
+            return [1, 2, 3, 4, 5, 6].map((no) => ({
               chapterNo: no,
               title:
                 projectId === secondProject.id
@@ -1028,11 +1072,12 @@ export const test = base.extend({
                   : no === 4
                     ? '雾里的第七码头'
                     : `第${no}章`,
-              status: no <= 3 ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
+              status: no <= archived ? 'done' : no === 4 ? 'P4' : no === 5 ? 'P2' : 'idle',
               wordCount: no <= 4 ? 3120 + no : 0,
-              score: no <= 4 ? 118 + no : null,
+              score: no <= 4 ? base + no : null,
               beats: no <= 4 ? 6 : 0,
-            })),
+            }))
+          },
           plan: async (projectId: string, no: number) => ({
             title:
               projectId === secondProject.id
@@ -1667,6 +1712,7 @@ export const test = base.extend({
         },
         blueprint: {
           generate: async () => {
+            blueprintExists = true
             blueprintPending = true
             return {
               chapters: 10,
@@ -1679,11 +1725,12 @@ export const test = base.extend({
           },
           onProgress: () => () => undefined,
           gate: async () => ({
-            exists: blueprintPending,
+            exists: blueprintExists,
             pending: blueprintPending,
             digest: 'sha256:blueprint-demo',
           }),
           confirm: async () => {
+            blueprintExists = true
             blueprintPending = false
             return {
               exists: true,
@@ -1703,6 +1750,7 @@ export const test = base.extend({
             foreshadows: [],
           }),
           save: async (_projectId: string, document: unknown) => {
+            blueprintExists = true
             blueprintPending = true
             return document
           },

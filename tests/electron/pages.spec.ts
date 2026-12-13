@@ -172,6 +172,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
 
     await go(`/p/${meta.projectId}/command`)
     await expect(page.locator('.pipeline-board')).toContainText('阶段 P4')
+    await expect(page.locator('.command-hero')).toContainText('第 4 章')
+    await expect(page.locator('.command-chapter-table')).toContainText('#004')
     await expect(page.locator('.stat-card', { hasText: '未回收伏笔' })).toContainText('1')
     await screenshot('02-command')
     const lowContrastButtons = await page.evaluate(() => {
@@ -205,6 +207,8 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
 
     await go(`/p/${meta.projectId}/manuscript/4`)
     await expect(page.locator('.ink-editor-content')).toContainText('雾把码头吃掉了')
+    await expect(page.locator('.manuscript-commandbar')).toContainText('生成这一章')
+    await expect(page.locator('.manuscript-commandbar')).toContainText('自动修订')
     await expect(page.locator('.manuscript-right')).toContainText('沈砚')
     await expect(page.locator('.revision-select')).toBeVisible()
     await screenshot('03-manuscript')
@@ -295,6 +299,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
 
     await go(`/p/${meta.projectId}/plugin/ink-plugin-prose-radar/prose-radar-view`)
     await expect(page.locator('.prose-radar-view')).toContainText('不调用模型')
+    await expect(page.locator('.prose-radar-toolbar .n-select').first()).toContainText('第 4 章')
     await page
       .locator('.prose-radar-view textarea')
       .first()
@@ -327,6 +332,9 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
 
     await go(`/p/${meta.projectId}/plugin/ink-plugin-revision-compass/revision-compass-view`)
     await expect(page.locator('.revision-compass-view')).toContainText('修订罗盘')
+    await expect(page.locator('.revision-compass-toolbar .n-select').first()).toContainText(
+      '第 4 章',
+    )
     await expect(page.getByRole('button', { name: '对比当前正文' })).toBeEnabled()
     await page.getByRole('button', { name: '对比当前正文' }).click()
     await expect(page.locator('.revision-compass-view')).toContainText('改动段落')

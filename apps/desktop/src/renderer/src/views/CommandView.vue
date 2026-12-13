@@ -1,15 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NButton, NInput, NModal, useMessage } from 'naive-ui'
+import { NButton, NInput, NModal, NTag, useMessage } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 import type {
   BlueprintDocument,
   BlueprintGateStatus,
+  ChapterGenerateAttempt,
+  ChapterGenerateReport,
+  ChapterGenerateStopReason,
+  ChapterPlanInput,
+  CheckpointSample,
+  CheckpointStatus,
+  CostSummary,
   ForeshadowLedgerRow,
   ModelActivity,
   QualityRow,
   RuntimeOperation,
 } from '@inkcube/contract'
+import { resolveWordTarget } from '@inkcube/domain'
 import GateStrip from '@/components/GateStrip.vue'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
@@ -19,14 +27,34 @@ import PluginSlot from '@/components/PluginSlot.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
+import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 import { friendlyError } from '@/utils/errors'
+import {
+  chapterRowAction,
+  chapterStatusLabel,
+  chapterStatusType,
+  nextChapterNo,
+  type ChapterAction,
+} from '@/utils/chapter-status'
+import { isChapterProgressFor } from '@/utils/chapter-progress'
 import { scoreChartDomain, scoreChartPercent } from '@/utils/score-chart'
 import { expandStageStatuses } from '@/utils/stage-progress'
+
+interface CommandTask {
+  key: string
+  tone: 'info' | 'warn' | 'danger'
+  label: string
+  title: string
+  detail: string
+  actionLabel: string
+  run: () => void
+}
 
 const message = useMessage()
 const store = useProjectStore()
 const runtimeStore = useRuntimeStore()
+const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const pluginStore = usePluginStore()
 const router = useRouter()
@@ -47,31 +75,79 @@ const operationBusy = computed(() => (projectId.value ? sync.isBusy(projectId.va
 const foreshadows = ref<ForeshadowLedgerRow[]>([])
 const qualityRows = ref<QualityRow[]>([])
 const blueprintGate = ref<BlueprintGateStatus | null>(null)
+const checkpoint = ref<CheckpointStatus | null>(null)
+const checkpointSample = ref<CheckpointSample | null>(null)
+const checkpointNote = ref('')
+const checkpointBusy = ref(false)
+const showCheckpoint = ref(false)
+const costSummary = ref<CostSummary | null>(null)
+const targetPlan = ref<ChapterPlanInput | null>(null)
 const confirmingBlueprint = ref(false)
 const showBlueprint = ref(false)
 const blueprintDraft = ref<BlueprintDocument | null>(null)
 const blueprintJson = ref('')
 const blueprintSaving = ref(false)
 const blueprintError = ref('')
+
+// 指挥台可直接续写下一章；生成状态只在当前页面展示，离开后由稿件台/主进程快照接管。
+const showGenerate = ref(false)
+const generateChapterNo = ref(1)
+const generating = ref(false)
+const generationChapterNo = ref<number | null>(null)
+const generationProgress = ref('')
+const generationLog = ref<string[]>([])
+const generationAttempts = ref<ChapterGenerateAttempt[]>([])
+const generationStopReason = ref<ChapterGenerateStopReason | null>(null)
+const generationReport = ref<ChapterGenerateReport | null>(null)
+const generationActivity = ref<ModelActivity | null>(null)
+let unsubscribeGeneration: (() => void) | null = null
+
 const pendingForeshadows = computed(() =>
   foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
 )
 const archived = computed(() => store.activeProject?.archivedChapters ?? 0)
-const nextChapter = computed(() =>
-  Math.max(1, Math.min(store.activeProject?.totalChapters ?? 1, archived.value + 1)),
-)
+const totalChapters = computed(() => Math.max(1, store.activeProject?.totalChapters ?? 1))
+const nextChapter = computed(() => nextChapterNo(archived.value, totalChapters.value))
+const bookComplete = computed(() => archived.value >= totalChapters.value)
 const overdueForeshadows = computed(() =>
   pendingForeshadows.value.filter(
     (item) => item.plannedPayoff !== null && item.plannedPayoff < archived.value,
   ),
 )
+const chapterRows = computed(() =>
+  [...qualityRows.value].sort((left, right) => left.chapterNo - right.chapterNo),
+)
+const targetRow = computed(
+  () => chapterRows.value.find((row) => row.chapterNo === nextChapter.value) ?? null,
+)
+const targetTitle = computed(
+  () => targetPlan.value?.title || targetRow.value?.title || `第${nextChapter.value}章`,
+)
+const targetStatus = computed(() => targetRow.value?.status ?? 'idle')
+const targetWords = computed(() => targetRow.value?.wordCount ?? 0)
+const targetScore = computed(() => targetRow.value?.score ?? null)
+const targetBlocking = computed(() => targetRow.value?.blockingCount ?? 0)
+const targetHasDraft = computed(() => targetWords.value > 0 || targetScore.value !== null)
+const wordTarget = computed(() =>
+  resolveWordTarget(targetPlan.value, {
+    wordsMin: store.detail?.wordsMin ?? 2600,
+    wordsMax: store.detail?.wordsMax ?? 3400,
+  }),
+)
+const targetMin = computed(() => wordTarget.value.min)
+const targetMax = computed(() => wordTarget.value.max)
+const minScore = computed(() => store.detail?.minScore ?? 120)
+const autoReviseRounds = computed(() => settingsStore.appSettings.autoReviseRounds)
+const remainingBudgetYuan = computed(() => {
+  if (!costSummary.value) return null
+  return Math.max(0, costSummary.value.budgetCents - costSummary.value.projectCents) / 100
+})
 const recentScores = computed(() =>
   qualityRows.value
     .filter((row) => row.score !== null)
     .slice(-10)
     .map((row) => ({ chapterNo: row.chapterNo, score: row.score ?? 0, words: row.wordCount })),
 )
-const minScore = computed(() => store.detail?.minScore ?? 120)
 const chartDomain = computed(() =>
   scoreChartDomain(
     recentScores.value.map((item) => item.score),
@@ -88,13 +164,25 @@ const averageRecent = computed(() => {
   )
 })
 const totalWords = computed(() => store.detail?.totalWords ?? 0)
-const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
-const runningEvent = computed(
-  () =>
-    Object.values(sync.pipelineByChapter)
-      .filter((event) => event.projectId === projectId.value && event.status === 'running')
-      .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))[0] ?? null,
+const chaptersDone = computed(() => chapterRows.value.filter((row) => row.status === 'done').length)
+const chaptersDrafting = computed(
+  () => chapterRows.value.filter((row) => row.status !== 'done' && row.wordCount > 0).length,
 )
+const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
+const runningEvent = computed(() => {
+  const running = Object.values(sync.pipelineByChapter)
+    .filter((event) => event.projectId === projectId.value && event.status === 'running')
+    // 超过 TTL 的 running 事件不能再当成正在运行，否则指挥台会永久停在旧任务。
+    .filter((event) => sync.progressFor(event.projectId, event.chapterNo)?.status === 'running')
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
+  return running[0] ?? null
+})
+const latestFailed = computed(() => {
+  const failed = Object.values(sync.pipelineByChapter)
+    .filter((event) => event.projectId === projectId.value && event.status === 'failed')
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
+  return failed[0] ?? null
+})
 const commandOperation = computed<RuntimeOperation | null>(() => {
   if (activeOperation.value) return activeOperation.value
   const event = runningEvent.value
@@ -132,6 +220,128 @@ const canFollowOperation = computed(
     commandOperation.value?.kind === 'chapter' ||
     (commandOperation.value?.kind === 'stage' && commandOperation.value.chapterNo !== undefined),
 )
+const blockedReason = computed(() => {
+  if (blueprintGate.value?.pending) return 'G-B 蓝图待确认：先接受蓝图或保留修改重生成'
+  if (checkpoint.value?.pending) {
+    return `G-C 待确认：第 ${checkpoint.value.chapterNo ?? '?'} 章归档抽查未通过`
+  }
+  return ''
+})
+const hasBlueprint = computed(() => Boolean(blueprintGate.value?.exists))
+const blueprintMissing = computed(
+  () => blueprintGate.value !== null && blueprintGate.value.exists === false,
+)
+const heroBusy = computed(() => generating.value || operationBusy.value)
+const targetDescription = computed(() => {
+  if (bookComplete.value) return `全书 ${totalChapters.value} 章已归档，可以复核质量或准备投稿。`
+  if (blueprintMissing.value) {
+    return '这本书还没有蓝图与章卡；先生成蓝图，接受 G-B 后再续写第一章。'
+  }
+  if (targetBlocking.value > 0) {
+    return `本章已有 ${targetBlocking.value} 个门控阻断；打开稿件台处理批注后再继续。`
+  }
+  if (targetScore.value !== null) {
+    return `本章已有 P4 评分 ${targetScore.value}，继续打磨或提交门控。`
+  }
+  if (targetWords.value > 0) {
+    return `本章已有 ${targetWords.value} 字草稿；继续编辑不会覆盖正文。`
+  }
+  return '本章还没有正文。生成会依次执行 P0–P9；未过门控不会归档。'
+})
+const heroAction = computed<{
+  label: string
+  kind: 'open' | 'generate' | 'blocked' | 'quality' | 'blueprint'
+}>(() => {
+  if (bookComplete.value) return { label: '打开质量台', kind: 'quality' }
+  if (blueprintMissing.value) return { label: '生成蓝图与章卡', kind: 'blueprint' }
+  if (blockedReason.value) return { label: '先处理闸门', kind: 'blocked' }
+  if (targetHasDraft.value) return { label: `继续写第 ${nextChapter.value} 章`, kind: 'open' }
+  return { label: `生成第 ${nextChapter.value} 章`, kind: 'generate' }
+})
+const generateTargetTitle = computed(() => {
+  if (generateChapterNo.value === nextChapter.value) return targetTitle.value
+  return chapterRows.value.find((row) => row.chapterNo === generateChapterNo.value)?.title ?? ''
+})
+const generationStages = computed(() =>
+  projectId.value && generationChapterNo.value
+    ? expandStageStatuses(sync.progressFor(projectId.value, generationChapterNo.value))
+    : {},
+)
+const generationLastChapter = computed(() => generationReport.value?.chapterNo ?? null)
+const generationNextChapter = computed(() =>
+  generationLastChapter.value
+    ? Math.min(totalChapters.value, generationLastChapter.value + 1)
+    : null,
+)
+const canContinueAfterGeneration = computed(
+  () => generationLastChapter.value !== null && generationLastChapter.value < totalChapters.value,
+)
+const commandTasks = computed<CommandTask[]>(() => {
+  const tasks: CommandTask[] = []
+  if (blueprintGate.value?.pending) {
+    tasks.push({
+      key: 'blueprint',
+      tone: 'warn',
+      label: 'G-B',
+      title: '蓝图等待确认',
+      detail: '接受蓝图或保留修改重生成；未确认时 P1/P2 门控不可提交。',
+      actionLabel: '打开蓝图',
+      run: () => void openBlueprint(),
+    })
+  }
+  if (checkpoint.value?.pending) {
+    tasks.push({
+      key: 'checkpoint',
+      tone: 'warn',
+      label: 'G-C',
+      title: `第 ${checkpoint.value.chapterNo ?? '?'} 章归档抽查待确认`,
+      detail: '抽查通过前不能继续生成下一章，也不能提交阶段迁移。',
+      actionLabel: '抽查详情',
+      run: () => void openCheckpointSample(),
+    })
+  }
+  if (latestFailed.value) {
+    const event = latestFailed.value
+    tasks.push({
+      key: 'failed',
+      tone: 'danger',
+      label: event.stage,
+      title: `第 ${event.chapterNo} 章上次生成失败`,
+      detail: event.message || '打开稿件台查看当前阶段产物与批注。',
+      actionLabel: '去处理',
+      run: () => openChapter(event.chapterNo),
+    })
+  }
+  const blocked = chapterRows.value.find(
+    (row) => row.chapterNo !== nextChapter.value && row.status !== 'done' && row.blockingCount > 0,
+  )
+  if (blocked) {
+    tasks.push({
+      key: `blocked-${blocked.chapterNo}`,
+      tone: 'danger',
+      label: `${blocked.blockingCount} 个阻断`,
+      title: `第 ${blocked.chapterNo} 章有未清门控`,
+      detail: blocked.title || '打开稿件台定位首个阻断项。',
+      actionLabel: '查看批注',
+      run: () => openChapter(blocked.chapterNo),
+    })
+  }
+  if (overdueForeshadows.value.length) {
+    tasks.push({
+      key: 'foreshadows',
+      tone: 'info',
+      label: '伏笔',
+      title: `${overdueForeshadows.value.length} 条伏笔已逾期`,
+      detail: overdueForeshadows.value
+        .slice(0, 3)
+        .map((item) => `${item.code} ${item.title}`)
+        .join(' · '),
+      actionLabel: '去设定集',
+      run: () => void router.push(`/p/${projectId.value}/world`),
+    })
+  }
+  return tasks.slice(0, 6)
+})
 
 async function cancelOperation(): Promise<void> {
   const operation = commandOperation.value
@@ -159,28 +369,62 @@ function openChapter(chapterNo: number): void {
   void router.push(`/p/${projectId.value}/manuscript/${chapterNo}`)
 }
 
+function rowAction(row: QualityRow): ChapterAction {
+  return chapterRowAction(row, nextChapter.value)
+}
+
+function handleRow(row: QualityRow): void {
+  const action = rowAction(row)
+  if (action.kind === 'generate') openGenerate(row.chapterNo)
+  else if (action.kind === 'open') openChapter(row.chapterNo)
+}
+
+function heroClick(): void {
+  if (heroAction.value.kind === 'quality') {
+    void router.push(`/p/${projectId.value}/quality`)
+    return
+  }
+  if (heroAction.value.kind === 'blueprint') {
+    void generateOrRegenerate()
+    return
+  }
+  if (heroAction.value.kind === 'blocked') {
+    if (blueprintGate.value?.pending) void openBlueprint()
+    else void openCheckpointSample()
+    return
+  }
+  if (heroAction.value.kind === 'generate') {
+    openGenerate(nextChapter.value)
+    return
+  }
+  if (!bookComplete.value) openChapter(nextChapter.value)
+}
+
 let loadToken = 0
 async function loadData(): Promise<void> {
   if (!window.ink || !projectId.value) return
   const token = ++loadToken
   const targetProject = projectId.value
-  try {
-    const [nextForeshadows, gate, rows] = await Promise.all([
-      window.ink.worldbook.foreshadows(targetProject),
-      window.ink.blueprint.gate(targetProject),
-      window.ink.quality.list(targetProject),
-    ])
-    // 快速切换项目时，旧项目的慢请求不能覆盖新项目看板。
-    if (token !== loadToken || projectId.value !== targetProject) return
-    foreshadows.value = nextForeshadows
-    blueprintGate.value = gate
-    qualityRows.value = rows
-    await store.loadDetail(targetProject)
-  } catch (error) {
-    if (token === loadToken && projectId.value === targetProject) {
-      message.error(error instanceof Error ? error.message : String(error))
-    }
-  }
+  const targetChapter = nextChapter.value
+  const results = await Promise.allSettled([
+    window.ink.worldbook.foreshadows(targetProject),
+    window.ink.blueprint.gate(targetProject),
+    window.ink.quality.list(targetProject),
+    window.ink.checkpoint.status(targetProject),
+    window.ink.outline.plan(targetProject, targetChapter),
+    window.ink.cost.summary(targetProject),
+  ])
+  // 快速切换项目时，旧项目的慢请求不能覆盖新项目看板。
+  if (token !== loadToken || projectId.value !== targetProject) return
+  const [nextForeshadows, gate, rows, nextCheckpoint, plan, cost] = results
+  if (nextForeshadows.status === 'fulfilled') foreshadows.value = nextForeshadows.value
+  if (gate.status === 'fulfilled') blueprintGate.value = gate.value
+  if (rows.status === 'fulfilled') qualityRows.value = rows.value
+  if (nextCheckpoint.status === 'fulfilled') checkpoint.value = nextCheckpoint.value
+  // 章卡请求失败/为空时不能沿用上一章的 wordTarget 与标题。
+  targetPlan.value = plan.status === 'fulfilled' ? plan.value : null
+  if (cost.status === 'fulfilled') costSummary.value = cost.value
+  await store.loadDetail(targetProject)
 }
 
 async function acceptBlueprint(): Promise<void> {
@@ -189,6 +433,7 @@ async function acceptBlueprint(): Promise<void> {
   try {
     blueprintGate.value = await window.ink.blueprint.confirm(projectId.value)
     message.success('G-B 已确认，P1/P2 可以继续')
+    await loadData()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -199,7 +444,11 @@ async function acceptBlueprint(): Promise<void> {
 async function cancelBlueprint(): Promise<void> {
   if (!projectId.value || !window.ink) return
   blueprintProgress.value = '正在中止蓝图生成…'
-  await window.ink.run.cancel(`blueprint:${projectId.value}`)
+  try {
+    await window.ink.run.cancel(`blueprint:${projectId.value}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 async function generateBlueprint(): Promise<void> {
@@ -215,6 +464,19 @@ async function generateOrRegenerate(): Promise<void> {
   else await generateBlueprint()
 }
 
+function plannedBlueprintChapterCount(): number {
+  // 卷结构里的 chapters 是全书规划，不等于已生成章卡数；用它重生成会把
+  // 10 张卡扩成整本 120 章。优先沿用项目里已有的章卡行数（UI 上限 50）。
+  const planned = qualityRows.value.length
+  if (planned > 0) return Math.min(50, planned)
+  const fromVolumes =
+    blueprintDraft.value?.volumes?.reduce(
+      (sum, volume) => sum + Math.max(0, Math.round(Number(volume.chapters) || 0)),
+      0,
+    ) ?? 0
+  return Math.max(1, Math.min(50, fromVolumes || 10))
+}
+
 async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
   if (!window.ink || !projectId.value || blueprintLoading.value || operationBusy.value) return
   blueprintLoading.value = true
@@ -225,7 +487,7 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
   })
   try {
     const report = await window.ink.blueprint.generate(projectId.value, {
-      chapterCount: blueprintDraft.value?.volumes?.[0]?.chapters ?? 10,
+      chapterCount: plannedBlueprintChapterCount(),
       preserveEdits,
     })
     blueprintResult.value = `${report.volumes} 卷 · ${report.chapters} 张章卡 · ${report.entities} 个实体 · ${report.logline}`
@@ -262,13 +524,17 @@ function editableBlueprint(document: BlueprintDocument): Record<string, unknown>
 async function openBlueprint(): Promise<void> {
   if (!window.ink || !projectId.value) return
   blueprintError.value = ''
-  blueprintDraft.value = await window.ink.blueprint.detail(projectId.value)
-  if (!blueprintDraft.value) {
-    message.warning('蓝图尚未生成')
-    return
+  try {
+    blueprintDraft.value = await window.ink.blueprint.detail(projectId.value)
+    if (!blueprintDraft.value) {
+      message.warning('蓝图尚未生成')
+      return
+    }
+    blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
+    showBlueprint.value = true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
   }
-  blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
-  showBlueprint.value = true
 }
 
 async function saveAndRegenerate(): Promise<void> {
@@ -296,24 +562,217 @@ async function saveBlueprint(): Promise<void> {
   }
 }
 
-onMounted(() => {
+function formatSample(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join('、')
+  if (value && typeof value === 'object') return JSON.stringify(value)
+  return String(value ?? '')
+}
+
+function stopReasonLabel(reason: ChapterGenerateStopReason | null): string {
+  switch (reason) {
+    case 'archived':
+      return '已归档'
+    case 'score-below-threshold':
+      return '停止原因：分数未达标'
+    case 'gate-blocked':
+      return '停止原因：分数已达标，但仍有门控阻断'
+    case 'preflight-blocked':
+      return '停止原因：P3/P5 前置门控阻断，尚未进入 P4 评分'
+    case 'no-progress':
+      return '停止原因：连续两轮同一组阻断，自动修订不再空转'
+    case 'max-rounds':
+      return '停止原因：已达到自动修订轮数上限'
+    default:
+      return ''
+  }
+}
+
+async function openCheckpointSample(): Promise<void> {
+  if (!window.ink || !projectId.value || checkpointBusy.value) return
+  const chapterNo = checkpoint.value?.chapterNo
+  if (!chapterNo) {
+    message.warning('当前没有可抽查的归档章')
+    return
+  }
+  checkpointBusy.value = true
+  try {
+    checkpointSample.value = await window.ink.checkpoint.sample(projectId.value, chapterNo)
+    checkpointNote.value = ''
+    showCheckpoint.value = true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    checkpointBusy.value = false
+  }
+}
+
+async function passCheckpoint(): Promise<void> {
+  if (!window.ink || !projectId.value || checkpointBusy.value || operationBusy.value) return
+  checkpointBusy.value = true
+  try {
+    checkpoint.value = await window.ink.checkpoint.pass(
+      projectId.value,
+      checkpointNote.value.trim() || undefined,
+    )
+    showCheckpoint.value = false
+    checkpointNote.value = ''
+    message.success('G-C 归档抽查已通过')
+    await loadData()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    checkpointBusy.value = false
+  }
+}
+
+function openGenerate(chapterNo: number): void {
+  if (blockedReason.value) {
+    message.warning(blockedReason.value)
+    return
+  }
+  if (operationBusy.value || generating.value) {
+    message.warning('当前项目正在运行，等任务结束后再生成')
+    return
+  }
+  generateChapterNo.value = chapterNo
+  showGenerate.value = true
+}
+
+async function runGenerate(chapterNo: number): Promise<void> {
+  if (!window.ink || !projectId.value || generating.value || operationBusy.value) return
+  if (blockedReason.value) {
+    message.warning(blockedReason.value)
+    return
+  }
+  const targetProject = projectId.value
+  generating.value = true
+  generationChapterNo.value = chapterNo
+  generationProgress.value = '准备生成…'
+  generationLog.value = ['准备生成…']
+  generationAttempts.value = []
+  generationStopReason.value = null
+  generationReport.value = null
+  generationActivity.value = null
+  unsubscribeGeneration?.()
+  unsubscribeGeneration = window.ink.chapter.onGenerateProgress((event) => {
+    if (!isChapterProgressFor(event, targetProject, chapterNo)) return
+    if (projectId.value !== targetProject) return
+    generationProgress.value = event.message
+    generationLog.value = [...generationLog.value.slice(-7), event.message]
+  })
+  try {
+    const report = await window.ink.chapter.generate(targetProject, chapterNo, {
+      minScore: minScore.value,
+      autoRevise: autoReviseRounds.value > 0,
+    })
+    if (projectId.value !== targetProject) return
+    generationReport.value = report
+    generationAttempts.value = report.attempts ?? []
+    generationStopReason.value = report.stopReason ?? null
+    generationProgress.value = report.archived
+      ? `已归档 · ${report.score} 分`
+      : report.scoreAvailable === false
+        ? `未归档 · 未进入 P4 评分（P3/P5 前置门控阻断）/ ${report.blocking} 个阻断项`
+        : `未归档 · ${report.score} 分（${report.scorePassed ? '分数已达标' : '分数未达标'}）/ ${report.blocking} 个阻断项`
+    message[report.archived ? 'success' : 'warning'](
+      report.archived
+        ? `第 ${chapterNo} 章已归档 · ${report.score} 分`
+        : `第 ${chapterNo} 章未归档 · ${report.blocking} 个阻断项，打开稿件台继续处理`,
+    )
+    await store.refresh()
+    await loadData()
+  } catch (error) {
+    if (projectId.value !== targetProject) return
+    const messageText = friendlyError(error)
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      /abort|中止|INK_RUN_CANCELLED/u.test(messageText)
+    generationProgress.value = aborted ? '已中止：当前阶段产物已保留' : ''
+    message[aborted ? 'info' : 'error'](aborted ? '已中止，当前阶段已完成并落盘' : messageText)
+    try {
+      const state = await window.ink.chapter.generation(targetProject, chapterNo)
+      if (state && projectId.value === targetProject) {
+        generationProgress.value = state.progress
+        generationLog.value = state.log
+        generationAttempts.value = state.attempts
+        generationStopReason.value = state.stopReason
+      }
+    } catch {
+      // 失败后回读快照只是补充信息，不能覆盖原始错误。
+    }
+    await loadData()
+  } finally {
+    unsubscribeGeneration?.()
+    unsubscribeGeneration = null
+    generating.value = false
+  }
+}
+
+function confirmGenerate(): void {
+  const chapterNo = generateChapterNo.value
+  showGenerate.value = false
+  void runGenerate(chapterNo)
+}
+
+function dismissGenerationResult(): void {
+  generationReport.value = null
+  generationAttempts.value = []
+  generationStopReason.value = null
+  generationLog.value = []
+  generationProgress.value = ''
+}
+
+async function cancelGeneration(): Promise<void> {
+  if (!projectId.value || !window.ink) return
+  generationProgress.value = '正在中止生成…'
+  await window.ink.run.cancel(
+    `chapter:${projectId.value}:${generationChapterNo.value ?? nextChapter.value}`,
+  )
+}
+
+function resetGenerationState(): void {
+  unsubscribeGeneration?.()
+  unsubscribeGeneration = null
+  generating.value = false
+  generationChapterNo.value = null
+  generationProgress.value = ''
+  generationLog.value = []
+  generationAttempts.value = []
+  generationStopReason.value = null
+  generationReport.value = null
+  generationActivity.value = null
+  showGenerate.value = false
+}
+
+onMounted(async () => {
   unsubscribeActivity =
     window.ink?.model?.onActivity((activity) => {
       if (!activity) return
-      if (activity.scope !== 'blueprint') return
       if (projectId.value && activity.projectId !== projectId.value) return
-      blueprintActivity.value = activity
+      if (activity.scope === 'blueprint') {
+        blueprintActivity.value = activity
+        return
+      }
+      if (
+        activity.scope === 'chapter' &&
+        generationChapterNo.value !== null &&
+        activity.chapterNo === generationChapterNo.value
+      ) {
+        generationActivity.value = activity
+      }
     }) ?? null
+  if (!settingsStore.loaded) await settingsStore.load()
   void loadData()
   if (route.query.nightrun === '1') nightOpen.value = true
 })
 
 onBeforeUnmount(() => {
   unsubscribeActivity?.()
+  unsubscribeGeneration?.()
 })
 
 useDataRefresh(
-  ['project', 'quality', 'pipeline', 'outline'],
+  ['project', 'quality', 'pipeline', 'outline', 'checkpoint', 'cost'],
   () => {
     if (projectId.value) return loadData()
   },
@@ -326,6 +785,10 @@ watch(projectId, async (next, previous) => {
   foreshadows.value = []
   qualityRows.value = []
   blueprintGate.value = null
+  checkpoint.value = null
+  checkpointSample.value = null
+  costSummary.value = null
+  targetPlan.value = null
   blueprintResult.value = ''
   blueprintProgress.value = ''
   blueprintActivity.value = null
@@ -333,7 +796,9 @@ watch(projectId, async (next, previous) => {
   blueprintJson.value = ''
   blueprintError.value = ''
   showBlueprint.value = false
+  showCheckpoint.value = false
   nightOpen.value = false
+  resetGenerationState()
   await loadData()
 })
 
@@ -346,12 +811,14 @@ watch(
 </script>
 
 <template>
-  <section class="page">
+  <section class="page command-page">
     <header class="page-header">
       <div>
         <p class="eyebrow">Command</p>
         <h1>指挥台</h1>
-        <p class="ink-muted">{{ store.activeProject?.title ?? '未打开项目' }} · 全书进度与下一步</p>
+        <p class="ink-muted">
+          {{ store.activeProject?.title ?? '未打开项目' }} · 今天写哪一章、卡在哪里、下一步做什么
+        </p>
       </div>
       <div class="page-actions">
         <n-button secondary @click="router.push(`/p/${projectId}/trace`)">查看轨迹</n-button>
@@ -359,6 +826,7 @@ watch(
           >查看/编辑蓝图</n-button
         >
         <n-button
+          v-if="!blueprintMissing"
           secondary
           :loading="blueprintLoading"
           :disabled="operationBusy"
@@ -376,6 +844,26 @@ watch(
         <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
       </div>
     </header>
+
+    <section
+      v-if="blueprintLoading || blueprintProgress || blueprintResult"
+      class="panel command-blueprint-result"
+    >
+      <div class="panel-head">
+        <h2>蓝图进度</h2>
+        <span class="ink-muted">{{ blueprintActivity ? 'AI 正在搭建全书结构' : 'G-B 闸门' }}</span>
+      </div>
+      <ModelActivityPanel
+        v-if="blueprintLoading && (blueprintActivity || blueprintProgress)"
+        :activity="blueprintActivity"
+        title="AI 正在生成蓝图与章卡"
+        :fallback="blueprintProgress || '正在连接模型…'"
+        :active="blueprintLoading"
+        :stages="blueprintStages"
+      />
+      <p v-else-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
+      <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>
+    </section>
 
     <section v-if="commandOperation" class="panel command-live">
       <div class="command-live-main">
@@ -435,11 +923,210 @@ watch(
       </div>
     </section>
 
+    <section v-if="checkpoint?.pending" class="panel checkpoint-banner gc-banner">
+      <div>
+        <strong>G-C 归档抽查</strong>
+        <span class="ink-muted"
+          >第 {{ checkpoint.chapterNo ?? '?' }} 章已归档；通过前不能继续生成下一章。</span
+        >
+      </div>
+      <div class="page-actions">
+        <n-button size="small" secondary :loading="checkpointBusy" @click="openCheckpointSample"
+          >查看抽查</n-button
+        >
+        <n-button size="small" type="warning" :loading="checkpointBusy" @click="passCheckpoint"
+          >通过 G-C</n-button
+        >
+      </div>
+    </section>
+
+    <section class="panel command-hero" :class="{ complete: bookComplete }">
+      <div class="command-hero-main">
+        <p class="eyebrow">{{ bookComplete ? 'COMPLETE' : 'NEXT CHAPTER' }}</p>
+        <h2 v-if="bookComplete">全书 {{ totalChapters }} 章已归档</h2>
+        <h2 v-else>第 {{ nextChapter }} 章 · {{ targetTitle }}</h2>
+        <div class="command-hero-chips">
+          <n-tag
+            v-if="!bookComplete"
+            size="small"
+            :bordered="false"
+            :type="chapterStatusType(targetStatus)"
+            >{{ chapterStatusLabel(targetStatus) }}</n-tag
+          >
+          <template v-if="!bookComplete">
+            <span v-if="targetWords" class="ink-muted">{{ targetWords.toLocaleString() }} 字</span>
+            <span v-if="targetScore !== null" class="ink-muted">评分 {{ targetScore }}</span>
+            <span v-if="targetBlocking" class="command-hero-danger"
+              >{{ targetBlocking }} 个阻断</span
+            >
+            <span class="ink-muted"
+              >目标 {{ targetMin }}–{{ targetMax }} 字 · 门槛 {{ minScore }}</span
+            >
+            <span class="ink-muted">自动修订 {{ autoReviseRounds }} 轮</span>
+          </template>
+          <span v-if="remainingBudgetYuan !== null" class="ink-muted"
+            >剩余预算 ¥{{ remainingBudgetYuan.toFixed(2) }}</span
+          >
+        </div>
+        <p class="command-hero-desc">{{ targetDescription }}</p>
+        <p v-if="blockedReason" class="command-hero-blocked">{{ blockedReason }}</p>
+      </div>
+      <div class="command-hero-actions">
+        <n-button type="primary" :disabled="heroBusy" @click="heroClick">{{
+          heroAction.label
+        }}</n-button>
+        <n-button
+          v-if="!bookComplete && hasBlueprint"
+          secondary
+          :disabled="heroBusy"
+          @click="openChapter(nextChapter)"
+          >打开稿件台</n-button
+        >
+        <n-button
+          v-if="!bookComplete && hasBlueprint && targetHasDraft"
+          secondary
+          :disabled="heroBusy"
+          @click="openGenerate(nextChapter)"
+          >重新生成整章</n-button
+        >
+        <n-button v-if="bookComplete" secondary @click="router.push(`/p/${projectId}/quality`)"
+          >质量台</n-button
+        >
+        <n-button v-if="bookComplete" secondary @click="router.push(`/p/${projectId}/trace`)"
+          >轨迹台</n-button
+        >
+      </div>
+    </section>
+
+    <template v-if="generating">
+      <ModelActivityPanel
+        :activity="generationActivity"
+        :title="`AI 正在续写第 ${generationChapterNo ?? nextChapter} 章`"
+        :fallback="generationProgress || '正在连接模型…'"
+        :active="generating"
+        :stages="generationStages"
+      />
+      <div class="page-actions command-generation-actions">
+        <n-button type="warning" secondary data-allow-busy @click="cancelGeneration"
+          >中止生成</n-button
+        >
+        <span class="ink-muted">{{ generationProgress }}</span>
+      </div>
+    </template>
+
+    <section
+      v-if="generationReport"
+      class="panel command-result"
+      :class="{ success: generationReport.archived, blocked: !generationReport.archived }"
+    >
+      <div>
+        <p class="eyebrow">刚刚完成</p>
+        <h2>
+          第 {{ generationReport.chapterNo }} 章{{
+            generationReport.archived ? '已归档' : '未归档'
+          }}
+        </h2>
+        <p class="ink-muted">
+          {{
+            generationReport.scoreAvailable === false
+              ? '未进入 P4 评分'
+              : `${generationReport.score} 分 / 门槛 ${generationReport.minScore ?? minScore}`
+          }}
+          · 阻断 {{ generationReport.blocking }} 项 · 成本 ¥{{
+            (generationReport.costCents / 100).toFixed(2)
+          }}
+        </p>
+        <p v-if="generationReport.blockingCodes?.length" class="mono ink-muted">
+          {{ generationReport.blockingCodes.join(' · ') }}
+        </p>
+      </div>
+      <div class="page-actions">
+        <n-button
+          v-if="generationReport.archived && canContinueAfterGeneration"
+          type="primary"
+          @click="openChapter(generationNextChapter ?? generationReport.chapterNo)"
+          >继续第 {{ generationNextChapter }} 章</n-button
+        >
+        <n-button secondary @click="openChapter(generationReport.chapterNo)">打开稿件台</n-button>
+        <n-button secondary @click="dismissGenerationResult">收起结果</n-button>
+      </div>
+    </section>
+
+    <section
+      v-if="generationAttempts.length || generationStopReason || generationLog.length"
+      class="panel command-attempts"
+    >
+      <div class="panel-head">
+        <h2>自动修订记录</h2>
+        <span class="ink-muted">P4 分数与门控阻断分开显示</span>
+      </div>
+      <div v-if="generationAttempts.length" class="attempt-list">
+        <div
+          v-for="item in generationAttempts"
+          :key="item.attempt"
+          class="attempt-row"
+          :class="{
+            passed: item.archived,
+            blocked: !item.archived && item.scorePassed,
+            failed: !item.scorePassed,
+          }"
+        >
+          <span class="mono">第 {{ item.attempt }} 轮</span>
+          <strong>{{ item.scoreAvailable === false ? '—' : `${item.score} 分` }}</strong>
+          <span>{{
+            item.scoreAvailable === false
+              ? '未进入 P4 评分'
+              : item.scorePassed
+                ? '分数达标'
+                : '分数未达标'
+          }}</span>
+          <span>{{ item.archived ? '已归档' : `${item.blocking} 项阻断` }}</span>
+          <span v-if="item.blockingCodes.length" class="mono ink-muted">{{
+            item.blockingCodes.join(' · ')
+          }}</span>
+        </div>
+      </div>
+      <p v-if="generationStopReason" class="panel-note">
+        {{ stopReasonLabel(generationStopReason) }}
+      </p>
+      <div v-if="generationLog.length" class="generation-log">
+        <p v-for="(line, index) in generationLog" :key="index">{{ line }}</p>
+      </div>
+    </section>
+
+    <section v-if="commandTasks.length" class="panel command-tasks">
+      <div class="panel-head">
+        <div>
+          <h2>需要处理</h2>
+          <span class="ink-muted">闸门、失败任务与逾期伏笔集中在这里</span>
+        </div>
+        <n-tag size="small" :bordered="false" type="warning">{{ commandTasks.length }}</n-tag>
+      </div>
+      <div class="command-task-grid">
+        <article
+          v-for="task in commandTasks"
+          :key="task.key"
+          class="command-task"
+          :class="task.tone"
+          role="group"
+          tabindex="0"
+          @click="task.run()"
+          @keydown.enter.prevent="task.run()"
+          @keydown.space.prevent="task.run()"
+        >
+          <span class="command-task-label">{{ task.label }}</span>
+          <strong>{{ task.title }}</strong>
+          <p>{{ task.detail }}</p>
+          <n-button size="tiny" text @click.stop="task.run()">{{ task.actionLabel }}</n-button>
+        </article>
+      </div>
+    </section>
+
     <div class="stat-grid">
       <div class="stat-card">
         <span class="stat-label">已归档章数</span>
-        <strong>{{ store.activeProject?.archivedChapters ?? 0 }}</strong>
-        <span class="ink-muted">/ {{ store.activeProject?.totalChapters ?? 0 }} 章</span>
+        <strong>{{ archived }}</strong>
+        <span class="ink-muted">/ {{ totalChapters }} 章</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">总字数</span>
@@ -449,7 +1136,7 @@ watch(
       <div class="stat-card">
         <span class="stat-label">平均分</span>
         <strong>{{ store.activeProject?.averageScore ?? '—' }}</strong>
-        <span class="ink-muted">门槛 {{ store.detail?.minScore ?? 120 }} / 150</span>
+        <span class="ink-muted">门槛 {{ minScore }} / 150</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">未回收伏笔</span>
@@ -458,20 +1145,78 @@ watch(
       </div>
     </div>
 
-    <section v-if="widgets.length" class="panel plugin-widget-panel">
-      <div class="panel-head">
-        <h2>插件看板</h2>
-        <span class="ink-muted">command.widget · 只读统计</span>
-      </div>
-      <plugin-slot slot="command.widget" variant="cards" />
-    </section>
-
-    <div class="panel-grid">
-      <pipeline-board
-        :project-id="projectId"
-        :archived-chapters="store.activeProject?.archivedChapters ?? 0"
-        :total-chapters="store.activeProject?.totalChapters ?? 120"
-      />
+    <div class="panel-grid command-main-grid">
+      <section class="panel command-chapters">
+        <div class="panel-head">
+          <div>
+            <h2>章节推进</h2>
+            <span class="ink-muted"
+              >{{ chaptersDone }} 章已归档 · {{ chaptersDrafting }} 章有草稿 · 点行打开稿件台</span
+            >
+          </div>
+          <n-button size="tiny" text @click="router.push(`/p/${projectId}/outline`)"
+            >章卡表</n-button
+          >
+        </div>
+        <div class="command-chapter-scroll">
+          <table class="data-table command-chapter-table">
+            <thead>
+              <tr>
+                <th>章</th>
+                <th>标题</th>
+                <th>状态</th>
+                <th>字数</th>
+                <th>评分</th>
+                <th>阻断</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in chapterRows"
+                :key="row.chapterNo"
+                :class="{ 'is-next': row.chapterNo === nextChapter }"
+                @click="openChapter(row.chapterNo)"
+              >
+                <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
+                <td>
+                  {{ row.title || `第${row.chapterNo}章` }}
+                  <span v-if="row.chapterNo === nextChapter" class="ink-chip">下一章</span>
+                </td>
+                <td>
+                  <n-tag size="small" :bordered="false" :type="chapterStatusType(row.status)">{{
+                    chapterStatusLabel(row.status)
+                  }}</n-tag>
+                </td>
+                <td class="mono">{{ row.wordCount.toLocaleString() }}</td>
+                <td
+                  class="mono"
+                  :class="{ 'ink-danger': row.score !== null && row.score < minScore }"
+                >
+                  {{ row.score ?? '—' }}
+                </td>
+                <td class="mono" :class="{ 'ink-danger': row.blockingCount > 0 }">
+                  {{ row.blockingCount || '—' }}
+                </td>
+                <td>
+                  <n-button
+                    size="tiny"
+                    text
+                    :disabled="rowAction(row).disabled"
+                    @click.stop="handleRow(row)"
+                    >{{ rowAction(row).label }}</n-button
+                  >
+                </td>
+              </tr>
+              <tr v-if="chapterRows.length === 0">
+                <td colspan="7" class="ink-muted">
+                  还没有章卡；先在指挥台生成蓝图，或到章卡表新建本章。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section class="panel">
         <div class="panel-head">
@@ -524,6 +1269,27 @@ watch(
       </section>
     </div>
 
+    <section v-if="widgets.length" class="panel plugin-widget-panel">
+      <div class="panel-head">
+        <h2>插件看板</h2>
+        <span class="ink-muted">command.widget · 只读统计</span>
+      </div>
+      <plugin-slot slot="command.widget" variant="cards" />
+    </section>
+
+    <div class="command-section-title">
+      <div>
+        <h2>高级 · 单章流水线</h2>
+        <span class="ink-muted">需要逐阶段提交门控、回退或手工归档时使用</span>
+      </div>
+    </div>
+    <pipeline-board
+      :project-id="projectId"
+      :archived-chapters="archived"
+      :total-chapters="totalChapters"
+      :show-checkpoint="false"
+    />
+
     <section class="panel">
       <div class="panel-head">
         <h2>门控灯带</h2>
@@ -532,29 +1298,106 @@ watch(
       <gate-strip :chapter-no="nextChapter" />
     </section>
 
-    <section class="panel next-panel">
-      <div>
-        <span class="eyebrow">Next</span>
-        <h2>下一章从 P0 立项走到 P9 归档</h2>
-        <p class="ink-muted">
-          上方流水线可逐阶段提交门控、迁移、回退与归档；也可在稿件台直接生成整章。当前下一章为第
-          {{ nextChapter }} 章。
-        </p>
-        <ModelActivityPanel
-          v-if="blueprintLoading && (blueprintActivity || blueprintProgress)"
-          :activity="blueprintActivity"
-          title="AI 正在生成蓝图与章卡"
-          :fallback="blueprintProgress || '正在连接模型…'"
-          :active="blueprintLoading"
-          :stages="blueprintStages"
-        />
-        <p v-else-if="blueprintProgress" class="ink-muted">{{ blueprintProgress }}</p>
-        <p v-if="blueprintResult" class="ink-muted">{{ blueprintResult }}</p>
+    <n-modal
+      v-model:show="showGenerate"
+      preset="card"
+      :title="`生成第 ${generateChapterNo} 章`"
+      class="generate-modal"
+      :bordered="false"
+      :mask-closable="false"
+    >
+      <div class="generate-summary">
+        <div>
+          <span>章节</span>
+          <strong>第 {{ generateChapterNo }} 章 · {{ generateTargetTitle || '待生成章卡' }}</strong>
+        </div>
+        <div>
+          <span>字数目标</span>
+          <strong>{{ targetMin }}–{{ targetMax }} 字</strong>
+        </div>
+        <div>
+          <span>评分门槛</span>
+          <strong>{{ minScore }} / 150</strong>
+        </div>
+        <div>
+          <span>自动修订</span>
+          <strong>{{ autoReviseRounds }} 轮 · 共 {{ autoReviseRounds + 1 }} 次尝试</strong>
+        </div>
+        <div v-if="remainingBudgetYuan !== null">
+          <span>项目剩余预算</span>
+          <strong>¥{{ remainingBudgetYuan.toFixed(2) }}</strong>
+        </div>
       </div>
-      <n-button type="primary" @click="router.push(`/p/${projectId}/manuscript/${nextChapter}`)">
-        打开第 {{ nextChapter }} 章稿件台
-      </n-button>
-    </section>
+      <p v-if="targetHasDraft" class="generate-warning">
+        本章已有
+        {{ targetWords.toLocaleString() }} 字草稿。重新生成会覆盖当前草稿；旧版本仍保留在修订历史。
+      </p>
+      <p class="panel-note">
+        生成会依次执行 P0–P9。P3/P4 未通过不会归档，失败时保留当前阶段产物，可回稿件台继续编辑。
+      </p>
+      <div class="page-actions wrap">
+        <n-button @click="showGenerate = false">取消</n-button>
+        <n-button type="primary" :loading="generating" @click="confirmGenerate">开始生成</n-button>
+      </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showCheckpoint"
+      preset="card"
+      title="G-C 归档抽查"
+      class="checkpoint-modal"
+      :bordered="false"
+      :mask-closable="false"
+    >
+      <template v-if="checkpointSample">
+        <div class="checkpoint-summary">
+          <span>第 {{ checkpointSample.chapterNo }} 章 · {{ checkpointSample.title }}</span>
+          <n-tag size="small" :bordered="false" type="info">{{ checkpointSample.status }}</n-tag>
+          <n-tag
+            v-if="checkpointSample.score !== null"
+            size="small"
+            :bordered="false"
+            type="success"
+            >{{ checkpointSample.score }} 分</n-tag
+          >
+          <span>{{ checkpointSample.wordCount }} 字</span>
+        </div>
+        <p class="ink-muted">
+          账本：实体 {{ checkpointSample.entities }} · 伏笔 {{ checkpointSample.foreshadows }} ·
+          时间线 {{ checkpointSample.timeline }} · 物品 {{ checkpointSample.items }}
+        </p>
+        <p v-if="checkpointSample.gate" class="ink-muted">
+          最近门控：{{
+            checkpointSample.gate.pass ? '通过' : `阻断 ${checkpointSample.gate.blocking} 项`
+          }}
+          · 建议 {{ checkpointSample.gate.advisory }} 项
+        </p>
+        <div v-if="checkpointSample.summary" class="checkpoint-card">
+          <p v-for="(value, key) in checkpointSample.summary" :key="key">
+            <strong>{{ key }}</strong>
+            <span>{{ formatSample(value) }}</span>
+          </p>
+        </div>
+        <p v-else class="panel-note">该章没有摘要卡，可抽查正文与账本后再通过。</p>
+        <p v-if="checkpointSample.handoff" class="panel-note">
+          交接：{{ formatSample(checkpointSample.handoff) }}
+        </p>
+        <n-input
+          v-model:value="checkpointNote"
+          type="textarea"
+          :autosize="{ minRows: 2, maxRows: 4 }"
+          placeholder="抽查备注（可选，写入 checkpoint 记录）"
+        />
+      </template>
+      <p v-else class="panel-note">正在读取抽查内容…</p>
+      <div class="page-actions wrap">
+        <n-button @click="showCheckpoint = false">取消</n-button>
+        <n-button type="primary" :loading="checkpointBusy" @click="passCheckpoint"
+          >通过并继续</n-button
+        >
+      </div>
+    </n-modal>
+
     <n-modal
       v-model:show="showBlueprint"
       preset="card"
