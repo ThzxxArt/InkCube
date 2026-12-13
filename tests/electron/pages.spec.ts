@@ -325,6 +325,39 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(radar.score).toBeLessThan(100)
     expect(radar.codes).toContain('RHY-07')
 
+    await go(`/p/${meta.projectId}/plugin/ink-plugin-revision-compass/revision-compass-view`)
+    await expect(page.locator('.revision-compass-view')).toContainText('修订罗盘')
+    await expect(page.getByRole('button', { name: '对比当前正文' })).toBeEnabled()
+    await page.getByRole('button', { name: '对比当前正文' }).click()
+    await expect(page.locator('.revision-compass-view')).toContainText('改动段落')
+    const revisionProbe = await page.evaluate(async (projectId) => {
+      const ink = (globalThis as unknown as { ink?: InkBridge }).ink
+      if (!ink) return { ok: false, changedParagraphs: 0, verdict: '' }
+      const revisions = await ink.chapter.revisions(projectId, 3)
+      if (revisions.length === 0) return { ok: false, changedParagraphs: 0, verdict: '' }
+      const detail = await ink.chapter.revisionContent(projectId, 3, revisions[0]!.id)
+      const current = await ink.chapter.read(projectId, 3)
+      const response = await ink.plugins.invokeTool({
+        name: 'revision.impact',
+        args: {
+          before: detail.content,
+          after: `${current.text}\n\n修订罗盘测试新增段落。`,
+          focusQuotes: [],
+        },
+        projectId,
+        chapterNo: 3,
+      })
+      const value = response.value as { changedParagraphs?: number; verdict?: string } | undefined
+      return {
+        ok: response.ok,
+        changedParagraphs: value?.changedParagraphs ?? 0,
+        verdict: value?.verdict ?? '',
+      }
+    }, meta.projectId)
+    expect(revisionProbe.ok).toBe(true)
+    expect(revisionProbe.changedParagraphs).toBeGreaterThan(0)
+    expect(revisionProbe.verdict).not.toBe('no-change')
+
     await go('/settings')
     await expect(page.locator('.page-header')).toContainText('设置')
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()

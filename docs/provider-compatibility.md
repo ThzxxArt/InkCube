@@ -597,3 +597,15 @@ CLI `init` + `generate`，`stream/on/low`，900–1400 字、门槛 90、严格�
 - 开书 `stream/on/low`、900–1200 字、3 张章卡：87 秒完成 P1 蓝图 + P2 章卡，5 拍/章、8 个标签、6 卷、30 个实体，`missingFacts=0`。
 - P4 风格评审 `stream/on/high`：跑偏稿 24.5 分 / 4 条可定位 R-S / `deviates`；严格模式 34.5 分 / 4 条 PG-14 blocking；贴合稿 109.5 分 / 0 条 R-S / `aligned` / `gatePass=true`。
 - 脚本账面总成本 239 分（约 ¥2.39），实际账单以供应商为准。
+
+## 21. v0.1.52 修订罗盘与自动修订回归（2026-12-13）
+
+真实 OpenCode Go `deepseek-v4.1-flash`、1M 上下文 / 128K 输出：
+
+- Provider 矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 128K 探测，**27/27 通过**。
+- 首轮 QA 子集 5/5 流水线正确，**0 归档 / 5 个干净阻断**：558 字/0 分被 R-W-14；1258 字/124.5 分被 SEM-02；1813 字/130.5 分被 R-S-08；2532 字/125.5 分被 R-C-07 + R-C-06；1044 字/122.5 分被 R-S-02 + R-S-03。阻断都有可行动原因，没有静默归档。
+- `INKCUBE_QA_REVISE_ROUNDS=2` 复跑：
+  - `medium-1500-high-stream` 2 轮自动修订后 **1634 字 / 120.5 分归档**，约 16 分钟 / 100 分钱；
+  - `continuity-900-low-stream-2ch` 第 1 章 **1109 字 / 117.5 分**（2 次尝试）、第 2 章 **1016 字 / 118 分**（1 次尝试）归档，约 16 分钟 / 100 分钱。
+- `revision.impact` 在真实 medium 修订数据上运行：draft → 最终正文 87 个段落槽位受影响（broad），上一轮评审 2 条锚点一条已移除、一条在两版中都不存在（RIV-04 锚点失效）；工具正确给出 broad + RIV-04，没有把“改了很多”误报成“已修复”。
+- 开书 `stream/on/low` 3 张章卡 76 秒完成、`missingFacts=0`；P4 风格评审 `stream/on/high` 跑偏稿 26.5 分 / 4 条 R-S、严格 28.5 分 / 4 条 blocking、贴合稿 109.5 分 / 0 条 R-S / aligned。

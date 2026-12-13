@@ -4,6 +4,7 @@ import type { PluginContext, UiContribution } from '@inkcube/sdk'
 import gatepack, { buildWebnovelGate } from '../../plugins/ink-gatepack-webnovel/src/index.js'
 import continuity, { buildContinuityAgent } from '../../plugins/ink-agent-continuity/src/index.js'
 import proseRadar, { buildProseRadarGate } from '../../plugins/ink-prose-radar/src/index.js'
+import revisionCompass from '../../plugins/ink-revision-compass/src/index.js'
 import ancientElegant from '../../plugins/ink-style-ancient-elegant/src/index.js'
 import coldSuspense from '../../plugins/ink-style-cold-suspense/src/index.js'
 import hotXuanhuan from '../../plugins/ink-style-hot-xuanhuan/src/index.js'
@@ -115,6 +116,21 @@ describe('内置插件包', () => {
     expect(
       capture.ui.find((entry) => entry.contribution.id === 'prose-radar-view')?.contribution.data,
     ).toMatchObject({ panel: 'prose-radar', tool: 'prose.radar', gate: 'XG-prose-radar' })
+  })
+
+  it('修订罗盘注册工具、稿件台页签与插件视图', async () => {
+    const capture = captureContext({ focusLimit: 12 })
+    await revisionCompass.apply(capture.ctx, { focusLimit: 12 })
+    expect(
+      capture.ui.find((entry) => entry.contribution.id === 'revision-compass-view')?.contribution
+        .data,
+    ).toMatchObject({ panel: 'revision-compass', tool: 'revision.impact', focusLimit: 12 })
+    expect(
+      capture.ui.some(
+        (entry) =>
+          entry.slot === 'manuscript.right.tab' && entry.contribution.id === 'revision-compass-tab',
+      ),
+    ).toBe(true)
   })
 
   it('8 个风格包插件都注册风格列、视图与主题，并按清单容差工作', async () => {

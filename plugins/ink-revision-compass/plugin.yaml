@@ -1,0 +1,24 @@
+apiVersion: inkcube/v1
+id: ink-plugin-revision-compass
+name: 修订罗盘
+version: 0.1.0
+kind: [tool, ui]
+description: 对比修订前版本与当前正文，检查改动范围与 blocker/advisory 引文是否真正处理。
+category: 写作辅助
+tags: [修订, 对比, 门控, 工具]
+homepage: 'https://github.com/ThzxxArt/InkCube'
+repository: 'https://github.com/ThzxxArt/InkCube'
+author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry:
+  host: ./src/index.ts
+permissions:
+  ui: { slots: ['manuscript.right.tab', 'stage.views'] }
+config:
+  defaults:
+    maxChars: 100000
+    focusLimit: 50
+trust:
+  checksum: 'sha256:9ac6ef3a379cfbb0bbf99e765a9c55b6a3a1b4d6643be3b01c2864ac6bef772e'
+  packageChecksum: sha256:70b6b84d051008397027ceb9df1b614a4262301f5c30dacf5e6a50cd7942c71e

@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-13（0.1.51 锁文件复核） |
+| 版本核对日 | 2026-12-13（0.1.52 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.51 锁文件）
+## 2. 技术选型与版本矩阵（0.1.52 锁文件）
 
-> 下表只列 **0.1.51 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.52 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.51 实现）
+## 3. 进程与运行时拓扑（0.1.52 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -187,7 +187,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.51 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.52 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -280,7 +280,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.51 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。0.1.51 新增渲染进程 → 主进程 → 插件的 `plugins.invokeTool` 工具桥，只对随包内置插件开放；第三方插件仍只能通过 `ctx.invokeTool` 或 Agent 工具循环调用。
+> **0.1.52 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。0.1.51 新增渲染进程 → 主进程 → 插件的 `plugins.invokeTool` 工具桥，只对随包内置插件开放；第三方插件仍只能通过 `ctx.invokeTool` 或 Agent 工具循环调用。0.1.52 的「修订罗盘」通过同一工具桥运行 `revision.impact`，不新增 IPC 或权限。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -999,7 +999,7 @@ ctx.registerUi('stage.views', {
 
 - 贡献点注册后由主进程内存 `ContributionRegistry` 经 `PluginUiContribution` 暴露给渲染层（`ui_registry` 表当前只建表未写入）；禁用插件 → 移除贡献点、按项目 `stylePack` 过滤、清理主题令牌，不刷新整页。
 - 渲染层不执行插件提供的 ESM/Vue 组件；`editor.provider` 目前只提供纯文本回退（见 `docs/deviations.md` #2）。
-- 官方内置插件的 `stage.views` 页面可由宿主组件通过 `plugins.invokeTool` 调用插件工具，例如「文风雷达」读取本章后运行 `prose.radar` 做本地体检；页面仍由宿主实现，插件无法注入任意组件或样式。
+- 官方内置插件的 `stage.views` 页面可由宿主组件通过 `plugins.invokeTool` 调用插件工具，例如「文风雷达」读取本章后运行 `prose.radar` 做本地体检、「修订罗盘」读取历史修订与当前正文后运行 `revision.impact` 做只读对比；页面仍由宿主实现，插件无法注入任意组件或样式。
 - **第三方 UI 隔离**：当前不执行第三方 UI 组件，也不存在 `inkcube-plugin://` / iframe 运行时；插件只能注册声明式元数据。未来若执行第三方组件，再引入独立源与 `postMessage` 白名单。
 - 主题令牌通过 CSS Variables 下发；渲染层只接受 `--ink-*` 键并拒绝 `url()` / `@import` / 块边界。`ink-ui/no-hardcoded-color` 是文档中的目标 lint 规则，当前未实现。
 
@@ -1198,7 +1198,7 @@ inkcube/
 | M1 引擎（6 周） | 状态机 + 15 门控 + 规则包 + 15 维评分 + 事务归档 + 轨迹 | headless 全流程归档 + 崩溃恢复通过 |
 | M2 工作台（6 周） | 五区 UI + 稿件台 + 质量台 + 轨迹台 + 开书向导 | 设计验收清单 10 项全绿 |
 | M3 多智能体（4 周） | 8 角色 + 子代理 + 夜航 + 预算 | 夜航连跑 10 章，阻断率 < 25% |
-| M4 生态（持续） | 插件市场 + 官方插件 11 个 + 文档与示例 | 第三方插件 ≥ 3 个可正常工作 |
+| M4 生态（持续） | 插件市场 + 官方插件 12 个 + 文档与示例 | 第三方插件 ≥ 3 个可正常工作 |
 
 ---
 

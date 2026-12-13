@@ -5,6 +5,7 @@ import { NButton } from 'naive-ui'
 import ContinuityAuditView from '@/components/ContinuityAuditView.vue'
 import PlatformComplianceView from '@/components/PlatformComplianceView.vue'
 import ProseRadarView from '@/components/ProseRadarView.vue'
+import RevisionCompassView from '@/components/RevisionCompassView.vue'
 import StyleProfileView from '@/components/StyleProfileView.vue'
 import { usePluginStore, contributionAppliesToStyle } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
@@ -66,6 +67,11 @@ const isProseRadar = computed(
     active.value?.pluginId === 'ink-plugin-prose-radar' &&
     (panel.value === 'prose-radar' || active.value?.id === 'prose-radar-view'),
 )
+const isRevisionCompass = computed(
+  () =>
+    active.value?.pluginId === 'ink-plugin-revision-compass' &&
+    (panel.value === 'revision-compass' || active.value?.id === 'revision-compass-view'),
+)
 </script>
 
 <template>
@@ -119,6 +125,9 @@ const isProseRadar = computed(
       </section>
       <section v-else-if="isProseRadar && active" class="compliance-shell">
         <ProseRadarView :view="active" />
+      </section>
+      <section v-else-if="isRevisionCompass && active" class="compliance-shell">
+        <RevisionCompassView :view="active" />
       </section>
       <section v-else-if="active" class="panel">
         <div class="panel-head">

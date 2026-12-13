@@ -380,6 +380,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/sdk
 
+  plugins/ink-revision-compass:
+    dependencies:
+      '@inkcube/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
   plugins/ink-style-ancient-elegant:
     dependencies:
       '@inkcube/sdk':

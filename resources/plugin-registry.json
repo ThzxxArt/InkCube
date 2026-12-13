@@ -72,6 +72,28 @@
       "publishedAt": "2026-12-13T00:00:00.000Z"
     },
     {
+      "id": "ink-plugin-revision-compass",
+      "name": "修订罗盘",
+      "version": "0.1.0",
+      "description": "对比修订前版本与当前正文，检查改动范围与 blocker/advisory 引文是否真正处理。",
+      "author": "ThzxxArt",
+      "kinds": ["tool", "ui"],
+      "permissions": { "ui": { "slots": ["manuscript.right.tab", "stage.views"] } },
+      "checksum": "sha256:dev-placeholder",
+      "verified": true,
+      "license": "MIT",
+      "engines": { "inkcube": ">=0.1.0 <2.0.0", "node": ">=24.9.0" },
+      "localPath": "plugins/ink-revision-compass",
+      "category": "写作辅助",
+      "tags": ["修订", "对比", "门控", "工具"],
+      "homepage": "https://github.com/ThzxxArt/InkCube",
+      "repository": "https://github.com/ThzxxArt/InkCube",
+      "changelog": "0.1.0 · 首个版本：revision.impact 工具、修订对比视图与稿件台入口。",
+      "featured": true,
+      "downloads": 0,
+      "publishedAt": "2026-12-13T00:00:00.000Z"
+    },
+    {
       "id": "ink-plugin-style-cold-suspense",
       "name": "冷硬悬疑风格包",
       "version": "0.2.0",

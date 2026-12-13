@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.52] - 2026-12-13
+
+### Added
+
+- **第 12 个内置插件「修订罗盘」**：`ink-plugin-revision-compass` 提供 `revision.impact` 工具，对比所选历史版本与当前正文的段落差异，统计改动段落、字符数、改动比例与连续未改段，并检查本章 blocker/advisory 引文是已移除、仍存在、新增还是锚点失效。结果给出 no-change / targeted / unrelated / broad 判定与 RIV-01..05 提示。
+- **修订对比视图**：插件视图与稿件台右栏入口可选择章节与修订版本，只读展示关注引文处理状态和最多 20 个变更块；不调用模型、不写回正文、不进轨迹。
+- **工具桥复用**：修订罗盘通过 v0.1.51 的 `plugins.invokeTool` 调用自身工具，不需要新增 IPC、权限或数据库结构。
+
+### Tests
+
+- 新增配置边界、段落 LCS、targeted/unrelated/no-change/broad、只增不删、引文新增/失效、工具校验、插件注册与 Electron 真实 IPC 对比测试；Vitest **886 个 / 97 文件**，覆盖率语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%**。
+- 真实 OpenCode Go `deepseek-v4.1-flash` 回归：Provider 矩阵 **27/27**；首轮 QA 子集 5/5 流水线正确（0 归档 / 5 个干净阻断）；2 轮自动修订复跑 medium 1634 字/120.5 分、两章连续 1109 字/117.5 分 + 1016 字/118 分，均归档；开书 3 张章卡 `missingFacts=0`；风格评审跑偏稿 4 条 R-S、严格 4 条 blocking、贴合稿 109.5 分 / 0 条 R-S / aligned。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变。
+- 规则包保持 **1.0.4**；核心 67 条规则码、29 条 blocking、15 条门控、15 维 150 分不变。
+- 正式内置插件从 11 个增至 12 个；`resources/plugin-registry.json` 同步；无新增 IPC 通道与错误码。
+
 ## [0.1.51] - 2026-12-13
 
 ### Added

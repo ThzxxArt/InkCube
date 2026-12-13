@@ -94,7 +94,7 @@ Token 只用于 GitHub Search API，不会写入设置、日志或插件包。�
 GitHub / 自定义索引不可达、超时、返回结构错误，或 GitHub topic 暂无有效插件时：
 
 - 应用不会阻断插件台；
-- 自动回退到随包 `resources/plugin-registry.json` 中的 **11 个官方内置插件**；
+- 自动回退到随包 `resources/plugin-registry.json` 中的 **12 个官方内置插件**；
 - 运行日志 `logs/inkcube.log` 记录回退原因；
 - 已在本地安装的第三方插件不受影响。
 
