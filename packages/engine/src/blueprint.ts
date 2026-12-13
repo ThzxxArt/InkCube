@@ -2,12 +2,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { InkError, MATERIAL_LIMITS } from '@inkcube/contract'
-import type { BlueprintReport, ChapterPlanInput, ProjectSummary } from '@inkcube/contract'
+import type {
+  BlueprintReport,
+  ChapterPlanInput,
+  LlmThinkingSettings,
+  ProjectSummary,
+} from '@inkcube/contract'
 import { parseModelJson } from './model-json.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import type { ContextMetaV2 } from './context.js'
 import type { MaterialSnapshot } from './materials.js'
-import type { ModelBudgetHint } from './model-budget.js'
+import { repairThinking, type ModelBudgetHint } from './model-budget.js'
 import { buildRoleRequest } from './role-context.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
@@ -19,6 +24,8 @@ export interface BlueprintModelRequest {
   temperature: number
   contextMeta?: ContextMetaV2
   budget?: ModelBudgetHint
+  /** 结构化修复使用关闭思考，降低长 JSON 修复的延迟。 */
+  thinking?: LlmThinkingSettings
 }
 
 export interface BlueprintModelResponse {
@@ -163,6 +170,7 @@ export class BlueprintPipeline {
         model.complete({
           ...blueprintCompletion,
           temperature: 0.2,
+          thinking: repairThinking(),
           prompt: buildJsonRepairPrompt(blueprintCompletion.prompt, previous, error, {
             label: 'P1 蓝图',
           }),
@@ -228,6 +236,7 @@ export class BlueprintPipeline {
               model.complete({
                 ...plansCompletion,
                 temperature: 0.2,
+                thinking: repairThinking(),
                 prompt: buildJsonRepairPrompt(plansCompletion.prompt, previous, error, {
                   label: 'P2 章卡批次',
                 }),
@@ -294,6 +303,7 @@ export class BlueprintPipeline {
                 model.complete({
                   ...singleCompletion,
                   temperature: 0.2,
+                  thinking: repairThinking(),
                   prompt: buildJsonRepairPrompt(singleCompletion.prompt, previous, error, {
                     label: `P2 第 ${no} 章章卡`,
                   }),

@@ -1180,6 +1180,98 @@ describe('provider response reliability', () => {
     expect(result.text).toBe('最终正文')
   })
 
+  it('OpenAI Chat 发送稳定缓存键与 JSON 输出约束', async () => {
+    const calls: Call[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://gateway.example/v1',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'gpt',
+      messages: [{ role: 'system', content: 'stable' }],
+      cacheKey: 'inkcube:p1:reviewer',
+      jsonMode: true,
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body))
+    expect(body.prompt_cache_key).toBe('inkcube:p1:reviewer')
+    expect(body.response_format).toEqual({ type: 'json_object' })
+  })
+
+  it('DeepSeek 不发送 OpenAI 缓存键，但仍支持 JSON 输出约束', async () => {
+    const calls: Call[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://api.deepseek.com',
+      style: 'deepseek',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'deepseek-v4.1-flash',
+      messages: [{ role: 'system', content: 'stable' }],
+      cacheKey: 'inkcube:p1:reviewer',
+      jsonMode: true,
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body))
+    expect(body.prompt_cache_key).toBeUndefined()
+    expect(body.response_format).toEqual({ type: 'json_object' })
+  })
+
+  it('Responses 模式发送缓存键与 JSON 输出约束', async () => {
+    const calls: Call[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      mode: 'responses',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({ output_text: '{}', status: 'completed' })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'gpt',
+      messages: [{ role: 'system', content: 'stable' }],
+      cacheKey: 'inkcube:p1:reviewer',
+      jsonMode: true,
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body))
+    expect(body.prompt_cache_key).toBe('inkcube:p1:reviewer')
+    expect(body.text).toEqual({ format: { type: 'json_object' } })
+  })
+
+  it('Anthropic 在提供缓存键时用 ephemeral 标记稳定 system 前缀', async () => {
+    const calls: Call[] = []
+    const provider = new AnthropicCompatibleProvider({
+      apiKey: 'x',
+      baseUrl: 'https://gateway.example/v1',
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return json({
+          content: [{ type: 'text', text: 'ok' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 10, output_tokens: 1 },
+        })
+      }) as typeof fetch,
+    })
+    await provider.complete({
+      model: 'claude',
+      messages: [
+        { role: 'system', content: 'stable' },
+        { role: 'user', content: 'hi' },
+      ],
+      cacheKey: 'inkcube:p1:reviewer',
+    })
+    const body = JSON.parse(String(calls[0]?.init?.body))
+    expect(body.system).toEqual([
+      { type: 'text', text: 'stable', cache_control: { type: 'ephemeral' } },
+    ])
+  })
+
   it('Responses 流拒绝时返回可行动错误而不是空内容', async () => {
     const provider = new OpenAICompatibleProvider({
       apiKey: 'x',

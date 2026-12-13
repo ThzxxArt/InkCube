@@ -20,6 +20,9 @@ import {
   NightChapterPipeline,
   NightRunService,
   planEmptyOutputRetry,
+  cacheRoleForPurpose,
+  promptCacheKey,
+  purposeUsesJson,
   WorkspaceService,
   type NightModel,
   type NightModelRequest,
@@ -109,6 +112,9 @@ export interface HeadlessGenerateReport {
   paused: boolean
   costCents: number
   projectCostCents: number
+  tokensIn: number
+  tokensOut: number
+  cacheHitTokens: number
   records: NightRunChapterRecord[]
   chapters: HeadlessChapterStatus[]
   error?: string
@@ -317,6 +323,7 @@ export async function generateHeadless(
       },
     )
     workspace.saveNightRunReport(root, report)
+    const totalCost = workspace.costSummary(root)
     return {
       projectId: project.id,
       projectTitle: project.title,
@@ -333,7 +340,10 @@ export async function generateHeadless(
       skipped: report.skipped,
       paused: report.paused,
       costCents: report.costCents,
-      projectCostCents: workspace.costSummary(root).projectCents,
+      projectCostCents: totalCost.projectCents,
+      tokensIn: totalCost.tokensIn,
+      tokensOut: totalCost.tokensOut,
+      cacheHitTokens: totalCost.cacheHitTokens ?? 0,
       records: report.records,
       chapters: report.records.map((record) => {
         const chapter = workspace.readChapter(root, record.chapterNo)
@@ -391,15 +401,16 @@ function createHeadlessModel(
       const model = request.modelRole === 'reviewer' ? options.reviewerModel : options.model
       const agentId = agentForPurpose(request.purpose, request.modelRole)
       const agent = workspace.agentProfile(agentId)
+      const thinking = request.thinking ?? options.thinking
       const budget = computeModelBudget({
         purpose: request.purpose,
         ...(request.budget ?? {}),
         requestedTokens: request.maxTokens,
         modelMaxOutput: options.maxOutput,
         ...(agent?.maxOutputTokens ? { agentMaxOutput: agent.maxOutputTokens } : {}),
-        thinkingMode: options.thinking.mode,
-        reasoningEffort: options.thinking.effort,
-        supportsThinking: options.thinking.mode !== 'off',
+        thinkingMode: thinking.mode,
+        reasoningEffort: thinking.effort,
+        supportsThinking: thinking.mode !== 'off',
       })
       const temperature = agent?.temperature ?? request.temperature
       const messages = [
@@ -420,11 +431,11 @@ function createHeadlessModel(
         maxOutputTokens: budget.totalTokens,
         context_meta: request.contextMeta,
         stream: options.stream,
-        thinking: options.thinking,
+        thinking,
         purpose: request.purpose,
       })
       let attemptMaxTokens = Math.max(1, budget.totalTokens)
-      let attemptThinking = options.thinking
+      let attemptThinking = thinking
       let attemptStream = options.stream
       let lastError: unknown
       for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -437,6 +448,8 @@ function createHeadlessModel(
             stream: attemptStream,
             thinking: attemptThinking,
             includeEffort: true,
+            cacheKey: promptCacheKey(projectId, cacheRoleForPurpose(request.purpose)),
+            jsonMode: purposeUsesJson(request.purpose),
           })
           const cost = costForUsage(response.usage, options.price)
           workspace.traceAppend(root, run.id, 'assistant', {

@@ -139,7 +139,7 @@ const SEVERITY: Record<string, GateSeverity> = {
   'R-L-13': 'advisory',
   'R-L-14': 'advisory',
   'R-P-01': 'blocking',
-  'R-P-02': 'blocking',
+  'R-P-02': 'advisory',
   'R-P-03': 'blocking',
   'R-P-04': 'blocking',
   'R-P-05': 'blocking',
@@ -433,10 +433,9 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
     (hook && hook.length >= 2 && matchesPlanPhrase(text.slice(-400), hook)) ||
     HOOK_WORDS.some((word) => last.includes(word))
   if (!hasHook) out.push(finding('R-P-01', '章末无钩子'))
-  // 场景转场统一用单独一行 ……；旧稿的 *** / --- 仍识别为转场，
-  // 但会被 R-F-01 标记为 Markdown 残留。
-  const sceneCount = text.split(/\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/u).length
-  if (sceneCount < 2) out.push(finding('R-P-02', '场景数不足'))
+  // 场景数量不是质量指标：单场景章节可以完整推进主线，不能为了凑
+  // “至少两个场景”强行插入 `……`。真实转场仍由格式规则约束，只用单独
+  // 一行 `……`，不得使用 Markdown 分割线。
   const beats = context.plan?.beats ?? []
   const coveredBeats =
     beats.length === 0

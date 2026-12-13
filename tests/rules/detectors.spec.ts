@@ -85,8 +85,9 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     expect(rewrittenGoal.has('R-P-08')).toBe(false)
   })
 
-  it('…… 场景转场不算 R-P-02 缺失，Markdown --- 会记 R-F-01', () => {
+  it('单场景与 …… 转场都不再触发场景数量规则，Markdown --- 会记 R-F-01', () => {
     expect(codes(`${title}第一段足够长。\n\n……\n\n第二段足够长。`).has('R-P-02')).toBe(false)
+    expect(codes(`${title}只有一段。`).has('R-P-02')).toBe(false)
     expect(codes(`${title}第一段足够长。\n\n---\n\n第二段足够长。`).has('R-F-01')).toBe(true)
     expect(
       codes(`${title}盒子里没有霜行。`, {
@@ -95,10 +96,9 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     ).toBe(false)
   })
 
-  it('R-P 情节组 12 条', () => {
+  it('R-P 情节组 11 条（R-P-02 不再强制多场景）', () => {
     const cases: Array<[string, DetectionContext, string]> = [
       ['R-P-01', {}, `${title}他走了。`],
-      ['R-P-02', {}, `${title}只有一段。`],
       ['R-P-03', {}, `${title}风景很好。`],
       ['R-P-04', {}, `${title}风景很好。`],
       [

@@ -1,6 +1,6 @@
 # InkCube 规则书
 
-> **版本**：v1.0.4（`rulepackVersion: 1.0.4`）｜ **日期**：2026-12-11 ｜ **状态**：规范性文件（Normative）
+> **版本**：v1.0.5（`rulepackVersion: 1.0.5`）｜ **日期**：2026-12-13 ｜ **状态**：规范性文件（Normative）
 > **效力**：本册是 InkCube 的**唯一判定权威**。任何代码、文档、提示词与本册冲突时，以本册为准；修改本册必须同时升 `rulepackVersion` 并跑完全部门控夹具回归。
 > **优先级**：**《规则书》>《架构书》>《设计书》**；《需求书》只引用本册，不重定义。
 > **规范性关键词**：**必须**（MUST）/ **不得**（MUST NOT）/ **应当**（SHOULD）/ **可以**（MAY）。所有"必须"项均由代码强制执行，违反即产生对应错误码并阻断。
@@ -236,7 +236,7 @@ digest: 'sha256:...'
 | PG-10 | 引用合法性 | blocking | machine | P1, P6 | R-C-11 |
 | PG-11 | 平台合规与禁词 | blocking/advisory | machine | P3, P5 | R-X-* |
 | PG-12 | 事务与账本一致性 | blocking | machine | P7, P8, P9 | — |
-| PG-13 | 交付契约完备 | blocking | machine | P2, P8 | R-P-01、R-P-02 |
+| PG-13 | 交付契约完备 | blocking | machine | P2, P8 | R-P-01 |
 | PG-14 | 风格包偏差 | advisory（严格模式可升 blocking） | model（P4 评审） | P4, P5 | R-S-* |
 | PG-15 | 机检阻断项清零 | blocking | machine | P6 | R-*-*（全部） |
 
@@ -259,11 +259,12 @@ digest: 'sha256:...'
 
 #### PG-03 篇幅与字数
 
-- **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；场景数 ≥ 2；单段 ≤ 260 字。
+- **管什么**：`countChars(body)` 是否在 `[words_min − tol, words_max + tol]`，`tol = ceil(words_max × 0.05)`；段落数 ∈ [12, 80]；单段 ≤ 260 字。**不要求场景数下限**：单场景章节只要内容完整即可通过。
 - **字数合同来源（0.1.46）**：项目设置是默认合同；模型/蓝图自动生成的章卡**必须**跟随项目 `words_min/words_max`，不得用更窄的 `wordTarget` 覆盖。只有作者在章卡表显式保存 `wordTargetSource: manual` 时，本章 `wordTarget` 才作为合同。旧章卡缺少来源标记时按项目设置处理。
 - **判定**：`machine`（口径见 §11.1）。
 - **不通过示例**：目标 2600–3400，实数 1820（差 780 > 170 容差）。
-- **0.1.46 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字与至少 2 个场景，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
+- **0.1.46 实现**：P3/P5 的正文输出预算按目标字数收紧，短章不再强制 1200 token 下限；最多 3 轮“字数/结构修复”的定向调用，同时处理字数、段落数 12–80、单段 ≤260 字，修复输出必须落在门控允许区间内。修复稿按“结构问题数量优先、字数距离其次”接受；真实模型仍不达标时按本门控阻断，不静默截断正文。
+- **0.1.56 调整**：取消“至少 2 个场景”的强制要求。只有发生真实场景切换时才使用单独一行 `……`；单场景章节不需要任何分隔符，也不因场景数扣 R-W-14 分。
 - **错误码**：`INK_GATE_BLOCKED`（code `R-W-14`）。
 - **豁免**：不可豁免（字数即商业约束）；夜航可配"补齐"策略而非豁免。
 
@@ -556,7 +557,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | 码 | 名称 | 级别 | 判定 | exempt |
 | --- | --- | --- | --- | --- |
 | R-P-01 | 章末无钩子（末段无悬念/转折/新目标） | blocking | hybrid（PG-13/PG-05） | N |
-| R-P-02 | 场景数不足（< 2） | blocking | 场景切分 | Y |
+| R-P-02 | 场景切分不合规（不强制多场景） | advisory | 真实转场格式 | Y |
 | R-P-03 | 主线零推进（本章无主线 delta） | blocking | 主线事件表匹配 | N |
 | R-P-04 | 冲突缺失（无对抗/阻碍句） | blocking | 冲突动词表 + model 复核 | Y |
 | R-P-05 | 节拍偏离章卡（覆盖 < 80%） | blocking | 章卡对比 | N |
@@ -612,7 +613,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | R-S-07 | 标点节奏偏离（短句连用率） | advisory | P4 评审 + 短句率参考 | 不按单一比例判偏离 |
 | R-S-08 | 段落呼吸偏离（段长分布） | advisory | P4 评审 + 段长中位参考 | 不按单一数字判偏离 |
 
-> 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条规则码**；其中 `blocking` 默认 **29 条**（R-F 7 + R-L 3 + R-P 7 + R-C 8 + R-X 4）、`advisory` **38 条**。`R-S` 默认 advisory，严格模式下由 PG-14 将 P4 已确认的风格问题升为 blocking；机检只提供实测参考，不再生成 R-S finding。
+> 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条规则码**；其中 `blocking` 默认 **28 条**（R-F 7 + R-L 3 + R-P 6 + R-C 8 + R-X 4）、`advisory` **39 条**。`R-S` 默认 advisory，严格模式下由 PG-14 将 P4 已确认的风格问题升为 blocking；机检只提供实测参考，不再生成 R-S finding。
 >
 > 插件 `XG-*` 门控可以携带自己的规则码（例如「文风雷达」的 `PHR-01..07`）。这些码**不属于**上述 67 条核心规则码，不计入 blocking/advisory 统计，也不能通过核心 `RULE_CODE_MAP` 豁免；它们只随插件门控的 `gate_result` 记录，默认全部 advisory。插件若复用 `R-*` 前缀，必须与核心规则语义完全一致，否则会污染平台合规、质量台与豁免链路。
 
@@ -751,7 +752,7 @@ rulepacks/
 ```yaml
 schema: inkcube/rulepack@1
 id: zh-base
-version: 1.0.4
+version: 1.0.5
 locale: zh-CN
 words:
   ai_phrases: {file: words/ai-phrases.txt, maxLen: 64}
@@ -779,7 +780,7 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 
 > **0.1.33 运行时接线**：`packages/rules/src/rulepack-runtime.ts` 读取 `zh-base.rulepack.yaml` 与 `platform-<platform>.ext.yaml`，把词表（AI 套话/陈词滥调/平台禁词）、阈值（段落上限、句长、重复率、minScore）、`scores` 评分目标与 `codes`/`overrides` 严重度接入 `detectAll` / `lintText`。`WorkspaceService` 启动时用 `resources/rulepacks` 配置全局根；非法规则包抛出 `INK_RULEPACK_INVALID`，`activeRulepack` 在未显式传入时安全回退内置常量。
 
-> **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、29 blocking / 38 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer；运行时 loader 额外校验词表长度/零宽字符/阈值区间与扩展 `extends`。下面第 2–7 条（owner / mutex / 正则安全 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
+> **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、28 blocking / 39 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer；运行时 loader 额外校验词表长度/零宽字符/阈值区间与扩展 `extends`。下面第 2–7 条（owner / mutex / 正则安全 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
 
 1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
 2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
@@ -1238,7 +1239,8 @@ context_meta:
 ### 16.4 成本纪律
 
 - 每次调用前 `ctx.cost.reserve(estimate)`，调用后 `settle(actual)`；`reserve` 失败即停。
-- 同一章内复用 `system + 书级前缀` 的 hash 以提升缓存命中（目标 ≥ 50%）。
+- `system + 书级前缀` 必须与章节号、章卡标题、字数目标解耦，使同一本书跨章复用同一前缀；目标缓存命中率 ≥ 50%（`cost_ledger.cache_hit_tokens / tokens_in`）。
+- 结构化修复（补字段/改类型）关闭思考，避免为修 JSON 再跑一次长推理。
 - 子代理共享父代理预算，**不得**各自独立超支。
 
 ---
@@ -1341,13 +1343,13 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | --- | --- | --- | --- | --- |
 | R-F 格式 | 01–12 | 12 | 7 | 排版硬性 |
 | R-L 语言 | 01–14 | 14 | 3 | 去 AI 味 |
-| R-P 情节 | 01–12 | 12 | 7 | 结构与推进 |
+| R-P 情节 | 01–12 | 12 | 6 | 结构与推进 |
 | R-C 连续 | 01–12 | 12 | 8 | 设定一致 |
 | R-X 合规 | 01–09 | 9 | 4 | 平台与法律 |
 | R-S 风格 | 01–08 | 8 | 0（可升） | 文风匹配 |
-| **合计** | | **67** | **29** | |
+| **合计** | | **67** | **28** | |
 
-\* 默认配置下 `blocking` 共 **29 条**（R-F 7 / R-L 3 / R-P 7 / R-C 8 / R-X 4），`R-S` 的 8 条在 `stylePack.strict: true` 时可升为 blocking。
+\* 默认配置下 `blocking` 共 **28 条**（R-F 7 / R-L 3 / R-P 6 / R-C 8 / R-X 4），`R-S` 的 8 条在 `stylePack.strict: true` 时可升为 blocking。
 
 ## 附录 C：变更记录
 
@@ -1358,6 +1360,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | 1.0.2 | 2026-12-11 | 章卡字数区间增加 `wordTargetSource`；模型/蓝图自动卡跟随项目设置，只有作者显式保存 `manual` 才作为本章合同；PG-03 与稿件台统一口径 |
 | 1.0.3 | 2026-12-11 | 启动可靠性：托盘先于窗口、渲染失败自动重载/兜底页、版本升级清理渲染缓存；书架示例项目标记与来源日志 |
 | 1.0.4 | 2026-12-11 | 规则包版本与运行时对齐：`scores.R-W-08.target` 成为 R-W-08 基础区间唯一来源；`lintText` 与 `detectAll` 统一消费规则包严重度覆盖；P2/P4/P6/P7/P8 结构化输出增加 1 次带校验错误的定向修复；`machineOverrides` 必须带原因与正文引文 |
+| 1.0.5 | 2026-12-13 | 取消每章“至少 2 个场景”的强制要求：R-P-02 降为 advisory，PG-03 与 R-W-14 不再按场景数阻断/扣分；只有真实转场才使用单独一行 `……`。blocking 28 / advisory 39 |
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

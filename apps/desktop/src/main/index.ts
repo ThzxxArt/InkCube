@@ -150,6 +150,9 @@ import {
   inspectMaterialFile,
   isRetryableEmptyOutput,
   planEmptyOutputRetry,
+  cacheRoleForPurpose,
+  promptCacheKey,
+  purposeUsesJson,
   readProjectExport,
   restoreProjectBundle,
   splitManuscript,
@@ -2767,6 +2770,8 @@ function createNightModel(
       const agentId = trace?.agentId ?? agentForPurpose(prompt.purpose, prompt.modelRole)
       const builtinAgent = workspace.agentProfile(agentId)
       const pluginAgent = pluginKernel?.registry.getAgent(agentId)
+      // 结构化/字数修复会显式关闭思考；其余调用沿用用户设置。
+      const thinking = prompt.thinking ?? settings.thinking
       const budget = computeModelBudget({
         purpose: prompt.purpose,
         ...(prompt.budget ?? {}),
@@ -2778,8 +2783,8 @@ function createNightModel(
               agentMaxOutput: pluginAgent?.maxOutputTokens ?? builtinAgent?.maxOutputTokens,
             }
           : {}),
-        thinkingMode: settings.thinking.mode,
-        reasoningEffort: settings.thinking.effort,
+        thinkingMode: thinking.mode,
+        reasoningEffort: thinking.effort,
         supportsThinking: modelSupportsThinking(model),
       })
       const maxTokens = budget.totalTokens
@@ -2870,7 +2875,7 @@ function createNightModel(
           maxOutputTokens: maxTokens,
           context_meta: contextMeta,
           stream: settings.stream,
-          thinking: settings.thinking,
+          thinking,
           purpose: prompt.purpose,
         })
       }
@@ -2884,7 +2889,7 @@ function createNightModel(
         )
         let response: Awaited<ReturnType<typeof provider.complete>> | undefined
         let attemptMaxTokens = maxTokens
-        let attemptThinking = settings.thinking
+        let attemptThinking = thinking
         let attemptStream = settings.stream
         let lastEmptyError: unknown
         for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -2897,6 +2902,12 @@ function createNightModel(
               stream: attemptStream,
               thinking: attemptThinking,
               includeEffort: modelSupportsEffort(model),
+              ...(trace?.projectId
+                ? {
+                    cacheKey: promptCacheKey(trace.projectId, cacheRoleForPurpose(prompt.purpose)),
+                  }
+                : {}),
+              jsonMode: purposeUsesJson(prompt.purpose),
               signal,
               // 重试改为非流式；不再挂 onDelta，避免把 stream 又强制打开。
               ...(attempt === 1 && hooks?.onDelta ? { onDelta: hooks.onDelta } : {}),
@@ -3116,6 +3127,7 @@ async function runBlueprint(
           temperature: prompt.temperature,
           ...(prompt.contextMeta ? { contextMeta: prompt.contextMeta } : {}),
           ...(prompt.budget ? { budget: prompt.budget } : {}),
+          ...(prompt.thinking ? { thinking: prompt.thinking } : {}),
         })
         return { text: response.text, costCents: response.costCents }
       },
@@ -3610,6 +3622,11 @@ async function replayTraceRun(
         ? { thinking: replay.thinking as LlmSettings['thinking'] }
         : {}),
       includeEffort: modelSupportsEffort(model),
+      cacheKey: promptCacheKey(
+        projectId,
+        replay.purpose ? cacheRoleForPurpose(replay.purpose) : replay.run.agentId,
+      ),
+      jsonMode: replay.purpose ? purposeUsesJson(replay.purpose) : false,
       signal: controller.signal,
     })
     const price = modelPrices().get(model) ?? FALLBACK_PRICE
@@ -3801,6 +3818,7 @@ function createStageModel(
         temperature: prompt.temperature,
         ...(prompt.contextMeta ? { contextMeta: prompt.contextMeta } : {}),
         ...(prompt.budget ? { budget: prompt.budget } : {}),
+        ...(prompt.thinking ? { thinking: prompt.thinking } : {}),
       })
       return { text: response.text, costCents: response.costCents }
     },

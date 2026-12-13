@@ -5,7 +5,7 @@
  * 本包不得依赖任何其它 @inkcube/*，保持零环。
  */
 
-export const RULEPACK_VERSION = '1.0.4'
+export const RULEPACK_VERSION = '1.0.5'
 export const DEFAULT_MIN_SCORE = 120
 export const DEFAULT_MAX_REVISE_ROUNDS = 3
 export const DEFAULT_NIGHT_RUN_CHAPTERS = 5
@@ -1301,6 +1301,8 @@ export interface CostSummary {
   totalCents: number
   tokensIn: number
   tokensOut: number
+  /** 命中前缀缓存的输入 token；用于衡量缓存策略是否生效。 */
+  cacheHitTokens?: number
   chapterUsage: CostChapterUsage[]
   budgetCents: number
 }

@@ -386,8 +386,9 @@
 | 编号 | 需求 | 指标 |
 | --- | --- | --- |
 | NFR-COST-01 | 单章成本预估误差 | ≤ ±20%（基于 `model_capability` 价格 + token 预估） |
-| NFR-COST-02 | 前缀缓存复用 | 同章多次调用命中率 ≥ 50%（记录 `cacheHitTokens`） |
+| NFR-COST-02 | 前缀缓存复用 | system 与书级前缀跨章逐字稳定；同书稳定前缀命中率 ≥ 50%（`cache_hit_tokens / tokens_in`），并提供 `check:cache` 真实探针 |
 | NFR-COST-03 | 预算硬闸 | 超限即停，误差 ≤ 1 次调用成本 |
+| NFR-COST-04 | 推理成本纪律 | high/max 下禁止复述规则、预写正文与反复自评；结构化修复关闭思考，只补字段/改类型 |
 
 ---
 

@@ -196,7 +196,7 @@ describe('rulepack runtime', () => {
 
   it('仓库内置规则包在运行时生效（平台词表 + 阈值 + 评分目标）', () => {
     const runtime = loadRulepackRuntime(resolve('resources/rulepacks'), 'fanqie')!
-    expect(runtime.version).toBe('1.0.4+1.0.0')
+    expect(runtime.version).toBe('1.0.5+1.0.0')
     expect(runtime.scores['R-W-08']).toEqual({ max: 8, target: [0.55, 2.4] })
     expect(runtime.words.platform).toContain('自杀')
     expect(

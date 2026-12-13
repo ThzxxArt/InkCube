@@ -1,4 +1,12 @@
-import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
+import type { LlmReasoningEffort, LlmThinkingMode, LlmThinkingSettings } from '@inkcube/contract'
+
+/**
+ * 修复调用只补字段/改类型或做机械删补，不需要重新推理剧情。
+ * 关闭思考可以显著缩短修复延迟；提供商忽略 off 时也不会影响正文。
+ */
+export function repairThinking(): LlmThinkingSettings {
+  return { mode: 'off', effort: 'none', budgetTokens: null, display: 'omitted' }
+}
 
 export type ModelBudgetPurpose =
   | 'draft'

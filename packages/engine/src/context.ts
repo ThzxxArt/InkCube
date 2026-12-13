@@ -212,9 +212,11 @@ export function assembleContext(
   }
 }
 
-export function jsonBlock(id: string, kind: ContextBlockKind, value: unknown): string {
+export function jsonBlock(_id: string, _kind: ContextBlockKind, value: unknown): string {
   if (value === undefined || value === null) return ''
-  return `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``
+  // 紧凑 JSON：字段与语义完全保留，只去掉缩进空白。上下文越大，这部分
+  // 输入成本越明显；模型解析紧凑 JSON 的能力与带缩进版本没有差异。
+  return `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``
 }
 
 function truncateSummaryBlock(

@@ -216,6 +216,10 @@ interface QaResult {
   scenario: Omit<QaScenario, 'id'>
   elapsedSec: number
   costCents: number
+  tokensIn: number
+  tokensOut: number
+  cacheHitTokens: number
+  cacheHitRate: number
   records: QaRecord[]
   chapters: Array<{
     chapterNo: number
@@ -358,6 +362,11 @@ for (const scenario of selected) {
       scenario: { ...scenario },
       elapsedSec: Math.round((Date.now() - started) / 1000),
       costCents: report.projectCostCents,
+      tokensIn: report.tokensIn,
+      tokensOut: report.tokensOut,
+      cacheHitTokens: report.cacheHitTokens,
+      cacheHitRate:
+        report.tokensIn > 0 ? Math.round((report.cacheHitTokens / report.tokensIn) * 1000) / 10 : 0,
       records,
       chapters: report.chapters,
       ...(report.error ? { error: report.error } : {}),
@@ -367,6 +376,7 @@ for (const scenario of selected) {
     const label = result.ok ? (outcome === 'archived' ? 'OK' : 'GATED') : 'FAIL'
     process.stdout.write(
       `[${label}] ${scenario.id} · ${result.elapsedSec}s · ${report.projectCostCents}分 · ` +
+        `缓存 ${result.cacheHitRate}% · ` +
         `${report.chapters.map((chapter) => `ch${chapter.chapterNo}:${chapter.words}字/${chapter.score ?? '—'}分`).join(' ')}` +
         `${blocked > 0 ? ` · 门控阻断 ${records.flatMap((record) => record.blockingCodes ?? []).join(',')}` : ''}\n`,
     )
@@ -383,6 +393,10 @@ for (const scenario of selected) {
       scenario: { ...scenario },
       elapsedSec: Math.round((Date.now() - started) / 1000),
       costCents: 0,
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheHitTokens: 0,
+      cacheHitRate: 0,
       records: [],
       chapters: [],
       error: message,
@@ -407,6 +421,10 @@ process.stdout.write(
       reviseRounds,
       elapsedSec: result.elapsedSec,
       costCents: result.costCents,
+      tokensIn: result.tokensIn,
+      tokensOut: result.tokensOut,
+      cacheHitTokens: result.cacheHitTokens,
+      cacheHitRate: result.cacheHitRate,
       records: result.records.map((record) => ({
         chapterNo: record.chapterNo,
         score: record.score,

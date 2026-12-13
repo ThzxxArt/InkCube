@@ -304,12 +304,8 @@ function gate03(context: GateContext): GateFinding[] {
     .split(/\n\s*\n/)
     .find((paragraph) => countChars(paragraph) > 260)
   if (longParagraph) findings.push(finding('PG-03', 'R-W-14', 'blocking', '单段超过 260 字'))
-  const sceneSeparators = context.text.split(
-    /\n\s*(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*\n/gu,
-  ).length
-  if (sceneSeparators < 2) {
-    findings.push(finding('PG-03', 'R-W-14', 'blocking', '场景数不足 2（转场请用单独一行 ……）'))
-  }
+  // 场景数量不是门控项：单场景章节只要字数、段落与内容完整即可通过。
+  // 真实转场仍由 R-F-01/R-P-02 约束格式，不强制每章插入 `……`。
   return findings
 }
 

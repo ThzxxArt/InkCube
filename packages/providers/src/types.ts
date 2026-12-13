@@ -23,6 +23,13 @@ export interface CompletionRequest {
   thinking?: LlmThinkingSettings
   /** false 时不发送 effort（只保留 none 关闭）；用于无推理分级的模型 */
   includeEffort?: boolean
+  /**
+   * 稳定前缀缓存标识；OpenAI 兼容网关会用它改善缓存路由。
+   * 只包含项目与角色，不包含章号/正文，保证同书跨章一致。
+   */
+  cacheKey?: string
+  /** 结构化阶段启用 JSON 输出约束；Markdown 正文阶段不要开启。 */
+  jsonMode?: boolean
   onDelta?: (event: ProviderDelta) => void
 }
 

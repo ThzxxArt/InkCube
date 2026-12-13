@@ -162,7 +162,8 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('R-F-01')
     expect(request.system).toContain(RULE_GUIDANCE['R-F-01']!.requirement)
     expect(request.system).toContain('R-W-01')
-    expect(request.system).toContain('满分证据')
+    // 执笔使用压缩规则：保留要求，不重复评审用的检查实现细节。
+    expect(request.system).not.toContain('满分证据')
     expect(request.system).toContain('R-S-02')
     expect(request.system).toContain('18%–28%')
     expect(request.system).toContain('叙述声音')
@@ -202,6 +203,38 @@ describe('角色上下文装配', () => {
     expect(roleRules?.tokens).toBeGreaterThan(1000)
   })
 
+  it('system 前缀与章节解耦：同一本书跨章逐字一致，缓存才能真正命中', () => {
+    const first = buildRoleRequest('drafter', roleInput(), { reservedOut: 4000 })
+    const second = buildRoleRequest(
+      'drafter',
+      roleInput({
+        chapterNo: 9,
+        plan: { ...plan, title: '另一章标题', wordTarget: { min: 500, max: 700 } },
+        settings: { wordsMin: 500, wordsMax: 700, minScore: 120, budgetCents: 3000 },
+      }),
+      { reservedOut: 4000 },
+    )
+    expect(second.system).toBe(first.system)
+    expect(first.system).not.toContain('第 3 章')
+    expect(first.system).not.toContain('2600')
+    expect(first.system).toContain('单场景章节不需要任何分隔符')
+    expect(first.prompt).toContain('第 3 章')
+    expect(second.prompt).toContain('第 9 章')
+    expect(second.prompt).toContain('500–700 字')
+
+    const reviewerFirst = buildRoleRequest('reviewer', roleInput(), { reservedOut: 4000 })
+    const reviewerSecond = buildRoleRequest(
+      'reviewer',
+      roleInput({
+        chapterNo: 9,
+        plan: { ...plan, title: '另一章标题' },
+        previous: { chapterNo: 8, title: '八', text: '不同的前文。' },
+      }),
+      { reservedOut: 4000 },
+    )
+    expect(reviewerSecond.system).toBe(reviewerFirst.system)
+  })
+
   it('评审官：拿到全量详细规则、当前章、前两章正文、账本与机检', () => {
     const request = buildRoleRequest('reviewer', roleInput(), { reservedOut: 5000 })
     expect(request.system).toContain('全部 67 条')
@@ -213,6 +246,9 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('R-P-08 只有在全章确实找不到主角目标/欲望句')
     expect(request.system).toContain('severity 必须与 message 结论一致')
     expect(request.system).toContain('styleReview')
+    expect(request.system).toContain('允许平均句长、段长低于参考区间')
+    expect(request.system).toContain('指标只提示可能的问题，不作为偏离证据')
+    expect(request.system).toContain('若你的理由只能落在数值上，verdict 必须写 aligned')
     expect(request.prompt).toContain('### current_text')
     expect(request.prompt).toContain('### previous_text_ch002')
     expect(request.prompt).toContain('### prior_text_ch001')

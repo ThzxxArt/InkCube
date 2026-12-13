@@ -5,7 +5,7 @@
 # - RULE_CONSUMERS / narrative.consumers：每条规则的消费方，禁止孤立规则。
 schema: inkcube/rulepack@1
 id: zh-base
-version: 1.0.4
+version: 1.0.5
 locale: zh-CN
 words:
   ai_phrases: { file: words/ai-phrases.txt, maxLen: 64 }
@@ -53,7 +53,7 @@ codes:
   R-L-13: { severity: advisory, owner: language, exempt: true }
   R-L-14: { severity: advisory, owner: language, exempt: true }
   R-P-01: { severity: blocking, owner: plot, exempt: false }
-  R-P-02: { severity: blocking, owner: plot, exempt: true }
+  R-P-02: { severity: advisory, owner: plot, exempt: true }
   R-P-03: { severity: blocking, owner: plot, exempt: false }
   R-P-04: { severity: blocking, owner: plot, exempt: true }
   R-P-05: { severity: blocking, owner: plot, exempt: false }

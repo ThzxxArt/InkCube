@@ -6,6 +6,7 @@ import {
   RULEPACK_VERSION,
   type GateFinding,
   type GateReport,
+  type LlmThinkingSettings,
   type PipelineStage,
   type ProjectSummary,
   type StyleReview,
@@ -31,7 +32,7 @@ import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from
 import { measureStyleMetrics } from '@inkcube/rules'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
-import type { ModelBudgetHint } from './model-budget.js'
+import { repairThinking, type ModelBudgetHint } from './model-budget.js'
 import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
 
 export type NightModelPurpose =
@@ -57,6 +58,8 @@ export interface NightModelRequest {
   contextMeta?: ContextMetaV2
   /** 动态输出预算提示；主进程据此按产物规模计算 max_tokens。 */
   budget?: ModelBudgetHint
+  /** 覆盖本次调用的思考设置；结构化修复使用关闭思考。 */
+  thinking?: LlmThinkingSettings
 }
 
 export interface NightModelResponse {
@@ -316,6 +319,7 @@ export class NightChapterPipeline {
           model.complete({
             ...planCompletion,
             temperature: 0.1,
+            thinking: repairThinking(),
             prompt: buildJsonRepairPrompt(planCompletion.prompt, previous, error, {
               label: 'P2 章卡',
             }),
@@ -501,9 +505,7 @@ export class NightChapterPipeline {
         if (currentStructure.longParagraph) {
           hints.push('存在超过 260 字的单段；按动作、视线或对话切换拆开。')
         }
-        if (currentStructure.sceneSeparators < 2) {
-          hints.push('场景转场不足；用单独一行“……”增加至少一次转场。')
-        }
+        // 场景数量不是必须项：单场景章节不需要为了通过门控硬加转场。
         // 不要让模型贴着字数上限写：模型通常按汉字数估算，而门控按
         // 去空白后的全部字符（含标点）计，贴上限会稳定超 5%–10%。
         // 修复目标先落到区间内侧，留出计数误差缓冲。
@@ -559,6 +561,9 @@ export class NightChapterPipeline {
             system: repairRequest.system,
             prompt: repairRequest.prompt,
             contextMeta: repairRequest.contextMeta,
+            // 字数/结构修复是机械改写：提示里已有明确的删补目标，
+            // 不需要再跑一轮长推理。关闭思考可显著缩短修复耗时。
+            thinking: repairThinking(),
           })
           spentCents += repairResponse.costCents
           const repaired = normalizeDraft(repairResponse.text, chapterNo, plan.title)
@@ -728,6 +733,7 @@ export class NightChapterPipeline {
         model.complete({
           ...reviewCompletion,
           temperature: 0.1,
+          thinking: repairThinking(),
           prompt: buildJsonRepairPrompt(reviewCompletion.prompt, previous, error, {
             label: 'P4 评审',
           }),
@@ -912,6 +918,7 @@ export class NightChapterPipeline {
         async (error, previous) =>
           model.complete({
             ...semanticCompletion,
+            thinking: repairThinking(),
             prompt: buildJsonRepairPrompt(semanticCompletion.prompt, previous, error, {
               label: 'P6 语义检查',
             }),
@@ -1036,6 +1043,7 @@ export class NightChapterPipeline {
           model.complete({
             ...ledgerCompletion,
             temperature: 0.1,
+            thinking: repairThinking(),
             prompt: buildJsonRepairPrompt(ledgerCompletion.prompt, previous, error, {
               label: 'P7 账本 delta',
             }),
@@ -1122,6 +1130,7 @@ export class NightChapterPipeline {
         model.complete({
           ...summaryCompletion,
           temperature: 0.1,
+          thinking: repairThinking(),
           prompt: buildJsonRepairPrompt(summaryCompletion.prompt, previous, error, {
             label: 'P8 摘要卡',
           }),
@@ -1371,7 +1380,7 @@ function inspectDraftStructure(text: string): DraftStructureInspection {
   if (paragraphs < 12) issues.push(`段落数 ${paragraphs} < 12`)
   if (paragraphs > 80) issues.push(`段落数 ${paragraphs} > 80`)
   if (longParagraph) issues.push('存在超过 260 字的单段')
-  if (sceneSeparators < 2) issues.push('场景转场不足 2')
+  // sceneSeparators 仅用于诊断与轨迹，不参与结构修复判定。
   return { paragraphs, longParagraph, sceneSeparators, issues }
 }
 

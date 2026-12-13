@@ -150,7 +150,13 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       messages,
       stream,
     }
-    if (system) body.system = system
+    if (system) {
+      // Anthropic 的前缀缓存需要显式标记。system 在所有章节间稳定，
+      // 标记 ephemeral 后同书跨章可直接读取缓存；不支持该字段的网关会忽略。
+      body.system = request.cacheKey
+        ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
+        : system
+    }
     if (
       this.sendSampling &&
       request.temperature !== undefined &&

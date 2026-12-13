@@ -205,11 +205,13 @@ describe('night chapter pipeline', () => {
     const { service, root, project } = setup()
     const base = fakeModel()
     const reviewPrompts: string[] = []
+    const reviewThinking: Array<string | undefined> = []
     let reviewCalls = 0
     const model: NightModel = {
       async complete(request) {
         if (request.purpose !== 'review') return base.complete(request)
         reviewPrompts.push(request.prompt)
+        reviewThinking.push(request.thinking?.mode)
         reviewCalls += 1
         if (reviewCalls === 1) {
           return { text: '{"scores":{},"issues":[]}', costCents: 7, tokensIn: 100, tokensOut: 50 }
@@ -228,6 +230,9 @@ describe('night chapter pipeline', () => {
       expect(reviewCalls).toBe(2)
       expect(reviewPrompts[1]).toContain('结构化输出修复')
       expect(reviewPrompts[1]).toContain('缺维度 R-W-01')
+      // 首次评审不覆盖思考设置；修复调用必须关闭思考。
+      expect(reviewThinking[0]).toBeUndefined()
+      expect(reviewThinking[1]).toBe('off')
     } finally {
       service.closeAll()
     }
@@ -1079,11 +1084,13 @@ describe('night chapter pipeline', () => {
       }
       const longPlan = { ...plan, wordTarget: { min: 300, max: 500 } }
       let repairMaxTokens = 0
+      let repairThinkingMode: string | undefined
       const base = fakeModel()
       const model: NightModel = {
         async complete(request) {
           if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
             repairMaxTokens = request.maxTokens
+            repairThinkingMode = request.thinking?.mode
             return { text: `${DRAFT}\n\n补齐一段动作与对话。`, costCents: 1 }
           }
           return base.complete(request)
@@ -1096,6 +1103,7 @@ describe('night chapter pipeline', () => {
       )
       expect(repairMaxTokens).toBeGreaterThan(0)
       expect(repairMaxTokens).toBeLessThanOrEqual(600)
+      expect(repairThinkingMode).toBe('off')
     } finally {
       service.closeAll()
     }
@@ -1291,7 +1299,7 @@ describe('night chapter pipeline', () => {
             gate: 'PG-03',
             code: 'R-W-14',
             severity: 'blocking',
-            message: '场景数不足 2',
+            message: '字数不足',
           },
         ],
         advisory: [],
@@ -1315,7 +1323,7 @@ describe('night chapter pipeline', () => {
       expect(outcome.gatePass).toBe(true)
       expect(draftPrompt).toContain('SEM-05')
       expect(draftPrompt).toContain('存单位置前后矛盾')
-      expect(draftPrompt).toContain('场景数不足 2')
+      expect(draftPrompt).toContain('字数不足')
       expect(draftPrompt).toContain('### current_text')
       expect(draftPrompt).toContain('雾把码头吃掉了')
       expect(service.revisionRoundStats(root, 1)).toEqual({ manual: 0, auto: 1, total: 1 })

@@ -191,6 +191,6 @@ describe('context assembler', () => {
   it('returns empty string for null JSON blocks', () => {
     expect(jsonBlock('x', 'extra', null)).toBe('')
     expect(jsonBlock('x', 'extra', undefined)).toBe('')
-    expect(jsonBlock('x', 'extra', { ok: true })).toContain('"ok": true')
+    expect(jsonBlock('x', 'extra', { ok: true })).toContain('"ok":true')
   })
 })

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-907%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-917%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.55-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.56-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.55**：对 v0.1.54 的指挥台、稿件台、生成事件与插件视图做全面回归。修复单章流水线快速切章竞态、后台刷新清空操作提示、失败事件长期占用运行条、过期事件仍显示“正在生成”、稿件台跨章/跨项目旧响应写回、切章旧弹窗残留、蓝图生成完成前提前显示 G-B、蓝图/抽查跨项目串台，以及插件视图默认章错误回退第 1 章；新增指挥台真实模型闭环测试。
+> **正式发行版 · v0.1.56**：提示词与推理成本专项。system 前缀与章节解耦，同书跨章缓存命中率实测 **72.5%**（稳定前缀单次最高 **99.2%**）；角色规则压缩、修复调用关闭思考、JSON 输出约束、high/max 反过度思考纪律；取消“每章至少两个场景”的强制要求，只在真实转场时使用 `……`。真实 max 场景从 v0.1.55 的 **1509 秒 / 105 分** 降到 **428 秒 / 33 分**，正文 reasoning token 下降约 64%，评审 reasoning token 下降约 87%，并归档 **128 分**。
 
 ---
 
@@ -69,7 +69,7 @@
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/gate.svg" width="34" alt="" /><br />
       <strong>15 道门控</strong><br />
-      <sub>PG-01…PG-15 + 可扩展 XG；67 条规则码、29 条 blocking 规则；R-S 由 P4 风格评审。</sub>
+      <sub>PG-01…PG-15 + 可扩展 XG；67 条规则码、28 条 blocking 规则；R-S 由 P4 风格评审。</sub>
     </td>
   </tr>
   <tr>
@@ -194,7 +194,7 @@ flowchart LR
 | 流水线 | **P0–P9** | 立项、世界观、章卡、初稿、评审、修订、一致性、账本、终审、归档 |
 | 人工闸门 | **5 个** | G-A 风格、G-B 蓝图、G-C 归档抽查、G-D 重开、G-E 插件权限 |
 | 门控 | **15 条** | PG-01…PG-15；插件可注册 `XG-*` 扩展门控 |
-| 规则码 | **67 条** | R-F / R-L / R-P / R-C / R-X 机检 + R-S 由 P4 风格评审；29 条 blocking |
+| 规则码 | **67 条** | R-F / R-L / R-P / R-C / R-X 机检 + R-S 由 P4 风格评审；28 条 blocking |
 | 评分 | **15 维 / 150 分** | A 组 90、B 组 45、C 组 15；机检覆盖 5 维 29 分 |
 | 账本 | **8 类** | 实体、物品、伏笔、时间线、势力、能力、称谓、禁忌 |
 | 数据表 | **26 表 + 5 索引** | SQLite 索引 + 文件真相，WAL 单写者 |
@@ -343,6 +343,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm check:providers` | 真实 Provider 场景矩阵：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 输出上限（OpenCode 128K / DeepSeek 384K，需真实 Key，默认不进 CI） |
 | `pnpm check:onboarding` | 真实开书回归：P1 蓝图 + P2 批量章卡、8 标签、评分门槛、严格模式（需 OpenCode/InkCube Key，默认不进 CI） |
 | `pnpm check:style` | 真实 P4 风格评审回归：风格说明进入 prompt、跑偏稿给中文原因与定位、严格模式 PG-14 阻断（需 OpenCode/InkCube Key，默认不进 CI） |
+| `pnpm check:cache` | 真实前缀缓存探针：同书两章 system 逐字一致、执笔/评审真实请求缓存命中（需 OpenCode/InkCube Key，默认不进 CI） |
 | `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:sign` / `plugin:release` / `plugin:pack` | 第三方插件校验 / 包摘要 / 写回校验 / ed25519 清单签名 / 生成 GitHub Release 资产 / `.inkpkg` 打包 |
 | `pnpm check:scale` | 600 章夹具性能基准 |
 | `pnpm cli --help` | Headless CLI：init / generate / lint / count / schema / export / import / report / bundle / restore / submission |
@@ -418,7 +419,7 @@ inkcube/
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
-| 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **29 条** |
+| 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **28 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
 真实模型回归（付费 Key 只在进程环境变量）：
@@ -427,6 +428,7 @@ inkcube/
 OPENCODE_API_KEY=... INKCUBE_MATRIX_PROVIDER=opencode pnpm check:providers
 OPENCODE_API_KEY=... pnpm check:onboarding
 OPENCODE_API_KEY=... pnpm check:qa
+OPENCODE_API_KEY=... pnpm check:cache
 OPENCODE_API_KEY=... INKCUBE_STYLE_THINKING=on INKCUBE_STYLE_EFFORT=max pnpm check:style
 DEEPSEEK_TEST_PROVIDER=opencode \
 DEEPSEEK_TEST_BASE_URL=https://opencode.ai/inference/go/openai/v1 \
@@ -443,14 +445,14 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.55 v0.1.54 回归修复（2026-12-13）：**
+**v0.1.56 提示词与推理成本专项（2026-12-13）：**
 
-- **阶段编排**：快速切章竞态、操作提示被后台刷新清空、G-C 待确认时动作未禁用、失败事件长期占用运行条/下一章、过期 running 事件仍显示“正在生成”。
-- **稿件台**：跨章/跨项目旧评审、修订、P6/P7/P8、版本恢复与快照响应不再写回新章；切章自动关闭旧弹窗；生成结果与错误在继续编辑后正确收起/保留；继续下一章按报告章号计算；纯文本编辑器不再把有效锚点误报为失效。
-- **指挥台/蓝图**：蓝图完成前不再提前显示 G-B；蓝图进度带 `projectId`；蓝图生成/接受/保存与 G-C 抽查都做项目上下文隔离；目标章卡竞态不再串章。
-- **插件视图**：文风雷达/修订罗盘默认章统一优先 `archived + 1`，章卡表缺少下一章时不再回退第 1 章。
-- **真实模型**：OpenCode Go Provider 矩阵 **27/27**；15 场景 QA **15/15 流水线正确，8 归档 / 7 干净门控阻断**；开书 184 秒 / `missingFacts=0`；风格贴合稿 108.5 分 / 0 R-S / aligned；真实 Electron 指挥台闭环通过。
-- **测试基线**：Vitest **907 个 / 101 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
+- **稳定前缀缓存**：system prompt 去掉章号、章卡标题与字数目标；执笔规则与 15 维评分压缩为“要求行”，评审保留完整机检口径；书级蓝图块排在本章 task 之前。新增 `prompt_cache_key`（OpenAI 兼容）与 Anthropic system `cache_control`；`pnpm check:cache` 真实探针验证同书跨章 system 逐字一致。
+- **反过度思考**：所有角色注入推理纪律（最多 6 条核对点、禁止复述规则/预写正文/反复自评、达到可交付即停止）；high/max 不再等于把每个细节展开。结构化与字数/结构修复调用显式关闭思考。
+- **结构化输出**：蓝图、章卡、评审、语义、账本、摘要启用 JSON 输出约束（`response_format` / `text.format`），保留一次带校验错误的定向修复。
+- **场景转场**：取消 PG-03 / R-W-14 / R-P-02 的“每章至少 2 个场景”强制要求；只有真实转场才用单独一行 `……`，单场景章节不再被阻断或扣分。规则包升至 **1.0.5**（67 码 / 28 blocking / 39 advisory）。
+- **真实模型**：15 场景 QA **15/15 流水线正确，11 归档 / 4 干净门控阻断**；max 场景 **428 秒 / 33 分 / 2214 字 / 128 分**（v0.1.55：1509 秒 / 105 分），正文 reasoning token **11,305**（v0.1.55：31,013，−64%），评审 reasoning token **6,160**（v0.1.55：47,213，−87%），连续性 reasoning token **468**（v0.1.55：6,059，−92%）；缓存探针总体命中 **72.5%**，稳定前缀单次最高 **99.2%**；真实 Electron 指挥台闭环 **5.8 分钟**。
+- **测试基线**：Vitest **917 个 / 102 文件**，覆盖率语句 **95.22%** / 分支 **88.92%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -462,7 +464,7 @@ xvfb-run -a pnpm exec playwright test \
 
 | 文档 | 回答什么问题 |
 | --- | --- |
-| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 41 NFR / 15 AC） |
+| [需求书](./docs/InkCube-需求书.md) | 做什么、做到什么程度算完成（100 FR / 42 NFR / 15 AC） |
 | [设计书](./docs/InkCube-设计书.md) | 给谁用、长什么样、怎么用（五区骨架 / 10 个主界面路由 + 插件视图深链 / “墨与光”视觉系统） |
 | [架构书](./docs/InkCube-架构书.md) | 系统边界、进程、服务契约、数据层、安全模型（10 条产品级 ADR；另有 16 条工程 ADR） |
 | [规则书](./docs/InkCube-规则书.md) | **唯一判定权威**：15 门控 / 15 维 150 分 / 67 规则码 / 44 错误码 |
@@ -486,7 +488,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.55** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.56** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

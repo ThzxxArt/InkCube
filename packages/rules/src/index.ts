@@ -12,7 +12,7 @@ export interface RuleCodeDefinition {
   exempt: boolean
 }
 
-/** 规则书 §6 全表：67 条机检码（29 blocking / 38 advisory）。 */
+/** 规则书 §6 全表：67 条机检码（28 blocking / 39 advisory）。 */
 export const RULE_CODES: readonly RuleCodeDefinition[] = [
   {
     code: 'R-F-01',
@@ -185,7 +185,13 @@ export const RULE_CODES: readonly RuleCodeDefinition[] = [
     severity: 'blocking',
     exempt: false,
   },
-  { code: 'R-P-02', group: 'P', title: '场景数不足（< 2）', severity: 'blocking', exempt: true },
+  {
+    code: 'R-P-02',
+    group: 'P',
+    title: '场景切分不合规（不强制多场景）',
+    severity: 'advisory',
+    exempt: true,
+  },
   {
     code: 'R-P-03',
     group: 'P',
@@ -511,8 +517,8 @@ export function assertRulepackIntegrity(
   if (report.dimensions !== 15) errors.push(`维度数应为 15，实际 ${report.dimensions}`)
   if (report.dimensionTotal !== 150) errors.push(`维度总分应为 150，实际 ${report.dimensionTotal}`)
   if (report.codes !== 67) errors.push(`机检码应为 67，实际 ${report.codes}`)
-  if (report.blocking !== 29) errors.push(`blocking 应为 29，实际 ${report.blocking}`)
-  if (report.advisory !== 38) errors.push(`advisory 应为 38，实际 ${report.advisory}`)
+  if (report.blocking !== 28) errors.push(`blocking 应为 28，实际 ${report.blocking}`)
+  if (report.advisory !== 39) errors.push(`advisory 应为 39，实际 ${report.advisory}`)
 
   const expectedGroups: Record<RuleCodeGroup, number> = { F: 12, L: 14, P: 12, C: 12, X: 9, S: 8 }
   for (const [group, count] of Object.entries(expectedGroups) as [RuleCodeGroup, number][]) {

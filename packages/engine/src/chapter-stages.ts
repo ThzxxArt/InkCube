@@ -2,6 +2,7 @@ import {
   InkError,
   type ArchiveReceipt,
   type GateReport,
+  type LlmThinkingSettings,
   type ProjectSummary,
 } from '@inkcube/contract'
 import {
@@ -15,7 +16,7 @@ import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeli
 import { sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
-import type { ModelBudgetHint } from './model-budget.js'
+import { repairThinking, type ModelBudgetHint } from './model-budget.js'
 import type { ContextMetaV2 } from './context.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { scoreMachine } from './scoring.js'
@@ -35,6 +36,8 @@ export interface StageModelRequest {
   temperature: number
   contextMeta?: ContextMetaV2
   budget?: ModelBudgetHint
+  /** 覆盖本次调用的思考设置；结构化修复使用关闭思考以降低延迟与成本。 */
+  thinking?: LlmThinkingSettings
 }
 
 export interface StageModelResponse {
@@ -162,6 +165,7 @@ export class ChapterStageService {
           ...request,
           temperature: Math.min(request.temperature, 0.2),
           maxTokens: Math.min(request.maxTokens, 24_000),
+          thinking: repairThinking(),
           prompt: buildJsonRepairPrompt(request.prompt, previous, error, { label }),
         }),
       { label },

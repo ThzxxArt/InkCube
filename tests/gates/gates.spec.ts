@@ -173,7 +173,7 @@ const fixtures: Fixture[] = [
   fixture('PG-03', '段落数边界', 'blocking', (c) => {
     c.text = `# 第1章 雾\n\n${QUOTE}`
   }),
-  fixture('PG-03', '场景不足', 'blocking', (c) => {
+  fixture('PG-03', '单场景不阻断', 'pass', (c) => {
     c.text = c.text.replace('……', '')
   }),
 
@@ -905,18 +905,18 @@ describe('15 门控 × 4 夹具', () => {
     }
   })
 
-  it('PG-03 识别 …… 与旧稿 *** / --- / ___ 转场', () => {
+  it('PG-03 不再强制场景转场：单场景与 …… 都可通过', () => {
     for (const separator of ['……', '***', '---', '___', '* * *']) {
       const context = baseContext()
       context.text = context.text.replace('\n\n……\n\n', `\n\n${separator}\n\n`)
       const blocking = evaluateGate('PG-03', context).filter((item) => item.severity === 'blocking')
       expect(blocking, separator).toHaveLength(0)
     }
-    const missing = baseContext()
-    missing.text = missing.text.replace('\n\n……\n\n', '\n\n')
+    const singleScene = baseContext()
+    singleScene.text = singleScene.text.replace('\n\n……\n\n', '\n\n')
     expect(
-      evaluateGate('PG-03', missing).filter((item) => item.severity === 'blocking'),
-    ).toHaveLength(1)
+      evaluateGate('PG-03', singleScene).filter((item) => item.severity === 'blocking'),
+    ).toHaveLength(0)
   })
 
   it('PG-03 以章卡 wordTarget 为准，与稿件台显示一致', () => {

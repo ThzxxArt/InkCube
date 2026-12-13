@@ -379,6 +379,8 @@ interface LlmRequest {
   agentId: string
   modelRole: 'drafter' | 'reviewer' | 'archivist' | 'planner' | string
   messages: ChatMessage[]          // system 前缀稳定，便于 KV cache 命中
+  cacheKey?: string                 // 项目 + 角色；跨章稳定，不包含章号/正文
+  jsonMode?: boolean                // 结构化阶段启用 response_format
   responseSchema?: JsonSchema       // 结构化输出；不满足则重试（≤2）
   tools?: ToolSpec[]
   temperature?: number
@@ -393,6 +395,8 @@ interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'
 **不变量**：未携带 `tools` 时 `reasoning_content` 只进轨迹、不回灌 messages；携带 `tools` 时必须完整回灌，否则 DeepSeek 会返回 400。每次调用前 `ctx.cost.reserve(estimate)`，结束后 `settle(actual)`。
 
 **Transport 语义（0.1.50）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
+
+**缓存与结构化输出（0.1.56）**：OpenAI 兼容请求携带 `prompt_cache_key`（`inkcube:<projectId>:<agentId>`），Anthropic 对稳定 system 块显式标记 `cache_control: ephemeral`；DeepSeek 使用其自动上下文缓存，不发送 OpenAI 专用字段。结构化阶段（蓝图、章卡、评审、语义、账本、摘要）携带 `response_format: {type:'json_object'}`（Responses API 为 `text.format`），正文生成与修订不启用。结构化修复调用显式关闭思考，只补字段/改类型，不再为修 JSON 跑长推理。
 
 ### 6.2 `ctx.tools` — 工具注册表
 
@@ -592,7 +596,7 @@ loop:
 
 - **并发**：桌面以 `ProjectOperationLocks` 按 `projectId` 互斥章节/阶段/蓝图/夜航；不同项目可并行。跨项目并行上限与 `min(4, cores/2)` 仍是目标，当前没有全局并发队列。
 - **子代理**：`packages/agent` 的 `AgentRuntime.dispatch()` 已实现并单测；桌面 0.1.31 的流水线按阶段直接调用模型，**尚未**走 AgentRuntime 的 tool-call/子代理循环。
-- **前缀稳定**：同一章内多次调用复用 system+书级前缀的 hash，命中率写入 `cost_ledger.cacheHitTokens`。
+- **前缀稳定**：system prompt 与章节号、章卡标题、字数目标解耦，同一本书跨章逐字一致；书级蓝图块排在本章 task 之前，尽量延长可缓存前缀。命中量写入 `cost_ledger.cache_hit_tokens`，`costSummary` 与 QA 矩阵会输出缓存命中率。结构化修复复用同一 system，并关闭思考以降低修复成本。
 
 ### 7.3 失败与重试矩阵
 
@@ -680,7 +684,7 @@ loop:
 - **阶段区分（0.1.46）**：自动修订正文调用使用 `purpose: 'revise'`，P5 门控写自己的 `pipelineStage`；P5 修订只评估 P5 + P4，不再重复评估 P3。轨迹台据此区分 P3 初稿与 P5 修订。
 - **生成快照（0.1.46）**：主进程保留 `chapterGenerationStates`（project + chapter 为键），提供只读 `chapter.generation` IPC；渲染层重新挂载时回读 attempts/progress/log/stopReason，自动修订面板不再因路由切换丢失。
 - **结构化输出修复（0.1.47）**：蓝图 P1/P2、单章 P2、P4、P6、P7、P8 的 JSON 解析失败时，统一由 `parseWithRepair()` 携带校验错误与上一次输出做一次定向修复；修复不改变门控、不补造证据，第二次仍失败立即阻断。P4 的 `machineOverrides` 必须同时带原因与正文引文，缺证据会触发修复而不是静默放行。
-- **规则包版本单一来源（0.1.47）**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 `1.0.4`；`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 的基础区间再按题材修正。`lintText` 与 `detectAll` 统一消费规则包 `codes/overrides` 的严重度覆盖。
+- **规则包版本单一来源（0.1.47，0.1.56 升至 1.0.5）**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 `1.0.5`；`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 的基础区间再按题材修正。`lintText` 与 `detectAll` 统一消费规则包 `codes/overrides` 的严重度覆盖。
 - **长推理与计费（0.1.47）**：非流式响应不再套用 SSE 的 2 分钟正文空闲超时，改用请求总超时；Anthropic 兼容流式响应在 `message_start` 返回全 0 usage 时，会从 `message_delta` 合并 `input_tokens`/缓存 token，避免成本与预算长期低估。
 - **版本元数据与请求默认值（0.1.50）**：`AppInfo` 由主进程返回 `RULEPACK_VERSION` 与 store 的 `SCHEMA_VERSION`，侧栏、设置页与诊断包不再写死规则包/schema 版本；请求默认超时、目录超时、重试次数与退避统一由 `@inkcube/contract` 常量提供，桌面设置、CLI、Provider 与文档共享同一组值。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。同正文重评/补评时，幂等分支仍更新 `chapter.title` / `chapter.score`，不新增 revision，也不换 `txid`。
@@ -955,7 +959,7 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 | `styles/*.yaml` | 风格包（定性文风说明 + 参考指标） | `schemas/style.json` | 项目一次性选择 |
 | `pipelines/*.yaml` / `gates/*.yaml` | 阶段/门控编排 | 规划中 | 当前未实现，P0–P9 与 PG-01…15 固定在代码中 |
 
-**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.47 扩展**：15 维 / 150 分、67 码、29 blocking / 38 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性；运行时 loader 校验词表长度/零宽字符/阈值区间/扩展 `extends`，并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。以下 owner / mutex / 正则安全 / 降级纪律仍属规范目标：
+**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.56 扩展**：15 维 / 150 分、67 码、28 blocking / 39 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性；运行时 loader 校验词表长度/零宽字符/阈值区间/扩展 `extends`，并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。以下 owner / mutex / 正则安全 / 降级纪律仍属规范目标：
 
 1. 15 维权重合计 == 150；
 2. 每个规则码只有一个 owner；

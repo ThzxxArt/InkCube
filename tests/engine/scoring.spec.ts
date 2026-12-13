@@ -55,6 +55,13 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     expect(result.hits.some((hit) => hit.evidence === '场景 < 2')).toBe(false)
   })
 
+  it('单场景章节不再因场景数扣 R-W-14', () => {
+    const singleScene = text.replace('\n\n……\n\n', '\n\n')
+    const result = scoreMachine(singleScene, context)
+    expect(result.dimensions['R-W-14']).toBe(5)
+    expect(result.hits.some((hit) => hit.evidence === '场景 < 2')).toBe(false)
+  })
+
   it('R-W-14 按 ±5% 容差扣 0.5，真正越界才扣 2', () => {
     const short = '字'.repeat(100)
     const tolerance = scoreMachine(short, { wordsMin: 101, wordsMax: 1000 })

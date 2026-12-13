@@ -3954,10 +3954,16 @@ export class WorkspaceService {
       .prepare(
         `SELECT COALESCE(SUM(cost_cents), 0) AS total,
                 COALESCE(SUM(tokens_in), 0) AS tokens_in,
-                COALESCE(SUM(tokens_out), 0) AS tokens_out
+                COALESCE(SUM(tokens_out), 0) AS tokens_out,
+                COALESCE(SUM(cache_hit_tokens), 0) AS cache_hit_tokens
          FROM cost_ledger WHERE project_id = ?`,
       )
-      .get(handle.id) as { total: number; tokens_in: number; tokens_out: number }
+      .get(handle.id) as {
+      total: number
+      tokens_in: number
+      tokens_out: number
+      cache_hit_tokens: number
+    }
     const today = handle.database.db
       .prepare(
         `SELECT COALESCE(SUM(cost_cents), 0) AS total FROM cost_ledger
@@ -3983,6 +3989,7 @@ export class WorkspaceService {
       totalCents: totals.total,
       tokensIn: totals.tokens_in,
       tokensOut: totals.tokens_out,
+      cacheHitTokens: totals.cache_hit_tokens,
       chapterUsage: chapterRows.map((row) => ({
         chapterNo: row.chapter_no,
         costCents: row.cost,

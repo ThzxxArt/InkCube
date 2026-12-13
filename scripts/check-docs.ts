@@ -51,7 +51,7 @@ const versionDod = countMatches(
 
 const checks: Check[] = [
   { name: 'FR', actual: fr.length, expected: 100 },
-  { name: 'NFR', actual: nfr.length, expected: 41 },
+  { name: 'NFR', actual: nfr.length, expected: 42 },
   { name: 'AC', actual: ac.length, expected: 15 },
   { name: 'DR', actual: dr.length, expected: 7 },
   { name: 'PG', actual: pg.length, expected: 15 },
@@ -61,7 +61,7 @@ const checks: Check[] = [
   { name: 'R-W dimensions', actual: dimensions.length, expected: 15 },
   { name: 'R-W total', actual: dimensionTotal, expected: 150 },
   { name: 'rule codes', actual: ruleCodes.length, expected: 67 },
-  { name: 'blocking codes', actual: blockingCodes.length, expected: 29 },
+  { name: 'blocking codes', actual: blockingCodes.length, expected: 28 },
   { name: 'error codes', actual: errorCodes.length, expected: 44 },
   { name: 'design DoD', actual: designDod, expected: 10 },
   { name: 'version DoD', actual: versionDod, expected: 7 },

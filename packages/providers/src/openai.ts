@@ -178,6 +178,12 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       const thinking = deepSeekThinking(request.thinking)
       if (thinking) body.thinking = thinking
     }
+    // OpenAI 自动前缀缓存按内容匹配；prompt_cache_key 只用于改善网关路由，
+    // 不改变缓存语义。DeepSeek 自带上下文缓存，不发送该字段。
+    if (request.cacheKey && this.style !== 'deepseek') {
+      body.prompt_cache_key = request.cacheKey
+    }
+    if (request.jsonMode) body.response_format = { type: 'json_object' }
     if (stream) body.stream_options = { include_usage: true }
 
     const response = await fetchWithRetry(
@@ -284,6 +290,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     if (effort) body.reasoning = { effort }
     if (this.style === 'deepseek' && request.thinking?.mode === 'off' && !effort) {
       body.reasoning = { effort: 'none' }
+    }
+    if (request.cacheKey && this.style !== 'deepseek') {
+      body.prompt_cache_key = request.cacheKey
+    }
+    if (request.jsonMode) {
+      // Responses API 的结构化输出约束放在 text.format；不支持的网关会忽略。
+      body.text = { format: { type: 'json_object' } }
     }
 
     const response = await fetchWithRetry(
