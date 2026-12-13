@@ -109,6 +109,8 @@ import {
   type PluginManifest,
   type PluginRuntimeInfo,
   type PluginRuntimeSnapshot,
+  type PluginToolInvocation,
+  type PluginToolResponse,
   type ProjectCopyInput,
   type ProjectDeleteInput,
   type ProjectDetail,
@@ -4758,6 +4760,101 @@ function registerIpc(): void {
       ...(entry.contribution.data ? { data: entry.contribution.data } : {}),
     }))
   })
+  handle(
+    IPC_CHANNELS.pluginsInvokeTool,
+    async (_event, request: PluginToolInvocation): Promise<PluginToolResponse> => {
+      if (!pluginKernel) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_PLUGIN_CRASHED',
+            message: '插件运行时尚未启动',
+            hint: '重启应用后重试',
+          },
+        }
+      }
+      const tool = pluginKernel.registry.getTool(request.name)
+      if (!tool) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_TOOL_NOT_FOUND',
+            message: `工具不存在或插件未装载：${request.name}`,
+            hint: '在插件台确认插件已启用并重载',
+          },
+        }
+      }
+      const owner = pluginKernel.registry.getToolOwner(request.name)
+      const ownerPlugin = owner ? listPlugins().find((plugin) => plugin.id === owner) : undefined
+      // 渲染进程只允许调用随包内置插件的工具；第三方工具仍可由插件通过
+      // ctx.invokeTool 调用，避免被攻陷的渲染进程拿它做网络/文件操作。
+      if (!ownerPlugin || ownerPlugin.source !== 'builtin') {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_PERMISSION_DENIED',
+            message: `渲染进程不能调用第三方插件工具：${request.name}`,
+            hint: '如需跨插件调用，请在插件内使用 ctx.invokeTool',
+          },
+        }
+      }
+      let argBytes: number
+      try {
+        argBytes = Buffer.byteLength(JSON.stringify(request.args ?? null), 'utf8')
+      } catch {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_IPC_INVALID',
+            message: '工具参数无法序列化',
+            hint: '只传 JSON 可序列化参数',
+          },
+        }
+      }
+      if (argBytes > 5 * 1024 * 1024) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_IPC_INVALID',
+            message: '工具参数超过 5MB 上限',
+            hint: '分章或缩小输入后重试',
+          },
+        }
+      }
+      // projectId 只做存在性校验，不读取正文；工具必须自己处理传入文本。
+      if (request.projectId) rootFor(request.projectId)
+      if (tool.validate) {
+        let valid: boolean
+        try {
+          valid = tool.validate(request.args)
+        } catch {
+          valid = false
+        }
+        if (!valid) {
+          return {
+            ok: false,
+            error: {
+              code: 'INK_SCHEMA_FIELD_MISSING',
+              message: `工具参数不符合 schema：${request.name}`,
+              hint: '修正参数后重试',
+            },
+          }
+        }
+      }
+      appLog('info', 'plugin.tool.invoke', {
+        tool: request.name,
+        plugin: owner,
+        projectId: request.projectId,
+        chapterNo: request.chapterNo,
+        argBytes,
+      })
+      return tool.handler(request.args, {
+        projectId: request.projectId ?? 'workspace',
+        ...(request.chapterNo !== undefined ? { chapterNo: request.chapterNo } : {}),
+        traceId: `plugin-tool:${randomUUID()}`,
+      })
+    },
+  )
   handle(IPC_CHANNELS.blueprintGenerate, (_event, projectId: string, request: BlueprintRequest) =>
     runBlueprint(projectId, request),
   )

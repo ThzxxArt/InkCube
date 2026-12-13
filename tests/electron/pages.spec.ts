@@ -293,6 +293,38 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await expect(page.locator('.style-profile-view')).toContainText('18–26 字')
     await screenshot('22-style-profile')
 
+    await go(`/p/${meta.projectId}/plugin/ink-plugin-prose-radar/prose-radar-view`)
+    await expect(page.locator('.prose-radar-view')).toContainText('不调用模型')
+    await page
+      .locator('.prose-radar-view textarea')
+      .first()
+      .fill('他缓缓抬头，微微皱眉，淡淡开口，轻轻叹气。他突然停下。他突然回头。他突然笑了。')
+    await page.getByRole('button', { name: '分析文本' }).click()
+    await expect(page.locator('.prose-radar-score')).toBeVisible()
+    await expect(page.locator('.prose-radar-score')).toContainText('分')
+    const radar = await page.evaluate(async (projectId) => {
+      const ink = (globalThis as unknown as { ink?: InkBridge }).ink
+      if (!ink) return { ok: false, score: 0, codes: [] as string[] }
+      const response = await ink.plugins.invokeTool({
+        name: 'prose.radar',
+        args: {
+          text: '他缓缓抬头，微微皱眉，淡淡开口，轻轻叹气。他突然停下。他突然回头。他突然笑了。他突然走了。突然，灯灭了。突然，门开了。他突然坐下。',
+        },
+        projectId,
+        chapterNo: 1,
+      })
+      const value = response.value as
+        { score?: number; warnings?: Array<{ code?: string }> } | undefined
+      return {
+        ok: response.ok,
+        score: value?.score ?? 0,
+        codes: (value?.warnings ?? []).map((warning) => warning.code ?? ''),
+      }
+    }, meta.projectId)
+    expect(radar.ok).toBe(true)
+    expect(radar.score).toBeLessThan(100)
+    expect(radar.codes).toContain('RHY-07')
+
     await go('/settings')
     await expect(page.locator('.page-header')).toContainText('设置')
     await expect(page.locator('.switch-row', { hasText: '每 N 章暂停抽查' })).toBeVisible()

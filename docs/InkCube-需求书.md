@@ -410,7 +410,7 @@
 ### 6.1 技术约束（硬）
 
 1. 技术栈锁定：**TypeScript + Vue 3 + Electron + Cordis（`@deepseek-ai/cordis`）+ YAML + SQLite**。
-2. 依赖必须使用 **0.1.50 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
+2. 依赖必须使用 **0.1.51 `pnpm-lock.yaml` 锁定版本**（版本矩阵见架构书 §2），升版需过契约测试。
 3. UI 组件库锁定 **Naive UI 2.45.3**（ADR-06），样式层 **UnoCSS**，不使用 SCSS 主题体系。
 4. 模型接缝锁定 **DeepSeek OpenAI 兼容接口**，但模型 ID **不得硬编码**（ADR-10）。
 5. 单一写入口：桌面端只有 `WorkspaceService` 可写 `chapters/` 与 `ledger_*`；插件不得直接写（`INK_WRITE_FORBIDDEN`），只能使用受控上下文 API。
@@ -488,6 +488,7 @@
 | FR-MS-02..06 | `ctx.ui` 插槽 + Tiptap + `revision` | `tests/e2e/interactions.spec.ts`、`tests/engine/workspace.spec.ts` | M2 |
 | FR-TR-01..06 | `ctx.trace` + `run_event` | `tests/engine/trace.spec.ts` | M1/M2 |
 | FR-PLG-01..07 | Cordis 装载器 + 沙箱 + 权限 | `tests/kernel/loader.spec.ts`、`tests/kernel/sandbox.spec.ts` | M0 |
+| FR-PLG-01/03 | 内置插件工具桥 `plugins.invokeTool` + 文风雷达 | `tests/plugins/prose-radar.spec.ts`、`tests/contract/ipc-validation.spec.ts`、`tests/electron/pages.spec.ts` | M4 |
 | FR-AGT-07..09 | `ctx.agents` + `ctx.cost` | `tests/engine/nightrun.spec.ts`、`nightrun-pipeline.spec.ts` | M3 |
 | FR-PIPE-10 | `NightChapterPipeline` + CLI `init` / `generate` | `tests/system/cli-generate.spec.ts` | M3 |
 | FR-IO-01/05 | `ctx.export` + 打包器 | `tests/engine/import.spec.ts`、`bundle.spec.ts` | M3 |

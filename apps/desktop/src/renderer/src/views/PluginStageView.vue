@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton } from 'naive-ui'
 import ContinuityAuditView from '@/components/ContinuityAuditView.vue'
 import PlatformComplianceView from '@/components/PlatformComplianceView.vue'
+import ProseRadarView from '@/components/ProseRadarView.vue'
 import StyleProfileView from '@/components/StyleProfileView.vue'
 import { usePluginStore, contributionAppliesToStyle } from '@/stores/plugins'
 import { useProjectStore } from '@/stores/project'
@@ -60,6 +61,11 @@ const isContinuity = computed(
 const isStyle = computed(
   () => panel.value === 'style-profile' || active.value?.id === 'cold-suspense-style-view',
 )
+const isProseRadar = computed(
+  () =>
+    active.value?.pluginId === 'ink-plugin-prose-radar' &&
+    (panel.value === 'prose-radar' || active.value?.id === 'prose-radar-view'),
+)
 </script>
 
 <template>
@@ -110,6 +116,9 @@ const isStyle = computed(
       </section>
       <section v-else-if="isStyle && active" class="compliance-shell">
         <StyleProfileView :view="active" />
+      </section>
+      <section v-else-if="isProseRadar && active" class="compliance-shell">
+        <ProseRadarView :view="active" />
       </section>
       <section v-else-if="active" class="panel">
         <div class="panel-head">

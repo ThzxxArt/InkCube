@@ -15,7 +15,7 @@ const tool: ToolDefinition = {
 describe('contribution registry', () => {
   it('注册、查询、快照与清空', () => {
     const registry = new ContributionRegistry()
-    registry.registerTool(tool)
+    registry.registerTool(tool, 'ink-plugin-demo')
     registry.registerAgent({
       id: 'agent-1',
       title: 'Agent',
@@ -35,6 +35,8 @@ describe('contribution registry', () => {
     registry.registerStage({ id: 'P2.5', title: 'Demo', after: 'P2', produces: [] })
     registry.registerUi('drawer.cards', { id: 'card', title: 'Card', component: {} })
     expect(registry.getTool('demo.tool')).toBe(tool)
+    expect(registry.getToolOwner('demo.tool')).toBe('ink-plugin-demo')
+    expect(registry.getToolOwner('missing.tool')).toBeUndefined()
     expect(registry.getAgent('agent-1')?.title).toBe('Agent')
     expect(registry.getGate('XG-demo')?.title).toBe('Demo')
     expect(registry.listGates().map((gate) => gate.id)).toEqual(['XG-demo'])

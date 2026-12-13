@@ -3,6 +3,7 @@ import type { PluginManifest, UiSlot } from '@inkcube/contract'
 import type { PluginContext, UiContribution } from '@inkcube/sdk'
 import gatepack, { buildWebnovelGate } from '../../plugins/ink-gatepack-webnovel/src/index.js'
 import continuity, { buildContinuityAgent } from '../../plugins/ink-agent-continuity/src/index.js'
+import proseRadar, { buildProseRadarGate } from '../../plugins/ink-prose-radar/src/index.js'
 import ancientElegant from '../../plugins/ink-style-ancient-elegant/src/index.js'
 import coldSuspense from '../../plugins/ink-style-cold-suspense/src/index.js'
 import hotXuanhuan from '../../plugins/ink-style-hot-xuanhuan/src/index.js'
@@ -103,6 +104,17 @@ describe('内置插件包', () => {
       maxCallsPerChapter: 3,
       maxTokensPerChapter: 50_000,
     })
+  })
+
+  it('文风雷达注册工具、附加门控、质量列与视图', async () => {
+    const { gate } = buildProseRadarGate({ extraPhrases: ['代写'] })
+    expect(gate.id).toBe('XG-prose-radar')
+    expect(gate.rules?.at(-1)?.code).toBe('PHR-07')
+    const capture = captureContext({ sensitivity: 'strict' })
+    await proseRadar.apply(capture.ctx, { sensitivity: 'strict' })
+    expect(
+      capture.ui.find((entry) => entry.contribution.id === 'prose-radar-view')?.contribution.data,
+    ).toMatchObject({ panel: 'prose-radar', tool: 'prose.radar', gate: 'XG-prose-radar' })
   })
 
   it('8 个风格包插件都注册风格列、视图与主题，并按清单容差工作', async () => {

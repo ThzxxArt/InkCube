@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.51] - 2026-12-13
+
+### Added
+
+- **第 11 个内置插件「文风雷达」**：`ink-plugin-prose-radar` 提供 `prose.radar` 工具，不调用模型即可测量句长分布、段落墙/一句一段、对话占比、4–6 字重复短语、口水词与章末钩子；返回 0–100 节奏分与逐条建议。配置支持 `maxChars` / `topRepeats` / `sensitivity` / `gateEnabled` / `extraPhrases`。
+- **`XG-prose-radar` advisory 门控**：在 P3/P5 追加 `PHR-01..07` 高频词检查；插件本地码不进入核心 67 条规则码，避免污染平台合规与豁免链路。
+- **插件工具桥 `plugins.invokeTool`**：官方内置插件的视图可以调用自己注册的工具；请求经 zod、工具存在性、内置来源、参数 ≤5MB、`projectId` 存在性与 `ToolDefinition.validate` 校验，结果归一化为 `PluginToolResponse`。第三方插件工具仍不可从渲染进程直接调用。
+- **文风雷达视图**：读取本章或粘贴文本，展示节奏分、句长/段落/对话统计、重复短语表、口水词表与提示；文本只在插件沙箱内分析，不落盘、不进轨迹、不进入模型上下文。
+
+### Tests
+
+- 新增配置边界、重复短语、口水词缩放、长句/段落墙/弱钩子、截断、门控规则、关注词上限、插件注册与 IPC 校验测试；Vitest **874 个 / 96 文件**，覆盖率语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%**。
+- 真实 Electron 页面链路新增文风雷达视图与 `prose.radar` IPC 调用断言，仍保持 22 张截图基线。
+- 真实 OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27** 通过：3 接口族 × 流式/非流式 × 思考 off/low/high/max + 128K 输出探测；QA 子集 5/5 流水线正确（3 归档 / 2 干净阻断）：300–500 非流式/off 525 字/123 分被 R-P-05 阻断，900–1200 流式/on/low 1212 字/118.5 分归档，1500–1800 流式/on/high 严格 1495 字/126.5 分被 R-S-08 阻断，2200–3200 流式/on/max 2462 字/124 分归档，900–1200 两章连续 1043 字/124.5 分 + 1002 字/123 分归档；开书 3 章卡 `missingFacts=0`；风格评审跑偏稿 4 条 R-S、严格 4 条 blocking、贴合稿 0 条 R-S / 109.5 分 / aligned。
+
+### Compatibility
+
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变。
+- 规则包保持 **1.0.4**；核心 67 条规则码、29 条 blocking、15 条门控、15 维 150 分不变。
+- 正式内置插件从 10 个增至 11 个；`resources/plugin-registry.json` 同步；第三方插件无需升级。
+
 ## [0.1.50] - 2026-12-12
 
 ### Added

@@ -613,6 +613,8 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | R-S-08 | 段落呼吸偏离（段长分布） | advisory | P4 评审 + 段长中位参考 | 不按单一数字判偏离 |
 
 > 合计 12 + 14 + 12 + 12 + 9 + 8 = **67 条规则码**；其中 `blocking` 默认 **29 条**（R-F 7 + R-L 3 + R-P 7 + R-C 8 + R-X 4）、`advisory` **38 条**。`R-S` 默认 advisory，严格模式下由 PG-14 将 P4 已确认的风格问题升为 blocking；机检只提供实测参考，不再生成 R-S finding。
+>
+> 插件 `XG-*` 门控可以携带自己的规则码（例如「文风雷达」的 `PHR-01..07`）。这些码**不属于**上述 67 条核心规则码，不计入 blocking/advisory 统计，也不能通过核心 `RULE_CODE_MAP` 豁免；它们只随插件门控的 `gate_result` 记录，默认全部 advisory。插件若复用 `R-*` 前缀，必须与核心规则语义完全一致，否则会污染平台合规、质量台与豁免链路。
 
 ### 6.7 规则消费矩阵（禁止孤立规则）
 
@@ -1007,6 +1009,8 @@ countChars(text):
 
 > **0.1.46 运行时边界**：SDK 暴露 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）、`net`（`fetchText` / `fetchJson`，支持 `method` / `headers` / `body` / `secretRef` / `secretHeader` / `secretPrefix`）、`secrets`（`get` 句柄与 `has`）、`effect`、`log` / `warn` / `error`、`invokeTool` 与贡献点注册；`db`、`llm` 权限是清单预留，尚未提供运行时 API。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，**不是当前书目录**；按书沙箱尚未实现。`$plugin/**` 绑定当前插件自己的安装目录，不能跨插件或项目写；`ctx.manifest` 与 `ctx.permissions` 深冻结，插件不能通过修改清单或权限数组自我提权；已安装插件启动时对比权限 key 与 G-E 审批记录，新增权限会拒绝装载。子进程未启用 Node 权限模型，原生 `node:fs` / `fetch` 不在宿主拦截范围内；安装插件应视为执行第三方代码。0.1.46 的边界是：子进程 → 宿主消息必须通过 zod schema；贡献点数量上限为工具 200 / Agent 100 / 门控 200 / 阶段 100 / UI 500；只有 `ui/theme` 插件能注册 UI 插槽；工具返回值必须符合 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；工具声明 `validate` 时必须先校验参数，失败返回 `INK_SCHEMA_FIELD_MISSING`；沙箱 `ctx.invokeTool` 通过宿主注册表调用其它插件工具，找不到返回 `INK_TOOL_NOT_FOUND`；`fs.exists/readJson/writeJson` 与 `net.fetchJson` 分别沿用 `fs.read` / `fs.write` / `net` 约束；`secretRef` 由宿主代填请求头且不返回明文，`secrets.has` 只返回布尔值；请求体 ≤1MB、请求头 ≤20 个且禁止 CRLF；重复工具/UI 贡献点在 `apply` 阶段即失败；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限并拒绝自动重定向。
 
+> **0.1.51 工具桥边界**：渲染进程新增 `plugins.invokeTool`，只允许调用随包内置插件注册的工具；请求先过主进程 zod schema、参数 ≤5MB、工具存在性与 `ToolDefinition.validate`，结果必须是 `PluginToolResponse`（与 `ToolResult` 对齐）。`projectId` 只做存在性校验，不自动读取正文；第三方插件工具不允许从渲染进程直接调用，仍走 `ctx.invokeTool` 或 Agent 工具循环。该桥不新增插件权限，也不改变 `fs` / `net` / `secrets` 的裁决。
+
 ### 12.3 插件纪律（违反即拒绝加载或强制卸载）
 
 1. **不得**直接 `fs` 写 `chapters/`、`ledger_*`、`inkcube.db`（`INK_WRITE_FORBIDDEN`）。
@@ -1021,6 +1025,7 @@ countChars(text):
 10. **必须**让 `ToolDefinition.validate` 与 handler 接受同一参数形状；声明后宿主/沙箱会在 handler 前执行，失败返回 `INK_SCHEMA_FIELD_MISSING`。
 11. **不得**依赖修改 `ctx.manifest` / `ctx.permissions` 改变权限或 kind；两者是冻结快照，修改会抛错。
 12. **不得**重复注册同名工具或同 slot 同 id 的 UI 贡献点；SDK 会在 `apply` 阶段立即失败。
+13. **必须**让渲染进程可调用的工具实现幂等、只读或可安全重试；内置视图通过 `plugins.invokeTool` 调用工具时，不得绕过 `validate`、`ToolResult` 归一化或项目存在性校验。
 
 ### 12.4 UI 插槽白名单
 

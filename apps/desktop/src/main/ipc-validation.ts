@@ -206,6 +206,18 @@ const importedChapter = z.object({
   chars: z.number().int().min(0),
 })
 
+const pluginToolInvocation = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[a-z][a-z0-9._-]*$/u),
+  args: z.unknown().optional(),
+  projectId: z.string().trim().min(1).max(200).optional(),
+  chapterNo: z.number().int().min(1).max(100_000).optional(),
+})
+
 const blueprintDocument = z.object({
   schema: z.string().max(100).optional(),
   generatedAt: z.string().max(100).optional(),
@@ -559,6 +571,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.pluginsInstallMarket:
       case IPC_CHANNELS.pluginsUninstall:
         exact(channel, args, [z.string().min(1).max(200)])
+        return
+      case IPC_CHANNELS.pluginsInvokeTool:
+        exact(channel, args, [pluginToolInvocation])
         return
       case IPC_CHANNELS.pluginsAudit:
         exact(channel, args, [z.string().min(1).max(200).optional()])

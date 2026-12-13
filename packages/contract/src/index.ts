@@ -1567,6 +1567,40 @@ export interface PluginSummary {
   trust?: PluginTrustInfo
 }
 
+/* ------------------------------------------------------------------ */
+/* 插件工具调用                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 渲染进程调用已装载插件工具的请求。
+ *
+ * 插件贡献点过去只有 UI 元数据是声明式的，工具只能被 Agent 或其它插件调用。
+ * 这里把工具调用暴露成受 IPC 校验的只读入口，官方插件可以在自己的视图里
+ * 运行确定性分析；参数仍由插件 `validate` 与 IPC schema 双重校验。
+ */
+export interface PluginToolInvocation {
+  name: string
+  args?: unknown
+  /** 当前项目；只用于工具上下文与项目存在性校验，不自动读取正文。 */
+  projectId?: string
+  chapterNo?: number
+}
+
+export interface PluginToolFailure {
+  code: string
+  message: string
+  hint: string
+}
+
+/** 与 SDK `ToolResult` 对齐的 IPC 结果；value 由具体工具定义。 */
+export interface PluginToolResponse {
+  ok: boolean
+  value?: unknown
+  render?: string
+  error?: PluginToolFailure
+  meta?: { truncated?: boolean; total?: number; fetchHint?: string }
+}
+
 export interface PluginTrustInfo {
   signature?: string
   checksum?: string
@@ -1994,6 +2028,7 @@ export const IPC_CHANNELS = {
   pluginsRuntime: 'ink:plugins:runtime',
   pluginsContributions: 'ink:plugins:contributions',
   pluginsReload: 'ink:plugins:reload',
+  pluginsInvokeTool: 'ink:plugins:invoke-tool',
   nightRunStart: 'ink:nightrun:start',
   nightRunProgress: 'ink:nightrun:progress',
   checkpointStatus: 'ink:checkpoint:status',
@@ -2242,6 +2277,8 @@ export interface InkBridge {
     runtime(): Promise<PluginRuntimeSnapshot>
     contributions(): Promise<PluginUiContribution[]>
     reload(id: string): Promise<PluginSummary[]>
+    /** 调用已装载插件注册的工具；用于官方插件的确定性分析视图。 */
+    invokeTool(request: PluginToolInvocation): Promise<PluginToolResponse>
   }
   nightRun: {
     start(projectId: string, request: NightRunRequest): Promise<NightRunReport>

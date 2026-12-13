@@ -86,6 +86,11 @@ export class ContributionRegistry {
     return this.tools.get(name)?.value
   }
 
+  /** 工具归属插件；渲染进程 IPC 只允许调用随包内置插件的工具。 */
+  getToolOwner(name: string): string | undefined {
+    return this.tools.get(name)?.pluginId
+  }
+
   getAgent(id: string): AgentDefinitionLike | undefined {
     return this.agents.get(id)?.entries.at(-1)?.value
   }

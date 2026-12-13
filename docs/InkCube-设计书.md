@@ -152,7 +152,7 @@
 | `/p/:projectId/quality` | 质量台 Quality | 15 维雷达、历史趋势、问题清单、自查 13 项 | 是 |
 | `/p/:projectId/trace` | 轨迹台 Trace | run 列表、事件流、回放、分叉 | 是 |
 | `/p/:projectId/plugin` | 插件视图 PluginStage | 固定项目级插件页入口，页内导航切换 `stage.views` | 是 |
-| `/p/:projectId/plugin/:pluginId/:viewId` | 插件视图深链 | 旧深链兼容；插件禁用/视图下线有独立空态 | 是 |
+| `/p/:projectId/plugin/:pluginId/:viewId` | 插件视图深链 | 旧深链兼容；插件禁用/视图下线有独立空态；内置工具视图可经 `plugins.invokeTool` 运行本地分析 | 是 |
 | `/plugins` | 插件台 Plugins | 已装/可装/权限/日志/开发模式 | 核心 |
 | `/settings` | 设置 | 模型、密钥、预算、外观、快捷键、数据、插件源 | `settings.section` |
 | `/onboarding` | 开书向导 | 5 步向导 | 步骤可插入 |
@@ -434,4 +434,4 @@ P0 立项检查 → P1 世界观约束 → P2 章卡计划 → P3 初稿
 - Cordis 仓库与文档：`github.com/cordiverse/cordis`；论文《A Programming Paradigm for Spatiotemporal Composability》（Shi / Zhang / Cui，北大 + DeepSeek-AI）。
 - 参考引擎：`github.com/ThzxxArt/dsh-novel-write-engine`（9 阶段 / 13 门控 / 15 维 150 分 / 67 机检码 / 8 账本 / 事务归档 / journal）。
 - 同类开源：InkOS（Narcooo/inkos）、NovelForge、NovelClaw、Openwrite、墨神（wwxxzz666/Mo-Shen）、AI-Writer、MuMuAINovel。
-- 组件与工具链版本：以 0.1.50 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。
+- 组件与工具链版本：以 0.1.51 的 `package.json` / `pnpm-lock.yaml` 锁定值为准（见架构书 §2 版本矩阵）。

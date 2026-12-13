@@ -94,7 +94,7 @@ Token 只用于 GitHub Search API，不会写入设置、日志或插件包。�
 GitHub / 自定义索引不可达、超时、返回结构错误，或 GitHub topic 暂无有效插件时：
 
 - 应用不会阻断插件台；
-- 自动回退到随包 `resources/plugin-registry.json` 中的 **10 个官方内置插件**；
+- 自动回退到随包 `resources/plugin-registry.json` 中的 **11 个官方内置插件**；
 - 运行日志 `logs/inkcube.log` 记录回退原因；
 - 已在本地安装的第三方插件不受影响。
 
@@ -367,6 +367,7 @@ export default definePlugin({
 
 - 每个插件工具 ≤ 200、Agent ≤ 100、门控 ≤ 200、阶段 ≤ 100、UI 贡献点 ≤ 500；
 - 工具必须返回合法 `ToolResult`，否则归一化为 `INK_PLUGIN_CRASHED`；
+- 随包内置插件的视图可以通过 `window.ink.plugins.invokeTool` 调用**该内置插件**注册的工具；请求经主进程 zod 校验、`ToolDefinition.validate` 与 `ToolResult` 归一化，项目 ID 只做存在性校验，不会自动读取正文。第三方插件的工具不允许从渲染进程直接调用，仍由插件通过 `ctx.invokeTool` 或 Agent 工具循环使用。
 - 所有副作用必须通过 `ctx.effect()` 注册，保证卸载可逆；
 - 不得直接写 `chapters/`、`ledger_*`、`inkcube.db`；
 - 不得注册同名 blocking 门控绕过审查；
@@ -383,6 +384,7 @@ export default definePlugin({
 - `definePlugin<TConfig>` 可为 `apply(ctx, config)` 与 `ctx.pluginConfig` 提供配置类型；运行时配置仍来自 `plugin.yaml` 的 `config.defaults`。
 - `ToolDefinition.validate` 会在 handler 前执行；失败返回 `INK_SCHEMA_FIELD_MISSING`。沙箱外部调用、插件内 `ctx.invokeTool` 与非沙箱调用使用同一语义。
 - `ctx.invokeTool(name, args, ctx)` 在沙箱中不仅能看到本插件工具，也能通过宿主 RPC 调用其它已注册插件的工具；找不到时返回 `INK_TOOL_NOT_FOUND`。
+- 渲染进程的 `plugins.invokeTool` 只开放随包内置插件工具，走同一套 `validate` / `ToolResult` 语义；它是官方视图的确定性分析入口，不是第三方 UI 执行通道。
 - 同一插件重复注册同名工具、或同 slot 同 id 的 UI 贡献点，会在 `apply` 阶段立即失败。
 - `ctx.manifest` 与 `ctx.permissions` 是深冻结快照；不要尝试修改它们来增加 kind 或权限。
 - 日志提供 `ctx.log`（info）/ `ctx.warn` / `ctx.error`；非沙箱宿主会覆盖插件传入的 `plugin` 字段，归属不可伪造。

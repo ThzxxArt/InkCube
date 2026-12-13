@@ -1,0 +1,27 @@
+apiVersion: inkcube/v1
+id: ink-plugin-prose-radar
+name: 文风雷达
+version: 0.1.0
+kind: [tool, gate, ui]
+description: 不调用模型的文风体检：句长、段落、对话占比、重复短语、口水词与章末钩子，附 P3/P5 附加门控。
+category: 写作辅助
+tags: [文风, 节奏, 重复, 工具]
+homepage: 'https://github.com/ThzxxArt/InkCube'
+repository: 'https://github.com/ThzxxArt/InkCube'
+author: { name: ThzxxArt, url: 'https://github.com/ThzxxArt' }
+license: MIT
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry:
+  host: ./src/index.ts
+permissions:
+  ui: { slots: ['quality.column', 'stage.views'] }
+config:
+  defaults:
+    maxChars: 50000
+    topRepeats: 8
+    sensitivity: standard
+    gateEnabled: true
+    extraPhrases: []
+trust:
+  checksum: 'sha256:287b55f0d38e9bf91267dfecbe16a514def8a115fa3c3ca8eb51c14e145077cd'
+  packageChecksum: sha256:fa45f67ac730e8cc626d50168842bcda30d42e4b7bd505c8b190189a704850b0

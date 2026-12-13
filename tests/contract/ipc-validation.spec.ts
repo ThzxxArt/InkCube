@@ -55,6 +55,14 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, [true])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, [])).not.toThrow()
     expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pluginsInvokeTool, [
+        { name: 'prose.radar', args: { text: '正文' }, projectId, chapterNo: 3 },
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pluginsInvokeTool, [{ name: 'prose.radar' }]),
+    ).not.toThrow()
+    expect(() =>
       validateIpcArgs(IPC_CHANNELS.projectRestore, [
         { bundlePath: '/tmp/book.inkproject', targetPath: '/tmp/book-restored' },
       ]),
@@ -186,6 +194,13 @@ describe('IPC 参数校验', () => {
       ).toThrow(InkError)
     }
     expect(() => validateIpcArgs(IPC_CHANNELS.pluginsMarket, ['yes'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.pluginsInvokeTool, [])).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pluginsInvokeTool, [{ name: 'Prose Radar!' }]),
+    ).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.pluginsInvokeTool, [{ name: 'prose.radar', chapterNo: 0 }]),
+    ).toThrow(InkError)
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.materialsInspect, [
         [{ name: '设定.md', data: new Uint8Array([1, 2, 3]) }],

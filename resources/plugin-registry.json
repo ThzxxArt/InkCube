@@ -1,6 +1,6 @@
 {
   "schema": "inkcube/registry@1",
-  "generatedAt": "2026-12-07T00:00:00.000Z",
+  "generatedAt": "2026-12-13T00:00:00.000Z",
   "plugins": [
     {
       "id": "ink-plugin-gatepack-webnovel",
@@ -48,6 +48,28 @@
       "featured": true,
       "downloads": 0,
       "publishedAt": "2026-12-07T00:00:00.000Z"
+    },
+    {
+      "id": "ink-plugin-prose-radar",
+      "name": "文风雷达",
+      "version": "0.1.0",
+      "description": "不调用模型的文风体检：句长、段落、对话占比、重复短语、口水词与章末钩子，附 P3/P5 附加门控。",
+      "author": "ThzxxArt",
+      "kinds": ["tool", "gate", "ui"],
+      "permissions": { "ui": { "slots": ["quality.column", "stage.views"] } },
+      "checksum": "sha256:dev-placeholder",
+      "verified": true,
+      "license": "MIT",
+      "engines": { "inkcube": ">=0.1.0 <2.0.0", "node": ">=24.9.0" },
+      "localPath": "plugins/ink-prose-radar",
+      "category": "写作辅助",
+      "tags": ["文风", "节奏", "重复", "工具"],
+      "homepage": "https://github.com/ThzxxArt/InkCube",
+      "repository": "https://github.com/ThzxxArt/InkCube",
+      "changelog": "0.1.0 · 首个版本：prose.radar 工具、XG-prose-radar 附加门控与文风雷达视图。",
+      "featured": true,
+      "downloads": 0,
+      "publishedAt": "2026-12-13T00:00:00.000Z"
     },
     {
       "id": "ink-plugin-style-cold-suspense",

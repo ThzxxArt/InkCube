@@ -202,6 +202,7 @@ const api: InkBridge = {
     runtime: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsRuntime),
     contributions: () => ipcRenderer.invoke(IPC_CHANNELS.pluginsContributions),
     reload: (id) => ipcRenderer.invoke(IPC_CHANNELS.pluginsReload, id),
+    invokeTool: (request) => ipcRenderer.invoke(IPC_CHANNELS.pluginsInvokeTool, request),
   },
   nightRun: {
     start: (projectId, request) =>
