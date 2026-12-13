@@ -7,7 +7,7 @@
 | 读者 | 架构师、Agent 工程、前端、Electron 工程、插件开发者、SRE/发布 |
 | 上游 | 《InkCube-设计书》v1.0.0 |
 | 下游 | 《InkCube-需求书》《InkCube-规则书》 |
-| 版本核对日 | 2026-12-13（0.1.52 锁文件复核） |
+| 版本核对日 | 2026-12-13（0.1.53 锁文件复核） |
 | 架构范式 | **Agent = Model + Harness**；**Everything is a plugin**（Cordis 4 内核）；**Deterministic engine around a stochastic writer** |
 
 ---
@@ -38,9 +38,9 @@
 
 ---
 
-## 2. 技术选型与版本矩阵（0.1.52 锁文件）
+## 2. 技术选型与版本矩阵（0.1.53 锁文件）
 
-> 下表只列 **0.1.52 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
+> 下表只列 **0.1.53 的主要直接依赖**；未在源码中使用的历史选型已移除。完整版本以根 `package.json`、各包 `package.json` 与 `pnpm-lock.yaml` 为准。`@iconify/vue`、`@vueuse/core` 仍安装在桌面依赖中，但当前源码未引用。
 
 | 层 | 依赖 | 版本 | 选型理由 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ---
 
-## 3. 进程与运行时拓扑（0.1.52 实现）
+## 3. 进程与运行时拓扑（0.1.53 实现）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -132,7 +132,7 @@
 | 通道 | 方向 | 内容 | 语义 |
 | --- | --- | --- | --- |
 | IPC invoke | renderer → main | `window.ink.*` 白名单方法 | 请求/响应；写操作经项目级锁与 zod 校验 |
-| Plugin tool invoke | renderer → main → plugin child | `plugins.invokeTool({ name, args, projectId?, chapterNo? })` | 只允许随包内置插件工具；主进程 zod 校验 + `validate`，结果归一化为 `PluginToolResponse`；不自动读取正文 |
+| Plugin tool invoke | renderer → main → plugin child | `plugins.invokeTool({ name, args, projectId?, chapterNo? })` | 只允许随包内置插件或官方仓库升级版工具；主进程 zod 校验 + `validate`，结果归一化为 `PluginToolResponse`；不自动读取正文 |
 | IPC event | main → renderer | `ink:model:activity`、`ink:pipeline:progress`、`ink:data:changed`、章节/蓝图/夜航进度 | 单向广播；渲染层按 scope/项目失效刷新 |
 | Plugin IPC | main ⇄ plugin child | `init` / `invoke` / `permission` / `dispose` / `ready` / `invoked` / `log` / `fatal` | `child_process.fork` 消息；子进程 → 宿主消息先过 zod schema 与贡献点数量上限；工具调用默认 5s 超时，权限请求 15s 超时 |
 | Trace 事件 | main → SQLite → renderer | `run_event`（append-only） | 渲染层通过 `ink:trace:*` 拉取；支持 `since` 增量 |
@@ -187,7 +187,7 @@ export class LedgerService extends Service {
 
 ### 4.3 配置层：profile + bundle + patch
 
-`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.52 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
+`packages/kernel/src/config.ts` 提供 `inkcube.yml` + `inkcube.patch.yml` + `profiles/` 的 YAML 配置加载与整行覆盖能力；`loadConfigDirectory()` 目前由内核测试/嵌入式宿主使用，**桌面 0.1.53 启动尚未加载这套组合根**。桌面实际持久化位置是 Electron `app.getPath('userData')`：
 
 ```
 <userData>/
@@ -280,7 +280,7 @@ export class LedgerService extends Service {
 
 > 下表最后一行把 `ui`、`exporter`、`theme` 合并为 1 个贡献点类别，因此对外表述为 **8 类**；而 `plugin.yaml` 的 `kind` 枚举是 10 个独立取值（规则书 §12.1）。二者不是矛盾，是**分类粒度不同**。
 >
-> **0.1.52 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。0.1.51 新增渲染进程 → 主进程 → 插件的 `plugins.invokeTool` 工具桥，只对随包内置插件开放；第三方插件仍只能通过 `ctx.invokeTool` 或 Agent 工具循环调用。0.1.52 的「修订罗盘」通过同一工具桥运行 `revision.impact`，不新增 IPC 或权限。
+> **0.1.53 实现边界**：SDK 的 `PluginContext` 提供 `fs`（`readFile` / `writeFile` / `exists` / `readJson` / `writeJson`）/ `net`（`fetchText` / `fetchJson`，支持方法/请求头/请求体/密钥代填）/ `secrets`（句柄与 `has`）/ `effect` / `log` / `warn` / `error` / `invokeTool` 与 `registerTool` / `registerAgent` / `registerGate` / `registerStage` / `registerUi`；`define*` 在模块加载时执行运行时校验，入口 `definePlugin` 的 id/name/version 必须与清单一致；`provider:llm` / `provider:store` 的运行时注册 API 尚未实现，桌面仍以宿主内置 Provider 为核心（见 `docs/deviations.md` #4）。0.1.51 新增渲染进程 → 主进程 → 插件的 `plugins.invokeTool` 工具桥，只对随包内置插件与官方仓库升级版开放；第三方插件仍只能通过 `ctx.invokeTool` 或 Agent 工具循环调用。0.1.52 的「修订罗盘」通过同一工具桥运行 `revision.impact`，不新增 IPC 或权限；0.1.53 修正官方插件市场升级后的可信归属判断。
 
 | 类型 | 贡献点 | 示例 | 可禁用 |
 | --- | --- | --- | --- |
@@ -983,7 +983,7 @@ data · search
 - preload 只暴露 `window.ink`，不暴露 `ipcRenderer` 本体；`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`。
 - IPC 通道集中在 `IPC_CHANNELS`；类型化事件包括 `ink:model:activity`、`ink:pipeline:progress`、`ink:data:changed`、`ink:runtime:*` 与章节/蓝图/夜航进度。
 - 开书素材（0.1.50）走 `materials.inspect` / `save` / `list` / `discard` 四个通道：渲染进程用 `<input type=file>` 或拖拽把 `Uint8Array` 交给主进程，主进程解析后只在内存缓存正文并返回 `token + 元数据`；项目创建后 `save` 才把归一化文本写入 `materials/`。`save(projectId, files, replace)` 的 `replace=true` 供开书向导全量替换，删除素材后重试不会残留旧文件。
-- 插件工具（0.1.51）走 `plugins.invokeTool`：请求 `{ name, args?, projectId?, chapterNo? }`，主进程校验通道参数、工具存在、插件来源为 `builtin`、参数 ≤5MB、`projectId` 存在与工具 `validate` 后才调用 handler；返回 `PluginToolResponse`。`projectId` 只用于上下文与存在性校验，不自动读取章节正文；工具自己决定是否读取文本或使用 `args`。
+- 插件工具（0.1.51）走 `plugins.invokeTool`：请求 `{ name, args?, projectId?, chapterNo? }`，主进程校验通道参数、工具存在、插件来源为 `builtin` 或官方仓库升级版、参数 ≤5MB、`projectId` 存在与工具 `validate` 后才调用 handler；返回 `PluginToolResponse`。`projectId` 只用于上下文与存在性校验，不自动读取章节正文；工具自己决定是否读取文本或使用 `args`。
 
 ### 11.2 UI 贡献点（渲染侧"一切皆插件"）
 

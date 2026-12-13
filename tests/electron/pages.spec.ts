@@ -357,6 +357,26 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     expect(revisionProbe.ok).toBe(true)
     expect(revisionProbe.changedParagraphs).toBeGreaterThan(0)
     expect(revisionProbe.verdict).not.toBe('no-change')
+    const toolErrors = await page.evaluate(async (projectId) => {
+      const ink = (globalThis as unknown as { ink?: InkBridge }).ink
+      if (!ink) return { missing: '', invalid: '' }
+      const missing = await ink.plugins.invokeTool({
+        name: 'missing.tool',
+        args: {},
+        projectId,
+      })
+      const invalid = await ink.plugins.invokeTool({
+        name: 'revision.impact',
+        args: { before: '', after: '' },
+        projectId,
+      })
+      return {
+        missing: missing.error?.code ?? '',
+        invalid: invalid.error?.code ?? '',
+      }
+    }, meta.projectId)
+    expect(toolErrors.missing).toBe('INK_TOOL_NOT_FOUND')
+    expect(toolErrors.invalid).toBe('INK_SCHEMA_FIELD_MISSING')
 
     await go('/settings')
     await expect(page.locator('.page-header')).toContainText('设置')

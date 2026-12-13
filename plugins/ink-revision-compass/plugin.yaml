@@ -20,5 +20,5 @@ config:
     maxChars: 100000
     focusLimit: 50
 trust:
-  checksum: 'sha256:9ac6ef3a379cfbb0bbf99e765a9c55b6a3a1b4d6643be3b01c2864ac6bef772e'
-  packageChecksum: sha256:70b6b84d051008397027ceb9df1b614a4262301f5c30dacf5e6a50cd7942c71e
+  checksum: 'sha256:73ff507da4d60893d13d43deb43f07b7a8c3f61c8f88f60dfa3057fc4c4d638b'
+  packageChecksum: sha256:adb3ac32e77b6aba78e9b341af55016826d2f226e483b205c386fd655f984979

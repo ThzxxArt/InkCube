@@ -69,6 +69,7 @@ const result = ref<RevisionImpact | null>(null)
 const focusCount = ref(0)
 const issueCount = ref(0)
 let revisionRequest = 0
+let compareRequest = 0
 
 const chapterOptions = computed(() => {
   const rows = chapters.value.length
@@ -138,9 +139,13 @@ function severityType(value: 'info' | 'warn' | 'risk'): 'info' | 'warning' | 'er
 
 async function loadChapters(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  const project = projectId.value
   try {
-    chapters.value = await window.ink.outline.list(projectId.value)
+    const rows = await window.ink.outline.list(project)
+    if (project !== projectId.value) return
+    chapters.value = rows
   } catch {
+    if (project !== projectId.value) return
     chapters.value = []
   }
   const preferred = projectStore.activeProject?.archivedChapters ?? 0
@@ -155,6 +160,8 @@ async function loadRevisions(): Promise<void> {
   loadingRevisions.value = true
   error.value = ''
   result.value = null
+  revisions.value = []
+  revisionId.value = ''
   try {
     const rows = await window.ink.chapter.revisions(projectId.value, chapterNo.value)
     if (request !== revisionRequest) return
@@ -184,26 +191,34 @@ async function compare(): Promise<void> {
     error.value = '当前版本不支持插件工具调用；请升级应用后重试。'
     return
   }
+  const request = ++compareRequest
+  const project = projectId.value
+  const chapter = chapterNo.value
+  const revision = revisionId.value
   comparing.value = true
   error.value = ''
+  result.value = null
   try {
-    const [current, revision, issues]: [
+    const [current, revisionDetail, issues]: [
       Awaited<ReturnType<typeof window.ink.chapter.read>>,
       Awaited<ReturnType<typeof window.ink.chapter.revisionContent>>,
       ChapterIssue[],
     ] = await Promise.all([
-      window.ink.chapter.read(projectId.value, chapterNo.value),
-      window.ink.chapter.revisionContent(projectId.value, chapterNo.value, revisionId.value),
-      window.ink.chapter.issues(projectId.value, chapterNo.value),
+      window.ink.chapter.read(project, chapter),
+      window.ink.chapter.revisionContent(project, chapter, revision),
+      window.ink.chapter.issues(project, chapter),
     ])
-    if (current.text.length > maxChars.value || revision.content.length > maxChars.value) {
+    if (request !== compareRequest || project !== projectId.value) return
+    if (!current.text.trim()) throw new Error('当前章还没有正文，无法对比。')
+    if (!revisionDetail.content.trim()) throw new Error('所选修订版本没有正文，无法对比。')
+    if (current.text.length > maxChars.value || revisionDetail.content.length > maxChars.value) {
       throw new Error(`文本超过 ${maxChars.value} 字符上限；请分章对比。`)
     }
     const focusQuotes = [
       ...new Set(
         issues
           .map((issue) => issue.anchor?.quote?.trim() ?? '')
-          .filter((quote) => quote.length >= 2),
+          .filter((quote) => quote.length >= 2 && quote.length <= 2000),
       ),
     ].slice(0, focusLimit.value)
     issueCount.value = issues.length
@@ -211,13 +226,14 @@ async function compare(): Promise<void> {
     const response: PluginToolResponse = await bridge.invokeTool({
       name: tool.value,
       args: {
-        before: revision.content,
+        before: revisionDetail.content,
         after: current.text,
         focusQuotes,
       },
-      projectId: projectId.value,
-      chapterNo: chapterNo.value,
+      projectId: project,
+      chapterNo: chapter,
     })
+    if (request !== compareRequest || project !== projectId.value) return
     if (!response.ok) throw new Error(response.error?.message ?? '工具返回失败')
     const value = response.value as RevisionImpact | undefined
     if (!value || !Array.isArray(value.focus) || !Array.isArray(value.warnings)) {
@@ -226,14 +242,31 @@ async function compare(): Promise<void> {
     result.value = value
     message.success(`修订对比完成：${value.label}`)
   } catch (cause) {
+    if (request !== compareRequest || project !== projectId.value) return
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    comparing.value = false
+    if (request === compareRequest) comparing.value = false
   }
 }
 
 watch(chapterNo, () => {
   void loadRevisions()
+})
+
+watch(revisionId, () => {
+  // 切换历史版本后旧报告不再对应当前选择；等作者重新点击对比。
+  result.value = null
+})
+
+watch(projectId, async () => {
+  compareRequest += 1
+  comparing.value = false
+  result.value = null
+  revisions.value = []
+  revisionId.value = ''
+  error.value = ''
+  await loadChapters()
+  await loadRevisions()
 })
 
 onMounted(async () => {
@@ -262,7 +295,12 @@ onMounted(async () => {
           :disabled="loadingRevisions || comparing || revisions.length === 0"
           placeholder="选择修订版本"
         />
-        <n-button type="primary" :loading="comparing" :disabled="!revisionId" @click="compare">
+        <n-button
+          type="primary"
+          :loading="comparing"
+          :disabled="!revisionId || comparing"
+          @click="compare"
+        >
           对比当前正文
         </n-button>
       </div>

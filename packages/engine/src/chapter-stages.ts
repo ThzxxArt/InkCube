@@ -161,7 +161,7 @@ export class ChapterStageService {
         model.complete({
           ...request,
           temperature: Math.min(request.temperature, 0.2),
-          maxTokens: Math.min(request.maxTokens, 16_000),
+          maxTokens: Math.min(request.maxTokens, 24_000),
           prompt: buildJsonRepairPrompt(request.prompt, previous, error, { label }),
         }),
       { label },
@@ -367,8 +367,9 @@ export class ChapterStageService {
       purpose: 'review',
       system: request.system,
       prompt: request.prompt,
-      // 思考模型可能先消耗数千 reasoning token；5000 会在 JSON 正文前被截断。
-      maxTokens: 16_000,
+      // 思考模型可能先消耗数千 reasoning token；16K 在 effort=high 时可能
+      // 让 styleReview 被截断，留到 24K 并保留一次结构修复。
+      maxTokens: 24_000,
       temperature: 0.2,
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
@@ -376,7 +377,7 @@ export class ChapterStageService {
     const parsedReview = await this.completeStructured(
       model,
       reviewStageRequest,
-      parseReview,
+      (text) => parseReview(text, project.stylePack !== 'none'),
       'P4 评审',
     )
     const review = applyStyleSeverity(

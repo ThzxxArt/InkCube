@@ -135,6 +135,22 @@ describe('修订罗盘 · 对比结果', () => {
     expect(result.summary).toContain('完全一致')
   })
 
+  it('CRLF 与空白差异不会被误判为修订', () => {
+    const crlf = before.replaceAll('\n', '\r\n')
+    const result = analyzeRevision(crlf, before, ['沈砚把账册放在桌上。'], readConfig())
+    expect(result.verdict).toBe('no-change')
+    expect(result.changedParagraphs).toBe(0)
+    expect(result.focus[0]).toMatchObject({ status: 'still-present' })
+  })
+
+  it('段落数超过 LCS 预算时使用按段号兜底', () => {
+    const left = Array.from({ length: 600 }, (_, index) => `第${index}段。`)
+    const right = Array.from({ length: 600 }, (_, index) => `新${index}段。`)
+    const hunks = diffParagraphs(left, right)
+    expect(hunks).toHaveLength(600)
+    expect(hunks.every((hunk) => hunk.before.length === 1 && hunk.after.length === 1)).toBe(true)
+  })
+
   it('大范围改写给出 broad 与 RIV-02', () => {
     const result = analyzeRevision(broadBefore, broadAfter, [], readConfig())
     expect(result.verdict).toBe('broad')

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-886%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.26%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.52-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-890%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.53-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.52**：新增第 12 个内置功能插件「修订罗盘」——`revision.impact` 工具对比所选历史版本与当前正文，统计改动段落/字符与 blocker 引文处理状态，并在稿件台右栏与插件视图提供只读对比页；它不调用模型、不写回正文，专门补齐 P5 修订后的“到底改了什么、有没有改在问题上”这一环。同时继续用真实 OpenCode Go `deepseek-v4.1-flash` 验证流式/非流式、思考开关、low/high/max effort 与不同字数章节。
+> **正式发行版 · v0.1.53**：针对 v0.1.51 / v0.1.52 做全面回归与修复——修正文风雷达长独白超过 500 字时对话占比被截断、修订罗盘 1:1 改写被重复计数、切换版本/项目后旧报告残留、关注引文超过 500 字导致工具校验失败，以及官方内置插件通过市场升级后工具桥误判为第三方；新增 CRLF、超大段数兜底、长独白与可信升级链测试。真实 OpenCode Go `deepseek-v4.1-flash` 跑完整 15 场景 QA 矩阵与 Provider 矩阵。
 
 ---
 
@@ -274,7 +274,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | SDK 防护 | `define*` 运行时校验、入口 `definePlugin` 身份与清单一致、`ctx.manifest` 深冻结、工具 `validate`、重复工具/UI 早失败、跨插件 `ctx.invokeTool`；`fs.exists/readJson/writeJson`、`net.fetchText/fetchJson` 请求选项与宿主密钥代填、`secrets.has`、泛型配置 |
 | 开发者工具 | `pnpm plugin:validate` / `plugin:checksum` / `plugin:seal` / `plugin:sign` / `plugin:release` / `plugin:pack` / `check:plugins`；发布清单见 [docs/plugin-publishing.md](./docs/plugin-publishing.md) |
 | 内置插件工作台 | 修订罗盘、文风雷达、网文门控、连续性审计与 8 个风格包各有页面；统一从侧边栏固定「插件视图」进入，页内保留已注册视图导航；修订罗盘可按版本对比改动与 blocker 引文，文风雷达可读取本章或粘贴文本做本地体检，平台作用域、R-X/R-C/R-S 逐章结果、锁定设定与运行时风格目标可见，风格页按项目风格互斥展示 |
-| 插件工具桥 | 官方插件可通过 `plugins.invokeTool` 调用自己注册的工具；请求经 zod 校验、工具 `validate` 与 `ToolResult` 归一化，只允许随包内置插件，项目 ID 仅做存在性校验，不自动读取正文 |
+| 插件工具桥 | 官方插件可通过 `plugins.invokeTool` 调用自己注册的工具；请求经 zod 校验、工具 `validate` 与 `ToolResult` 归一化，只允许随包内置插件或官方仓库升级版，项目 ID 仅做存在性校验，不自动读取正文 |
 | 开书创作档案 | 作者笔名、作品标签、目标读者、更新节奏、一句话 premise、核心卖点、主线目标、对标作品、创作禁忌、叙事视角、补充说明；随项目保存并进入蓝图生成 |
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（886 个 / 97 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（890 个 / 97 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（85 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -413,8 +413,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **886 个测试 / 97 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%** |
+| Vitest | **890 个测试 / 97 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%** |
 | Chromium E2E | **85 个**（56 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -436,12 +436,14 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 # DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 ```
 
-**v0.1.52 修订罗盘与真实模型回归（2026-12-13）：**
+**v0.1.53 回归修复与完整 QA（2026-12-13）：**
 
-- **修订罗盘**：第 12 个内置插件提供 `revision.impact` 工具，对比所选历史版本与当前正文，统计改动段落/字符/比例与连续未改段，并检查本章 issue 引文是已移除、仍存在、新增还是锚点失效；判定 no-change / targeted / unrelated / broad。
-- **只读视图**：插件视图与稿件台右栏入口可选择章节与修订版本，展示关注引文处理状态和最多 20 个变更块；不调用模型、不写回正文、不进轨迹。
-- **真实模型回归**：OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27**；首轮 QA 子集 5/5 流水线正确（0 归档 / 5 个干净阻断：R-W-14、SEM-02、R-S-08、R-C-07+R-C-06、R-S-02+R-S-03）；2 轮自动修订复跑 medium **1634 字/120.5 分归档**、两章连续 **1109 字/117.5 分 + 1016 字/118 分归档**；开书 3 张章卡 `missingFacts=0`；风格评审跑偏稿 4 条 R-S、严格 4 条 blocking、贴合稿 109.5 分 / 0 条 R-S / aligned。
-- **测试基线**：Vitest **886 个 / 97 文件**；覆盖率语句 **95.26%** / 分支 **88.99%** / 函数 **97.38%** / 行 **96.51%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**，新增修订罗盘页与工具调用断言。
+- **文风雷达**：对话引号统计改为成对扫描，超过 500 字的独白不再被截断；支持 `“”` / `「」` / `『』` / ASCII 双引号，未闭合引号不计入。
+- **修订罗盘**：1:1 改写不再重复计算段落；切换版本/章节/项目会清空旧报告，加载与工具调用带请求令牌；关注引文上限从 500 提到 2,000 字，长锚点不再阻塞整次对比。
+- **插件工具桥**：官方内置插件通过市场升级为 installed 后仍按官方仓库可信，不再误判为第三方；第三方仓库或无 repository 的安装包仍被拒绝。
+- **P4 风格评审**：真实风格包项目强制要求 `styleReview`，缺失时先结构修复、仍缺失则 P4 失败；评审输出预算 16K → 24K，避免 high effort 截断后静默通过；`check:style` 同时校验跑偏稿 deviates 与贴合稿 aligned。真实复跑：跑偏稿 29.5 分 / 5 条 R-S、严格 28.5 分 / 4 条 blocking、贴合稿 113.5 分 / 0 条 R-S / aligned。
+- **真实模型回归**：OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27**；完整 15 场景 QA 矩阵 **15/15 流水线正确，9 归档 / 6 干净阻断**（300–9000 字、流式/非流式、思考 off/low/high/max、严格风格与两章连续）；自动修订、开书与风格评审结果见发布说明。
+- **测试基线**：Vitest **890 个 / 97 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **85 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -477,7 +479,7 @@ DEEPSEEK_API_KEY=... xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.52** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.53** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

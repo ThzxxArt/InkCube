@@ -712,8 +712,9 @@ export class NightChapterPipeline {
       chapterNo,
       modelRole: 'reviewer',
       temperature: 0.2,
-      // 思考模型可能先消耗数千 reasoning token；5000 会在 JSON 正文前被截断。
-      maxTokens: 16_000,
+      // 思考模型可能先消耗数千 reasoning token；16K 在 effort=high 时可能
+      // 让 styleReview 被截断，留到 24K 并保留一次结构修复。
+      maxTokens: 24_000,
       budget: { textChars: draft.length },
       system: reviewRequest.system,
       prompt: reviewRequest.prompt,
@@ -722,7 +723,7 @@ export class NightChapterPipeline {
     const reviewResponse = await model.complete(reviewCompletion)
     const parsedReview = await parseWithRepair(
       { text: reviewResponse.text, costCents: reviewResponse.costCents },
-      parseReview,
+      (text) => parseReview(text, project.stylePack !== 'none'),
       async (error, previous) =>
         model.complete({
           ...reviewCompletion,
@@ -1487,7 +1488,7 @@ function parsePlan(
   }
 }
 
-export function parseReview(text: string): ReviewPayload {
+export function parseReview(text: string, requireStyle = false): ReviewPayload {
   const raw = extractJson(text) as {
     scores?: Record<string, unknown>
     issues?: Array<Record<string, unknown>>
@@ -1566,6 +1567,9 @@ export function parseReview(text: string): ReviewPayload {
         .map((item) => ({ ...item, quote: item.quote as string }))
     : []
   const styleReview = parseStyleReview((raw as { styleReview?: unknown }).styleReview)
+  if (requireStyle && !styleReview) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '评审缺 styleReview（verdict 或 summary）')
+  }
   return {
     scores,
     issues,

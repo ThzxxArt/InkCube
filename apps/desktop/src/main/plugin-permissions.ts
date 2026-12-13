@@ -5,6 +5,10 @@
  * 如何展示，不依赖 Electron dialog。
  */
 
+import { sameRepository } from '@inkcube/contract'
+
+export const OFFICIAL_PLUGIN_REPOSITORY = 'https://github.com/ThzxxArt/InkCube'
+
 export interface PluginPermissionInput {
   fs?: { read?: unknown; write?: unknown }
   db?: { read?: unknown; write?: unknown }
@@ -66,4 +70,19 @@ export function pluginPermissionRisk(
 
 export function formatPermissionList(keys: readonly string[]): string {
   return keys.map((key) => `· [${pluginPermissionRisk(key)}] ${key}`).join('\n')
+}
+
+/**
+ * 渲染进程工具桥的可信归属判断。
+ *
+ * - 随包内置插件直接可信；
+ * - 官方内置插件通过市场升级后会以 installed 版本存在，但仓库必须仍是官方仓库；
+ * - 其它第三方插件即使注册了工具，也不允许渲染进程直接调用。
+ */
+export function isTrustedToolOwner(
+  plugin: { source?: string; repository?: string } | undefined,
+): boolean {
+  if (!plugin) return false
+  if (plugin.source === 'builtin') return true
+  return sameRepository(plugin.repository, OFFICIAL_PLUGIN_REPOSITORY)
 }

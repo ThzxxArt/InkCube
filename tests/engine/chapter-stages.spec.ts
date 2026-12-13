@@ -102,6 +102,10 @@ const reviewPayload = {
     { kind: 'turn', quote: '沈砚想要找到账本，却听见身后有人喊他。' },
     { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
   ],
+  styleReview: {
+    verdict: 'aligned',
+    summary: '冷硬悬疑风格贴合：短句、物证与试探性对话保持克制。',
+  },
 }
 
 const worldPayload = {

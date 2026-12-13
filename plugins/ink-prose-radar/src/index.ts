@@ -220,12 +220,28 @@ function truncate(value: string, max = 48): string {
   return compact.length <= max ? compact : `${compact.slice(0, max)}…`
 }
 
-const DIALOGUE = /“[^”]{1,500}”|「[^」]{1,500}」|『[^』]{1,500}』/gu
+const DIALOGUE_PAIRS: Array<[string, string]> = [
+  ['“', '”'],
+  ['「', '」'],
+  ['『', '』'],
+  ['"', '"'],
+  ['‘', '’'],
+]
 
+/**
+ * 引号内字数统计。手动扫描而不是使用 `{1,500}` 正则，
+ * 避免长独白（>500 字）被静默截断后低估对话占比。
+ */
 export function dialogueChars(text: string): number {
   let total = 0
-  for (const match of text.matchAll(DIALOGUE)) {
-    total += countGraphemes(match[0].slice(1, -1))
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    const pair = DIALOGUE_PAIRS.find(([opener]) => opener === char)
+    if (!pair) continue
+    const close = text.indexOf(pair[1], index + 1)
+    if (close < 0) continue
+    total += countGraphemes(text.slice(index + 1, close))
+    index = close
   }
   return total
 }

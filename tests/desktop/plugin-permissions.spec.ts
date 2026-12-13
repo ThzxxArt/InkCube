@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatPermissionList,
+  isTrustedToolOwner,
   newPluginPermissionKeys,
   pluginPermissionKeys,
   pluginPermissionRisk,
@@ -52,5 +53,29 @@ describe('plugin permission approval', () => {
     expect(formatPermissionList(['fs.write:$plugin/**', 'net:api.example.test'])).toBe(
       '· [写入] fs.write:$plugin/**\n· [网络] net:api.example.test',
     )
+  })
+
+  it('工具桥只信任内置插件或官方仓库的升级版', () => {
+    expect(isTrustedToolOwner({ source: 'builtin' })).toBe(true)
+    expect(
+      isTrustedToolOwner({
+        source: 'installed',
+        repository: 'https://github.com/ThzxxArt/InkCube',
+      }),
+    ).toBe(true)
+    expect(
+      isTrustedToolOwner({
+        source: 'installed',
+        repository: 'https://www.github.com/thzxxart/inkcube.git/',
+      }),
+    ).toBe(true)
+    expect(
+      isTrustedToolOwner({
+        source: 'installed',
+        repository: 'https://github.com/evil/InkCube',
+      }),
+    ).toBe(false)
+    expect(isTrustedToolOwner({ source: 'installed' })).toBe(false)
+    expect(isTrustedToolOwner(undefined)).toBe(false)
   })
 })

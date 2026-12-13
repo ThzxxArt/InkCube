@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NProgress, NSelect, NTag, useMessage } from 'naive-ui'
 import type { OutlineRow, PluginToolResponse, PluginUiContribution } from '@inkcube/contract'
 import { useProjectStore } from '@/stores/project'
@@ -59,6 +59,8 @@ const loadingChapter = ref(false)
 const analyzing = ref(false)
 const error = ref('')
 const result = ref<RadarResult | null>(null)
+let chapterRequest = 0
+let analysisRequest = 0
 
 const chapterOptions = computed(() => {
   const rows = chapters.value.length
@@ -102,9 +104,13 @@ function severityLabel(value: RadarWarning['severity']): string {
 
 async function loadChapters(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  const project = projectId.value
   try {
-    chapters.value = await window.ink.outline.list(projectId.value)
+    const rows = await window.ink.outline.list(project)
+    if (project !== projectId.value) return
+    chapters.value = rows
   } catch {
+    if (project !== projectId.value) return
     chapters.value = []
   }
   const preferred = projectStore.activeProject?.archivedChapters ?? 0
@@ -114,21 +120,29 @@ async function loadChapters(): Promise<void> {
 }
 
 async function loadChapter(): Promise<void> {
-  if (!window.ink || !projectId.value || loadingChapter.value) return
+  if (!window.ink || !projectId.value) return
+  const request = ++chapterRequest
+  const project = projectId.value
+  const chapter = chapterNo.value
   loadingChapter.value = true
   error.value = ''
+  text.value = ''
+  loadedChapter.value = null
+  result.value = null
   try {
-    const snapshot = await window.ink.chapter.read(projectId.value, chapterNo.value)
+    const snapshot = await window.ink.chapter.read(project, chapter)
+    if (request !== chapterRequest || project !== projectId.value) return
     text.value = snapshot.text
     loadedChapter.value = snapshot.chapterNo
     result.value = null
     if (!snapshot.text.trim()) {
-      message.info(`第 ${chapterNo.value} 章还没有正文；可以在下方粘贴文本试跑。`)
+      message.info(`第 ${chapter} 章还没有正文；可以在下方粘贴文本试跑。`)
     }
   } catch (cause) {
+    if (request !== chapterRequest || project !== projectId.value) return
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    loadingChapter.value = false
+    if (request === chapterRequest) loadingChapter.value = false
   }
 }
 
@@ -150,15 +164,19 @@ async function analyze(): Promise<void> {
     error.value = '当前版本不支持插件工具调用；请升级应用后重试。'
     return
   }
+  const request = ++analysisRequest
+  const project = projectId.value
+  const chapter = chapterNo.value
   analyzing.value = true
   error.value = ''
   try {
     const response: PluginToolResponse = await bridge.invokeTool({
       name: tool.value,
       args: { text: text.value },
-      projectId: projectId.value,
-      chapterNo: chapterNo.value,
+      projectId: project,
+      chapterNo: chapter,
     })
+    if (request !== analysisRequest || project !== projectId.value) return
     if (!response.ok) {
       throw new Error(response.error?.message ?? '工具返回失败')
     }
@@ -169,13 +187,35 @@ async function analyze(): Promise<void> {
     result.value = value
     message.success(`文风雷达完成：${value.score} 分 · ${value.label}`)
   } catch (cause) {
+    if (request !== analysisRequest || project !== projectId.value) return
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    analyzing.value = false
+    if (request === analysisRequest) analyzing.value = false
   }
 }
 
 onMounted(async () => {
+  await loadChapters()
+  await loadChapter()
+})
+
+watch(chapterNo, () => {
+  if (loadedChapter.value === chapterNo.value) return
+  result.value = null
+  text.value = ''
+  loadedChapter.value = null
+  error.value = ''
+})
+
+watch(projectId, async () => {
+  chapterRequest += 1
+  analysisRequest += 1
+  loadingChapter.value = false
+  analyzing.value = false
+  result.value = null
+  text.value = ''
+  loadedChapter.value = null
+  error.value = ''
   await loadChapters()
   await loadChapter()
 })
@@ -205,6 +245,7 @@ onMounted(async () => {
         v-model:value="text"
         type="textarea"
         :autosize="{ minRows: 8, maxRows: 20 }"
+        :disabled="analyzing"
         placeholder="读取章节后会自动填入；也可以粘贴一段正文做试跑。"
       />
       <div class="prose-radar-meta">

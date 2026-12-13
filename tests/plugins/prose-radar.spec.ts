@@ -9,6 +9,7 @@ import proseRadar, {
   countGraphemes,
   detectRepeats,
   detectTics,
+  dialogueChars,
   readConfig,
   splitParagraphs,
   splitSentences,
@@ -226,6 +227,16 @@ describe('文风雷达 · 分析结果', () => {
     const repeats = detectRepeats('他推开门。他推开门。他推开门。', readConfig())
     expect(repeats).toEqual([])
     expect(splitSentences('他推开门。他推开门。')).toHaveLength(2)
+  })
+
+  it('超长对话独白也计入对话占比，不会被 500 字上限截断', () => {
+    const longMonologue = `“${'字'.repeat(600)}”`
+    const result = analyzeProse(longMonologue, readConfig())
+    expect(result.dialogueChars).toBe(600)
+    expect(result.dialogueRatio).toBeGreaterThan(0.9)
+    expect(dialogueChars('「短」和『长』')).toBe(2)
+    expect(dialogueChars('“未闭合')).toBe(0)
+    expect(dialogueChars('"Hello"')).toBe(5)
   })
 
   it('口水词阈值随 sensitivity 收紧或放宽', () => {

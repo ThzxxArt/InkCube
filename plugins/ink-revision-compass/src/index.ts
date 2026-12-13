@@ -277,9 +277,13 @@ export function analyzeRevision(
     0,
     config.focusLimit,
   )
+  // Windows 项目可能混用 CRLF / LF；锚点匹配前统一换行，避免把同一段误判为新增/失效。
+  const normalizedBefore = before.replace(/\r\n?/gu, '\n')
+  const normalizedAfter = after.replace(/\r\n?/gu, '\n')
   const focus: RevisionFocusResult[] = quotes.map((quote) => {
-    const beforeHas = before.includes(quote)
-    const afterHas = after.includes(quote)
+    const needle = quote.replace(/\r\n?/gu, '\n')
+    const beforeHas = normalizedBefore.includes(needle)
+    const afterHas = normalizedAfter.includes(needle)
     const status: RevisionFocusStatus = beforeHas
       ? afterHas
         ? 'still-present'
@@ -416,7 +420,7 @@ export function buildRevisionCompassTool(rawConfig: unknown = {}) {
         Array.isArray(value.focusQuotes) &&
         value.focusQuotes.length <= config.focusLimit &&
         value.focusQuotes.every(
-          (quote) => typeof quote === 'string' && quote.trim().length >= 2 && quote.length <= 500,
+          (quote) => typeof quote === 'string' && quote.trim().length >= 2 && quote.length <= 2000,
         )
       )
     },

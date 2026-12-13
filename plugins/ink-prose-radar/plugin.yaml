@@ -23,5 +23,5 @@ config:
     gateEnabled: true
     extraPhrases: []
 trust:
-  checksum: 'sha256:287b55f0d38e9bf91267dfecbe16a514def8a115fa3c3ca8eb51c14e145077cd'
-  packageChecksum: sha256:fa45f67ac730e8cc626d50168842bcda30d42e4b7bd505c8b190189a704850b0
+  checksum: 'sha256:010aeb10ff593a07fd3a6b9f365dbe3352e46bad3c264d293525801bf0020414'
+  packageChecksum: sha256:b52b98574f7a79a58cef356e4292104f37d1583a61d411bcdbca236c4b22a7f5

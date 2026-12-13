@@ -288,9 +288,12 @@ try {
   const okay =
     result.promptHasGuidance &&
     result.promptHasReferenceMetrics &&
+    result.offStyle.styleVerdict === 'deviates' &&
     result.offStyle.styleIssues > 0 &&
     result.offStyle.locatedIssues > 0 &&
     result.strict.styleGateBlocking > 0 &&
+    result.aligned.styleVerdict === 'aligned' &&
+    Boolean(result.aligned.styleSummary) &&
     result.aligned.styleIssues === 0
   if (!okay) process.exitCode = 1
 } finally {

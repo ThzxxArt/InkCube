@@ -197,6 +197,7 @@ import { isInternalAppUrl, isSafeExternalUrl } from './navigation'
 import { GlobalCostPool, estimateCallCostCents } from './global-cost-pool'
 import {
   formatPermissionList,
+  isTrustedToolOwner,
   newPluginPermissionKeys,
   pluginPermissionKeys,
 } from './plugin-permissions'
@@ -4786,9 +4787,9 @@ function registerIpc(): void {
       }
       const owner = pluginKernel.registry.getToolOwner(request.name)
       const ownerPlugin = owner ? listPlugins().find((plugin) => plugin.id === owner) : undefined
-      // 渲染进程只允许调用随包内置插件的工具；第三方工具仍可由插件通过
-      // ctx.invokeTool 调用，避免被攻陷的渲染进程拿它做网络/文件操作。
-      if (!ownerPlugin || ownerPlugin.source !== 'builtin') {
+      // 渲染进程只允许调用随包内置插件或官方仓库插件的工具；官方内置插件
+      // 通过市场升级后会以 installed 版本存在，不能因此让视图失效。
+      if (!isTrustedToolOwner(ownerPlugin)) {
         return {
           ok: false,
           error: {
