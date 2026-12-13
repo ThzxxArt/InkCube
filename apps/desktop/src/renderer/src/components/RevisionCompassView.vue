@@ -8,6 +8,7 @@ import type {
   PluginToolResponse,
   PluginUiContribution,
 } from '@inkcube/contract'
+import { pickInitialChapter } from '@/utils/chapter-selection'
 import { useProjectStore } from '@/stores/project'
 
 interface RevisionFocus {
@@ -149,11 +150,7 @@ async function loadChapters(): Promise<void> {
     chapters.value = []
   }
   const archived = projectStore.activeProject?.archivedChapters ?? 0
-  const preferred = Math.max(1, archived + 1)
-  const nextRow = chapters.value.find((row) => row.chapterNo === preferred)
-  const firstWriting =
-    chapters.value.find((row) => row.status !== 'done' && row.status !== 'archived')?.chapterNo ?? 1
-  chapterNo.value = nextRow?.chapterNo ?? firstWriting ?? preferred
+  chapterNo.value = pickInitialChapter(chapters.value, archived)
 }
 
 async function loadRevisions(): Promise<void> {

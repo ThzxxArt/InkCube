@@ -227,7 +227,8 @@ const api: InkBridge = {
     generate: (projectId, request) =>
       ipcRenderer.invoke(IPC_CHANNELS.blueprintGenerate, projectId, request),
     onProgress: (listener) => {
-      const handler = (_event: unknown, message: string): void => listener(message)
+      const handler = (_event: unknown, progress: Parameters<typeof listener>[0]): void =>
+        listener(progress)
       ipcRenderer.on(IPC_CHANNELS.blueprintProgress, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.blueprintProgress, handler)
     },

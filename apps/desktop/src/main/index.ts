@@ -44,6 +44,7 @@ import {
   type AppSettings,
   type ArchiveReceipt,
   type BlueprintDocument,
+  type BlueprintProgressEvent,
   type BlueprintReport,
   type BlueprintRequest,
   type ChapterArchiveComparison,
@@ -617,6 +618,16 @@ function sendPipelineProgress(event: Omit<PipelineProgressEvent, 'at'>): void {
   ) {
     broadcastDataChanged('ink:pipeline:stage', [event.projectId, event.chapterNo], null)
   }
+}
+
+/** 蓝图生成进度必须带 projectId，多个项目并行时渲染层才能过滤。 */
+function sendBlueprintProgress(projectId: string, message: string): void {
+  const payload: BlueprintProgressEvent = {
+    projectId,
+    message,
+    at: new Date().toISOString(),
+  }
+  sendToRenderer(IPC_CHANNELS.blueprintProgress, payload)
 }
 
 /** 整章生成进度必须带项目/章节，多个项目并行时渲染层才能过滤。 */
@@ -3126,7 +3137,7 @@ async function runBlueprint(
       contextTokens: blueprintLimit.context,
       maxOutputTokens: blueprintLimit.maxOutput,
       onProgress: (message) => {
-        sendToRenderer(IPC_CHANNELS.blueprintProgress, message)
+        sendBlueprintProgress(projectId, message)
         activity.stage(message)
         const stage: PipelineStage | null = message.startsWith('P1')
           ? 'P1'

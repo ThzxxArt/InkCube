@@ -59,6 +59,25 @@ const settingsStore = useSettingsStore()
 const sync = useSyncStore()
 const projectId = computed(() => projectStore.activeProject?.id ?? '')
 const chapterNo = computed(() => Number(route.params.chapterNo ?? 1))
+
+interface ChapterContext {
+  projectId: string
+  chapterNo: number
+}
+
+function chapterContext(): ChapterContext {
+  return { projectId: projectId.value, chapterNo: chapterNo.value }
+}
+
+function isContextCurrent(context: ChapterContext): boolean {
+  return (
+    Boolean(context.projectId) &&
+    projectId.value === context.projectId &&
+    chapterNo.value === context.chapterNo
+  )
+}
+
+let stageToken = 0
 const text = ref('')
 const plan = ref<ChapterPlanInput | null>(null)
 const chapterRows = ref<Array<{ chapterNo: number; title: string; status: string }>>([])
@@ -122,6 +141,8 @@ const currentStageProgress = computed(() => sync.progressFor(projectId.value, ch
 const runningPipeline = computed(() => {
   const running = Object.values(sync.pipelineByChapter)
     .filter((event) => event.projectId === projectId.value && event.status === 'running')
+    // 超过 TTL 的 running 事件不能继续显示为“远程生成中”。
+    .filter((event) => sync.progressFor(event.projectId, event.chapterNo)?.status === 'running')
     .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
   return running[0] ?? null
 })
@@ -155,6 +176,14 @@ const totalChapters = computed(() =>
   Math.max(1, projectStore.activeProject?.totalChapters ?? chapterNo.value),
 )
 const hasNextChapter = computed(() => chapterNo.value < totalChapters.value)
+const generationNextChapter = computed(() =>
+  Math.min(totalChapters.value, (generationReport.value?.chapterNo ?? chapterNo.value) + 1),
+)
+const canContinueAfterGeneration = computed(
+  () =>
+    generationReport.value?.archived === true &&
+    generationNextChapter.value > (generationReport.value?.chapterNo ?? chapterNo.value),
+)
 const hasText = computed(() => chars.value > 0)
 const minScore = computed(() => projectStore.detail?.minScore ?? 120)
 const autoReviseRounds = computed(() => settingsStore.appSettings.autoReviseRounds)
@@ -413,6 +442,8 @@ async function refreshAncillary(): Promise<void> {
 
 async function goChapter(target: number): Promise<void> {
   if (!projectId.value || target === chapterNo.value) return
+  const targetProject = projectId.value
+  const fromChapter = chapterNo.value
   if (dirty.value && canEdit.value) {
     const saved = await save()
     if (!saved) {
@@ -420,7 +451,8 @@ async function goChapter(target: number): Promise<void> {
       return
     }
   }
-  void router.push(`/p/${projectId.value}/manuscript/${target}`)
+  if (projectId.value !== targetProject || chapterNo.value !== fromChapter) return
+  void router.push(`/p/${targetProject}/manuscript/${target}`)
 }
 
 async function saveChapter(saveChapterNo: number): Promise<void> {
@@ -445,8 +477,12 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
     saveState.value = 'saved'
     try {
       await loadRevisions(saveChapterNo)
+      if (projectId.value !== targetProject || chapterNo.value !== saveChapterNo) return
       if (window.ink) {
-        comparison.value = await window.ink.chapter.compare(targetProject, saveChapterNo)
+        const nextComparison = await window.ink.chapter.compare(targetProject, saveChapterNo)
+        if (projectId.value === targetProject && chapterNo.value === saveChapterNo) {
+          comparison.value = nextComparison
+        }
       }
     } catch {
       // 草稿已经落盘；版本列表/diff 读取失败不应该把保存误报为失败。
@@ -514,23 +550,30 @@ async function submit(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再提交 P4 门控')
     return
   }
+  const context = chapterContext()
   try {
     if (!(await saveIfDirty())) return
-    const brief = await window.ink.pipeline.brief(projectId.value, 'P4')
+    if (!isContextCurrent(context)) return
+    const submittedText = text.value
+    const brief = await window.ink.pipeline.brief(context.projectId, 'P4')
+    if (!isContextCurrent(context)) return
     const report = await window.ink.pipeline.submit(
-      projectId.value,
+      context.projectId,
       'P4',
-      { text: text.value, chapterNo: chapterNo.value, briefDigest: brief.digest },
+      { text: submittedText, chapterNo: context.chapterNo, briefDigest: brief.digest },
       crypto.randomUUID(),
     )
+    if (!isContextCurrent(context)) return
     gateStore.applyReport(report)
     message[report.pass ? 'success' : 'warning'](
       report.pass ? 'P4 门控通过' : `P4 阻断 ${report.blocking.length} 项`,
     )
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -540,21 +583,27 @@ async function review(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再运行 P4 评审')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'review'
   stageMessage.value = 'P4 评审中…'
   try {
     if (!(await saveIfDirty())) return
-    const result = await window.ink.chapter.review(projectId.value, chapterNo.value, {})
+    if (!isContextCurrent(context)) return
+    const result = await window.ink.chapter.review(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
     gateStore.applyReport(result.report)
     stageMessage.value = `P4 评审 ${result.total} 分 · ${result.issues} 条 issue · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
     message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
@@ -564,27 +613,36 @@ async function revise(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再运行 P5 修订')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'revise'
   stageMessage.value = 'P5 生成修订建议中…'
   try {
     if (!(await saveIfDirty())) return
+    if (!isContextCurrent(context)) return
     const original = text.value
-    const result = await window.ink.chapter.suggest(projectId.value, chapterNo.value, {})
+    const result = await window.ink.chapter.suggest(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
     suggestionHunks.value = diffParagraphs(original, result.text)
     suggestionAccepted.value = suggestionHunks.value.map(() => true)
     showSuggestion.value = true
     stageMessage.value = `P5 建议已生成 · 处理 ${result.issues} 条 issue · 待逐段确认`
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
 async function loadRevisions(revisionChapterNo = chapterNo.value): Promise<void> {
   if (!window.ink || !projectId.value) return
-  revisions.value = await window.ink.chapter.revisions(projectId.value, revisionChapterNo)
+  const context = chapterContext()
+  const rows = await window.ink.chapter.revisions(context.projectId, revisionChapterNo)
+  if (!isContextCurrent(context) || revisionChapterNo !== chapterNo.value) return
+  revisions.value = rows
   if (!revisions.value.some((revision) => revision.id === selectedRevision.value)) {
     selectedRevision.value = revisions.value[0]?.id ?? null
   }
@@ -592,18 +650,24 @@ async function loadRevisions(revisionChapterNo = chapterNo.value): Promise<void>
 
 async function openRevision(): Promise<void> {
   if (!window.ink || !projectId.value || !selectedRevision.value) return
+  const context = chapterContext()
+  const revisionId = selectedRevision.value
   revisionBusy.value = true
   try {
-    revisionDetail.value = await window.ink.chapter.revisionContent(
-      projectId.value,
-      chapterNo.value,
-      selectedRevision.value,
+    const detail = await window.ink.chapter.revisionContent(
+      context.projectId,
+      context.chapterNo,
+      revisionId,
     )
+    if (!isContextCurrent(context) || selectedRevision.value !== revisionId) return
+    revisionDetail.value = detail
     showRevision.value = true
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    revisionBusy.value = false
+    if (isContextCurrent(context)) revisionBusy.value = false
   }
 }
 
@@ -620,18 +684,27 @@ function applyRevisionToEditor(): void {
 
 async function restoreRevision(): Promise<void> {
   if (!window.ink || !projectId.value || !selectedRevision.value) return
+  const context = chapterContext()
+  const revisionId = selectedRevision.value
   try {
-    const snapshot = await window.ink.chapter.restoreRevision(projectId.value, chapterNo.value, {
-      revisionId: selectedRevision.value,
-      reason: '稿件台从历史版本恢复',
-    })
+    const snapshot = await window.ink.chapter.restoreRevision(
+      context.projectId,
+      context.chapterNo,
+      {
+        revisionId,
+        reason: '稿件台从历史版本恢复',
+      },
+    )
+    if (!isContextCurrent(context) || selectedRevision.value !== revisionId) return
     text.value = snapshot.text
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
     showRevision.value = false
     message.success('已恢复历史版本并记录 rollback revision')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -642,9 +715,18 @@ function locateIssue(issue: ChapterIssue): void {
     return
   }
   const resolved = resolveAnchor(text.value, anchor)
-  if (resolved.valid && editorRef.value?.scrollToQuote(anchor.quote)) return
-  if (editorRef.value?.scrollToQuote(anchor.quote)) {
+  const scrolled = editorRef.value?.scrollToQuote(anchor.quote) ?? false
+  if (resolved.valid && scrolled) return
+  if (!resolved.valid && scrolled) {
     message.warning('原锚点已失效，已在正文中按引文重新定位')
+    return
+  }
+  if (resolved.valid) {
+    message.info(
+      plainEditor.value
+        ? '锚点在正文中有效；纯文本编辑器无法自动滚动，请手动查找引文'
+        : '锚点在正文中有效，但编辑器未能自动滚动；请手动查找引文',
+    )
     return
   }
   message.warning('锚点失效：正文中已找不到引文，请人工核对')
@@ -682,19 +764,24 @@ async function confirmExempt(): Promise<void> {
     return
   }
   exempting.value = true
+  const context = chapterContext()
+  const target = exemptTarget.value
   try {
-    await window.ink.chapter.exempt(projectId.value, {
-      chapterNo: chapterNo.value,
-      code: exemptTarget.value.code,
+    await window.ink.chapter.exempt(context.projectId, {
+      chapterNo: context.chapterNo,
+      code: target.code,
       reason: exemptReason.value.trim(),
     })
+    if (!isContextCurrent(context)) return
     showExempt.value = false
     await refreshAncillary()
     message.success('已记录单条豁免；下次提交时生效并计入审计')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    exempting.value = false
+    if (isContextCurrent(context)) exempting.value = false
   }
 }
 
@@ -717,19 +804,24 @@ async function saveSnapshot(): Promise<void> {
   )
     return
   snapshotBusy.value = true
+  const context = chapterContext()
+  const revisionId = selectedRevision.value
   try {
     const file = await window.ink.chapter.snapshot(
-      projectId.value,
-      chapterNo.value,
-      selectedRevision.value,
+      context.projectId,
+      context.chapterNo,
+      revisionId,
       snapshotName.value,
     )
+    if (!isContextCurrent(context)) return
     showSnapshot.value = false
     message.success(`快照已保存：${file.name}`)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    snapshotBusy.value = false
+    if (isContextCurrent(context)) snapshotBusy.value = false
   }
 }
 
@@ -740,23 +832,27 @@ async function acceptSuggestion(): Promise<void> {
     return
   }
   suggestionApplying.value = true
+  const context = chapterContext()
   try {
     const textValue = applyParagraphHunks(suggestionHunks.value, suggestionAccepted.value)
     const snapshot = await window.ink.chapter.applyRevision(
-      projectId.value,
-      chapterNo.value,
+      context.projectId,
+      context.chapterNo,
       textValue,
     )
+    if (!isContextCurrent(context)) return
     text.value = snapshot.text
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
     showSuggestion.value = false
     stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
     message.success('修订建议已写入草稿')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    suggestionApplying.value = false
+    if (isContextCurrent(context)) suggestionApplying.value = false
   }
 }
 
@@ -772,21 +868,25 @@ async function confirmReject(): Promise<void> {
     return
   }
   rejecting.value = true
+  const context = chapterContext()
   try {
     await window.ink.chapter.rejectSuggestion(
-      projectId.value,
-      chapterNo.value,
+      context.projectId,
+      context.chapterNo,
       rejectReason.value.trim(),
     )
+    if (!isContextCurrent(context)) return
     showReject.value = false
     showSuggestion.value = false
     stageMessage.value = 'P5 修订建议已全部拒绝，正文未改动'
     message.info('已保留原文并记录拒绝理由')
     await refreshAncillary()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    rejecting.value = false
+    if (isContextCurrent(context)) rejecting.value = false
   }
 }
 
@@ -796,20 +896,26 @@ async function check(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再运行 P6 一致性校验')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'check'
   stageMessage.value = 'P6 一致性校验中…'
   try {
     if (!(await saveIfDirty())) return
-    const report = await window.ink.chapter.check(projectId.value, chapterNo.value)
+    if (!isContextCurrent(context)) return
+    const report = await window.ink.chapter.check(context.projectId, context.chapterNo)
+    if (token !== stageToken || !isContextCurrent(context)) return
     gateStore.applyReport(report)
     stageMessage.value = report.pass ? 'P6 通过' : `P6 阻断 ${report.blocking.length} 项`
     message[report.pass ? 'success' : 'warning'](stageMessage.value)
     await refreshAncillary()
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
@@ -819,11 +925,15 @@ async function semanticCheck(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再运行 P6 语义校验')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'semantic'
   stageMessage.value = 'P6 语义校验中…'
   try {
     if (!(await saveIfDirty())) return
-    const result = await window.ink.chapter.semanticCheck(projectId.value, chapterNo.value, {})
+    if (!isContextCurrent(context)) return
+    const result = await window.ink.chapter.semanticCheck(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
     gateStore.applyReport(result.report)
     stageMessage.value =
       result.issues === 0
@@ -832,10 +942,12 @@ async function semanticCheck(): Promise<void> {
     message[result.issues === 0 ? 'success' : 'warning'](stageMessage.value)
     await refreshAncillary()
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
@@ -845,11 +957,15 @@ async function syncLedger(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再同步 P7 账本')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'ledger'
   stageMessage.value = 'P7 账本同步中…'
   try {
     if (!(await saveIfDirty())) return
-    const result = await window.ink.chapter.syncLedger(projectId.value, chapterNo.value, {})
+    if (!isContextCurrent(context)) return
+    const result = await window.ink.chapter.syncLedger(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
     gateStore.applyReport(result.report)
     stageMessage.value = result.report.pass
       ? `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
@@ -857,10 +973,12 @@ async function syncLedger(): Promise<void> {
     message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
     await refreshAncillary()
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
@@ -870,23 +988,31 @@ async function finalize(): Promise<void> {
     message.warning('正文为空：先生成或粘贴正文，再定稿 P8')
     return
   }
+  const context = chapterContext()
+  const token = ++stageToken
   stageBusy.value = 'finalize'
   stageMessage.value = 'P8 摘要与定稿中…'
   try {
     if (!(await saveIfDirty())) return
-    const result = await window.ink.chapter.finalize(projectId.value, chapterNo.value, {})
+    if (!isContextCurrent(context)) return
+    const result = await window.ink.chapter.finalize(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
     gateStore.applyReport(result.report)
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
+    if (!isContextCurrent(context)) return
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
+    if (!isContextCurrent(context)) return
     stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`
     message.success('本章已定稿归档')
   } catch (error) {
-    stageMessage.value = ''
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    stageBusy.value = ''
+    if (token === stageToken) stageBusy.value = ''
   }
 }
 
@@ -940,9 +1066,11 @@ async function generate(): Promise<void> {
     message.warning(generationBlockedReason.value)
     return
   }
+  const context = chapterContext()
   if (!(await saveIfDirty())) return
-  const runProjectId = projectId.value
-  const runChapterNo = chapterNo.value
+  if (!isContextCurrent(context)) return
+  const runProjectId = context.projectId
+  const runChapterNo = context.chapterNo
   const isCurrentRun = (): boolean =>
     projectId.value === runProjectId && chapterNo.value === runChapterNo
   generating.value = true
@@ -967,9 +1095,11 @@ async function generate(): Promise<void> {
     // 生成期间可能已切章：旧章结果由主进程快照保存，不能覆盖当前章正文。
     if (!isCurrentRun()) return
     await chapterStore.load(runProjectId, runChapterNo)
+    if (!isCurrentRun()) return
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
+    if (!isCurrentRun()) return
     generationReport.value = report
     generationAttempts.value = report.attempts ?? []
     generationStopReason.value = report.stopReason ?? null
@@ -994,7 +1124,7 @@ async function generate(): Promise<void> {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
       /abort|中止|INK_RUN_CANCELLED/u.test(messageText)
-    generationProgress.value = aborted ? '已中止：当前阶段产物已保留' : ''
+    generationProgress.value = aborted ? '已中止：当前阶段产物已保留' : messageText
     message[aborted ? 'info' : 'error'](aborted ? '已中止，当前阶段已完成并落盘' : messageText)
     // 流水线可能在 P3/P5 已经落盘新正文；失败后也要回读，不能只显示旧稿。
     try {
@@ -1007,7 +1137,7 @@ async function generate(): Promise<void> {
     }
   } finally {
     unsubscribe()
-    generating.value = false
+    if (projectId.value === runProjectId) generating.value = false
   }
 }
 
@@ -1024,23 +1154,27 @@ async function confirmReopen(): Promise<void> {
     return
   }
   reopening.value = true
+  const context = chapterContext()
   try {
     await window.ink.pipeline.transition(
-      projectId.value,
-      chapterNo.value,
+      context.projectId,
+      context.chapterNo,
       'P3',
       reopenReason.value.trim(),
     )
+    if (!isContextCurrent(context)) return
     showReopen.value = false
-    await chapterStore.load(projectId.value, chapterNo.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     if (chapterStore.current?.text) text.value = chapterStore.current.text
     await refreshAncillary()
     await projectStore.load()
     message.success('已重开为 P3，可继续修订')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    reopening.value = false
+    if (isContextCurrent(context)) reopening.value = false
   }
 }
 
@@ -1149,6 +1283,13 @@ watch(
   },
 )
 
+watch(text, (next, previous) => {
+  if (generating.value || next === previous) return
+  // 生成结果/错误只代表当时那一版正文；作者继续编辑后不能继续展示旧结论。
+  if (generationReport.value) generationReport.value = null
+  generationProgress.value = ''
+})
+
 watch(
   [projectId, () => route.params.chapterNo],
   async ([nextProject, nextChapterRaw], [previousProject, previousChapterRaw]) => {
@@ -1179,7 +1320,14 @@ watch(
     generationStateRunning.value = false
     stageBusy.value = ''
     stageMessage.value = ''
+    revisionBusy.value = false
+    snapshotBusy.value = false
+    suggestionApplying.value = false
+    exempting.value = false
+    rejecting.value = false
+    reopening.value = false
     plan.value = null
+    chapterRows.value = []
     issues.value = []
     reviewDetail.value = null
     comparison.value = null
@@ -1187,6 +1335,13 @@ watch(
     revisions.value = []
     selectedRevision.value = null
     revisionDetail.value = null
+    showRevision.value = false
+    showSuggestion.value = false
+    showSnapshot.value = false
+    showReopen.value = false
+    showExempt.value = false
+    showReject.value = false
+    exemptTarget.value = null
     suggestionHunks.value = []
     suggestionAccepted.value = []
     modelActivity.value = null
@@ -1197,6 +1352,7 @@ watch(
     generationReport.value = null
     checkpoint.value = null
     blueprintGate.value = null
+    revisionStats.value = { manual: 0, auto: 0, total: 0 }
     saveState.value = 'saved'
     saveError.value = ''
 
@@ -1456,7 +1612,7 @@ onBeforeUnmount(() => {
       :active="generating || stageRunning || pipelineRunning"
       :stages="activityStages"
     />
-    <p v-else-if="generationProgress" class="panel-note generation-progress">
+    <p v-else-if="generationProgress && !generationReport" class="panel-note generation-progress">
       {{ generationProgress }}
     </p>
     <section
@@ -1487,10 +1643,10 @@ onBeforeUnmount(() => {
       </div>
       <div class="page-actions">
         <n-button
-          v-if="generationReport.archived && hasNextChapter"
+          v-if="canContinueAfterGeneration"
           type="primary"
-          @click="goChapter(nextChapter)"
-          >继续第 {{ nextChapter }} 章</n-button
+          @click="goChapter(generationNextChapter)"
+          >继续第 {{ generationNextChapter }} 章</n-button
         >
         <n-button v-if="!generationReport.archived" type="warning" secondary @click="focusIssues"
           >定位批注</n-button

@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-901%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-907%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.54-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.55-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.54**：指挥台从“阶段编排页”升级为日常写作驾驶舱——首屏直接显示下一章状态与生成参数，空白章可一键续写，已有草稿优先继续写，G-B/G-C、失败任务与逾期伏笔集中到“需要处理”队列；新增全书章节推进表。稿件台重组主次操作、空章禁用 P4–P8、生成完成给出“继续下一章/定位批注”，并修复跨项目生成进度串台与归档后“下一步”误指质量台。
+> **正式发行版 · v0.1.55**：对 v0.1.54 的指挥台、稿件台、生成事件与插件视图做全面回归。修复单章流水线快速切章竞态、后台刷新清空操作提示、失败事件长期占用运行条、过期事件仍显示“正在生成”、稿件台跨章/跨项目旧响应写回、切章旧弹窗残留、蓝图生成完成前提前显示 G-B、蓝图/抽查跨项目串台，以及插件视图默认章错误回退第 1 章；新增指挥台真实模型闭环测试。
 
 ---
 
@@ -413,10 +413,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **901 个测试 / 99 个文件**，全部通过 |
+| Vitest | **907 个测试 / 101 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%** |
-| Chromium E2E | **88 个**（59 交互 + 14 验收 + 15 视觉基线） |
-| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 3 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑，无 key 跳过） |
+| Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
+| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **29 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -434,21 +434,23 @@ DEEPSEEK_TEST_ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic/v1 \
 DEEPSEEK_TEST_MODEL=deepseek-v4.1-flash DEEPSEEK_API_KEY=... INKCUBE_LLM_API_KEY=... \
 xvfb-run -a pnpm exec playwright test \
   --config playwright.electron.config.ts tests/electron/real-deepseek.spec.ts
+# 指挥台真实闭环：生成蓝图 → 接受 G-B → 从指挥台续写第一章
+xvfb-run -a pnpm exec playwright test \
+  --config playwright.electron.config.ts tests/electron/command-cockpit.spec.ts
 # 可选：DEEPSEEK_TEST_FAMILY=chat|responses|anthropic / _STREAM=0 / _THINKING=off|on|adaptive / _EFFORT=low|high|max
 # 可选：INKCUBE_STYLE_STREAM=0 / INKCUBE_STYLE_THINKING=off / INKCUBE_STYLE_EFFORT=low|high|max
 # 可选：INKCUBE_QA_SCENARIOS=tiny-600-low-stream,standard-2200-low-stream 只跑指定 QA 场景
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.54 指挥台 / 稿件台操作体验（2026-12-13）：**
+**v0.1.55 v0.1.54 回归修复（2026-12-13）：**
 
-- **下一章驾驶舱**：首屏显示下一待写章、状态、草稿字数、P4 评分、阻断数、目标字数、门槛、自动修订轮数与剩余预算；空白章直接生成，已有草稿优先“继续写”，避免误覆盖。
-- **需要处理队列 + 章节推进表**：G-B/G-C、失败任务、未清门控章与逾期伏笔集中处理；全书章节的状态、字数、评分、阻断与主操作一表可见，下一章高亮。
-- **稿件台操作栏**：主操作（生成 / 提交门控 / 保存 / 中止）与版本、快照、diff、专注分区；生成按钮常驻参数提示；空正文禁用 P4–P8，避免空章白跑付费模型。
-- **生成结果闭环**：归档后显示“继续第 N+1 章 / 回指挥台”；未归档显示阻断码与“定位批注”；归档完成横幅不再让作者自己找下一章。
-- **缺陷修复**：生成进度事件带 `projectId + chapterNo`，多项目并行不再串进度；底部“下一步”归档后指向下一章而非质量台，P0/P1 文案不再假装提交；单章流水线跟随后台归档；文风雷达/修订罗盘默认打开下一待写章而不是最后已归档章。
-- **真实模型回归**：OpenCode Go `deepseek-v4.1-flash` Provider 矩阵 **27/27**；15 场景 QA **15/15 流水线正确，7 归档 / 8 干净门控阻断**；真实 Electron opt-in 单章 **982 字 / 110 分归档**。
-- **测试基线**：Vitest **901 个 / 99 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **88 个**；Electron **6 通过 + 3 真实模型 opt-in 跳过**。
+- **阶段编排**：快速切章竞态、操作提示被后台刷新清空、G-C 待确认时动作未禁用、失败事件长期占用运行条/下一章、过期 running 事件仍显示“正在生成”。
+- **稿件台**：跨章/跨项目旧评审、修订、P6/P7/P8、版本恢复与快照响应不再写回新章；切章自动关闭旧弹窗；生成结果与错误在继续编辑后正确收起/保留；继续下一章按报告章号计算；纯文本编辑器不再把有效锚点误报为失效。
+- **指挥台/蓝图**：蓝图完成前不再提前显示 G-B；蓝图进度带 `projectId`；蓝图生成/接受/保存与 G-C 抽查都做项目上下文隔离；目标章卡竞态不再串章。
+- **插件视图**：文风雷达/修订罗盘默认章统一优先 `archived + 1`，章卡表缺少下一章时不再回退第 1 章。
+- **真实模型**：OpenCode Go Provider 矩阵 **27/27**；15 场景 QA **15/15 流水线正确，8 归档 / 7 干净门控阻断**；开书 184 秒 / `missingFacts=0`；风格贴合稿 108.5 分 / 0 R-S / aligned；真实 Electron 指挥台闭环通过。
+- **测试基线**：Vitest **907 个 / 101 文件**；覆盖率语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -484,7 +486,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.54** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.55** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

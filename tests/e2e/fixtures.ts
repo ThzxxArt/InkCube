@@ -1677,8 +1677,16 @@ export const test = base.extend({
             archivedChapters: 3,
             createdAt: now,
           }),
-          pass: async () => {
+          pass: async (projectId: string) => {
             checkpointPending = false
+            const emit = (window as unknown as { __emitDataChanged?: (event: unknown) => void })
+              .__emitDataChanged
+            emit?.({
+              channel: 'ink:checkpoint:pass',
+              scopes: ['checkpoint', 'project'],
+              projectId,
+              at: now,
+            })
             return {
               enabled: true,
               every: 10,

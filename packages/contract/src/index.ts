@@ -1089,6 +1089,13 @@ export interface BlueprintGateStatus {
   acceptedAt?: string
 }
 
+/** 蓝图生成进度；必须带 projectId，避免多项目并行时串台。 */
+export interface BlueprintProgressEvent {
+  projectId: string
+  message: string
+  at: string
+}
+
 export interface MarketPlugin {
   id: string
   name: string
@@ -2187,7 +2194,8 @@ export interface InkBridge {
   }
   blueprint: {
     generate(projectId: string, request: BlueprintRequest): Promise<BlueprintReport>
-    onProgress(listener: (message: string) => void): () => void
+    /** 进度事件带 projectId；页面必须过滤后再写入。 */
+    onProgress(listener: (event: BlueprintProgressEvent) => void): () => void
     gate(projectId: string): Promise<BlueprintGateStatus>
     confirm(projectId: string): Promise<BlueprintGateStatus>
     detail(projectId: string): Promise<BlueprintDocument | null>

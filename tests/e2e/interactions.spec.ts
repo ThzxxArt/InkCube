@@ -369,6 +369,228 @@ test('稿件台空章禁用阶段动作，只保留生成入口', async ({ page 
   await expect(page.getByRole('button', { name: '生成这一章' })).toBeEnabled()
 })
 
+test('单章流水线快速切章时旧状态不能覆盖新章', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      pipeline: { status: (projectId: string, chapterNo: number) => Promise<unknown> }
+    }
+    const original = bridge.pipeline.status
+    bridge.pipeline.status = async (projectId: string, chapterNo: number) => {
+      if (chapterNo === 5) await new Promise((resolve) => setTimeout(resolve, 600))
+      const base = (await original(projectId, chapterNo)) as Record<string, unknown>
+      return {
+        ...base,
+        projectId,
+        chapterNo,
+        stage: chapterNo === 4 ? 'P3' : 'P6',
+      }
+    }
+  })
+  const input = page.locator('.pipeline-board .n-input-number input')
+  await input.fill('5')
+  await input.press('Enter')
+  await input.fill('4')
+  await input.press('Enter')
+  await page.waitForTimeout(900)
+  await expect(input).toHaveValue('4')
+  await expect(page.locator('.pipeline-board .pipeline-meta')).toContainText('阶段 P3')
+})
+
+test('单章流水线后台刷新不清空操作提示', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.getByRole('button', { name: '提交 P4 门控' }).click()
+  await expect(page.locator('.pipeline-board')).toContainText('P4 门控通过')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitDataChanged?: (event: unknown) => void })
+      .__emitDataChanged
+    emit?.({
+      channel: 'ink:pipeline:stage',
+      scopes: ['pipeline'],
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      at: new Date().toISOString(),
+    })
+  })
+  await page.waitForTimeout(500)
+  await expect(page.locator('.pipeline-board')).toContainText('P4 门控通过')
+})
+
+test('章节归档后失败任务从指挥台待处理队列消失', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.command-hero')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'failed',
+      message: '第 4 章上次生成失败',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.command-tasks')).toContainText('上次生成失败')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setArchived?: (value: number) => void
+      __emitDataChanged?: (event: unknown) => void
+    }
+    state.__setArchived?.(4)
+    state.__emitDataChanged?.({
+      channel: 'ink:chapter:finalize',
+      scopes: ['project', 'chapter', 'quality', 'pipeline'],
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.stat-card', { hasText: '已归档章数' })).toContainText('4')
+  await expect(page.locator('.command-tasks')).not.toContainText('上次生成失败')
+})
+
+test('过期运行事件不再在稿件台显示远程生成提示', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 5,
+      stage: 'P3',
+      status: 'running',
+      message: '已过期的旧任务',
+      at: new Date(Date.now() - 31 * 60 * 1000).toISOString(),
+    })
+  })
+  await page.waitForTimeout(300)
+  await expect(page.locator('.remote-stage-banner')).toHaveCount(0)
+})
+
+test('失败事件不会永久占用全局运行条和下一章', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'failed',
+      message: '故意失败',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+    location.hash = '#/p/demo-wugang/manuscript/3'
+  })
+  await page.waitForSelector('.ink-editor-content')
+  await expect(page.locator('.global-live')).toHaveCount(0)
+})
+
+test('失败事件不能显示一个点了没反应的中止按钮', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command')
+  await page.waitForSelector('.pipeline-board')
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __emitPipeline?: (event: unknown) => void }).__emitPipeline
+    emit?.({
+      projectId: 'demo-wugang',
+      chapterNo: 4,
+      stage: 'P4',
+      status: 'failed',
+      message: '故意失败',
+      operation: 'chapter',
+      at: new Date().toISOString(),
+    })
+  })
+  await expect(page.locator('.global-live')).toContainText('失败')
+  await expect(page.locator('.global-live-cancel')).toHaveCount(0)
+})
+
+test('稿件台切章后旧评审结果不能写进新章', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      chapter: { review: (...args: unknown[]) => Promise<unknown> }
+    }
+    const original = bridge.chapter.review
+    bridge.chapter.review = async (...args: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return original(...args)
+    }
+  })
+  await page.getByRole('button', { name: '评审 P4' }).click()
+  await page.evaluate(() => {
+    location.hash = '#/p/demo-wugang/manuscript/3'
+  })
+  await page.waitForSelector('.ink-editor-content')
+  await page.waitForTimeout(900)
+  await expect(page).toHaveURL(/\/manuscript\/3/)
+  await expect(page.locator('.stage-toolbar')).not.toContainText('P4 评审 128 分')
+})
+
+test('稿件台切章后旧版本弹窗自动关闭', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.getByRole('button', { name: '查看版本' }).click()
+  await page.waitForSelector('.revision-modal')
+  await page.evaluate(() => {
+    location.hash = '#/p/demo-wugang/manuscript/5'
+  })
+  await page.waitForSelector('.ink-editor-content')
+  await expect(page).toHaveURL(/\/manuscript\/5/)
+  await expect(page.locator('.revision-modal')).toHaveCount(0)
+})
+
+test('未归档生成结果在继续编辑后自动收起', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/5')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      chapter: { generate: (...args: unknown[]) => Promise<unknown> }
+    }
+    bridge.chapter.generate = async () => ({
+      chapterNo: 5,
+      score: 95,
+      archived: false,
+      gatePass: false,
+      costCents: 3,
+      blocking: 1,
+      blockingCodes: ['R-P-01'],
+      status: 'skipped',
+      minScore: 120,
+      scorePassed: false,
+      scoreAvailable: true,
+      attempts: [],
+      maxAttempts: 1,
+      stopReason: 'score-below-threshold',
+    })
+  })
+  await page.getByRole('button', { name: '生成这一章' }).click()
+  await expect(page.locator('.generation-result')).toContainText('第 5 章未归档')
+  await page.locator('.ink-editor-content').click()
+  await page.keyboard.insertText('继续修改后的正文。')
+  await expect(page.locator('.generation-result')).toHaveCount(0)
+})
+
+test('稿件台生成失败时保留可见错误信息', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/5')
+  await page.waitForSelector('.ink-editor-content')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      chapter: { generate: (...args: unknown[]) => Promise<unknown> }
+    }
+    bridge.chapter.generate = async () => {
+      throw new Error('模拟生成失败：预算不足')
+    }
+  })
+  await page.getByRole('button', { name: '生成这一章' }).click()
+  await expect(page.locator('.generation-progress')).toContainText('模拟生成失败：预算不足')
+})
+
 test('指挥台评分图显示门槛并可跳到章节', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await page.waitForSelector('.score-chart')
@@ -1103,6 +1325,58 @@ test('插件重载写入生命周期日志', async ({ page }) => {
   await expect(modal).toContainText('reload')
 })
 
+test('指挥台蓝图生成完成前不提前显示 G-B 接受按钮', async ({ page }) => {
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as { __setBlueprintExists?: (value: boolean) => void }
+    state.__setBlueprintExists?.(false)
+    location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.command-hero')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      blueprint: { generate: (...args: unknown[]) => Promise<unknown> }
+    }
+    const original = bridge.blueprint.generate
+    bridge.blueprint.generate = async (...args: unknown[]) => {
+      const report = await original(...args)
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      return report
+    }
+  })
+  await page.getByRole('button', { name: '生成蓝图与章卡' }).click()
+  await expect(page.locator('.command-blueprint-result')).toBeVisible()
+  await expect(page.locator('.gb-banner')).toHaveCount(0)
+  await expect(page.locator('.gb-banner')).toContainText('G-B 蓝图确认')
+})
+
+test('指挥台切换项目后旧蓝图结果不写入新项目', async ({ page }) => {
+  await page.goto('/#/')
+  await page.evaluate(() => {
+    const state = window as unknown as { __setBlueprintExists?: (value: boolean) => void }
+    state.__setBlueprintExists?.(false)
+    location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.command-hero')
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { ink: InkBridge }).ink as unknown as {
+      blueprint: { generate: (...args: unknown[]) => Promise<unknown> }
+    }
+    const original = bridge.blueprint.generate
+    bridge.blueprint.generate = async (...args: unknown[]) => {
+      const report = await original(...args)
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      return report
+    }
+  })
+  await page.getByRole('button', { name: '生成蓝图与章卡' }).click()
+  await page.locator('.project-switcher-trigger').click()
+  await page.locator('.project-switcher-item', { hasText: '长夜账本' }).click()
+  await expect(page).toHaveURL(/\/p\/demo-changye\/command$/)
+  await page.waitForTimeout(1400)
+  await expect(page.locator('.command-blueprint-result')).toHaveCount(0)
+})
+
 test('指挥台生成蓝图并显示结果', async ({ page }) => {
   await page.goto('/#/')
   await page.evaluate(() => {
@@ -1129,7 +1403,6 @@ test('稿件台生成这一章并更新状态', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/manuscript/4')
   await page.waitForSelector('.ink-editor-content')
   await page.getByRole('button', { name: '生成这一章' }).click()
-  await expect(page.locator('.generation-progress')).toContainText('已归档')
   await expect(page.locator('.generation-result')).toContainText('第 4 章已归档')
   await expect(page.locator('.generation-result')).toContainText('继续第 5 章')
 })

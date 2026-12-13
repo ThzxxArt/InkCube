@@ -654,3 +654,30 @@ CLI `init` + `generate`，`stream/on/low`，900–1400 字、门槛 90、严格�
 - 开书 `stream/on/low`、900–1200 字、3 张章卡、3 卷：73 秒完成，25 个实体，`missingFacts=0`，账面 2 分钱。
 - P4 风格评审 `stream/on/high`：跑偏稿 29.5 分 / 4 条 R-S / `deviates`；严格 32.5 分 / 3 条 PG-14 blocking；贴合稿 111.5 分 / 0 条 R-S / `aligned`，中文 summary 非空。
 - 真实 Electron opt-in（OpenCode provider / chat / stream / thinking on / low）：700–1000 字单章 982 字 / 110 分归档，P0–P9 全部 passed，4.9 分钟 / 14 分钱。
+
+## 24. v0.1.55 v0.1.54 全面回归与真实 QA（2026-12-13）
+
+使用 OpenCode Go（`https://opencode.ai/inference/go/openai/v1`）与 `deepseek-v4.1-flash`（1,000,000 上下文 / 128,000 最大输出）。
+
+- Provider 矩阵：OpenAI Chat / OpenAI Responses / Anthropic Messages × 流式/非流式 × 思考 off/low/high/max + 128K 输出探测，**27/27 通过**。
+- 15 场景 QA 矩阵：
+  - 300–500 非流式/off：528 字 / 0 分，GATED R-W-14；
+  - 600–800 非流式/off：836 字 / 121.5 分，归档；
+  - 600–800 流式/on/low：800 字 / 0 分，GATED R-X-03；
+  - 900–1200 流式/on/low：1221 字 / 124 分，归档；
+  - 900–1200 非流式/on/high：1206 字 / 120.5 分，归档；
+  - 1500–1800 非流式/off：1860 字 / 122.5 分，归档；
+  - 1500–1800 流式/on/high：1729 字 / 109.5 分，GATED 分数门槛 + R-S-04 / R-S-08；
+  - 2200–3200 流式/on/low：2803 字 / 123 分，归档；
+  - 2200–3200 流式/on/max：2898 字 / 118 分，归档；
+  - 3500–4000 流式/on/low：3954 字 / 0 分，GATED R-W-14；
+  - 3500–4000 非流式/on/high：3901 字 / 121.5 分，归档；
+  - 4800–5200 非流式/off：4713 字 / 0 分，GATED R-W-14；
+  - 4800–5200 流式/on/high：4794 字 / 130.5 分，归档；
+  - 8000–9000 非流式/off：8274 字 / 0 分，GATED R-W-14；
+  - 900–1200 两章连续 流式/on/low：第 1 章 1230 字 / 122.5 分，GATED R-S-04 / R-S-01 / R-S-08，第 1 章阻断后停止。
+- 15/15 流水线正确，**8 归档 / 7 干净门控阻断**，无静默失败；脚本账面成本 664 分（约 ¥6.64）。
+- 开书 `stream/on/low`、900–1200 字、3 张章卡、3 卷：184 秒完成，29 个实体，`missingFacts=0`，账面 3 分钱。
+- P4 风格评审 `stream/on/high`：跑偏稿 27.5 分 / 3 条 R-S / `deviates`；严格 29.5 分 / 4 条 R-S-01–04 blocking；贴合稿 108.5 分 / 0 条 R-S / `aligned`，中文 summary 非空。
+- 真实 Electron opt-in（OpenCode provider / chat / stream / thinking on / low）：指挥台创建项目 → 生成蓝图 → 接受 G-B → 生成第一章闭环通过，9.8 分钟。
+- 本轮以回归为主：快速切章、跨项目切换、失败事件、过期事件、蓝图完成时机与稿件台异步结果隔离均有新增 Chromium E2E 或 Vitest 覆盖。

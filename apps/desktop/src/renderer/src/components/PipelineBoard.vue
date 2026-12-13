@@ -40,6 +40,7 @@ const showSample = ref(false)
 const sample = ref<CheckpointSample | null>(null)
 const sampleLoading = ref(false)
 const checkpointNote = ref('')
+let loadToken = 0
 
 const stage = computed<Stage>(() => (status.value?.stage ?? 'idle') as Stage)
 const liveProgress = computed(() =>
@@ -59,11 +60,9 @@ const remoteLive = computed(() =>
     : null,
 )
 const actionsDisabled = computed(
-  () =>
-    Boolean(busy.value) ||
-    (props.showCheckpoint !== false && Boolean(checkpoint.value?.pending)) ||
-    operationBusy.value,
+  () => Boolean(busy.value) || Boolean(checkpoint.value?.pending) || operationBusy.value,
 )
+const metaLabel = computed(() => `第 ${chapterNo.value} 章 · ${status.value?.stage ?? 'idle'}`)
 const liveStatuses = computed(() => expandStageStatuses(liveProgress.value))
 const liveStatusLabel = computed(() => {
   const status = liveProgress.value?.status
@@ -98,12 +97,31 @@ function initialChapter(): number {
 
 async function load(): Promise<void> {
   if (!window.ink || !props.projectId) return
+  const token = ++loadToken
+  const targetProject = props.projectId
+  const targetChapter = chapterNo.value
   try {
-    status.value = await window.ink.pipeline.status(props.projectId, chapterNo.value)
-    checkpoint.value = await window.ink.checkpoint.status(props.projectId)
-    note.value = `第 ${chapterNo.value} 章 · ${status.value.stage}`
+    const [statusResult, checkpointResult] = await Promise.allSettled([
+      window.ink.pipeline.status(targetProject, targetChapter),
+      window.ink.checkpoint.status(targetProject),
+    ])
+    // 快速切章/后台刷新时，晚到的旧章节响应不能覆盖当前章节。
+    if (
+      token !== loadToken ||
+      props.projectId !== targetProject ||
+      chapterNo.value !== targetChapter
+    ) {
+      return
+    }
+    if (statusResult.status === 'fulfilled') status.value = statusResult.value
+    if (checkpointResult.status === 'fulfilled') checkpoint.value = checkpointResult.value
+    if (statusResult.status === 'rejected' && checkpointResult.status === 'rejected') {
+      throw statusResult.reason
+    }
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === loadToken && props.projectId === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -304,15 +322,27 @@ function nextChapter(): void {
 watch(
   () => props.projectId,
   () => {
+    status.value = null
+    checkpoint.value = null
+    report.value = null
+    note.value = ''
+    reason.value = ''
+    showSample.value = false
+    sample.value = null
+    checkpointNote.value = ''
     chapterNo.value = initialChapter()
     void load()
   },
   { immediate: true },
 )
 watch(chapterNo, () => {
+  status.value = null
   report.value = null
   note.value = ''
   reason.value = ''
+  showSample.value = false
+  sample.value = null
+  checkpointNote.value = ''
   void load()
 })
 watch(
@@ -503,7 +533,7 @@ useDataRefresh(
       size="small"
       placeholder="跨阶段回退 / 已归档重开原因（必填，写入迁移记录）"
     />
-    <p v-if="note" class="panel-note">{{ note }}</p>
+    <p class="panel-note">{{ note || metaLabel }}</p>
     <p v-if="report" class="panel-note">
       {{ report.pass ? '门控全绿' : `阻断 ${report.blocking.length} 项` }} · 建议
       {{ report.advisory.length }} 项 · rulepack {{ report.rulepackVersion }}

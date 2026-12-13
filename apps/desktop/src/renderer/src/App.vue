@@ -69,7 +69,8 @@ const activePipelineChapter = computed<number | null>(() => {
     .filter(
       (event) =>
         event.projectId === projectId.value &&
-        (event.status === 'running' || event.status === 'failed'),
+        event.status === 'running' &&
+        sync.progressFor(event.projectId, event.chapterNo)?.status === 'running',
     )
     .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
   return active[0]?.chapterNo ?? runtimeOperation.value?.chapterNo ?? null
@@ -445,6 +446,17 @@ watch(
   },
 )
 
+// 项目切换时先清空上一本的壳层数据，避免加载期间侧栏/底部显示旧书阶段。
+watch(projectId, (next, previous) => {
+  if (next === previous) return
+  stage.value = 'idle'
+  cost.value = null
+  qualityAverage.value = null
+  foreshadows.value = []
+  involved.value = []
+  acknowledged.value = false
+})
+
 // 直接打开 /p/:projectId/... 时，以 URL 中的项目为准，避免页面显示书架默认项目。
 watch(
   [routeProjectId, () => projectStore.projects.length],
@@ -558,6 +570,7 @@ function onKeydown(event: KeyboardEvent): void {
             <i aria-hidden="true" />
             {{ liveStageLabel || runtimeLiveLabel }}
             <button
+              v-if="liveProgress?.status === 'running' || runtimeOperation"
               type="button"
               class="global-live-cancel"
               :disabled="cancelling"

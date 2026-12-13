@@ -15,6 +15,7 @@ import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSyncStore } from '@/stores/sync'
 import { friendlyError } from '@/utils/errors'
+import { isBlueprintProgressFor } from '@/utils/blueprint-progress'
 import { expandStageStatuses } from '@/utils/stage-progress'
 
 const message = useMessage()
@@ -291,8 +292,9 @@ async function finish(): Promise<void> {
     if (window.ink) {
       const llm = await window.ink.llm.status()
       if (llm.configured) {
-        unsubscribe = window.ink.blueprint.onProgress((text) => {
-          progress.value = text
+        unsubscribe = window.ink.blueprint.onProgress((event) => {
+          if (!isBlueprintProgressFor(event, id)) return
+          progress.value = event.message
         })
         const report = await window.ink.blueprint.generate(id, {
           chapterCount: Math.max(1, Math.round(chapterCards.value ?? 10)),
@@ -436,6 +438,7 @@ onMounted(() => {
     window.ink?.model?.onActivity((activity) => {
       if (!activity) return
       if (activity.scope !== 'blueprint') return
+      if (!createdProjectId.value || activity.projectId !== createdProjectId.value) return
       modelActivity.value = activity
     }) ?? null
 })
