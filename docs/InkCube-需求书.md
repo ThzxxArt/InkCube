@@ -164,7 +164,7 @@
 | FR-PIPE-07 | 人工 P5 修订**不设硬轮次上限**，轮数只用于显示/审计；自动修订轮次由 `autoReviseRounds`（0–5）控制，超限停止自动重试并保留草稿；自动修订**必须**复用首次生成的章卡，不得每轮重生成 P2；P5 **必须**记录修订前评分、blocker 码与锚点基线，并保留分数回归、新增 blocker 与“未触及原问题段落”检查；自动修订连续两轮阻断码相同且分数未提升时**必须**停止空转 | M | §8.4 |
 | FR-PIPE-08 | 已归档章**必须**只读；要修改必须先"重开"（回 P3）并走 **G-D**（原因必填，写 journal） | M | §7.3 设计书 |
 | FR-PIPE-09 | 任务书提交时**必须**校验 digest（`briefTemplate + rulepackVersion + stylePack + projectSeed`），不匹配返回 `INK_BRIEF_STALE` 并禁止提交 | M | §8.4 |
-| FR-PIPE-10 | 引擎**必须**提供 headless 模式（无 UI）跑完整 P0–P9，供 CI、批量脚本与真实模型回归使用；CLI `inkcube init` 负责建项目与 G-A，`inkcube generate` 复用 `NightChapterPipeline`，支持单章/多章、流式/非流式、思考开关与推理强度；桌面指挥台**应当**能直接续写下一章，并在归档后把下一章推进到驾驶舱；蓝图流水线完成 P2 章卡前**不得**显示 G-B 接受按钮 | M | §16、架构书 §6.7、设计书 §7.2 |
+| FR-PIPE-10 | 引擎**必须**提供 headless 模式（无 UI）跑完整 P0–P9，供 CI、批量脚本与真实模型回归使用；CLI `inkcube init` 负责建项目与 G-A，`inkcube generate` 复用 `NightChapterPipeline`，支持单章/多章、流式/非流式、思考开关与推理强度；桌面指挥台**应当**能直接续写下一章，并在归档后把下一章推进到驾驶舱；蓝图流水线完成 P2 章卡前**不得**显示 G-B 接受按钮；被 `max_tokens` 截断且结尾是半句的正文**不得**落盘或进入 P4，长章超过 80 段时**必须**先做不删字的确定性段落归并 | M | §16、架构书 §6.7、设计书 §7.2 |
 
 **AC-PIPE-01**：Given 一章处于 P4 且 PG-07 得分 108，When 引擎尝试归档，Then 拒绝并返回 `INK_GATE_BLOCKED`，`chapter.status` 保持 P4。
 **AC-PIPE-02**：Given 归档事务已到第 5 步（rename 后 DB 未 commit）时进程被 `SIGKILL`，When 重启，Then journal 识别为 `partial`，文件与 DB 恢复到事务前状态，`chapter.status` 不为 `done`，且 UI 显示 `needsHumanReview` 横幅。

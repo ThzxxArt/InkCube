@@ -396,7 +396,9 @@ interface LlmChunk { type: 'text' | 'reasoning' | 'tool_call' | 'usage' | 'done'
 
 **Transport 语义（0.1.50）**：`stream` 是显式契约。`stream:false` 时即使调用方提供 `onDelta`（界面进度）也必须走非流式；Provider 在响应完成后回放一次聚合 reasoning/text 增量。只有 `stream:true`，或 `stream` 缺省且提供 `onDelta` 的旧调用，才使用 SSE。该修复避免“设置非流式、实际偷偷流式”导致轨迹、成本与真实请求不一致。
 
-**缓存与结构化输出（0.1.56）**：OpenAI 兼容请求携带 `prompt_cache_key`（`inkcube:<projectId>:<agentId>`），Anthropic 对稳定 system 块显式标记 `cache_control: ephemeral`；DeepSeek 使用其自动上下文缓存，不发送 OpenAI 专用字段。结构化阶段（蓝图、章卡、评审、语义、账本、摘要）携带 `response_format: {type:'json_object'}`（Responses API 为 `text.format`），正文生成与修订不启用。结构化修复调用显式关闭思考，只补字段/改类型，不再为修 JSON 跑长推理。
+**缓存与结构化输出（0.1.56）**：OpenAI 兼容请求携带 `prompt_cache_key`（`inkcube:<projectId>:<role>`），Anthropic 对稳定 system 块显式标记 `cache_control: ephemeral`；DeepSeek 使用其自动上下文缓存，不发送 OpenAI 专用字段。结构化阶段（蓝图、章卡、评审、语义、账本、摘要）携带 `response_format: {type:'json_object'}`（Responses API 为 `text.format`），正文生成与修订不启用。结构化修复调用显式关闭思考，只补字段/改类型，不再为修 JSON 跑长推理。
+
+**长章与截断稳定性（0.1.57）**：Provider 的 `finishReason=length/max_tokens/max_output_tokens` 会随模型响应回传引擎；正文结尾是半句时先补完整，补不完整明确失败且不落盘。草稿/修订可见预算按中文 token（约 1.4 字/token + 5% 余量）折算；截断补完整轮允许临时超预算，超写压缩轮允许低于目标预算，普通章字数修复最多 4 轮。`normalizeDraft` 在落盘前做确定性段落归并：只合并相邻、合并后 ≤260 字的短段，标题与 `……` 不参与，160 段长章可无损归并到 80 段。
 
 ### 6.2 `ctx.tools` — 工具注册表
 
@@ -605,6 +607,7 @@ loop:
 | 429 / 5xx | HTTP | 默认重试 2 次（800ms 起指数退避，上限 15s；尊重 `Retry-After`），仍失败则 `INK_LLM_UNAVAILABLE` |
 | 输出非 JSON / schema 不符 | schema 校验 | 携带校验错误与上一次输出做 **1 次定向修复**（只补字段/类型，不伪造证据）；再失败进 P5 人工修订或返回 `INK_SCHEMA_PARSE_FAILED` |
 | 非流式长推理 | 正文空闲 | 非流式按请求总超时（默认 45 分钟，可用设置/CLI 调整）；只有 SSE 使用 2 分钟正文空闲超时，避免 `effort=max` 在响应头返回后被误杀 |
+| 正文被 max_tokens 截断 | finishReason | 结尾半句先补完整；连续截断抛 `INK_LLM_OUTPUT_TRUNCATED`，不保存半章，不进入 P4 |
 | 工具参数非法 | input schema | 回灌错误给模型（不计入重试上限，但计入 maxSteps） |
 | 门控阻塞 | gate report | 不重试生成，转 P5 定向修订（只修 blocker 涉及段落） |
 | 预算超限 | cost guard | 立刻中止，状态保持一致性，返回可续跑断点 |

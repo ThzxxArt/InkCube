@@ -13,10 +13,11 @@ import {
 } from '@inkcube/domain'
 import { measureStyleMetrics } from '@inkcube/rules'
 import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
-import { sanitizeGeneratedMarkdown } from './markdown.js'
+import { looksTruncated, mergeExcessParagraphs, sanitizeGeneratedMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
-import { repairThinking, type ModelBudgetHint } from './model-budget.js'
+import { draftTokensForChars, repairThinking, type ModelBudgetHint } from './model-budget.js'
 import type { ContextMetaV2 } from './context.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { scoreMachine } from './scoring.js'
@@ -43,6 +44,7 @@ export interface StageModelRequest {
 export interface StageModelResponse {
   text: string
   costCents: number
+  finishReason?: string | null
 }
 
 export interface StageModel {
@@ -211,7 +213,7 @@ export class ChapterStageService {
             }))
         : []
     const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
-    const maxTokens = Math.min(16_000, Math.max(160, Math.ceil(target.max * 0.9)))
+    const maxTokens = Math.min(16_000, draftTokensForChars(target.max))
     const machine =
       review.machine && typeof review.machine === 'object'
         ? (review.machine as Record<string, unknown>)
@@ -239,6 +241,13 @@ export class ChapterStageService {
       contextMeta: request.contextMeta,
       budget: { wordTargetMax: target.max },
     })
+    if (isLengthFinish(response.finishReason) && looksTruncated(response.text)) {
+      throw new InkError(
+        'INK_LLM_OUTPUT_TRUNCATED',
+        '修订稿被输出上限截断，未保存半章；请提高模型最大输出或降低思考长度后重试',
+        { finishReason: response.finishReason },
+      )
+    }
     const text = normalizeRevision(response.text, chapterNo, chapter.title)
     return { text, costCents: response.costCents, issues: issues.length }
   }
@@ -740,7 +749,7 @@ function normalizeRevision(raw: string, chapterNo: number, title: string): strin
   if (!value.startsWith('# ')) {
     value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
   }
-  return `${value}\n`
+  return mergeExcessParagraphs(`${value}\n`)
 }
 
 function parseWorldPlan(text: string): {

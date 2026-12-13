@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { InkError, type LlmThinkingSettings } from '@inkcube/contract'
-import { isRetryableEmptyOutput, planEmptyOutputRetry } from '@inkcube/engine'
+import { isLengthFinish, isRetryableEmptyOutput, planEmptyOutputRetry } from '@inkcube/engine'
 
 const thinking: LlmThinkingSettings = {
   mode: 'auto',
@@ -69,6 +69,15 @@ describe('空输出恢复策略', () => {
     expect(planEmptyOutputRetry({ ...base, aborted: true })).toBeNull()
     expect(planEmptyOutputRetry({ ...base, attempt: 3 })).toBeNull()
     expect(planEmptyOutputRetry({ ...base, error: new InkError('INK_LLM_AUTH_FAILED') })).toBeNull()
+  })
+
+  it('识别各接口族的截断 finishReason', () => {
+    for (const reason of ['length', 'max_tokens', 'max_output_tokens']) {
+      expect(isLengthFinish(reason), reason).toBe(true)
+    }
+    for (const reason of ['stop', 'end_turn', 'completed', null, undefined]) {
+      expect(isLengthFinish(reason), String(reason)).toBe(false)
+    }
   })
 
   it('输出预算不会超过模型上限', () => {

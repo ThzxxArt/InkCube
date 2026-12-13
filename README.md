@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-917%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-933%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.56-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.57-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.56**：提示词与推理成本专项。system 前缀与章节解耦，同书跨章缓存命中率实测 **72.5%**（稳定前缀单次最高 **99.2%**）；角色规则压缩、修复调用关闭思考、JSON 输出约束、high/max 反过度思考纪律；取消“每章至少两个场景”的强制要求，只在真实转场时使用 `……`。真实 max 场景从 v0.1.55 的 **1509 秒 / 105 分** 降到 **428 秒 / 33 分**，正文 reasoning token 下降约 64%，评审 reasoning token 下降约 87%，并归档 **128 分**。
+> **正式发行版 · v0.1.57**：对 v0.1.56 的提示词缓存、推理预算、JSON 模式与场景转场做全面回归。修复蓝图/章卡/世界切片任务句拼入不存在的章卡标题、长章 160 段被 PG-03 反复阻断、正文被 `max_tokens` 截断却当完整稿落盘，以及中文 token 预算把 800 字目标放大到 1000+ 字。新增确定性段落无损归并、finishReason 截断检测、截断补完整/超写压缩预算；真实模型 15 场景 **15/15 流水线正确，11 归档 / 4 干净门控阻断**。
 
 ---
 
@@ -415,7 +415,7 @@ inkcube/
 | 类别 | 当前基线 |
 | --- | --- |
 | Vitest | **907 个测试 / 101 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.22%** / 分支 **88.91%** / 函数 **97.39%** / 行 **96.51%** |
+| 覆盖率 | 语句 **95.15%** / 分支 **88.85%** / 函数 **97.41%** / 行 **96.43%** |
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -445,14 +445,13 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.56 提示词与推理成本专项（2026-12-13）：**
+**v0.1.57 v0.1.56 全面回归（2026-12-14）：**
 
-- **稳定前缀缓存**：system prompt 去掉章号、章卡标题与字数目标；执笔规则与 15 维评分压缩为“要求行”，评审保留完整机检口径；书级蓝图块排在本章 task 之前。新增 `prompt_cache_key`（OpenAI 兼容）与 Anthropic system `cache_control`；`pnpm check:cache` 真实探针验证同书跨章 system 逐字一致。
-- **反过度思考**：所有角色注入推理纪律（最多 6 条核对点、禁止复述规则/预写正文/反复自评、达到可交付即停止）；high/max 不再等于把每个细节展开。结构化与字数/结构修复调用显式关闭思考。
-- **结构化输出**：蓝图、章卡、评审、语义、账本、摘要启用 JSON 输出约束（`response_format` / `text.format`），保留一次带校验错误的定向修复。
-- **场景转场**：取消 PG-03 / R-W-14 / R-P-02 的“每章至少 2 个场景”强制要求；只有真实转场才用单独一行 `……`，单场景章节不再被阻断或扣分。规则包升至 **1.0.5**（67 码 / 28 blocking / 39 advisory）。
-- **真实模型**：15 场景 QA **15/15 流水线正确，11 归档 / 4 干净门控阻断**；max 场景 **428 秒 / 33 分 / 2214 字 / 128 分**（v0.1.55：1509 秒 / 105 分），正文 reasoning token **11,305**（v0.1.55：31,013，−64%），评审 reasoning token **6,160**（v0.1.55：47,213，−87%），连续性 reasoning token **468**（v0.1.55：6,059，−92%）；缓存探针总体命中 **72.5%**，稳定前缀单次最高 **99.2%**；真实 Electron 指挥台闭环 **5.8 分钟**。
-- **测试基线**：Vitest **917 个 / 102 文件**，覆盖率语句 **95.22%** / 分支 **88.92%** / 函数 **97.39%** / 行 **96.51%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
+- **任务句修正**：蓝图/章卡/世界切片不再拼“以 chapter_plan 的 title 为准”；有章卡写 `第 N 章《标题》`，没有则退化为 `第 N 章`。
+- **长章段落归并**：新增确定性无损归并，160 段 / 9358 字长章归并为 80 段且不丢字；标题与 `……` 不参与合并。
+- **截断检测**：`finishReason=length/max_tokens/max_output_tokens` 贯通到引擎；半句截断稿先补完整，连续截断明确失败且不保存半章；P5 手动修订同样拦截。
+- **中文 token 预算**：草稿/修订按中文 token 折算，截断补完整轮允许临时超预算，超写压缩轮允许下探；普通章字数修复从 3 轮提到 4 轮。
+- **测试基线**：Vitest **933 个 / 103 文件**，覆盖率语句 **95.15%** / 分支 **88.85%** / 函数 **97.41%** / 行 **96.43%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -488,7 +487,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.56** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.57** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

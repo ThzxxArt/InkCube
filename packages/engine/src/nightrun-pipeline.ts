@@ -25,14 +25,25 @@ import {
 } from '@inkcube/domain'
 import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
-import { isSceneSeparator, sanitizeGeneratedMarkdown } from './markdown.js'
+import {
+  isSceneSeparator,
+  looksTruncated,
+  mergeExcessParagraphs,
+  sanitizeGeneratedMarkdown,
+} from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
 import { measureStyleMetrics } from '@inkcube/rules'
 import { scoreMachine } from './scoring.js'
 import type { NightRunChapterResult } from './nightrun.js'
-import { repairThinking, type ModelBudgetHint } from './model-budget.js'
+import {
+  draftTokensForChars,
+  repairThinking,
+  rewriteThinking,
+  type ModelBudgetHint,
+} from './model-budget.js'
 import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
 
 export type NightModelPurpose =
@@ -67,6 +78,8 @@ export interface NightModelResponse {
   costCents: number
   tokensIn?: number
   tokensOut?: number
+  /** 提供商 finishReason；length/max_tokens 表示输出被截断。 */
+  finishReason?: string | null
 }
 
 export interface NightModel {
@@ -96,6 +109,8 @@ export interface NightChapterInput {
   }) => void
   /** 协作式中止：当前阶段完成后在安全边界停下，避免截断产物。 */
   shouldStop?: () => boolean
+  /** 用户当前思考设置；修复调用据此决定是否允许临时开启 low。 */
+  thinking?: LlmThinkingSettings
 }
 
 export interface NightChapterOutcome extends NightRunChapterResult {
@@ -375,12 +390,11 @@ export class NightChapterPipeline {
     // 修订必须看到当前章正文；只看评审 issues 会让模型在没有原稿的情况下重写。
     const currentDraftText =
       input.attempt > 1 ? this.workspace.readChapter(root, chapterNo).text : undefined
-    // 输出预算必须跟目标字数走；给短章 8K token 会诱导模型超写甚至退化。
-    // 短章还需额外收紧：1000 字目标给 1600 token，模型很容易写到 1600+ 字，
-    // 之后的“压缩”修复反而没有可压缩空间。正文上限按目标字数的 0.9 倍 token 估算。
+    // 输出预算按中文 token 折算；固定按 1 字 = 1 token 会把 800 字目标
+    // 放大到 1000+ 字，导致 P3 反复压缩。
     const draftMaxTokens = Math.min(
       input.maxOutputTokens ?? 16_000,
-      Math.max(160, Math.ceil(wordTarget.max * 0.9)),
+      draftTokensForChars(wordTarget.max),
     )
     const narrative = collectNarrativeContext(this.workspace, root, chapterNo)
     const draftRequest = buildRoleRequest(
@@ -457,37 +471,61 @@ export class NightChapterPipeline {
     })
     spentCents += draftResponse.costCents
     let draft = normalizeDraft(draftResponse.text, chapterNo, plan.title)
-    this.workspace.saveDraft(
-      root,
-      chapterNo,
-      draft,
-      'agent:drafter',
-      input.attempt > 1 ? 'revise' : 'draft',
-    )
     let draftWords = inspectWordCount(draft, wordTarget)
     let draftStructure = inspectDraftStructure(draft)
+    // 只有“finishReason=length 且结尾是半句”才视为不完整稿，需要先补完整。
+    // 完整但刚好顶到上限的稿子交给 P4 门控，不再强行重写。
+    let draftIncomplete = isLengthFinish(draftResponse.finishReason) && looksTruncated(draft)
+    // 不完整稿先不落盘：修复成功后再保存完整稿，避免错误提示说“未保存半章”，
+    // 磁盘上却留下半章。
+    let initialSaved = false
+    if (!draftIncomplete) {
+      this.workspace.saveDraft(
+        root,
+        chapterNo,
+        draft,
+        'agent:drafter',
+        input.attempt > 1 ? 'revise' : 'draft',
+      )
+      initialSaved = true
+    }
     const originalDraft = draft
     // 真实模型会无视字数提示，也会把 3000 字拆成 100 个短段。P3 同时修复
     // 字数和结构（段落数/长段/转场）；否则 PG-03 会在 P4 前反复挡住同一篇稿子。
-    if (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0) {
+    if (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0 || draftIncomplete) {
       const repairNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
       // 8000+ 字长章单次修复通常只能补 1–2k 字，固定 3 轮会在 6–7k 处停住。
       // 给长章更多轮次，仍以“每轮必须更接近门控”为收敛条件。
-      const repairRounds = wordTarget.max >= 5000 ? 5 : 3
+      // 普通章 4 轮：截断补完整 + 超写压缩经常需要两次不同预算；
+      // 长章 5 轮。仅在未达门控时进入，不会给已合格稿额外调用。
+      const repairRounds = wordTarget.max >= 5000 ? 5 : 4
       for (
         let repairRound = 1;
         repairRound <= repairRounds &&
-        (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0);
+        (draftWords.gateState !== 'ok' || draftStructure.issues.length > 0 || draftIncomplete);
         repairRound += 1
       ) {
         const currentWords = draftWords
         const currentStructure = draftStructure
         const overTarget = currentWords.chars > wordTarget.max
-        const repairBudget = overTarget
-          ? Math.max(160, Math.ceil(wordTarget.max * 0.85))
-          : Math.max(160, Math.ceil(wordTarget.max * 1.15))
+        // 截断稿的首要任务是补完整，不能用“压缩超写”的小预算，
+        // 否则每轮都会再次截断，永远无法收束。
+        // 压缩轮按“门控允许上限 ÷ 3.0 字/token”给硬上限；DeepSeek 实测
+        // 中文压缩稿可到约 3 字/token，用目标百分比会继续超写。
+        // 截断补完整轮允许 1.5 倍预算，先收束钩子，再在下一轮压缩。
+        const compressionTokens = Math.max(160, Math.ceil(currentWords.allowedMax / 3))
+        const repairBudget = draftIncomplete
+          ? draftTokensForChars(wordTarget.max * 1.5)
+          : overTarget
+            ? compressionTokens
+            : draftTokensForChars(wordTarget.max * 1.15)
         const repairMaxTokens = Math.min(input.maxOutputTokens ?? 16_000, repairBudget)
         const hints: string[] = []
+        if (draftIncomplete) {
+          hints.push(
+            '上一次输出被输出上限截断（finishReason=length），必须在本次输出完整收束：补完被截断的句子、章末钩子和最后一段，不得停在半句。',
+          )
+        }
         if (currentWords.gateState === 'over') {
           hints.push(
             `删除重复解释、无效描写与同义反复，压缩 ${currentWords.chars - wordTarget.max} 字以上。`,
@@ -557,25 +595,44 @@ export class NightChapterPipeline {
             modelRole: 'drafter',
             temperature: 0.3,
             maxTokens: repairMaxTokens,
-            budget: { wordTargetMax: wordTarget.max },
+            budget: {
+              wordTargetMax: wordTarget.max,
+              ...(draftIncomplete
+                ? { allowRequestedOverflow: true }
+                : overTarget
+                  ? { allowRequestedUnderflow: true }
+                  : {}),
+            },
             system: repairRequest.system,
             prompt: repairRequest.prompt,
             contextMeta: repairRequest.contextMeta,
-            // 字数/结构修复是机械改写：提示里已有明确的删补目标，
-            // 不需要再跑一轮长推理。关闭思考可显著缩短修复耗时。
-            thinking: repairThinking(),
+            // 字数/结构修复要重写整章；用户关闭思考时继续关闭，
+            // 其余情况用 low 保留删补规划能力，但不沿用 high/max。
+            thinking: input.thinking?.mode === 'off' ? repairThinking() : rewriteThinking(),
           })
           spentCents += repairResponse.costCents
           const repaired = normalizeDraft(repairResponse.text, chapterNo, plan.title)
           if (!repaired.trim() || repaired === draft) break
           const repairedWords = inspectWordCount(repaired, wordTarget)
           const repairedStructure = inspectDraftStructure(repaired)
+          const repairedIncomplete =
+            isLengthFinish(repairResponse.finishReason) && looksTruncated(repaired)
+          // 修复稿仍是半句时不能收；当前稿完整时更不能用残稿覆盖。
+          if (repairedIncomplete) {
+            if (!draftIncomplete) break
+            continue
+          }
           // 修复稿必须整体更接近可门控状态：先减少结构问题，再看字数距离。
           // 只修字数却把段落数改坏，或只合并段落却严重超写，都不能收。
-          if (repairIsBetter(repairedWords, repairedStructure, currentWords, currentStructure)) {
+          // 但“当前稿不完整、修复稿完整”时无条件收完整稿，避免半章进入 P4。
+          if (
+            draftIncomplete ||
+            repairIsBetter(repairedWords, repairedStructure, currentWords, currentStructure)
+          ) {
             draft = repaired
             draftWords = repairedWords
             draftStructure = repairedStructure
+            draftIncomplete = false
           }
         } catch (error) {
           // 修复调用失败不应丢掉已经落盘的原稿；继续走门控，让用户看到真实原因。
@@ -587,9 +644,20 @@ export class NightChapterPipeline {
           break
         }
       }
-      if (draft !== originalDraft) {
+      if (!draftIncomplete && (draft !== originalDraft || !initialSaved)) {
         this.workspace.saveDraft(root, chapterNo, draft, 'agent:drafter', 'revise')
       }
+    }
+    if (draftIncomplete) {
+      throw new InkError(
+        'INK_LLM_OUTPUT_TRUNCATED',
+        '模型正文连续被输出上限截断，未保存半章；请提高模型最大输出或降低思考长度后重试',
+        {
+          finishReason: 'length',
+          words: draftWords.chars,
+          repairRounds: wordTarget.max >= 5000 ? 5 : 4,
+        },
+      )
     }
     // 自动修订与人工 P5 分开计数，稿件台才能显示“自动几轮 / 人工几轮”。
     if (input.attempt > 1) this.workspace.incrementAutoRevisionRound(root, chapterNo)
@@ -1749,5 +1817,5 @@ function normalizeDraft(text: string, chapterNo: number, title: string): string 
   // 否则正文会以错误章号落盘，后续 P4/P6/P7 全部对错章。
   if (/^#\s+/u.test(lines[0] ?? '')) lines[0] = expectedHeading
   else lines.unshift(expectedHeading, '')
-  return `${lines.join('\n').replace(/\n{3,}/gu, '\n\n')}\n`
+  return mergeExcessParagraphs(`${lines.join('\n').replace(/\n{3,}/gu, '\n\n')}\n`)
 }

@@ -31,6 +31,7 @@ export interface BlueprintModelRequest {
 export interface BlueprintModelResponse {
   text: string
   costCents: number
+  finishReason?: string | null
 }
 
 export interface BlueprintModel {

@@ -235,6 +235,30 @@ describe('角色上下文装配', () => {
     expect(reviewerSecond.system).toBe(reviewerFirst.system)
   })
 
+  it('任务句不把不存在的章卡标题拼进蓝图/章卡/世界切片提示词', () => {
+    const showrunner = buildRoleRequest('showrunner', roleInput({ plan: null }), {
+      reservedOut: 4000,
+    })
+    expect(showrunner.prompt).toContain('全书 20 章')
+    expect(showrunner.prompt).not.toContain('以 chapter_plan 的 title 为准')
+
+    const outliner = buildRoleRequest('outliner', roleInput({ plan: null }), {
+      reservedOut: 4000,
+    })
+    expect(outliner.prompt).toContain('第 3 章生成章卡；目标')
+    expect(outliner.prompt).not.toContain('以 chapter_plan 的 title 为准')
+
+    const worldsmith = buildRoleRequest('worldsmith', roleInput({ plan: null }), {
+      reservedOut: 4000,
+    })
+    expect(worldsmith.prompt).toContain('第 3 章生成世界切片；目标')
+    expect(worldsmith.prompt).not.toContain('以 chapter_plan 的 title 为准')
+
+    const drafter = buildRoleRequest('drafter', roleInput(), { reservedOut: 4000 })
+    expect(drafter.prompt).toContain('第 3 章《雾里的第七码头》初稿')
+    expect(drafter.prompt).toContain('第一行标题必须是「# 第3章 雾里的第七码头」')
+  })
+
   it('评审官：拿到全量详细规则、当前章、前两章正文、账本与机检', () => {
     const request = buildRoleRequest('reviewer', roleInput(), { reservedOut: 5000 })
     expect(request.system).toContain('全部 67 条')

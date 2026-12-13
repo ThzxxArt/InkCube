@@ -24,6 +24,15 @@ export function isRetryableEmptyOutput(error: unknown): boolean {
 }
 
 /**
+ * finishReason 表示被输出上限截断。
+ * OpenAI Chat 用 length，Anthropic 用 max_tokens，Responses 可能用
+ * max_output_tokens；DeepSeek 兼容 length。
+ */
+export function isLengthFinish(reason: string | null | undefined): boolean {
+  return reason === 'length' || reason === 'max_tokens' || reason === 'max_output_tokens'
+}
+
+/**
  * 空内容恢复策略：
  * - 严格保持用户配置的 thinking（不默认关闭、不在重试中篡改）；
  * - 只提高 max_tokens，给“思考 + 正文”留足空间；

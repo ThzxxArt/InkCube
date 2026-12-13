@@ -316,6 +316,7 @@ export async function generateHeadless(
             maxOutputTokens: options.maxOutput,
             semanticCheck: true,
             syncLedger: true,
+            thinking: options.thinking,
             onProgress,
           },
           { ...settings, minScore },
@@ -479,6 +480,7 @@ function createHeadlessModel(
             costCents: cost.costCents,
             tokensIn: cost.tokensIn,
             tokensOut: cost.tokensOut,
+            ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
           }
         } catch (error) {
           lastError = error

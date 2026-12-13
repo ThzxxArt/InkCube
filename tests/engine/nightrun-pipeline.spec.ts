@@ -1085,12 +1085,14 @@ describe('night chapter pipeline', () => {
       const longPlan = { ...plan, wordTarget: { min: 300, max: 500 } }
       let repairMaxTokens = 0
       let repairThinkingMode: string | undefined
+      let repairThinkingEffort: string | undefined
       const base = fakeModel()
       const model: NightModel = {
         async complete(request) {
           if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
             repairMaxTokens = request.maxTokens
             repairThinkingMode = request.thinking?.mode
+            repairThinkingEffort = request.thinking?.effort
             return { text: `${DRAFT}\n\n补齐一段动作与对话。`, costCents: 1 }
           }
           return base.complete(request)
@@ -1103,7 +1105,45 @@ describe('night chapter pipeline', () => {
       )
       expect(repairMaxTokens).toBeGreaterThan(0)
       expect(repairMaxTokens).toBeLessThanOrEqual(600)
-      expect(repairThinkingMode).toBe('off')
+      expect(repairThinkingMode).toBe('on')
+      expect(repairThinkingEffort).toBe('low')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('用户关闭思考时，字数修复仍然关闭思考', async () => {
+    const { service, root, project } = setup()
+    try {
+      let repairMode: string | undefined
+      let calls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            calls += 1
+            repairMode = request.thinking?.mode
+            return { text: DRAFT, costCents: 1 }
+          }
+          return base.complete(request)
+        },
+      }
+      await new NightChapterPipeline(service)
+        .run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model,
+            plan: { ...plan, wordTarget: { min: 100, max: 120 } },
+            thinking: { mode: 'off', effort: 'none', budgetTokens: null, display: 'omitted' },
+            shouldStop: () => calls >= 1,
+          },
+          service.projectSettings(root),
+        )
+        .catch(() => undefined)
+      expect(repairMode).toBe('off')
     } finally {
       service.closeAll()
     }
@@ -1153,15 +1193,96 @@ describe('night chapter pipeline', () => {
     }
   })
 
-  it('段落数超过 80 时先做结构修复，再进入 P4', async () => {
+  it('finishReason=length 的半章不会直接进入 P4，会先修复为完整正文', async () => {
+    const { service, root, project } = setup()
+    try {
+      let repairCalls = 0
+      let draftCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            repairCalls += 1
+            return { text: DRAFT, costCents: 1, finishReason: 'stop' }
+          }
+          if (request.purpose === 'draft') {
+            draftCalls += 1
+            return { text: '# 第1章 雾\n\n雾里有人。他摸', costCents: 1, finishReason: 'length' }
+          }
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(draftCalls).toBe(1)
+      expect(repairCalls).toBe(1)
+      expect(outcome.archived).toBe(true)
+      expect(service.readChapter(root, 1).text).toContain('账本最后一页')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('结尾完整的 finishReason=length 正文不再触发补写', async () => {
+    const { service, root, project } = setup()
+    try {
+      let repairCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            repairCalls += 1
+          }
+          if (request.purpose === 'draft') {
+            return { text: DRAFT, costCents: 1, finishReason: 'length' }
+          }
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(repairCalls).toBe(0)
+      expect(outcome.archived).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('连续截断时明确失败，不把半章落盘归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft') {
+            return { text: '# 第1章 雾\n\n雾里有人。他摸', costCents: 1, finishReason: 'length' }
+          }
+          return fakeModel().complete(request)
+        },
+      }
+      await expect(
+        new NightChapterPipeline(service).run(
+          root,
+          { project, chapterNo: 1, attempt: 1, model },
+          service.projectSettings(root),
+        ),
+      ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
+      expect(service.readChapter(root, 1).text).not.toContain('他摸')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('段落数超过 80 时先做确定性归并，不再为纯段落数调用模型', async () => {
     const { service, root, project } = setup()
     try {
       const shortPlan = { ...plan, wordTarget: { min: 250, max: 400 } }
       const crowded = `# 第1章 雾\n\n${Array.from({ length: 100 }, () => '短段。').join('\n\n')}`
-      const repaired = `# 第1章 雾\n\n${Array.from(
-        { length: 20 },
-        (_, index) => `第${index + 1}段动作。目标${(index % 5) + 1}推进。`,
-      ).join('\n\n')}\n\n……\n\n章末钩子：账本最后。`
       let reviewCalls = 0
       let repairCalls = 0
       const base = fakeModel({ draft: crowded })
@@ -1170,28 +1291,20 @@ describe('night chapter pipeline', () => {
           if (request.purpose === 'review') reviewCalls += 1
           if (request.purpose === 'draft' && request.prompt.includes('段落数必须回到 12–80')) {
             repairCalls += 1
-            return { text: repaired, costCents: 1 }
           }
           return base.complete(request)
         },
       }
-      const progress: string[] = []
       await new NightChapterPipeline(service).run(
         root,
-        {
-          project,
-          chapterNo: 1,
-          attempt: 1,
-          model,
-          plan: shortPlan,
-          onProgress: (message) => progress.push(message),
-        },
+        { project, chapterNo: 1, attempt: 1, model, plan: shortPlan },
         service.projectSettings(root),
       )
-      expect(repairCalls).toBe(1)
+      expect(repairCalls).toBe(0)
       expect(reviewCalls).toBe(1)
-      expect(progress.some((message) => message.includes('字数/结构修复'))).toBe(true)
-      expect(countChars(service.readChapter(root, 1).text)).toBeLessThanOrEqual(400)
+      const text = service.readChapter(root, 1).text
+      expect(countChars(text)).toBeLessThanOrEqual(400)
+      expect(text.split(/\n\s*\n/u).filter(Boolean).length).toBeLessThanOrEqual(80)
     } finally {
       service.closeAll()
     }
@@ -1200,11 +1313,11 @@ describe('night chapter pipeline', () => {
   it('结构修复不能以把 3000 字压成 300 字为代价', async () => {
     const { service, root, project } = setup()
     try {
-      const longPlan = { ...plan, wordTarget: { min: 2600, max: 3400 } }
+      const longPlan = { ...plan, wordTarget: { min: 4000, max: 5000 } }
       const settings = {
         ...service.projectSettings(root),
-        wordsMin: 2600,
-        wordsMax: 3400,
+        wordsMin: 4000,
+        wordsMax: 5000,
       }
       const crowded = `# 第1章 雾\n\n${Array.from(
         { length: 100 },

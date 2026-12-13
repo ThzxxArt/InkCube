@@ -12,6 +12,68 @@ export function isSceneSeparator(paragraph: string): boolean {
 }
 
 /**
+ * 结尾是否明显像被截断的半句。
+ *
+ * `finishReason=length` 既可能是“半句被切”，也可能是“刚好顶到上限但句子
+ * 完整”。只有后者不应触发整章重写；否则会在预算边界反复修复仍失败。
+ * 这里只做保守判断：完整中文句子/对白/省略号结尾视为完整，其余交给
+ * 后续门控（章末钩子、节拍覆盖）判断。
+ */
+export function looksTruncated(text: string): boolean {
+  const value = text.trim()
+  if (!value) return true
+  return !/[。！？!?…”」』）)】\]]$/u.test(value)
+}
+
+/**
+ * 确定性段落归并。
+ *
+ * 真实模型写长章时经常输出 100–160 个一句话短段，PG-03 的 12–80 段门控
+ * 会反复阻断，而模型连续多轮“合并段落”仍可能不执行。这里只做不删字的
+ * 结构归并：优先合并总字数最短、且合并后不超过单段上限的相邻段落；
+ * 标题与场景转场不参与合并。
+ *
+ * 只处理段落过多；段落过少仍交给模型扩写，因为拆段需要语义判断。
+ */
+export function mergeExcessParagraphs(
+  text: string,
+  maxParagraphs = 80,
+  maxCharsPerParagraph = 260,
+): string {
+  const trailingNewline = /\n$/u.test(text)
+  const paragraphs = text
+    .split(/\n\s*\n/u)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+  if (paragraphs.length <= maxParagraphs) return text
+  const protectedParagraph = (paragraph: string): boolean =>
+    /^#\s+/u.test(paragraph) || isSceneSeparator(paragraph)
+  const visibleChars = (value: string): number => value.replace(/\s/gu, '').length
+  while (paragraphs.length > maxParagraphs) {
+    let bestIndex = -1
+    let bestChars = Number.POSITIVE_INFINITY
+    for (let index = 0; index < paragraphs.length - 1; index += 1) {
+      const left = paragraphs[index]!
+      const right = paragraphs[index + 1]!
+      if (protectedParagraph(left) || protectedParagraph(right)) continue
+      const chars = visibleChars(`${left}${right}`)
+      if (chars > maxCharsPerParagraph) continue
+      if (chars < bestChars) {
+        bestChars = chars
+        bestIndex = index
+      }
+    }
+    if (bestIndex < 0) break
+    const left = paragraphs[bestIndex]!
+    const right = paragraphs[bestIndex + 1]!
+    // 中文直接拼接；两侧都是拉丁字母/数字时补一个空格，避免粘词。
+    const separator = /[A-Za-z0-9]$/u.test(left) && /^[A-Za-z0-9]/u.test(right) ? ' ' : ''
+    paragraphs.splice(bestIndex, 2, `${left}${separator}${right}`)
+  }
+  return `${paragraphs.join('\n\n')}${trailingNewline ? '\n' : ''}`
+}
+
+/**
  * 清理模型正文的 Markdown/排版残留。
  *
  * 目标：章节正文不出现任何 Markdown 标签。分割线统一转成单独一行 `……`，

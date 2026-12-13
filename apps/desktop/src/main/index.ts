@@ -3031,6 +3031,7 @@ function createNightModel(
           costCents,
           tokensIn: input,
           tokensOut: output,
+          ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
         }
       } catch (error) {
         if (run) {
@@ -3129,7 +3130,11 @@ async function runBlueprint(
           ...(prompt.budget ? { budget: prompt.budget } : {}),
           ...(prompt.thinking ? { thinking: prompt.thinking } : {}),
         })
-        return { text: response.text, costCents: response.costCents }
+        return {
+          text: response.text,
+          costCents: response.costCents,
+          ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
+        }
       },
     }
     const report = await new BlueprintPipeline(workspace).generate(root, project, settings, model, {
@@ -3354,6 +3359,7 @@ async function generateChapter(
       // 每轮结束即刷新稿件台：P4 分数、阻断原因和章卡不必等整个自动修订结束。
       broadcastDataChanged('ink:chapter:attempt', [projectId, chapterNo], result)
     }
+    const llmThinking = loadLlmSettings(llmSettingsPath()).thinking
     let outcome = await pipeline.run(
       root,
       {
@@ -3364,6 +3370,7 @@ async function generateChapter(
         plan,
         semanticCheck: true,
         syncLedger: true,
+        thinking: llmThinking,
         onStage,
         shouldStop: () => cancelRequests.has(operationKey),
         onProgress: reportProgress,
@@ -3820,7 +3827,11 @@ function createStageModel(
         ...(prompt.budget ? { budget: prompt.budget } : {}),
         ...(prompt.thinking ? { thinking: prompt.thinking } : {}),
       })
-      return { text: response.text, costCents: response.costCents }
+      return {
+        text: response.text,
+        costCents: response.costCents,
+        ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
+      }
     },
   }
 }
@@ -4275,6 +4286,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
             maxOutputTokens: drafterLimit.maxOutput,
             semanticCheck: true,
             syncLedger: true,
+            thinking: llmSettings.thinking,
             onStage: (event) => {
               sendPipelineProgress({
                 operation: 'nightrun',

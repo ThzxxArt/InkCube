@@ -157,13 +157,14 @@ try {
     service.projectSettings(root),
     {
       async complete(request) {
+        const activeThinking = request.thinking ?? thinking
         const budget = computeModelBudget({
           purpose: request.purpose,
           ...(request.budget ?? {}),
           requestedTokens: request.maxTokens,
           modelMaxOutput: maxOutputTokens,
-          thinkingMode,
-          reasoningEffort: effort,
+          thinkingMode: activeThinking.mode,
+          reasoningEffort: activeThinking.effort,
           supportsThinking: true,
         })
         const response = await provider.complete({
@@ -175,7 +176,7 @@ try {
           maxTokens: budget.totalTokens,
           temperature: request.temperature,
           stream,
-          thinking,
+          thinking: activeThinking,
         })
         progress.push({
           at: new Date().toISOString(),
@@ -192,6 +193,7 @@ try {
                 100,
             ),
           ),
+          ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
         }
       },
     },

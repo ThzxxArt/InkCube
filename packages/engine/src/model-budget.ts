@@ -8,6 +8,14 @@ export function repairThinking(): LlmThinkingSettings {
   return { mode: 'off', effort: 'none', budgetTokens: null, display: 'omitted' }
 }
 
+/**
+ * 字数/结构修复需要重写整章并遵守字数目标，和只补字段的 JSON 修复不同。
+ * 保留 low 强度让模型能做删补规划，但不再使用 high/max，避免修复比初稿还慢。
+ */
+export function rewriteThinking(): LlmThinkingSettings {
+  return { mode: 'on', effort: 'low', budgetTokens: null, display: 'summarized' }
+}
+
 export type ModelBudgetPurpose =
   | 'draft'
   | 'revise'
@@ -29,6 +37,10 @@ export interface ModelBudgetHint {
   textChars?: number
   /** 当前账本实体数量；用于账本抽取预算。 */
   entityCount?: number
+  /** 截断稿补完整时允许临时超过目标字数预算，下一轮再压缩。 */
+  allowRequestedOverflow?: boolean
+  /** 超写压缩时允许低于目标字数预算，否则模型永远按目标上限输出。 */
+  allowRequestedUnderflow?: boolean
 }
 
 export interface ModelBudgetInput extends ModelBudgetHint {
@@ -55,6 +67,15 @@ export interface ModelBudget {
 
 // 思考长度可能达到十几万字；上限必须给足，避免 reasoning 吃满后正文为空。
 const MAX_REASONING_TOKENS = 192_000
+// DeepSeek/OpenCode 的中文分词约 1.3–1.5 字/token；draftTokensForChars
+// 按 1.4 字/token + 5% 余量折算，避免把 800 字目标放大成 1000+ 字。
+
+/** 按目标字符数计算草稿可见输出 token；给标题/段落换行留 5% 余量。 */
+export function draftTokensForChars(chars: number): number {
+  const value = Number.isFinite(chars) && chars > 0 ? chars : 1
+  // 用整数比例计算，避免 315/1.4 的浮点误差把 225 算成 226。
+  return Math.max(160, Math.ceil((value * 105) / 140))
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -87,8 +108,8 @@ export function visibleOutputBudget(input: ModelBudgetInput): number {
   switch (input.purpose) {
     case 'draft':
     case 'revise':
-      // 正文按目标字数走；给 5% 余量吸收标题/段落换行。
-      visible = Math.ceil(wordTarget * 1.05)
+      // 正文按目标字数折算成中文 token；不能再按 1 token = 1 字放大。
+      visible = draftTokensForChars(wordTarget)
       break
     case 'plan':
       visible = Math.ceil(wordTarget * 0.4)
@@ -121,14 +142,24 @@ export function visibleOutputBudget(input: ModelBudgetInput): number {
 
   // 正文预算的下限必须跟目标字数走：固定 600 会让 300–500 字微章拿到
   // 600 token 的可见预算，模型稳定超写到 600 字以上，P3 门控反复失败。
-  const draftFloor = Math.min(600, Math.max(120, Math.ceil(wordTarget * 0.9)))
+  const draftFloor = Math.min(600, Math.max(120, draftTokensForChars(wordTarget * 0.9)))
   const dynamic = clamp(
     Math.ceil(visible),
     input.purpose === 'draft' || input.purpose === 'revise' ? draftFloor : 1200,
     52_000,
   )
-  // 调用方的 maxTokens 作为下限，避免旧调用点传了更大的值却被新公式压低。
-  return Math.max(dynamic, Math.ceil(requested))
+  const draftPurpose = input.purpose === 'draft' || input.purpose === 'revise'
+  if (draftPurpose && input.allowRequestedUnderflow) {
+    // 压缩轮必须允许 max_tokens 低于目标字数，模型才会真正收短。
+    return Math.max(160, Math.min(dynamic, Math.ceil(requested)))
+  }
+  // 正文的 requestedTokens 不能高于按字数折算的可见预算，否则旧调用点
+  // 仍会把 800 字目标放大到 1000+ 字；其它阶段继续把请求值作为下限。
+  const requestedFloor =
+    draftPurpose && !input.allowRequestedOverflow
+      ? Math.min(requested, draftTokensForChars(wordTarget))
+      : requested
+  return Math.max(dynamic, Math.ceil(requestedFloor))
 }
 
 /**

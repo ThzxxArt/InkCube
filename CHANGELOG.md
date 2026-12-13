@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.57] - 2026-12-14
+
+### Fixed
+
+- **蓝图/章卡/世界切片任务句拼入不存在的章卡标题**：`taskBrief` 不再给还没有章卡的阶段拼“以 chapter_plan 的 title 为准”；蓝图改为“全书 N 章 + 单章目标”，章卡/世界切片/执笔按是否有章卡分别生成通顺任务句。
+- **长章段落数超 80 被反复阻断**：新增确定性段落归并，只合并相邻短段、不删字，标题与 `……` 转场不参与；160 段长章实测无损归并到 80 段，不再依赖模型连续多轮“合并段落”。
+- **正文被 max_tokens 截断却当完整稿落盘**：`finishReason=length/max_tokens/max_output_tokens` 从 Provider 贯通到引擎；结尾半句的截断稿先补完整，补不完整则明确失败且不保存半章。
+- **中文输出预算按 1 token≈1 字放大**：草稿/修订的 `max_tokens` 改为按中文 token 折算（约 1.4 字/token + 5% 余量），短章不再稳定写到 1000+ 字；截断补完整轮允许临时超预算，超写压缩轮允许低于目标预算，普通章字数修复上限从 3 轮提到 4 轮。
+- **P5 修订截断静默保存**：手动修订同样检查 finishReason，半句截断稿不落盘。
+
+### Tests
+
+- Vitest **933 个 / 103 文件**，覆盖率语句 **95.15%** / 分支 **88.85%** / 函数 **97.41%** / 行 **96.43%**；新增任务句、段落归并、截断识别、截断补完整、连续截断失败、中文 token 预算与压缩预算回归。
+- Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
+- 真实模型：Provider 矩阵 **27/27**；15 场景 QA **15/15 流水线正确，11 归档 / 4 干净门控阻断**；开书 **65 秒 / missingFacts=0**；风格贴合稿 **123.5 分 / 0 R-S**；缓存探针 **81.8%**；`standard-2200-max-stream` **230 秒 / 26 分 / 2520 字 / 134 分** 归档。
+
+### Compatibility
+
+- 规则包保持 **1.0.5**；67 码 / 28 blocking / 39 advisory、15 门控、15 维 150 分不变。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个。
+- `NightModelResponse` / `StageModelResponse` / `BlueprintModelResponse` 新增可选 `finishReason`；旧自定义模型实现可忽略。
+
 ## [0.1.56] - 2026-12-13
 
 ### Changed

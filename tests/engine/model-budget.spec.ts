@@ -14,9 +14,9 @@ describe('动态模型输出预算', () => {
       reasoningEffort: 'max',
       supportsThinking: true,
     })
-    expect(budget.visibleTokens).toBe(2940)
+    expect(budget.visibleTokens).toBe(2100)
     expect(budget.reasoningTokens).toBe(192_000)
-    expect(budget.totalTokens).toBe(194_940)
+    expect(budget.totalTokens).toBe(194_100)
   })
 
   it('蓝图与 50 章章卡按规模放大，不再被固定 4000/16000 卡死', () => {
@@ -142,7 +142,7 @@ describe('动态模型输出预算', () => {
       reasoningEffort: 'max',
       supportsThinking: true,
     })
-    expect(noAgentCap.totalTokens).toBe(194_940)
+    expect(noAgentCap.totalTokens).toBe(194_100)
     const cappedByOne = computeModelBudget({
       purpose: 'draft',
       wordTargetMax: 2800,
@@ -164,8 +164,8 @@ describe('动态模型输出预算', () => {
       modelMaxOutput: MODEL_MAX,
       thinkingMode: 'off',
     })
-    expect(shortDraft.visibleTokens).toBe(1050)
-    expect(shortDraft.totalTokens).toBe(1050)
+    expect(shortDraft.visibleTokens).toBe(750)
+    expect(shortDraft.totalTokens).toBe(750)
     const shortPlan = computeModelBudget({
       purpose: 'plan',
       wordTargetMax: 1000,
@@ -183,14 +183,14 @@ describe('动态模型输出预算', () => {
       modelMaxOutput: MODEL_MAX,
       thinkingMode: 'off',
     })
-    expect(micro.visibleTokens).toBe(525)
-    expect(micro.totalTokens).toBe(525)
+    expect(micro.visibleTokens).toBe(375)
+    expect(micro.totalTokens).toBe(375)
     const minMicro = visibleOutputBudget({
       purpose: 'revise',
       wordTargetMax: 300,
       modelMaxOutput: MODEL_MAX,
     })
-    expect(minMicro).toBe(315)
+    expect(minMicro).toBe(225)
     const normal = computeModelBudget({
       purpose: 'draft',
       wordTargetMax: 1000,
@@ -198,7 +198,39 @@ describe('动态模型输出预算', () => {
       modelMaxOutput: MODEL_MAX,
       thinkingMode: 'off',
     })
-    expect(normal.visibleTokens).toBe(1050)
+    expect(normal.visibleTokens).toBe(750)
+  })
+
+  it('截断稿修复可临时超过目标预算，补完整后再压缩', () => {
+    const repair = computeModelBudget({
+      purpose: 'revise',
+      wordTargetMax: 800,
+      requestedTokens: 690,
+      allowRequestedOverflow: true,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(repair.visibleTokens).toBe(690)
+    const normal = computeModelBudget({
+      purpose: 'revise',
+      wordTargetMax: 800,
+      requestedTokens: 690,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(normal.visibleTokens).toBe(600)
+  })
+
+  it('超写压缩可低于目标预算，否则模型永远按目标上限写', () => {
+    const compressed = computeModelBudget({
+      purpose: 'revise',
+      wordTargetMax: 800,
+      requestedTokens: 510,
+      allowRequestedUnderflow: true,
+      modelMaxOutput: MODEL_MAX,
+      thinkingMode: 'off',
+    })
+    expect(compressed.visibleTokens).toBe(510)
   })
 
   it('调用方预算作为下限，Agent/模型上限只做天花板', () => {
@@ -223,8 +255,8 @@ describe('动态模型输出预算', () => {
       supportsThinking: true,
     })
     expect(capped.totalTokens).toBe(5000)
-    expect(capped.visibleTokens).toBe(2940)
-    expect(capped.reasoningTokens).toBe(2060)
+    expect(capped.visibleTokens).toBe(2100)
+    expect(capped.reasoningTokens).toBe(2900)
 
     const modelCapped = computeModelBudget({
       purpose: 'draft',

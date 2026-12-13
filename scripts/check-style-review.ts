@@ -174,7 +174,7 @@ const stageModel: StageModel = {
           maxTokens,
           temperature: request.temperature,
           stream: attemptStream,
-          thinking,
+          thinking: request.thinking ?? thinking,
         })
         break
       } catch (error) {
@@ -201,6 +201,7 @@ const stageModel: StageModel = {
             100,
         ),
       ),
+      ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
     }
   },
 }

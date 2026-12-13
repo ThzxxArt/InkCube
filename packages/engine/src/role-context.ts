@@ -944,35 +944,42 @@ export function contextBlocksFor(
 
 function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMode): string {
   const target = resolveWordTarget(input.plan, input.settings)
-  const title = input.plan?.title?.trim() || '以 chapter_plan 的 title 为准'
-  const projectLine = `《${input.project.title}》（${input.project.genre} / ${input.project.platform} / ${input.project.stylePack}），第 ${input.chapterNo} 章《${title}》，目标 ${target.min}–${target.max} 字（按去空白字符计，建议写到 ${Math.round(
+  const title = input.plan?.title?.trim() ?? ''
+  const book = `《${input.project.title}》（${input.project.genre} / ${input.project.platform} / ${input.project.stylePack}）`
+  const targetLine = `目标 ${target.min}–${target.max} 字（按去空白字符计，建议写到 ${Math.round(
     (target.min + target.max) / 2,
-  )} 字附近）。`
+  )} 字附近）`
+  // 蓝图/章卡/世界切片阶段还没有章卡标题，不能拼出“以 chapter_plan 为准”
+  // 这种无效占位；只有已经有章卡的角色才把标题写进任务句。
+  const chapter = title ? `第 ${input.chapterNo} 章《${title}》` : `第 ${input.chapterNo} 章`
+
   switch (role) {
     case 'showrunner':
-      return `为${projectLine}设计全书蓝图。${
+      return `为${book}设计全书蓝图：全书 ${input.project.totalChapters} 章，单章${targetLine}。${
         input.materials?.length
           ? `必须先完整读取 ${input.materials.length} 份作者素材，并以其中的大纲、人物、规则与卷章结构为准。`
           : ''
       }`
     case 'outliner':
-      return `为${projectLine}生成章卡。必须先读蓝图、近章摘要、账本活跃线索；章卡要承接上一章 handoff。${
+      return `为${book}${chapter}生成章卡；${targetLine}。必须先读蓝图、近章摘要、账本活跃线索；章卡要承接上一章 handoff。${
         input.materials?.length ? '作者素材中的卷章结构、人物与硬规则优先于自由补全。' : ''
       }`
     case 'worldsmith':
-      return `为${projectLine}生成可直接用于正文的世界切片。已有蓝图与账本如下；规则必须具体到可核对。${
+      return `为${book}${chapter}生成世界切片；${targetLine}。已有蓝图与账本如下；规则必须具体到可核对。${
         input.materials?.length ? '作者素材中的硬设定不得改写或忽略。' : ''
       }`
     case 'drafter':
-      return `写${projectLine}初稿。第一行标题必须是「# 第${input.chapterNo}章 ${title}」。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
+      return title
+        ? `写${book}${chapter}初稿；${targetLine}。第一行标题必须是「# 第${input.chapterNo}章 ${title}」。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
+        : `写${book}${chapter}初稿；${targetLine}。第一行标题必须是「# 第${input.chapterNo}章 标题」，标题使用章卡 title。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
     case 'reviewer':
-      return `评审${projectLine}正文。必须对照章卡、前两章正文、近章摘要、账本、世界规则与机检结果。`
+      return `评审${book}${chapter}正文；${targetLine}。必须对照章卡、前两章正文、近章摘要、账本、世界规则与机检结果。`
     case 'continuity':
-      return `对${projectLine}做 5 项语义连续性与账本一致性检查。必须对照前两章正文与近章摘要。`
+      return `对${book}${chapter}做 5 项语义连续性与账本一致性检查；${targetLine}。必须对照前两章正文与近章摘要。`
     case 'archivist':
       return mode === 'ledger'
-        ? `从${projectLine}正文抽取七类账本 delta。只记录正文明确发生的变化，并给出 evidence。`
-        : `为${projectLine}生成 10 字段摘要卡与 handoff。必须让下一章独立读懂本章状态。`
+        ? `从${book}${chapter}正文抽取七类账本 delta；${targetLine}。只记录正文明确发生的变化，并给出 evidence。`
+        : `为${book}${chapter}生成 10 字段摘要卡与 handoff；${targetLine}。必须让下一章独立读懂本章状态。`
   }
 }
 
