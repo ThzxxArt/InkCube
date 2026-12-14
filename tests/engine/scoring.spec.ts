@@ -100,6 +100,29 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     expect(sparse.dimensions['R-W-08']).toBeLessThan(8)
   })
 
+  it('R-W-10 句长目标跟随风格包，不把短句风格一刀切', () => {
+    const wide = scoreMachine(text, {
+      ...context,
+      styleTargets: { 'R-S-01': [0, 100] },
+    })
+    const fixed = scoreMachine(text, context)
+    expect(wide.dimensions['R-W-10']).toBeGreaterThan(fixed.dimensions['R-W-10'])
+  })
+
+  it('翻译腔扣 R-W-10，但正常“对于这件事”和单个比喻不扣', () => {
+    const base = scoreMachine(text, context)
+    const translated = scoreMachine(`${text}\n\n对于他来说，这个决定使得他改变了。`, context)
+    expect(translated.dimensions['R-W-10']).toBeLessThan(base.dimensions['R-W-10'])
+    expect(translated.hits.some((hit) => hit.code === 'R-L-13')).toBe(true)
+
+    const normal = scoreMachine(
+      `${text}\n\n对于这件事，他没有多说。雾像一块湿布搭在码头上。`,
+      context,
+    )
+    expect(normal.hits.some((hit) => hit.code === 'R-L-13')).toBe(false)
+    expect(normal.dimensions['R-W-10']).toBe(base.dimensions['R-W-10'])
+  })
+
   it('传入章卡后按章卡识别目标与钩子，不误报 R-P-01/03/08', () => {
     const planText = `# 第1章 雾
 

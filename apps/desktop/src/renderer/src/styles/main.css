@@ -684,6 +684,10 @@ kbd {
   gap: 2px;
 }
 
+.generate-modal {
+  width: min(680px, calc(100vw - 32px)) !important;
+}
+
 .checkpoint-modal {
   width: min(760px, calc(100vw - 32px)) !important;
 }

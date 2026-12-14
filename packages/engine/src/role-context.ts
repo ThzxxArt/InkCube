@@ -7,7 +7,9 @@ import type {
 import { RULEPACK_VERSION } from '@inkcube/contract'
 import { inspectWordCount, resolveWordTarget, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
+  auditHumanTexture,
   DIMENSION_GUIDANCE,
+  formatHumanTextureAudit,
   NARRATIVE_RULES,
   RULE_CODES,
   RULE_CODE_MAP,
@@ -347,6 +349,111 @@ function materialGuidance(input: RoleContextInput): string {
   ].join('\n')
 }
 
+/**
+ * 人味写作指南。
+ *
+ * 这不是“禁用词表”，而是让模型先理解 AI 味/文青病的成因，再在落笔和评审
+ * 时做判断。文本必须与章节解耦，保证 system 前缀跨章稳定；同时避免把
+ * “不完美”误读成错别字、病句或逻辑漏洞。
+ */
+function humanTextureGuidance(role: 'drafter' | 'reviewer' | 'outliner' | 'showrunner'): string {
+  if (role === 'outliner') {
+    return [
+      '## 章卡的人味设计',
+      '- 章卡不要只写主题和情绪，要写人物在具体生活里的目标、阻力、代价：钱、时间、身体、关系、面子。',
+      '- 每个节拍至少有一个可演出来的动作或对话，不要写成“他感到孤独”“气氛压抑”。',
+      '- 允许设计一个不完美收束：话没说完、误会未解、选择有代价；但章末仍要有具体钩子。',
+      '- 先有人物想要的东西，再有主题；不要让人物为了主题服务。',
+    ].join('\n')
+  }
+  if (role === 'showrunner') {
+    return [
+      '## 蓝图的人味基线',
+      '- 人物要有具体欲望、缺陷、生活压力和说话方式；不要只写“冷静”“善良”“强大”这类标签。',
+      '- 世界规则要能约束人的选择，而不是只做背景板。',
+      '- 主题不要写成口号；让主线事件和人物选择自己长出主题。',
+    ].join('\n')
+  }
+
+  const shared = [
+    '## 人味写作指南（先判断，再落笔）',
+    '',
+    '### 1. 先理解：AI 味不是词表',
+    'AI 味是文本露出“统计平均”的痕迹：每句话都正确、完整、对称，读者看不到一个具体的人在具体处境里挑拣细节。常见表现：',
+    '- 过度解释：把读者能自己推断的情绪、因果、潜台词说破（“他知道，这意味着……”）。',
+    '- 对称工整：每段三句、每句等长，排比/对偶/三段式，开头总结、结尾升华。',
+    '- 空泛大词：命运、时代、人性、灵魂、救赎、深渊等大词没有具体所指。',
+    '- 比喻通胀：每个动作都配一个华丽比喻，意象与人物经验无关。',
+    '- 全员同嘴：所有角色都说得完整、礼貌、有洞见，没有口头禅、停顿、抢话、答非所问。',
+    '- 没有生活摩擦：人物不需要找钥匙、算钱、等车、上厕所；场景只有功能，没有杂物。',
+    '- 完美闭环：所有伏笔当章解释，所有情绪有原因，所有选择正确；没有遗憾、误会、无用细节。',
+    '- 翻译腔/公文腔：“使得”“对于……来说”“进行了一个……的动作”“与此同时”“当……的时候”；主语完整、连接词齐全、从句套从句。',
+    '- 每段都像结尾：每段都要金句、都要升华，读者喘不过气。',
+    '- 信息均匀：每段信息量相同，没有详略，视线不偏。',
+    '判断方法：遮住人名，问三句：这段只能发生在这本书、这个人、这个时刻吗？读者能不能从动作/物件自己得出结论？人物说话像不像他会说的话？',
+    '',
+    '### 2. 再理解：文青病不是“写得美”',
+    '文青病是作者抢在人物前面表演感受：',
+    '- 为赋新词强说愁：小事上升为命运/孤独/时代，人物动不动望天、点烟、听雨、想很多。',
+    '- 金句癖：每段都要一句可摘抄的哲理，人物说话像散文。',
+    '- 情节为情绪让路：停在氛围里，不推进；大量无功能环境/心理。',
+    '- 自我感动：把颓废、放纵、伤害包装成深情/自由，角色不承担现实后果。',
+    '- 意象收藏：雨、雾、灯、烟、酒、旧唱片、长街；意象不是人物经验，是作者收藏。',
+    '- 谜语人：不好好说话，把含糊当深刻。',
+    '- 只有情绪没有身体：不写钱、工作、饥饿、疲惫、尴尬、琐事。',
+    '- 全员文艺：保安说话像诗人，小孩像哲学家。',
+    '判断方法：问“这是人物此刻会注意到的，还是作者想让我觉得他很有深度？”如果删掉这段抒情，剧情/人物/关系没有任何变化，就是文青病。',
+    '',
+    '### 3. 怎么写才像人',
+    '- 具体压过抽象：写“走哪条路、多少钱、什么时辰、什么物件、谁先开口”，不写“生活的重压”。',
+    '- 详略不均：人只注意自己在乎的东西；无关细节可以一笔带过，不能平均用力。',
+    '- 对话有毛边：允许停顿、重复、改口、抢话、答非所问、没说完；不是每句都推进信息。',
+    '- 人物有身体和账本：饿、困、疼、冷、赶时间、随身物件坏了、兜里没钱；生活细节要能对上身份、时代与处境。',
+    '- 允许不完美：误会可以暂时不解开，话可以没说完，选择可以有代价；但“不完美”不是错别字、病句、逻辑漏洞、断章或故意烂尾。',
+    '- 情绪从行为漏出来：不写“他很难过”，写他把烟按灭在没吃完的饭里。',
+    '- 比喻从人物经验里长出来：渔民不懂朝堂典故，赶车人不会把月亮比作“命运的凝视”。',
+    '- 句子长短不齐：该短就短，该啰嗦就啰嗦；不是每句都精修。',
+    '- 段落停在动作、物件、未答的话上，不要每段都总结升华。',
+    '- 生活化不等于流水账：每场仍要有目标、阻力、变化；生活细节必须服务人物/情节/情绪，不能随机注水。',
+    '',
+    '### 4. 对照（只学判断，不要照抄）',
+    '以下对照是现代都市语境，只演示“具体 vs 空泛”的判断；古代、玄幻、科幻、武侠不得照搬麻辣烫、公交、手机、房贷，必须换成该世界观里等价的日常细节。',
+    'AI 味：夜色如墨，城市的霓虹在他眼中碎成一片斑驳的光。他深吸一口气，心中涌起一股难以言喻的复杂情绪。',
+    '人味：楼下麻辣烫还没收摊，油烟顺着风灌进领口。他摸了半天口袋，只剩七块五，够买一碗素粉，不够加蛋。',
+    '文青病：她望着窗外的雨，忽然觉得人生就像一场没有尽头的告别。',
+    '人味：雨把晾在阳台的袜子又打湿了。她骂了一句，还是没起身去收，先把手里的报表看完。',
+    '翻译腔：对于他来说，这个决定使得他的人生发生了巨大的改变。',
+    '人味：他辞了工。第二天睡到中午，才想起房贷还没着落。',
+    '对话 AI 味：“我们必须尽快找到真相。”他严肃地说道。',
+    '对话人味：“查着了吗？”老周把烟递过来。他没接：“你先说，昨晚谁值班。”',
+    '',
+    '### 5. 落笔前自检（默念，不要输出）',
+    '- 开篇第一段有没有一个具体动作/声音/物件，而不是天气和心情？',
+    '- 本章有没有至少三处只有这个地方/这个人才会出现的细节？',
+    '- 对话里有没有人答非所问、停顿、改口、没说完？',
+    '- 有没有一处情绪是读者自己推出来的，而不是作者说破的？',
+    '- 有没有一个生活麻烦（钱、时间、身体、关系）在碍事？',
+    '- 章末停在哪里？是动作/物件/未答的话，还是总结升华？',
+    '- 如果删掉所有比喻和形容词，故事还成立吗？',
+  ]
+
+  if (role === 'reviewer') {
+    return [
+      ...shared,
+      '',
+      '### 6. P4 如何判 AI 味 / 文青病（N-25 / N-37 / N-38）',
+      '- 不要因为出现比喻、破折号、短句、口语、方言就判 AI 味；这些可能是人味。要看功能和密度。',
+      '- 只有能引用具体段落，并说明它如何让读者感到“作者在表演/文本在套模板/人物不在场”时，才扣分或写 issue。',
+      '- AI 味主要扣 R-W-04（人物是否像人）、R-W-05（对话/场景是否有生活质感）、R-W-06（情绪是否靠行为而非形容词）、R-W-11（读者是否会因出戏而弃书）；文青病严重时写 N-25，必须引用段落并说明删掉后剧情损失了什么。',
+      '- 区分“朴素”与“平淡”：朴素但有具体信息/人物，不扣；平淡是读完不知道发生了什么。',
+      '- 区分“留白”与“含糊”：留白有可核对的动作/物件，含糊是作者也没想清楚。',
+      '- 不要把“不完美”理解成错别字、病句、逻辑漏洞；人味是注意力的偏斜和生活的毛边，不是质量缺陷。',
+      '- 不要为了显得严格而给每章都写 AI 味 issue；没有具体引文就判 aligned/通过。',
+    ].join('\n')
+  }
+  return shared.join('\n')
+}
+
 function reasoningDiscipline(role: PromptRole): string {
   const shared = [
     '## 推理纪律（控制思考成本）',
@@ -428,9 +535,11 @@ export function systemPromptFor(
         '- 写作时以定性说明为主、参考指标为辅；不得为了凑指标删改剧情、人物动机与章卡节拍。',
         ...(input.styleTargets && Object.keys(input.styleTargets).length > 0
           ? [
-              '- 段落呼吸按参考区间执行：常态段落保持 2–4 句，只有发现、威胁、摊牌等关键处才独立成段并使用短句；禁止全章一句一段，也不得为凑段长把不同场景硬并成一段。',
+              '- 段落呼吸按风格包参考区间执行：该短则短、该长则长；只有发现、威胁、摊牌等关键处才独立成段并使用短句；禁止全章一句一段，也不得为凑段长把不同场景硬并成一段。',
             ]
           : []),
+        '',
+        humanTextureGuidance('drafter'),
         '',
         '## 质量目标（15 维评分口径）',
         dimensions,
@@ -443,6 +552,8 @@ export function systemPromptFor(
         '- 开篇前 300 字必须让读者知道主角本章想要什么（明确目标/欲望句），不能只写动作链。',
         '- 落笔前先核对日期、时间、人数、编号与金额：绝对日期与「今天/明天/昨天」只能选一种参照，章内所有引用必须能互相对账；无法自洽的细节不要写。',
         '- 章末最后一段必须落实章卡 hook；不得总结收尾。',
+        '- 叙述层不要用“不是……而是……”“他明白/他知道/这意味着”替读者解释；让动作、物件和对话自己说话。',
+        '- 补字数或扩写时，优先补具体动作、对话、感官与生活细节；不得用排比、比喻、总结句、空泛抒情灌水。',
         '- 修订模式下输出修订后的完整正文，不要只输出补丁；必须逐条解决用户消息中的 issues。',
       ].join('\n')
     case 'reviewer':
@@ -451,6 +562,8 @@ export function systemPromptFor(
         '',
         '## 风格包基线（P4 风格评审的唯一口径）',
         style,
+        '',
+        humanTextureGuidance('reviewer'),
         '',
         '## 评审方法',
         '- 先读本章正文，再对照章卡、前两章正文、近章摘要、账本、世界规则和机检结果。',
@@ -473,6 +586,13 @@ export function systemPromptFor(
         '- 不得把“平均句长/段长/对话占比/四字格等数值不在区间”本身写成 R-S issue；message 必须描述具体表达问题。若你的理由只能落在数值上，verdict 必须写 aligned。',
         '- 风格严格模式只影响 PG-14 是否升级为 blocking；你仍按正文证据判断，不因严格模式就制造问题。',
         '',
+        '## AI 味 / 文青病 issue 口径（N-25 / N-37 / N-38）',
+        '- N-25/N-37/N-38 属于叙事规则层，不是机检码；允许作为 issue.code 输出，但必须带 anchor.quote，且 severity 与结论一致。',
+        '- N-25 只在“作者替人物表演、删掉该段剧情/人物/关系没有任何损失”时标 blocking；一般文风偏好写 advisory，或直接扣 R-W-04/05/06/11。',
+        '- N-37 只在整段呈现统计平均感（每句完整对称、每段总结升华、全员同嘴、只有情绪没有身体）时标 blocking；单个比喻、破折号、短句、口语、方言不构成证据。',
+        '- 输出 AI 味 issue 时，message 必须写清：问题出在哪类表达、读者会有什么感受、应该怎么改；不得只写“AI 味重”“太文艺”。',
+        '- 不要把“不完美”当成质量缺陷：人物失败、话没说完、误会未解、生活毛边是允许的；错别字、病句、逻辑漏洞才扣分。',
+        '',
         `## 详细规则清单（规则包 ${RULEPACK_VERSION}，全部 67 条）`,
         rules,
         '',
@@ -485,7 +605,7 @@ export function systemPromptFor(
         '- scores 必须覆盖 R-W-01..R-W-15，全部为数字；0 分只允许用于确实不可读的正文。',
         '- 字段缺失或类型不符时系统会要求一次结构修复；请直接输出完整对象，不要省略键。',
         '- proofs 恰好 3 条，quote 必须逐字出现在本章正文中且不少于 12 字。',
-        '- issue 的 code 必须来自规则包；anchor.quote 必须逐字可定位。',
+        '- issue 的 code 必须来自规则包 67 条，或 N 系列叙事规则（如 N-02 / N-25 / N-37 / N-38）；anchor.quote 必须逐字可定位。',
         '- severity 必须与 message 结论一致：若 message 认为未达到 blocking 阈值或只是建议，severity 必须写 advisory；不得“口头说不阻断、字段仍写 blocking”。',
         '- styleReview 必填；verdict=deviates 时 issues 中至少有一条 R-S issue，且 anchor.quote 必须能定位。',
       ].join('\n')
@@ -523,6 +643,8 @@ export function systemPromptFor(
         common,
         '',
         ...(materialGuidance(input) ? [materialGuidance(input), ''] : []),
+        humanTextureGuidance('outliner'),
+        '',
         '## 章卡规则',
         rules,
         '',
@@ -533,7 +655,7 @@ export function systemPromptFor(
         '批量模式输出对象：',
         '{"plans":[{"no":1,"title":"章节名（不含第N章）","pov":"视角人物","goal":"主角本章目标","obstacle":"核心阻力","beats":[{"goal":"目标短语","obstacle":"阻力","turn":"转折"}],"hook":"章末钩子","wordTarget":{"min":0,"max":0}}]}',
         '- 批量模式的章号、数量与缺失章以用户消息 plan_batch 块为准；不得少、不得多、不得嵌套。',
-        '- beats 恰好 5 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。',
+        '- beats 5–8 个；每个 goal 是 4–8 字、可在正文中逐字出现的短语。',
         '- hook 是 8–24 字、可直接放在章末的短句，不得写成剧情摘要。',
         '- wordTarget 使用用户消息 task 块给出的项目字数区间，不得自行放大。',
         '- 章卡必须承接前章 handoff、未闭合线索和账本活跃伏笔；不得重复近 5 章桥段。',
@@ -558,6 +680,8 @@ export function systemPromptFor(
         common,
         '',
         ...(materialGuidance(input) ? [materialGuidance(input), ''] : []),
+        humanTextureGuidance('showrunner'),
+        '',
         '## 全书蓝图规则',
         rules,
         '',
@@ -913,6 +1037,15 @@ export function contextBlocksFor(
   }
 
   const isRevision = options.revise === true || (options.attempt ?? 1) > 1
+  if (input.currentText?.trim() && (isReviewer || (isDrafter && isRevision))) {
+    add({
+      id: 'human_texture_audit',
+      kind: 'extra',
+      priority: 35,
+      source: 'rules/human-texture',
+      content: formatHumanTextureAudit(auditHumanTexture(input.currentText)),
+    })
+  }
   if (
     input.currentText &&
     (isReviewer || isContinuity || isArchivist || (isDrafter && isRevision))
@@ -927,12 +1060,12 @@ export function contextBlocksFor(
     })
   }
 
-  if (isDrafter) {
+  if (isDrafter && isRevision) {
     add({
       id: 'revision_instructions',
       kind: 'issues',
       priority: 60,
-      required: options.attempt !== undefined && options.attempt > 1,
+      required: true,
       content: revisionInstructions(input),
     })
   }
@@ -1025,19 +1158,69 @@ function revisionInstructions(input: RoleContextInput): string {
     ? ((input.machine as { hits: unknown[] }).hits as Array<Record<string, unknown>>)
     : []
   if (machineHits.length > 0) {
-    parts.push(
-      `### 上次机检扣分项（必须逐条消除）\n${machineHits
-        .map(
-          (hit) =>
-            `- ${String(hit.dimension ?? hit.code ?? 'R-W')} / ${String(hit.code ?? '')}：${String(hit.evidence ?? '')}（扣 ${String(hit.deduction ?? 0)} 分）`,
-        )
-        .join('\n')}`,
-    )
+    const blockingHits = machineHits.filter((hit) => hit.severity === 'blocking')
+    const advisoryHits = machineHits.filter((hit) => hit.severity !== 'blocking')
+    const formatHit = (hit: Record<string, unknown>): string =>
+      `- ${String(hit.dimension ?? hit.code ?? 'R-W')} / ${String(hit.code ?? '')}：${String(hit.evidence ?? '')}（扣 ${String(hit.deduction ?? 0)} 分）`
+    const sections = ['### 上次机检扣分项']
+    if (blockingHits.length > 0) {
+      sections.push(`必须逐条消除的 blocker：\n${blockingHits.map(formatHit).join('\n')}`)
+    }
+    if (advisoryHits.length > 0) {
+      sections.push(
+        `可选建议（不要为消除 advisory 改坏已达标段落）：\n${advisoryHits.map(formatHit).join('\n')}`,
+      )
+    }
+    parts.push(sections.join('\n\n'))
   }
   const reviewIssues = Array.isArray(input.review?.issues) ? input.review.issues : []
-  if (reviewIssues.length > 0) {
+  const blockingIssues = reviewIssues.filter(
+    (issue) =>
+      issue &&
+      typeof issue === 'object' &&
+      (issue as { severity?: unknown }).severity === 'blocking',
+  )
+  const advisoryIssues = reviewIssues.filter(
+    (issue) =>
+      issue &&
+      typeof issue === 'object' &&
+      (issue as { severity?: unknown }).severity !== 'blocking',
+  )
+  if (blockingIssues.length > 0) {
     parts.push(
-      `### 上次 P4 评审问题（必须逐条修复，保留已达标段落）\n${JSON.stringify(reviewIssues)}`,
+      `### 上次 P4 评审 blocker（必须逐条修复，保留已达标段落）\n${JSON.stringify(blockingIssues)}`,
+    )
+  }
+  if (advisoryIssues.length > 0) {
+    parts.push(
+      `### 上次 P4 评审 advisory（可选建议，不要为此改坏已达标段落）\n${JSON.stringify(advisoryIssues)}`,
+    )
+  }
+  const humanCodes = new Set([
+    'N-25',
+    'N-37',
+    'N-38',
+    'R-W-04',
+    'R-W-05',
+    'R-W-06',
+    'R-W-10',
+    'R-W-11',
+  ])
+  const humanIssues = blockingIssues.filter((issue) => {
+    if (!issue || typeof issue !== 'object') return false
+    const code = String((issue as { code?: unknown }).code ?? '')
+    return humanCodes.has(code)
+  })
+  if (humanIssues.length > 0) {
+    parts.push(
+      [
+        '### 人味修订（只改 blocker 问题段落，不重写剧情）',
+        '- 删掉替读者总结的情绪/因果句、空泛大词和与人物经验无关的比喻；换成具体动作、物件、对话或身体反应。',
+        '- 对话允许停顿、改口、答非所问、没说完；不要把每句都修得完整、礼貌、有道理。',
+        '- 允许人物失败、话没说完、误会暂时不解开；但不得新增错别字、病句、逻辑漏洞或随机注水。',
+        '- 不要为了“去 AI 味”把正常比喻、短句、口语、方言一并删掉；先看问题段落的功能，再决定删改。',
+        '- 未涉及段落尽量逐字保留；不得借人味修订改动主线结果、人物关系、地点、物品归属与章末钩子。',
+      ].join('\n'),
     )
   }
   if (input.semanticIssues?.length) {

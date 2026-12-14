@@ -2000,6 +2000,8 @@ export class WorkspaceService {
       ledger,
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
+      stylePack: project.stylePack,
+      styleTargets: this.styleTargets(project.stylePack),
       wordsMin: wordTarget.min,
       wordsMax: wordTarget.max,
       entityNames,

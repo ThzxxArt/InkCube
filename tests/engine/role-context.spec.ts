@@ -171,13 +171,21 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('对白短、带试探和隐瞒')
     expect(request.system).toContain('不用“心中一紧”等套话')
     expect(request.system).toContain('风格目标（按风格包定性说明写作）')
-    expect(request.system).toContain('段落呼吸按参考区间执行')
+    expect(request.system).toContain('段落呼吸按风格包参考区间执行')
     expect(request.system).toContain('落笔前先核对日期、时间、人数、编号与金额')
     expect(request.system).toContain('开篇前 300 字必须让读者知道主角本章想要什么')
     expect(request.system).toContain('N-01')
     expect(request.system).toContain('开篇禁止纯环境锚定')
     expect(request.system).toContain('N-10')
     expect(request.system).toContain('无功能描写禁止')
+    expect(request.system).toContain('人味写作指南')
+    expect(request.system).toContain('AI 味不是词表')
+    expect(request.system).toContain('文青病不是“写得美”')
+    expect(request.system).toContain('楼下麻辣烫')
+    expect(request.system).toContain('N-25')
+    expect(request.system).toContain('N-37')
+    expect(request.system).toContain('N-38')
+    expect(request.system).toContain('不要为了“去 AI 味”把正常比喻、短句、口语和方言一并删掉')
 
     expect(request.prompt).toContain('### chapter_plan')
     expect(request.prompt).toContain('### world_plan')
@@ -201,6 +209,20 @@ describe('角色上下文装配', () => {
     const roleRules = request.contextMeta.included.find((item) => item.block === 'role_rules')
     expect(roleRules?.kind).toBe('system')
     expect(roleRules?.tokens).toBeGreaterThan(1000)
+  })
+
+  it('P3 初稿不携带修订任务书，P5 修订才携带', () => {
+    const draft = buildRoleRequest('drafter', roleInput(), { attempt: 1, reservedOut: 4000 })
+    expect(draft.prompt).not.toContain('### revision_instructions')
+    expect(draft.prompt).not.toContain('这是修订模式')
+    expect(draft.prompt).not.toContain('只改 blocker 涉及的句子与段落')
+
+    const revision = buildRoleRequest('drafter', roleInput(), {
+      attempt: 2,
+      reservedOut: 4000,
+    })
+    expect(revision.prompt).toContain('### revision_instructions')
+    expect(revision.prompt).toContain('这是修订模式')
   })
 
   it('system 前缀与章节解耦：同一本书跨章逐字一致，缓存才能真正命中', () => {
@@ -275,6 +297,9 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('单场景章节不扣分')
     expect(request.system).not.toContain('至少 2 个场景')
     expect(request.system).toContain('若你的理由只能落在数值上，verdict 必须写 aligned')
+    expect(request.system).toContain('P4 如何判 AI 味')
+    expect(request.system).toContain('不要因为出现比喻、破折号、短句、口语、方言就判 AI 味')
+    expect(request.system).toContain('不要把“不完美”理解成错别字、病句、逻辑漏洞')
     expect(request.prompt).toContain('### current_text')
     expect(request.prompt).toContain('### previous_text_ch002')
     expect(request.prompt).toContain('### prior_text_ch001')
@@ -309,6 +334,27 @@ describe('角色上下文装配', () => {
     expect(request.prompt).toContain('R-S-02 对话占比：当前 12%')
   })
 
+  it('P5 只强制 blocker，advisory 不逼模型改坏已达标段落', () => {
+    const request = buildRoleRequest(
+      'drafter',
+      roleInput({
+        review: {
+          issues: [
+            { code: 'R-W-04', severity: 'blocking', message: '人物像提线木偶' },
+            { code: 'R-S-02', severity: 'advisory', message: '对话占比略低' },
+          ],
+        },
+      }),
+      { attempt: 2, reservedOut: 5000 },
+    )
+    expect(request.prompt).toContain('上次 P4 评审 blocker')
+    expect(request.prompt).toContain('R-W-04')
+    expect(request.prompt).toContain('上次 P4 评审 advisory')
+    expect(request.prompt).toContain('R-S-02')
+    expect(request.prompt).toContain('人味修订')
+    expect(request.prompt).toContain('只改 blocker 问题段落')
+  })
+
   it('评审官收到风格实测参考块，但明确不是门控结论', () => {
     const request = buildRoleRequest(
       'reviewer',
@@ -330,6 +376,22 @@ describe('角色上下文装配', () => {
     expect(request.prompt).toContain('当前 12%')
     expect(request.prompt).toContain('参考 18%–28%')
     expect(request.prompt).toContain('单项数值超出参考区间不等于风格偏离')
+  })
+
+  it('P4 收到人味体检块，但明确不是门控结论', () => {
+    const request = buildRoleRequest(
+      'reviewer',
+      roleInput({
+        currentText:
+          '# 第3章 名字\n\n对于他来说，这个决定使得他心中涌起一股难以言喻的情绪。与此同时，他仿佛看见了命运的齿轮。',
+      }),
+      { reservedOut: 5000 },
+    )
+    expect(request.prompt).toContain('### human_texture_audit')
+    expect(request.prompt).toContain('只作参考，不是门控结论')
+    expect(request.prompt).toContain('翻译腔命中')
+    expect(request.prompt).toContain('AI/文青套话')
+    expect(request.prompt).toContain('不要机械删除比喻、短句、口语和方言')
   })
 
   it('连续性：SEM 五项详细口径在 system，前两章正文在 user', () => {

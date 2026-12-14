@@ -47,6 +47,15 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
+  it('R-L-08 扫描全篇连续 5 句同一起式，而不只看开头 5 句', () => {
+    expect(codes(`${title}雾很浓。他走了。他停了。他笑了。他哭了。他睡了。`).has('R-L-08')).toBe(
+      true,
+    )
+    expect(codes(`${title}雾很浓。他走了。她停下。他笑了。她哭了。他睡了。`).has('R-L-08')).toBe(
+      false,
+    )
+  })
+
   it('章卡改写不误报 R-P-01/03/04/05/08', () => {
     const plan = {
       pov: '陆沉',

@@ -1,5 +1,6 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
+import { auditHumanTexture } from './human-texture.js'
 import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface LedgerEntitySnapshot {
@@ -68,7 +69,17 @@ export interface DetectionFinding {
   quote?: string
 }
 
-const AI_PHRASES = ['作为AI', '作为 AI', '以下是', '希望对你有所帮助']
+const AI_PHRASES = [
+  '作为AI',
+  '作为 AI',
+  '作为人工智能',
+  '我是一个AI',
+  '以下是',
+  '希望对你有所帮助',
+  '以下是第',
+  '让我们来看看',
+  '接下来，我们将',
+]
 const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const CONFLICT_WORDS = [
   '但是',
@@ -99,7 +110,6 @@ const EMOTION_WORDS = ['怒', '喜', '悲', '惧', '惊', '急', '恨', '笑', '
 
 const CLICHE = ['心中一紧', '瞳孔一缩', '倒吸一口凉气', '嘴角勾起一抹弧度', '不由得一愣']
 const ADVERBS = ['非常', '十分', '极其', '十分地', '特别', '格外']
-const TRANSLATIONESE = ['使得', '进行了一个', '对于', '来说', '与此同时']
 const CONNECTORS = ['然后', '接着', '于是']
 const SENSITIVE = ['政治', '色情', '赌博', '毒品', '自杀']
 const PLATFORM_WORDS = ['政治', '色情', '赌博', '毒品']
@@ -297,17 +307,32 @@ function detectLanguage(text: string, context: DetectionContext): DetectionFindi
   if (cliche.reduce((sum, phrase) => sum + occurrences(text, phrase), 0) > 2) {
     out.push(finding('R-L-07', '陈词滥调过度'))
   }
-  const starts = words.slice(0, 5).map((sentence) => sentence.slice(0, 1))
-  if (starts.length === 5 && starts.every((start) => start === starts[0])) {
-    out.push(finding('R-L-08', '句式单一'))
+  let sameStartRun = 0
+  let previousStart = ''
+  for (const sentence of words) {
+    const start = sentence.slice(0, 1)
+    sameStartRun = start && start === previousStart ? sameStartRun + 1 : 1
+    previousStart = start
+    if (sameStartRun >= 5) break
   }
+  if (sameStartRun >= 5) out.push(finding('R-L-08', '句式单一'))
   const paragraphMax = context.paragraphMax ?? runtime?.thresholds.paragraphMax ?? 260
   const longParagraph = paragraphs(text).find((paragraph) => countChars(paragraph) > paragraphMax)
   if (longParagraph) out.push(finding('R-L-09', '段落过长', longParagraph.slice(0, 20)))
   if (sixShortParagraphs(text)) out.push(finding('R-L-10', '段落过短刷屏'))
   if (povSwitches(text)) out.push(finding('R-L-11', '视角跳变'))
   if (TYPOS.some((typo) => text.includes(typo))) out.push(finding('R-L-12', '错别字/生造词'))
-  if (TRANSLATIONESE.some((phrase) => text.includes(phrase))) out.push(finding('R-L-13', '翻译腔'))
+  const humanTexture = auditHumanTexture(text)
+  if (humanTexture.counts.translationese > 0) {
+    const first = humanTexture.hits.find((hit) => hit.kind === 'translationese')
+    out.push(
+      finding(
+        'R-L-13',
+        `翻译腔/公文腔 ${humanTexture.counts.translationese} 处（${first?.label ?? '结构'}）`,
+        first?.quote,
+      ),
+    )
+  }
   if (CONNECTORS.some((word) => ratio(text, word) > 5)) out.push(finding('R-L-14', '冗余连接词'))
   return out
 }

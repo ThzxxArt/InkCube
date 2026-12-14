@@ -343,6 +343,12 @@ test('指挥台通过 G-C 后生成下一章并推进归档', async ({ page }) =
   await page.waitForSelector('.generate-modal')
   await expect(page.locator('.generate-modal')).toContainText('第 5 章')
   await expect(page.locator('.generate-modal')).toContainText('2600–3400 字')
+  // 生成弹框是窄卡片，不能像默认 n-card 一样在 1440 宽视口里左右贴边。
+  const generateBox = await page.locator('.generate-modal').boundingBox()
+  expect(generateBox).not.toBeNull()
+  expect(generateBox!.width).toBeLessThanOrEqual(680)
+  expect(generateBox!.x).toBeGreaterThanOrEqual(24)
+  expect(generateBox!.x + generateBox!.width).toBeLessThanOrEqual(1440 - 24)
   await page.getByRole('button', { name: '开始生成' }).click()
   await expect(page.locator('.command-result')).toContainText('第 5 章已归档')
   await expect(page.locator('.command-hero')).toContainText('第 6 章')

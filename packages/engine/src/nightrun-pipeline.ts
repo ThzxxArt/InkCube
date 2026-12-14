@@ -754,6 +754,8 @@ export class NightChapterPipeline {
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
+      stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       wordsMin: wordTarget.min,
       wordsMax: wordTarget.max,
       entityNames,
@@ -799,6 +801,8 @@ export class NightChapterPipeline {
     const reviewResponse = await model.complete(reviewCompletion)
     const parsedReview = await parseWithRepair(
       { text: reviewResponse.text, costCents: reviewResponse.costCents },
+      // 风格包项目要求 P4 给出 styleReview；缺失时走一次结构修复，
+      // 保证 PG-14 拿到明确 verdict，而不是静默降级为 advisory。
       (text) => parseReview(text, project.stylePack !== 'none'),
       async (error, previous) =>
         model.complete({

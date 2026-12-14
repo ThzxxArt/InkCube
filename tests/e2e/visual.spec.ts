@@ -1,6 +1,10 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
+// 视觉基线只依赖截图差异；关闭 trace 可避开 Playwright 在
+// retain-on-failure 模式下偶发的 trace 文件 ENOENT 清理竞态。
+test.use({ trace: 'off' })
+
 async function stabilize(page: Page): Promise<void> {
   await page.waitForSelector('.app-shell')
   await page.addStyleTag({

@@ -353,6 +353,8 @@ export class ChapterStageService {
       chapterNo,
       ...(plan ? { plan } : {}),
       genre: project.genre,
+      stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
@@ -390,6 +392,8 @@ export class ChapterStageService {
     const parsedReview = await this.completeStructured(
       model,
       reviewStageRequest,
+      // 风格包项目要求 P4 给出 styleReview；缺失时走一次结构修复，
+      // 保证 PG-14 拿到明确 verdict，而不是静默降级为 advisory。
       (text) => parseReview(text, project.stylePack !== 'none'),
       'P4 评审',
     )
@@ -482,6 +486,8 @@ export class ChapterStageService {
       chapterNo,
       ...(plan ? { plan } : {}),
       genre: project.genre,
+      stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,

@@ -89,7 +89,7 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       })
     }
 
-    const assertModalFraming = async (selector: string): Promise<void> => {
+    const assertModalFraming = async (selector: string, maxWidth?: number): Promise<void> => {
       const framing = await page.evaluate((modalSelector) => {
         const modal = document.querySelector<HTMLElement>(modalSelector)
         if (!modal) return null
@@ -98,6 +98,10 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
         return {
           top: rect.top,
           bottom: window.innerHeight - rect.bottom,
+          left: rect.left,
+          right: window.innerWidth - rect.right,
+          width: rect.width,
+          viewportWidth: window.innerWidth,
           contentScrollable: content ? content.scrollHeight > content.clientHeight : false,
           contentOverflowY: content ? getComputedStyle(content).overflowY : '',
         }
@@ -106,6 +110,14 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
       if (!framing) return
       expect(framing.top, `${selector} 顶部安全边距`).toBeGreaterThanOrEqual(16)
       expect(framing.bottom, `${selector} 底部安全边距`).toBeGreaterThanOrEqual(16)
+      expect(framing.left, `${selector} 左侧安全边距`).toBeGreaterThanOrEqual(16)
+      expect(framing.right, `${selector} 右侧安全边距`).toBeGreaterThanOrEqual(16)
+      expect(framing.width, `${selector} 不应铺满窗口`).toBeLessThanOrEqual(
+        framing.viewportWidth - 32,
+      )
+      if (maxWidth !== undefined) {
+        expect(framing.width, `${selector} 宽度上限`).toBeLessThanOrEqual(maxWidth + 1)
+      }
       if (framing.contentScrollable) {
         expect(framing.contentOverflowY, `${selector} 超高内容应内部滚动`).toBe('auto')
       }
@@ -204,6 +216,15 @@ test('真实 Electron 全页面截图与 IPC 主链路', async () => {
     await assertModalFraming('.blueprint-modal')
     await screenshot('17-blueprint-editor')
     await page.locator('.blueprint-modal').getByRole('button', { name: '取消' }).click()
+
+    await page.getByRole('button', { name: '重新生成整章' }).click()
+    await page.waitForSelector('.generate-modal')
+    for (const width of [1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      await assertModalFraming('.generate-modal', 680)
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.locator('.generate-modal').getByRole('button', { name: '取消' }).click()
 
     await go(`/p/${meta.projectId}/manuscript/4`)
     await expect(page.locator('.ink-editor-content')).toContainText('雾把码头吃掉了')

@@ -70,7 +70,7 @@ export function scoreMachine(
   const hits: MachineScoreHit[] = []
   const dimensions = {
     'R-W-08': scoreInfoDensity(text, effective, hits),
-    'R-W-10': scoreLanguage(text, findings, hits),
+    'R-W-10': scoreLanguage(text, findings, hits, effective),
     'R-W-13': scoreFormat(findings, hits),
     'R-W-14': scoreStructure(text, context, hits),
     'R-W-15': scoreContinuity(findings, context.semantic ?? [], hits),
@@ -143,11 +143,24 @@ function scoreLanguage(
   text: string,
   findings: DetectionFinding[],
   hits: MachineScoreHit[],
+  context: MachineScoringContext,
 ): number {
   const sentences = sentencesOf(text)
   const avg = sentences.length === 0 ? 0 : countChars(text) / sentences.length
-  const s1 = avg >= 18 && avg <= 34
-  const s2 = ngramRepeatRate(text) <= 0.06
+  // 句长目标优先用项目风格包实测目标；没有目标时回退通用区间。
+  // 古风/武侠的平均句长天然偏短，不能用 18–34 一刀切。
+  const fallbackRange: [number, number] =
+    context.stylePack === 'ancient-elegant' || context.stylePack === 'wuxia-classic'
+      ? [12, 28]
+      : [18, 34]
+  const [sentenceMin, sentenceMax] = context.styleTargets?.['R-S-01'] ?? fallbackRange
+  // 风格包区间是“常态参考”，对话密集或摊牌场景允许短句临时压低均值。
+  // 这里给 ±3 字容差，避免“P4 判贴合、机检仍扣分”的自相矛盾。
+  const s1 = avg >= Math.max(0, sentenceMin - 3) && avg <= sentenceMax + 3
+  // 2-gram 重复只看叙述层：短对白里的“他说/我说/老刁”是人物语言，不是
+  // 叙述模板；把对话算进去会让对话驱动章节被稳定误扣。
+  const narration = text.replace(/[“"「][^”"」]*[”"」]/gu, '')
+  const s2 = ngramRepeatRate(narration) <= 0.06
   const s3 = sentences.filter((sentence) => occurrences(sentence, '的') >= 3).length <= 2
   const s4 = !findings.some((finding) => finding.code === 'R-F-09' || finding.code === 'R-F-10')
   let score = 0
@@ -164,7 +177,22 @@ function scoreLanguage(
       })
     }
   }
-  return score
+  // 人味扣分：翻译腔、三段式套话、陈词滥调各 −0.5，最多 −1.5。
+  // 只接高精度 advisory 机检，不用比喻/短句/口语本身扣分，避免把正常人味
+  // 当成 AI 味误杀。R-L-04 已由 s3 覆盖，不重复扣。
+  const humanCodes = ['R-L-03', 'R-L-07', 'R-L-13'] as const
+  const hitCodes = new Set(findings.map((finding) => finding.code))
+  for (const code of humanCodes) {
+    if (!hitCodes.has(code)) continue
+    score -= 0.5
+    hits.push({
+      dimension: 'R-W-10',
+      code,
+      deduction: 0.5,
+      evidence: '人味扣分（翻译腔/套话/陈词滥调）',
+    })
+  }
+  return Math.max(0, score)
 }
 
 function ngramRepeatRate(text: string): number {
