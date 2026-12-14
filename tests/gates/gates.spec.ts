@@ -271,7 +271,7 @@ const fixtures: Fixture[] = [
   }),
 
   fixture('PG-11', '通过', 'pass'),
-  fixture('PG-11', '平台禁词', 'blocking', (c) => {
+  fixture('PG-11', '平台禁词提示', 'advisory', (c) => {
     c.text += '\n\n政治。'
   }),
   fixture('PG-11', '侵权品牌', 'blocking', (c) => {

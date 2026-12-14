@@ -497,8 +497,10 @@ export class NightChapterPipeline {
       // 8000+ 字长章单次修复通常只能补 1–2k 字，固定 3 轮会在 6–7k 处停住。
       // 给长章更多轮次，仍以“每轮必须更接近门控”为收敛条件。
       // 普通章 4 轮：截断补完整 + 超写压缩经常需要两次不同预算；
-      // 长章 5 轮。仅在未达门控时进入，不会给已合格稿额外调用。
-      const repairRounds = wordTarget.max >= 5000 ? 5 : 4
+      // 长章 5 轮。2000–4999 字章节超写时每轮常只删 100–300 字，
+      // 4 轮不够把 5000 字压回 3200，给 6 轮；仅在未达门控时进入，
+      // 不会给已合格稿额外调用。
+      const repairRounds = wordTarget.max >= 5000 ? 5 : wordTarget.max >= 2000 ? 6 : 4
       let enlargeRepair = draftIncomplete
       for (
         let repairRound = 1;
@@ -549,7 +551,7 @@ export class NightChapterPipeline {
         // 去空白后的全部字符（含标点）计，贴上限会稳定超 5%–10%。
         // 修复目标先落到区间内侧，留出计数误差缓冲。
         const repairTarget = overTarget
-          ? [wordTarget.min, Math.max(wordTarget.min, Math.floor(wordTarget.max * 0.9))]
+          ? [wordTarget.min, Math.max(wordTarget.min, Math.floor(wordTarget.max * 0.85))]
           : [Math.min(wordTarget.max, Math.ceil(wordTarget.min * 1.1)), wordTarget.max]
         hints.push(
           `本次修复目标先落在 ${repairTarget[0]}–${repairTarget[1]} 字（约 ${Math.round(
@@ -607,9 +609,10 @@ export class NightChapterPipeline {
             system: repairRequest.system,
             prompt: repairRequest.prompt,
             contextMeta: repairRequest.contextMeta,
-            // 字数/结构修复要重写整章；用户关闭思考时继续关闭，
-            // 其余情况用 low 保留删补规划能力，但不沿用 high/max。
-            thinking: input.thinking?.mode === 'off' ? repairThinking() : rewriteThinking(),
+            // 字数/结构修复要重写整章并稳定压到目标区间；即使初稿关闭思考，
+            // 修复轮也保留 low 做删补规划。否则 thinking off 的小章经常从
+            // 1062 字再也压不回 840 以下，修复轮空转。JSON 修复仍用 off。
+            thinking: rewriteThinking(),
           })
           spentCents += repairResponse.costCents
           const repaired = normalizeDraft(repairResponse.text, chapterNo, plan.title)

@@ -11,14 +11,14 @@ import {
 const clean = '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n沈砚往前走。'
 
 describe('规则包（规则书 §6）', () => {
-  it('67 码 / 28 blocking / 39 advisory 闭合', () => {
+  it('67 码 / 26 blocking / 41 advisory 闭合', () => {
     const report = inspectRulepackIntegrity()
     expect(report.codes).toBe(67)
-    expect(report.blocking).toBe(28)
-    expect(report.advisory).toBe(39)
+    expect(report.blocking).toBe(26)
+    expect(report.advisory).toBe(41)
     expect(report.groups).toEqual({ F: 12, L: 14, P: 12, C: 12, X: 9, S: 8 })
     expect(RULE_CODES).toHaveLength(67)
-    expect(BLOCKING_CODES).toHaveLength(28)
+    expect(BLOCKING_CODES).toHaveLength(26)
     expect(() => assertRulepackIntegrity()).not.toThrow()
   })
 

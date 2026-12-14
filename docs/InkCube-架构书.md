@@ -687,7 +687,7 @@ loop:
 - **阶段区分（0.1.46）**：自动修订正文调用使用 `purpose: 'revise'`，P5 门控写自己的 `pipelineStage`；P5 修订只评估 P5 + P4，不再重复评估 P3。轨迹台据此区分 P3 初稿与 P5 修订。
 - **生成快照（0.1.46）**：主进程保留 `chapterGenerationStates`（project + chapter 为键），提供只读 `chapter.generation` IPC；渲染层重新挂载时回读 attempts/progress/log/stopReason，自动修订面板不再因路由切换丢失。
 - **结构化输出修复（0.1.47）**：蓝图 P1/P2、单章 P2、P4、P6、P7、P8 的 JSON 解析失败时，统一由 `parseWithRepair()` 携带校验错误与上一次输出做一次定向修复；修复不改变门控、不补造证据，第二次仍失败立即阻断。P4 的 `machineOverrides` 必须同时带原因与正文引文，缺证据会触发修复而不是静默放行。
-- **规则包版本单一来源（0.1.47，0.1.56 升至 1.0.5，0.1.59 升至 1.1.0）**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 `1.1.0`；`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 的基础区间再按题材修正。`lintText` 与 `detectAll` 统一消费规则包 `codes/overrides` 的严重度覆盖。`packages/rules/src/human-texture.ts` 提供翻译腔/AI 套话/空泛大词/句长均匀度/对白毛边的人味体检，供 P3/P4/P5 参考，不替代门控。
+- **规则包版本单一来源（0.1.47，0.1.56 升至 1.0.5，0.1.59 升至 1.1.0，0.1.61 升至 1.1.1）**：`RULEPACK_VERSION` 与 `resources/rulepacks/zh-base.rulepack.yaml` 统一为 `1.1.1`；`scores.R-W-08.target` 由规则包运行时读取，作为 R-W-08 的基础区间再按题材修正。`lintText` 与 `detectAll` 统一消费规则包 `codes/overrides` 的严重度覆盖。`packages/rules/src/human-texture.ts` 提供翻译腔/AI 套话/空泛大词/句长均匀度/对白毛边的人味体检，供 P3/P4/P5 参考，不替代门控。
 - **长推理与计费（0.1.47）**：非流式响应不再套用 SSE 的 2 分钟正文空闲超时，改用请求总超时；Anthropic 兼容流式响应在 `message_start` 返回全 0 usage 时，会从 `message_delta` 合并 `input_tokens`/缓存 token，避免成本与预算长期低估。
 - **版本元数据与请求默认值（0.1.50）**：`AppInfo` 由主进程返回 `RULEPACK_VERSION` 与 store 的 `SCHEMA_VERSION`，侧栏、设置页与诊断包不再写死规则包/schema 版本；请求默认超时、目录超时、重试次数与退避统一由 `@inkcube/contract` 常量提供，桌面设置、CLI、Provider 与文档共享同一组值。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。同正文重评/补评时，幂等分支仍更新 `chapter.title` / `chapter.score`，不新增 revision，也不换 `txid`。
@@ -962,7 +962,7 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 | `styles/*.yaml` | 风格包（定性文风说明 + 参考指标） | `schemas/style.json` | 项目一次性选择 |
 | `pipelines/*.yaml` / `gates/*.yaml` | 阶段/门控编排 | 规划中 | 当前未实现，P0–P9 与 PG-01…15 固定在代码中 |
 
-**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.56 扩展**：15 维 / 150 分、67 码、28 blocking / 39 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性；运行时 loader 校验词表长度/零宽字符/阈值区间/扩展 `extends`，并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。以下 owner / mutex / 正则安全 / 降级纪律仍属规范目标：
+**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.56 扩展**：15 维 / 150 分、67 码、26 blocking / 41 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性；运行时 loader 校验词表长度/零宽字符/阈值区间/扩展 `extends`，并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。以下 owner / mutex / 正则安全 / 降级纪律仍属规范目标：
 
 1. 15 维权重合计 == 150；
 2. 每个规则码只有一个 owner；

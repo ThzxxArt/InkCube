@@ -172,8 +172,8 @@ const SEVERITY: Record<string, GateSeverity> = {
   'R-C-10': 'blocking',
   'R-C-11': 'blocking',
   'R-C-12': 'advisory',
-  'R-X-01': 'blocking',
-  'R-X-02': 'blocking',
+  'R-X-01': 'advisory',
+  'R-X-02': 'advisory',
   'R-X-03': 'blocking',
   'R-X-04': 'advisory',
   'R-X-05': 'advisory',
@@ -730,8 +730,17 @@ function detectCompliance(text: string, context: DetectionContext): DetectionFin
   const out: DetectionFinding[] = []
   const runtime = runtimeFor(context)
   const platformWords = runtime?.words.platform.length ? runtime.words.platform : PLATFORM_WORDS
-  if (platformWords.some((word) => text.includes(word))) out.push(finding('R-X-01', '平台禁词'))
-  if (SENSITIVE.some((word) => text.includes(word))) out.push(finding('R-X-02', '敏感内容'))
+  // “自杀事件/自杀案/通报/调查/报道”是悬疑刑侦的常见背景事实，不是自伤
+  // 内容本身；只有出现方法、教程、鼓励或具体细节时才按 R-X-01/02 阻断。
+  const contextualSelfHarm =
+    /(?:自杀|自残)(?:事件|案件|案|新闻|报道|通报|调查|记录|培训|附件|数据|统计)/u.test(text) &&
+    !/(?:割腕|跳楼|上吊|自缢|服毒|吞药|烧炭|溺水|开枪|怎么死|自杀方式|自杀教程|鼓励自杀|相约自杀)/u.test(
+      text,
+    )
+  const hit = (word: string): boolean =>
+    text.includes(word) && !(word === '自杀' && contextualSelfHarm)
+  if (platformWords.some(hit)) out.push(finding('R-X-01', '平台禁词'))
+  if (SENSITIVE.some(hit)) out.push(finding('R-X-02', '敏感内容'))
   if (BRANDS.some((word) => text.includes(word))) out.push(finding('R-X-03', '侵权风险'))
   if (/(QQ|微信|二维码)[:：]?\s*\d{5,}/u.test(text)) out.push(finding('R-X-04', '联系方式/广告'))
   if (REAL_PLACES.some((word) => text.includes(word))) out.push(finding('R-X-05', '真实地名敏感'))

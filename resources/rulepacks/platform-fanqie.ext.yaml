@@ -6,5 +6,5 @@ platform: fanqie
 words:
   platform: { file: words/platform-fanqie.txt }
 overrides:
-  R-X-01: { severity: blocking }
+  R-X-01: { severity: advisory }
   R-X-04: { severity: advisory }

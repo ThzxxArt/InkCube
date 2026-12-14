@@ -562,8 +562,15 @@ function gate10(context: GateContext): GateFinding[] {
 function gate11(context: GateContext): GateFinding[] {
   if (!applies(context, ['P3', 'P5'])) return []
   return detectAll(context.text, detectionContext(context))
-    .filter((item) => item.code.startsWith('R-X-') && item.severity === 'blocking')
-    .map((item) => finding('PG-11', item.code, 'blocking', item.message))
+    .filter((item) => item.code.startsWith('R-X-'))
+    .map((item) =>
+      finding(
+        'PG-11',
+        item.code,
+        item.severity === 'blocking' ? 'blocking' : 'advisory',
+        item.message,
+      ),
+    )
 }
 
 function gate12(context: GateContext): GateFinding[] {

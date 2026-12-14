@@ -320,7 +320,7 @@ else {
   const entries = Object.values(codes as Record<string, { severity?: string }>)
   if (entries.length !== 67) errors.push(`rulepack codes 应为 67，实际 ${entries.length}`)
   const blocking = entries.filter((entry) => entry.severity === 'blocking').length
-  if (blocking !== 28) errors.push(`rulepack blocking 应为 28，实际 ${blocking}`)
+  if (blocking !== 26) errors.push(`rulepack blocking 应为 26，实际 ${blocking}`)
   const yamlCodes = Object.keys(codes as Record<string, unknown>).sort()
   const tsCodes = RULE_CODES.map((code) => code.code).sort()
   if (JSON.stringify(yamlCodes) !== JSON.stringify(tsCodes)) {

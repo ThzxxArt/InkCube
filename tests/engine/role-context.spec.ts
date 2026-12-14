@@ -172,6 +172,8 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('不用“心中一紧”等套话')
     expect(request.system).toContain('风格目标（按风格包定性说明写作）')
     expect(request.system).toContain('段落呼吸按风格包参考区间执行')
+    expect(request.system).toContain('常态段落 2–4 句')
+    expect(request.system).toContain('禁止全章一句一段')
     expect(request.system).toContain('落笔前先核对日期、时间、人数、编号与金额')
     expect(request.system).toContain('开篇前 300 字必须让读者知道主角本章想要什么')
     expect(request.system).toContain('N-01')

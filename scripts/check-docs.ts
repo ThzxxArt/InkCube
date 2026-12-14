@@ -61,7 +61,7 @@ const checks: Check[] = [
   { name: 'R-W dimensions', actual: dimensions.length, expected: 15 },
   { name: 'R-W total', actual: dimensionTotal, expected: 150 },
   { name: 'rule codes', actual: ruleCodes.length, expected: 67 },
-  { name: 'blocking codes', actual: blockingCodes.length, expected: 28 },
+  { name: 'blocking codes', actual: blockingCodes.length, expected: 26 },
   { name: 'error codes', actual: errorCodes.length, expected: 44 },
   { name: 'design DoD', actual: designDod, expected: 10 },
   { name: 'version DoD', actual: versionDod, expected: 7 },

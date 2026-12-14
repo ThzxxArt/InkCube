@@ -1113,10 +1113,11 @@ describe('night chapter pipeline', () => {
     }
   })
 
-  it('用户关闭思考时，字数修复仍然关闭思考', async () => {
+  it('用户关闭思考时，字数修复仍保留 low 思考完成压缩', async () => {
     const { service, root, project } = setup()
     try {
       let repairMode: string | undefined
+      let repairEffort: string | undefined
       let calls = 0
       const base = fakeModel()
       const model: NightModel = {
@@ -1124,6 +1125,7 @@ describe('night chapter pipeline', () => {
           if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
             calls += 1
             repairMode = request.thinking?.mode
+            repairEffort = request.thinking?.effort
             return { text: DRAFT, costCents: 1 }
           }
           return base.complete(request)
@@ -1144,7 +1146,8 @@ describe('night chapter pipeline', () => {
           service.projectSettings(root),
         )
         .catch(() => undefined)
-      expect(repairMode).toBe('off')
+      expect(repairMode).toBe('on')
+      expect(repairEffort).toBe('low')
     } finally {
       service.closeAll()
     }

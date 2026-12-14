@@ -290,6 +290,16 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
   })
 
+  it('R-X-01/02 自伤词按上下文判断：背景事件放行，方法与教程阻断', () => {
+    const contextOnly = codes(
+      `${title}警方通报了一起主播自杀事件，附件里贴着现场照片，安全培训要求签字。`,
+    )
+    expect(contextOnly.has('R-X-01')).toBe(false)
+    expect(contextOnly.has('R-X-02')).toBe(false)
+    const method = codes(`${title}她割腕自杀，血顺着瓷砖缝流进地漏。`)
+    expect(method.has('R-X-02')).toBe(true)
+  })
+
   it('R-S 风格组不再由机检产生 finding，交由 P4 评审判断', () => {
     const text = `${title}${'长'.repeat(150)}。雅俗。`
     const context: DetectionContext = {

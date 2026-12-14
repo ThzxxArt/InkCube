@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-956%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-957%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.26%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.60-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.61-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.60**：对 v0.1.59 做多维度深度回归，修正“评审结论与门控字段互相打架”的残留问题。严格模式下 `styleReview.verdict=aligned` 时，R-S 证据不再被反转成 blocking；issue 正文写“覆盖率达标 / 不判 blocking”时，severity 不再误填阻断；执笔输出契约新增“对话换人必须另起段”。真实模型复测中，标准 2200–3200 max、两章连续与 8000 字长章均已恢复正常归档。全矩阵结果见发布说明。
+> **正式发行版 · v0.1.61**：对 v0.1.56–v0.1.60 做五版组合回归，修复 thinking off 小/中章“字数修复空转”：初稿仍尊重关闭思考，只有字数/结构修复轮使用 low 思考做删补规划。300–500 off、600–800 off、1500–1800 off 三个此前被 R-W-14 阻断的场景全部恢复归档。全矩阵结果见发布说明。
 
 ---
 
@@ -69,7 +69,7 @@
     <td align="center" width="25%" valign="top">
       <img src="./docs/assets/icons/gate.svg" width="34" alt="" /><br />
       <strong>15 道门控</strong><br />
-      <sub>PG-01…PG-15 + 可扩展 XG；67 条规则码、28 条 blocking 规则；R-S 由 P4 风格评审。</sub>
+      <sub>PG-01…PG-15 + 可扩展 XG；67 条规则码、26 条 blocking 规则；R-S 由 P4 风格评审。</sub>
     </td>
   </tr>
   <tr>
@@ -194,7 +194,7 @@ flowchart LR
 | 流水线 | **P0–P9** | 立项、世界观、章卡、初稿、评审、修订、一致性、账本、终审、归档 |
 | 人工闸门 | **5 个** | G-A 风格、G-B 蓝图、G-C 归档抽查、G-D 重开、G-E 插件权限 |
 | 门控 | **15 条** | PG-01…PG-15；插件可注册 `XG-*` 扩展门控 |
-| 规则码 | **67 条** | R-F / R-L / R-P / R-C / R-X 机检 + R-S 由 P4 风格评审；28 条 blocking |
+| 规则码 | **67 条** | R-F / R-L / R-P / R-C / R-X 机检 + R-S 由 P4 风格评审；26 条 blocking |
 | 评分 | **15 维 / 150 分** | A 组 90、B 组 45、C 组 15；机检覆盖 5 维 29 分 |
 | 账本 | **8 类** | 实体、物品、伏笔、时间线、势力、能力、称谓、禁忌 |
 | 数据表 | **26 表 + 5 索引** | SQLite 索引 + 文件真相，WAL 单写者 |
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（956 个 / 104 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（957 个 / 104 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（100 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -415,12 +415,12 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **956 个测试 / 104 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.26%** / 分支 **88.96%** / 函数 **97.47%** / 行 **96.53%** |
+| Vitest | **957 个测试 / 104 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.26%** / 分支 **88.98%** / 函数 **97.46%** / 行 **96.53%** |
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
-| 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **28 条** |
+| 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **26 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
 
 真实模型回归（付费 Key 只在进程环境变量）：
@@ -447,13 +447,12 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.60 深度回归（2026-12-14）：**
+**v0.1.61 五版组合回归（2026-12-14）：**
 
-- **严格风格误杀修复**：`styleReview.verdict=aligned` 时，R-S 证据只保留 advisory，不再因严格模式升级为 blocking；标准 2200–3200 max 从 125.5 分误阻断恢复为 **2918 字 / 122 分归档**。
-- **评审字段一致性**：issue 正文写“覆盖率达标 / 不判 blocking / 仅记录核对结论”时，severity 自动降为 advisory，避免“说明通过却填阻断”的假 blocker。
-- **对白分段**：执笔输出契约明确“对话换人必须另起自然段”；4800–5200 high 的 N-28 消失。
-- **两章连续与长章**：两章连续两章归档；8000 字长章 **7589 字 / 124.5 分归档**。
-- **测试基线**：Vitest **956 个 / 104 文件**，覆盖率语句 **95.26%** / 分支 **88.96%** / 函数 **97.47%** / 行 **96.53%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；E2E、Electron、Provider 矩阵、15 场景 QA 与人味探针结果见发布说明。
+- **thinking off 字数修复**：初稿仍关闭思考；只有字数/结构修复轮使用 low 思考做删补规划。300–500 off、600–800 off、1500–1800 off 从 R-W-14 阻断恢复为 **519 / 120、765 / 125.5、1697 / 117.5 归档**。
+- **保留 v0.1.60 修复**：`verdict=aligned` 不再被 R-S 反转阻断；正文写“不判 blocking”时 severity 不再误阻断；对话换人另起段。
+- **五版回归范围**：v0.1.56 缓存/推理、v0.1.57 长章预算/截断、v0.1.58 评审口径/补写、v0.1.59 人味/文青病、v0.1.60 严格风格门控。
+- **测试基线**：Vitest **957 个 / 104 文件**，覆盖率语句 **95.26%** / 分支 **88.98%** / 函数 **97.46%** / 行 **96.53%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；E2E、Electron、Provider 矩阵、15 场景 QA 与人味探针结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -489,7 +488,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.60** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.61** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 
