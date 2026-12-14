@@ -1149,6 +1149,41 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('修复稿被截断时不直接放弃，会提高预算继续补完整', async () => {
+    const { service, root, project } = setup()
+    try {
+      const settings = {
+        ...service.projectSettings(root),
+        wordsMin: 300,
+        wordsMax: 500,
+      }
+      const shortPlan = { ...plan, wordTarget: { min: 300, max: 500 } }
+      const repairBudgets: number[] = []
+      const base = fakeModel()
+      let repairCalls = 0
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft' && request.prompt.includes('length_repair')) {
+            repairCalls += 1
+            repairBudgets.push(request.maxTokens)
+            if (repairCalls === 1) {
+              return { text: '# 第1章 雾\n\n雾里有人。他摸', costCents: 1, finishReason: 'length' }
+            }
+            return { text: DRAFT, costCents: 1, finishReason: 'stop' }
+          }
+          return base.complete(request)
+        },
+      }
+      await new NightChapterPipeline(service)
+        .run(root, { project, chapterNo: 1, attempt: 1, model, plan: shortPlan }, settings)
+        .catch(() => undefined)
+      expect(repairCalls).toBeGreaterThanOrEqual(2)
+      expect(repairBudgets[1]!).toBeGreaterThan(repairBudgets[0]!)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('初稿超字数时先做一次长度修复，再进入 P4', async () => {
     const { service, root, project } = setup()
     try {

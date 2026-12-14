@@ -272,6 +272,8 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('styleReview')
     expect(request.system).toContain('允许平均句长、段长低于参考区间')
     expect(request.system).toContain('指标只提示可能的问题，不作为偏离证据')
+    expect(request.system).toContain('单场景章节不扣分')
+    expect(request.system).not.toContain('至少 2 个场景')
     expect(request.system).toContain('若你的理由只能落在数值上，verdict 必须写 aligned')
     expect(request.prompt).toContain('### current_text')
     expect(request.prompt).toContain('### previous_text_ch002')

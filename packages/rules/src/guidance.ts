@@ -380,9 +380,9 @@ export const DIMENSION_GUIDANCE: Record<string, DimensionGuidance> = {
     deductions: 'Markdown 残留、标点错误、标题不合规、空行异常。',
   },
   'R-W-14': {
-    description: '字数与结构：字数、段落数、场景数是否在项目目标内。',
-    fullScore: '字数在区间内、段落数 12–80、至少 2 个场景、单段不超 260 字。',
-    deductions: '字数越界、段落过少/过多、场景不足、长段。',
+    description: '字数与结构：字数、段落数、单段长度是否在项目目标内；不强制场景数量。',
+    fullScore: '字数在区间内、段落数 12–80、单段不超 260 字；真实转场才用单独一行「……」。',
+    deductions: '字数越界、段落过少/过多、长段；单场景章节不扣分。',
   },
   'R-W-15': {
     description: '设定连续性：R-C 组与 SEM 五项是否干净，跨章事实是否与前文一致。',

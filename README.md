@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-933%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-934%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.22%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.57-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.58-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.57**：对 v0.1.56 的提示词缓存、推理预算、JSON 模式与场景转场做全面回归。修复蓝图/章卡/世界切片任务句拼入不存在的章卡标题、长章 160 段被 PG-03 反复阻断、正文被 `max_tokens` 截断却当完整稿落盘，以及中文 token 预算把 800 字目标放大到 1000+ 字。新增确定性段落无损归并、finishReason 截断检测、截断补完整/超写压缩预算；真实模型 15 场景 **15/15 流水线正确，11 归档 / 4 干净门控阻断**。
+> **正式发行版 · v0.1.58**：对 v0.1.56/v0.1.57 做多维度深度回归。修复评审 15 维说明仍要求“至少 2 个场景”的残留冲突：门控已取消场景数强制，但评审官仍可能按旧说明给单场景章节扣分；同时删除规则书 R-W-14 的“场景数 <2 → −1.0”和过期修复轮次。真实模型全矩阵结果见发布说明。
 
 ---
 
@@ -415,7 +415,7 @@ inkcube/
 | 类别 | 当前基线 |
 | --- | --- |
 | Vitest | **907 个测试 / 101 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.15%** / 分支 **88.85%** / 函数 **97.41%** / 行 **96.43%** |
+| 覆盖率 | 语句 **95.18%** / 分支 **88.90%** / 函数 **97.41%** / 行 **96.46%** |
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -445,13 +445,12 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.57 v0.1.56 全面回归（2026-12-14）：**
+**v0.1.58 v0.1.56 / v0.1.57 深度回归（2026-12-14）：**
 
-- **任务句修正**：蓝图/章卡/世界切片不再拼“以 chapter_plan 的 title 为准”；有章卡写 `第 N 章《标题》`，没有则退化为 `第 N 章`。
-- **长章段落归并**：新增确定性无损归并，160 段 / 9358 字长章归并为 80 段且不丢字；标题与 `……` 不参与合并。
-- **截断检测**：`finishReason=length/max_tokens/max_output_tokens` 贯通到引擎；半句截断稿先补完整，连续截断明确失败且不保存半章；P5 手动修订同样拦截。
-- **中文 token 预算**：草稿/修订按中文 token 折算，截断补完整轮允许临时超预算，超写压缩轮允许下探；普通章字数修复从 3 轮提到 4 轮。
-- **测试基线**：Vitest **933 个 / 103 文件**，覆盖率语句 **95.15%** / 分支 **88.85%** / 函数 **97.41%** / 行 **96.43%**；Chromium E2E **100 个**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
+- **评审口径修复**：`R-W-14` 的 15 维说明不再要求“至少 2 个场景”；单场景章节在 P4 不再因场景数扣分或阻断，只有真实转场才用 `……`。
+- **规则书同步**：删除 R-W-14 计分表的“场景数 < 2 → −1.0”，并把字数/结构修复轮次更新为普通章 4 轮、长章 5 轮。
+- **回归范围**：提示词缓存、思考 off/on/low/high/max、流式/非流式、JSON 模式、截断检测、长章段落归并、两章连续性、E2E 与 Electron。
+- **测试基线**：Vitest **934 个 / 103 文件**，覆盖率语句 **95.18%** / 分支 **88.90%** / 函数 **97.41%** / 行 **96.46%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -487,7 +486,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.57** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.58** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

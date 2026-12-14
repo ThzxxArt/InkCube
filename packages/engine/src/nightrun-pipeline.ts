@@ -499,6 +499,7 @@ export class NightChapterPipeline {
       // 普通章 4 轮：截断补完整 + 超写压缩经常需要两次不同预算；
       // 长章 5 轮。仅在未达门控时进入，不会给已合格稿额外调用。
       const repairRounds = wordTarget.max >= 5000 ? 5 : 4
+      let enlargeRepair = draftIncomplete
       for (
         let repairRound = 1;
         repairRound <= repairRounds &&
@@ -514,14 +515,14 @@ export class NightChapterPipeline {
         // 中文压缩稿可到约 3 字/token，用目标百分比会继续超写。
         // 截断补完整轮允许 1.5 倍预算，先收束钩子，再在下一轮压缩。
         const compressionTokens = Math.max(160, Math.ceil(currentWords.allowedMax / 3))
-        const repairBudget = draftIncomplete
+        const repairBudget = enlargeRepair
           ? draftTokensForChars(wordTarget.max * 1.5)
           : overTarget
             ? compressionTokens
             : draftTokensForChars(wordTarget.max * 1.15)
         const repairMaxTokens = Math.min(input.maxOutputTokens ?? 16_000, repairBudget)
         const hints: string[] = []
-        if (draftIncomplete) {
+        if (enlargeRepair) {
           hints.push(
             '上一次输出被输出上限截断（finishReason=length），必须在本次输出完整收束：补完被截断的句子、章末钩子和最后一段，不得停在半句。',
           )
@@ -597,7 +598,7 @@ export class NightChapterPipeline {
             maxTokens: repairMaxTokens,
             budget: {
               wordTargetMax: wordTarget.max,
-              ...(draftIncomplete
+              ...(enlargeRepair
                 ? { allowRequestedOverflow: true }
                 : overTarget
                   ? { allowRequestedUnderflow: true }
@@ -617,9 +618,10 @@ export class NightChapterPipeline {
           const repairedStructure = inspectDraftStructure(repaired)
           const repairedIncomplete =
             isLengthFinish(repairResponse.finishReason) && looksTruncated(repaired)
-          // 修复稿仍是半句时不能收；当前稿完整时更不能用残稿覆盖。
+          // 修复稿仍是半句时不能收；当前稿完整时也不能用残稿覆盖，
+          // 但应提高预算继续补完整，而不是直接放弃（长章补写常见）。
           if (repairedIncomplete) {
-            if (!draftIncomplete) break
+            enlargeRepair = true
             continue
           }
           // 修复稿必须整体更接近可门控状态：先减少结构问题，再看字数距离。
@@ -633,6 +635,7 @@ export class NightChapterPipeline {
             draftWords = repairedWords
             draftStructure = repairedStructure
             draftIncomplete = false
+            enlargeRepair = false
           }
         } catch (error) {
           // 修复调用失败不应丢掉已经落盘的原稿；继续走门控，让用户看到真实原因。
