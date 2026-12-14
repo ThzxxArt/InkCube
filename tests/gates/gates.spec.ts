@@ -496,6 +496,24 @@ describe('15 门控 × 4 夹具', () => {
     expect(strictReport[0]?.anchor?.quote).toBe(QUOTE)
   })
 
+  it('PG-14 严格模式下 verdict=aligned 时 R-S 证据仍为 advisory，不反转结论', () => {
+    const context = baseContext('P4')
+    context.stylePack = 'cold-suspense'
+    context.styleStrict = true
+    context.review!.styleReview = { verdict: 'aligned', summary: '整体贴合，短句是场景自然结果。' }
+    context.review!.issues = [
+      {
+        code: 'R-S-01',
+        severity: 'blocking',
+        message: '常态段落可以适当放长，但整体不构成偏离。',
+        anchor: { quote: QUOTE },
+      },
+    ]
+    const report = evaluateGate('PG-14', context)
+    expect(report).toHaveLength(1)
+    expect(report[0]?.severity).toBe('advisory')
+  })
+
   it('PG-14 缺少 P4 风格结论时普通模式提醒、严格模式阻断', () => {
     const normal = baseContext('P4')
     normal.stylePack = 'cold-suspense'

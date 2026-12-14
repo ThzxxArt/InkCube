@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.60] - 2026-12-14
+
+### Fixed
+
+- **严格模式误杀：verdict=aligned 仍被 R-S 阻断**：PG-14 旧逻辑把严格模式下的所有 R-S issue 升为 blocking，即使 `styleReview.verdict=aligned`。现在 verdict 已确认 aligned 时 R-S 只保留 advisory；只有 deviates/缺失/unknown 才允许升级。`applyStyleSeverity` 同步归一化，reviewDetail 与门控不再互相矛盾。
+- **issue 正文与 severity 字段矛盾**：评审写出“覆盖率达标 / 不判 blocking / 仅记录核对结论”时，severity 仍可能填 blocking，PG-07 会误阻断整章。`parseReview` 现在按正文结论降为 advisory，并覆盖 R-P-05 这类“说明通过却填阻断”的自相矛盾。
+- **多说话人对白塞进同一段**：执笔输出契约新增“对话换人必须另起自然段”，避免 N-28 格式阻断；4800–5200 high 复测不再出现该问题。
+
+### Tests
+
+- Vitest **956 个 / 104 文件**，覆盖率语句 **95.26%** / 分支 **88.96%** / 函数 **97.47%** / 行 **96.53%**；Chromium E2E **100**；Electron **6 通过 + 4 个 opt-in 跳过**。
+- 新增 PG-14 `verdict=aligned + R-S` 严格模式回归、`applyStyleSeverity` 一致性回归、issue 正文/severity 矛盾回归。
+- 真实模型复测：标准 2200–3200 max 从 R-S-01 误阻断变为 **2918 字 / 122 分归档**；两章连续两章归档；8000 字长章 **7589 字 / 124.5 分归档**；4800 high 的 N-28 消失，停在真实的 SEM-02（有窗/无窗空间矛盾）；1500–1800 off 仍因 2037 字超目标被 R-W-14 干净阻断。
+- 15 场景全矩阵 **15/15 流水线正确，10 场景归档 / 5 场景干净门控**；人味探针冷硬悬疑 1743 / 125、都市现实 1831 / 119 归档，甜宠言情 1373 字被 R-W-14 门控但三项 AI 味指标均为 0。
+
+### Compatibility
+
+- 规则包保持 **1.1.0**；67 码 / 28 blocking / 39 advisory、15 门控、15 维 150 分不变。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个。
+- 旧项目无需迁移；旧评审若已写入 aligned + R-S blocking，重新评审或重跑门控即可按新口径处理。
+
 ## [0.1.59] - 2026-12-14
 
 ### Added

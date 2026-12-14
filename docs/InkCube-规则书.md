@@ -359,7 +359,7 @@ digest: 'sha256:...'
 
 #### PG-14 风格包偏差（P4 评审）
 
-- **管什么**：P4 评审官对照完整风格包（`resources/styles/<id>.yaml` 的定性说明 + 参考指标）判断正文是否偏离，并输出 `R-S-01..08` issue。普通模式下这些 issue 只作 advisory；`stylePack.strict: true` 时，P4 已确认且带正文定位的 R-S issue 由 PG-14 升为 blocking。
+- **管什么**：P4 评审官对照完整风格包（`resources/styles/<id>.yaml` 的定性说明 + 参考指标）判断正文是否偏离，并输出 `R-S-01..08` issue。普通模式下这些 issue 只作 advisory；`stylePack.strict: true` 时，只有 `styleReview.verdict=deviates`（或缺失/unknown）且带正文定位的 R-S issue 才由 PG-14 升为 blocking。若 verdict 已确认 `aligned`，R-S issue 只保留 advisory，不得因为严格模式反转评审结论。
 - **判断口径（0.1.46）**：不再由机检按数字区间直接判偏离。评审官必须先在正文中指出具体段落或句子，并说明它破坏了哪类风格特征（叙述声音、句法节奏、对话、意象、语域、感官、推进方式），才允许输出 R-S issue；`message` 必须是可执行的中文原因，`anchor.quote` 必须逐字可定位。指标实测值只作为辅助数据注入，不单独构成偏离结论。
 - **参考实测（仅辅助）**：`R-S-01` 正文字符数 ÷ 句数；`R-S-02` 引号内字符 ÷ 总字符；`R-S-03` 高频成语词表 + AABB/ABAC/ABCB/ABCC/AABC 四字结构 ÷ 千字；`R-S-04` 明确比喻标记 ÷ 千字；`R-S-07` ≤8 字句数 ÷ 总句数；`R-S-08` 非标题/非转场段落字符数中位数。
 - **判定**：`model`（P4 评审 + PG-14 聚合）。P4 必须返回 `styleReview`；缺失时普通模式记 advisory，严格模式按 `INK_GATE_BLOCKED` 阻断。

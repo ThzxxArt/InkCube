@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
 import { countChars, SCORE_DIMENSIONS } from '@inkcube/domain'
 import {
+  applyStyleSeverity,
   NightChapterPipeline,
   NightRunService,
   WorkspaceService,
@@ -1811,6 +1812,57 @@ describe('night chapter pipeline', () => {
         true,
       ).styleReview,
     ).toEqual({ verdict: 'aligned', summary: '贴合冷硬悬疑。' })
+  })
+
+  it('issue severity 与“不判 blocking”正文结论冲突时降为 advisory', () => {
+    const scores = Object.fromEntries(
+      SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+    )
+    const review = parseReview(
+      JSON.stringify({
+        scores,
+        issues: [
+          {
+            code: 'R-P-05',
+            severity: 'blocking',
+            message: '六条 beat 均覆盖，覆盖率达标；此处不判 blocking，仅记录核对结论。',
+            anchor: { quote: QUOTE },
+          },
+        ],
+        proofs: [
+          { kind: 'opening', quote: QUOTE },
+          { kind: 'turn', quote: QUOTE },
+          { kind: 'ending', quote: QUOTE },
+        ],
+      }),
+    )
+    expect(review.issues[0]?.severity).toBe('advisory')
+  })
+
+  it('严格模式下 verdict=aligned 不把 R-S 建议升级为 blocking', () => {
+    const scores = Object.fromEntries(
+      SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+    )
+    const review = parseReview(
+      JSON.stringify({
+        scores,
+        issues: [
+          {
+            code: 'R-S-01',
+            severity: 'blocking',
+            message: '短句偏多，但整体贴合，不构成偏离。',
+            anchor: { quote: QUOTE },
+          },
+        ],
+        proofs: [
+          { kind: 'opening', quote: QUOTE },
+          { kind: 'turn', quote: QUOTE },
+          { kind: 'ending', quote: QUOTE },
+        ],
+        styleReview: { verdict: 'aligned', summary: '短句是对话驱动的自然结果。' },
+      }),
+    )
+    expect(applyStyleSeverity(review, true).issues[0]?.severity).toBe('advisory')
   })
 
   it('夜航在 G-C / G-B 未确认时不调用模型', async () => {

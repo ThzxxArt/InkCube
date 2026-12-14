@@ -240,6 +240,7 @@ describe('角色上下文装配', () => {
     expect(first.system).not.toContain('第 3 章')
     expect(first.system).not.toContain('2600')
     expect(first.system).toContain('单场景章节不需要任何分隔符')
+    expect(first.system).toContain('对话换人必须另起自然段')
     expect(first.prompt).toContain('第 3 章')
     expect(second.prompt).toContain('第 9 章')
     expect(second.prompt).toContain('500–700 字')

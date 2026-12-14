@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-953%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.25%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.59-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-956%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.26%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.60-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.59**：把“去 AI 味 / 反文青病”从一句规则摘要升级为可执行的写作与评审口径。执笔、评审、章卡与蓝图 system prompt 新增人味指南与对照改写；P3/P4/P5 会收到人味体检（翻译腔、AI 套话、空泛大词、句长均匀度、对白毛边），但只作参考、不替代门控。翻译腔机检从单词表改为结构模式；规则包升至 1.1.0。同时修复指挥台“生成第 N 章”弹框左右贴边。真实模型全矩阵结果见发布说明。
+> **正式发行版 · v0.1.60**：对 v0.1.59 做多维度深度回归，修正“评审结论与门控字段互相打架”的残留问题。严格模式下 `styleReview.verdict=aligned` 时，R-S 证据不再被反转成 blocking；issue 正文写“覆盖率达标 / 不判 blocking”时，severity 不再误填阻断；执笔输出契约新增“对话换人必须另起段”。真实模型复测中，标准 2200–3200 max、两章连续与 8000 字长章均已恢复正常归档。全矩阵结果见发布说明。
 
 ---
 
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（953 个 / 104 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（956 个 / 104 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（100 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -415,8 +415,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **953 个测试 / 104 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.25%** / 分支 **88.95%** / 函数 **97.47%** / 行 **96.53%** |
+| Vitest | **956 个测试 / 104 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.26%** / 分支 **88.96%** / 函数 **97.47%** / 行 **96.53%** |
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
 | Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -447,13 +447,13 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.59 去 AI 味 / 反文青病（2026-12-14）：**
+**v0.1.60 深度回归（2026-12-14）：**
 
-- **人味指南进入 system**：执笔、评审、章卡、蓝图均新增“AI 味不是词表 / 文青病不是写得美”的完整口径、对照改写与落笔自检，不再只靠“反文青病”一句摘要。
-- **人味体检进 P3/P4/P5**：翻译腔、AI 套话、空泛大词、句长均匀度、对白毛边以确定性统计注入，但明确只作参考，不替代门控；避免模型机械删比喻、短句、口语和方言。
-- **机检翻译腔结构模式**：R-L-13 从“使得 / 对于 / 来说”单词表改为完整结构识别，正常“对于这件事”不再误报；规则包升至 **1.1.0**。
-- **生成弹框修复**：指挥台“生成第 N 章”弹框固定为 680px 窄卡片，1024/1440/1920 下保留左右安全边距，不再贴满视口。
-- **测试基线**：Vitest **953 个 / 104 文件**，覆盖率语句 **95.25%** / 分支 **88.95%** / 函数 **97.47%** / 行 **96.53%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；E2E、Electron、Provider 矩阵、15 场景 QA 与人味探针结果见发布说明。
+- **严格风格误杀修复**：`styleReview.verdict=aligned` 时，R-S 证据只保留 advisory，不再因严格模式升级为 blocking；标准 2200–3200 max 从 125.5 分误阻断恢复为 **2918 字 / 122 分归档**。
+- **评审字段一致性**：issue 正文写“覆盖率达标 / 不判 blocking / 仅记录核对结论”时，severity 自动降为 advisory，避免“说明通过却填阻断”的假 blocker。
+- **对白分段**：执笔输出契约明确“对话换人必须另起自然段”；4800–5200 high 的 N-28 消失。
+- **两章连续与长章**：两章连续两章归档；8000 字长章 **7589 字 / 124.5 分归档**。
+- **测试基线**：Vitest **956 个 / 104 文件**，覆盖率语句 **95.26%** / 分支 **88.96%** / 函数 **97.47%** / 行 **96.53%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；E2E、Electron、Provider 矩阵、15 场景 QA 与人味探针结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -489,7 +489,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.59** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.60** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

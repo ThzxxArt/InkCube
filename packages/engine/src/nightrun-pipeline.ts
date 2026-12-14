@@ -1601,17 +1601,27 @@ export function parseReview(text: string, requireStyle = false): ReviewPayload {
     .filter(
       (issue): issue is Record<string, unknown> => Boolean(issue) && typeof issue === 'object',
     )
-    .map((issue) => ({
-      code: String(issue.code ?? 'R-X-00'),
-      severity: (issue.severity === 'blocking' || issue.severity === 'report'
-        ? issue.severity
-        : 'advisory') as 'blocking' | 'advisory' | 'report',
-      message: String(issue.message ?? ''),
-      anchor:
-        issue.anchor && typeof issue.anchor === 'object'
-          ? { quote: String((issue.anchor as { quote?: unknown }).quote ?? '') }
-          : undefined,
-    }))
+    .map((issue) => {
+      const message = String(issue.message ?? '')
+      const rawSeverity = (
+        issue.severity === 'blocking' || issue.severity === 'report' ? issue.severity : 'advisory'
+      ) as 'blocking' | 'advisory' | 'report'
+      // 模型偶尔会写“覆盖率达标 / 不判 blocking / 仅记录核对结论”，
+      // 但 severity 仍填 blocking。字段与正文结论冲突时以正文结论为准，
+      // 否则一条“我判通过”的说明会反过来阻断整章。
+      const contradiction =
+        rawSeverity === 'blocking' &&
+        /不判\s*blocking|不构成\s*blocking|仅记录核对结论|覆盖率达标/iu.test(message)
+      return {
+        code: String(issue.code ?? 'R-X-00'),
+        severity: contradiction ? ('advisory' as const) : rawSeverity,
+        message,
+        anchor:
+          issue.anchor && typeof issue.anchor === 'object'
+            ? { quote: String((issue.anchor as { quote?: unknown }).quote ?? '') }
+            : undefined,
+      }
+    })
   const proofs = (Array.isArray(raw.proofs) ? raw.proofs : [])
     .filter(
       (proof): proof is Record<string, unknown> => Boolean(proof) && typeof proof === 'object',
@@ -1680,11 +1690,17 @@ function parseStyleReview(value: unknown): StyleReview | undefined {
  * 也避免严格模式下 reviewDetail 显示“通过”但 PG-14 实际阻断。
  */
 export function applyStyleSeverity(review: ReviewPayload, strict: boolean): ReviewPayload {
+  // verdict=aligned 表示 P4 已确认整体贴合；此时个别 R-S 建议不能因为
+  // 严格模式就变成 blocking，否则 reviewDetail 与 PG-14 会再次互相矛盾。
+  const alignmentConfirmed = review.styleReview?.verdict === 'aligned'
   return {
     ...review,
     issues: review.issues.map((issue) =>
       /^R-S-\d{2}$/u.test(issue.code)
-        ? { ...issue, severity: strict ? ('blocking' as const) : ('advisory' as const) }
+        ? {
+            ...issue,
+            severity: strict && !alignmentConfirmed ? ('blocking' as const) : ('advisory' as const),
+          }
         : issue,
     ),
   }

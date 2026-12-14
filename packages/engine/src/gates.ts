@@ -672,13 +672,18 @@ function gate14(context: GateContext): GateFinding[] {
   const styleIssues = (context.review?.issues ?? []).filter(
     (issue) => typeof issue.code === 'string' && /^R-S-\d{2}$/u.test(issue.code),
   )
+  // verdict 是 P4 的风格结论；R-S issue 是证据/建议。模型偶尔会同时给
+  // “aligned”和一条 R-S-01，严格模式下旧逻辑仍把后者升 blocking，造成
+  // “评审说贴合、门控却阻断”的自相矛盾。aligned 已确认时只保留 advisory，
+  // 只有 verdict=deviates（或缺失/unknown）才允许严格模式升级。
+  const alignmentConfirmed = styleReview?.verdict === 'aligned'
   for (const issue of styleIssues) {
     const quote = issue.anchor?.quote?.trim() ?? ''
     const anchor = quote ? createAnchor(context.text, quote) : null
     findings.push({
       gate: 'PG-14',
       code: issue.code,
-      severity: context.styleStrict ? 'blocking' : 'advisory',
+      severity: context.styleStrict && !alignmentConfirmed ? 'blocking' : 'advisory',
       message: issue.message?.trim() || `风格偏离：${issue.code}`,
       ...(anchor ? { anchor } : {}),
       fixHint: '按 P4 给出的段落定位调整语感；不要为凑指标删改剧情与章卡节拍',
