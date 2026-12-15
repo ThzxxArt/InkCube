@@ -2,6 +2,37 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.63] - 2026-12-15
+
+### Added
+
+- **规则包编译期断言补齐**：`loadRulepackRuntime()` 执行规则书 §9.2 第 2–7 条——未知规则码拒绝、每码 owner 唯一与扩展 owner 冲突拒绝、`exemptions.allow`/`mutex` 引用完整性、阈值区间与 `avgSentenceLen.min ≤ max`、正则编译/嵌套量词检查与 1000 字符压测 < 5ms、词表唯一条目/≤64 字/无零宽/无前后空白/UTF-8 NFC、severity 只升不降（降级必须显式 `downgrade: true`）。`check:contract` 同步调用运行时 loader 验证内置规则包。
+- **结构化账本对账差异**：`LedgerConflict` 新增可选 `diff` 字段，`reconcileLedger()` 输出 `missing_in_ledger`（正文出现未登记说话人）、`missing_in_text`（账本首次登记实体未在本章正文出现）与 `locked_drift`（锁定字段漂移，附 entity/field/expected）；设定集对账面板显示差异类型，仍只报告不自动改稿。
+- **投稿包 `sensitiveFlags` 透传**：`SubmissionRequest`、IPC 参数校验、主进程投稿包导出与 CLI 新增 `--sensitive <a,b>` 均支持显式敏感标记；自动检测 `R-X-06` 语义保持不变。
+
+### Fixed
+
+- **投稿包 SC-09 漏检 HTML 实体**：`evaluateSubmission` 改用与门控相同的 `detectAll` 检查全部 R-F blocker，`&nbsp;` 等 HTML 实体不再被判通过；`lintText` 同步补齐 HTML 实体、R-F-06 段首空格与 R-F-11 数字/单位混排，避免与 `detectAll` 结论不一致。
+- **轨迹回放/分叉绕过预算硬闸**：`replayTraceRun` 调用前检查项目余额、单章预算与全局日预算（含 in-flight 预占），调用期间经 `GlobalCostPool` 预占、结束后释放；拒绝时抛出 `INK_COST_BUDGET_EXCEEDED`，不再绕过预算或让成本账本失真。
+- **项目导出与生成写入竞态**：`exportProject` 纳入项目级写锁与变更通道，运行中的章节/阶段/蓝图/夜航任务会阻止同项目导出，避免读取半套产物。
+- **`INV-TX` 跳过四位数章号**：不变量校验的文件名正则从固定三位改为 `\d{3,}`，`chapter-1000.md` 及后续章号归档文件的篡改能被正确检出。
+- **账本带 id 局部纠正重置省略字段**：`saveLedgerEntry` 在更新已有行时保留未提供的章号、时间、摘要、地点、cast、势力关系/证据、能力字段、物品状态/归属/证据、称谓上下文与禁忌处罚等旧值，显式空值仍按校验规则处理。
+- **豁免缺少 journal 审计**：`saveExemption` 在写 `state/exemptions.yaml` 后追加 `gate.exemption` journal 记录（含豁免 id、章号、规则码与理由）。
+- **自动修订第二轮丢失思考设置**：主进程单章生成第二次及之后的自动修订调用补齐 `thinking` 透传，与首轮保持一致。
+
+### Tests
+
+- Vitest **974 个 / 105 个文件**全部通过；覆盖率语句 **95.27%** / 分支 **88.84%** / 函数 **97.38%** / 行 **96.57%**。
+- 新增/更新回归：规则包编译断言逐项拒绝、词表卫生、真实规则包运行时校验；结构化对账三类差异（含 UI 显示）；SC-09 HTML 实体与 `lintText` 一致性；回放预算硬闸与全局预占分支；四位数章号 `INV-TX` 篡改检测；账本局部纠正字段保留；豁免 journal 审计；IPC `sensitiveFlags` 校验。
+- Chromium E2E **100 通过**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。真实模型、Provider 矩阵与回归探针结果见 `docs/release/v0.1.63.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；编译断言不改变判定结果。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个。
+- `SubmissionRequest` 与 `LedgerConflict` 仅新增可选字段，旧调用方与旧项目无需迁移。
+- 已归档章、旧导出包与旧 `.inkproject` 不受影响。
+
 ## [0.1.62] - 2026-12-15
 
 ### Changed

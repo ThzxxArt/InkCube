@@ -40,8 +40,8 @@ function fixture(): string {
       'scores:',
       '  R-W-08: { max: 8, target: [1, 2] }',
       'codes:',
-      '  R-X-01: { severity: advisory, exempt: true }',
-      '  R-L-01: { severity: advisory, exempt: false }',
+      '  R-X-01: { severity: advisory, owner: compliance, exempt: true }',
+      '  R-L-01: { severity: advisory, owner: language, exempt: false, downgrade: true }',
       '',
     ].join('\n'),
     'utf8',
@@ -205,6 +205,158 @@ describe('rulepack runtime', () => {
       ),
     ).toBe(true)
     expect(runtime.thresholds.paragraphMax).toBe(260)
+  })
+
+  it('编译期断言：未知码 / 缺 owner / 引用完整 / 静默降级 / owner 冲突 / 正则安全', () => {
+    const unknownCode = fixture()
+    writeFileSync(
+      join(unknownCode, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'codes:',
+        '  R-F-13: { severity: advisory, owner: format }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(unknownCode)).toThrow(/未知规则码/)
+
+    const missingOwner = fixture()
+    writeFileSync(
+      join(missingOwner, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'codes:',
+        '  R-F-01: { severity: blocking }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(missingOwner)).toThrow(/规则包校验失败/)
+
+    const badRefs = fixture()
+    writeFileSync(
+      join(badRefs, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'exemptions:',
+        '  allow: [R-F-13]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badRefs)).toThrow(/exemptions\.allow/)
+
+    const badMutex = fixture()
+    writeFileSync(
+      join(badMutex, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'mutex:',
+        '  - [R-L-02, R-L-02]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badMutex)).toThrow(/mutex/)
+
+    const silentDowngrade = fixture()
+    writeFileSync(
+      join(silentDowngrade, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'codes:',
+        '  R-L-01: { severity: advisory, owner: language }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(silentDowngrade)).toThrow(/静默降级/)
+
+    const ownerConflict = fixture()
+    writeFileSync(
+      join(ownerConflict, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'codes:',
+        '  R-X-01: { owner: format }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(ownerConflict, 'fanqie')).toThrow(/owner 冲突/)
+
+    const avgBad = fixture()
+    writeFileSync(
+      join(avgBad, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'thresholds:',
+        '  avgSentenceLen: { min: 30, max: 20 }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(avgBad)).toThrow(/规则包校验失败/)
+
+    const badRegex = fixture()
+    writeFileSync(
+      join(badRegex, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'regex:',
+        "  leak: '(a+)+$'",
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badRegex)).toThrow(/嵌套量词/)
+
+    const invalidRegex = fixture()
+    writeFileSync(
+      join(invalidRegex, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'regex:',
+        "  leak: '['",
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(invalidRegex)).toThrow(/无法编译/)
+  })
+
+  it('词表卫生：重复 / 前后空白 / 非 NFC 都拒绝', () => {
+    const duplicate = fixture()
+    writeFileSync(join(duplicate, 'words/ai.txt'), '重复词\n重复词\n', 'utf8')
+    expect(() => loadRulepackRuntime(duplicate)).toThrow(/词表条目重复/)
+
+    const padded = fixture()
+    writeFileSync(join(padded, 'words/ai.txt'), ' 空格词\n', 'utf8')
+    expect(() => loadRulepackRuntime(padded)).toThrow(/前后含空白/)
+
+    const decomposed = fixture()
+    writeFileSync(join(decomposed, 'words/ai.txt'), 'e\u0301\n', 'utf8')
+    expect(() => loadRulepackRuntime(decomposed)).toThrow(/NFC/)
   })
 
   it('非法 YAML、缺词表、扩展 extends 不匹配都拒绝', () => {

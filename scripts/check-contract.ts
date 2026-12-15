@@ -3,7 +3,13 @@ import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { PLUGIN_KINDS, RULEPACK_VERSION, STYLE_PACKS } from '@inkcube/contract'
 import { loadPluginManifest } from '@inkcube/kernel'
-import { NARRATIVE_RULES, RULE_CODES, RULE_CONSUMERS, RULE_GUIDANCE } from '@inkcube/rules'
+import {
+  NARRATIVE_RULES,
+  RULE_CODES,
+  RULE_CONSUMERS,
+  RULE_GUIDANCE,
+  loadRulepackRuntime,
+} from '@inkcube/rules'
 
 const root = resolve(import.meta.dirname, '..')
 const errors: string[] = []
@@ -339,6 +345,23 @@ else {
 }
 for (const rule of NARRATIVE_RULES) {
   if (rule.consumers.length === 0) errors.push(`叙事规则 ${rule.id} 没有消费方`)
+}
+
+// 运行时编译断言：阈值区间、owner、exemptions/mutex 引用、正则安全、
+// 词表卫生与 severity 只升不降纪律与检测器走同一条 loader。
+try {
+  const runtime = loadRulepackRuntime(resolve(root, 'resources/rulepacks'), 'fanqie')
+  if (!runtime) errors.push('内置规则包运行时加载失败：缺少 zh-base.rulepack.yaml')
+  else {
+    if (!runtime.version.startsWith(`${RULEPACK_VERSION}+`)) {
+      errors.push(`内置规则包运行时版本 ${runtime.version} 与 RULEPACK_VERSION 不一致`)
+    }
+    if (Object.keys(runtime.codes).length !== 67) {
+      errors.push(`内置规则包运行时 codes 应为 67，实际 ${Object.keys(runtime.codes).length}`)
+    }
+  }
+} catch (error) {
+  errors.push(`内置规则包编译断言失败：${error instanceof Error ? error.message : String(error)}`)
 }
 
 for (const schemaFile of readdirSync(resolve(root, 'resources/schemas'))) {

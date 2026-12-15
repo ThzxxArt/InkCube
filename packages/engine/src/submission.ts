@@ -1,7 +1,7 @@
 import JSZip from 'jszip'
 import type { ProjectSummary } from '@inkcube/contract'
 import { countChars, formatChapterHeading } from '@inkcube/domain'
-import { detectAll, lintText } from '@inkcube/rules'
+import { detectAll } from '@inkcube/rules'
 
 export type SubmissionCheckSource = 'machine' | 'hybrid' | 'model'
 
@@ -78,11 +78,13 @@ export async function createSubmissionPackage(input: SubmissionInput): Promise<S
 }
 
 export function evaluateSubmission(input: SubmissionInput): SubmissionReport {
+  // SC-09 与门控共用同一套机检口径：detectAll 覆盖 HTML 实体等
+  // lintText 子集之外但属于 R-F blocking 的格式问题，避免投稿包假绿。
   const findings = input.chapters.flatMap((chapter) =>
-    lintText(chapterText(chapter), {
-      wordsMin: input.wordsMin,
-      wordsMax: input.wordsMax,
-    }).map((finding) => ({ ...finding, chapterNo: chapter.no })),
+    detectAll(chapterText(chapter), { platform: input.project.platform }).map((finding) => ({
+      ...finding,
+      chapterNo: chapter.no,
+    })),
   )
   const minScore = input.minScore ?? 120
   const firstThree = input.chapters.filter((chapter) => chapter.no <= 3)

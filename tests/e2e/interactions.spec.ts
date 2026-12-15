@@ -1035,6 +1035,7 @@ test('设定集对账并标记实体冲突', async ({ page }) => {
   await page.waitForSelector('.entity-card')
   await page.getByRole('button', { name: '扫描冲突' }).click()
   await expect(page.locator('.reconcile-panel')).toContainText('R-C-03')
+  await expect(page.locator('.reconcile-panel')).toContainText('locked_drift')
   await expect(page.locator('.entity-card').first()).toContainText('冲突 ×1')
 })
 

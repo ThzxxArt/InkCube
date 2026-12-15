@@ -485,6 +485,7 @@ export * from './detectors.js'
 export * from './guidance.js'
 export * from './human-texture.js'
 export * from './rulepack-runtime.js'
+export * from './rulepack-defaults.js'
 export * from './style-metrics.js'
 
 export interface RulepackIntegrity {
@@ -552,7 +553,7 @@ const AI_PHRASES = ['作为AI', '作为 AI', '以下是', '希望对你有所帮
 const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const HALF_WIDTH_PUNCT = /[\u4e00-\u9fff][,.?!:;][\u4e00-\u9fff]/u
 const ZERO_WIDTH = /[\u200B-\u200F\uFEFF]/u
-const HTML_TAG = /<[a-zA-Z/][^>]*>/u
+const HTML_TAG = /<[a-zA-Z/][^>]*>|&[a-z]+;/u
 const MARKDOWN_RESIDUE =
   /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s|^\s*\d+[.)]\s|^\s*>|^\s*#{1,6}\s|^\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*$|`|!\[[^\]]*\]\(|\[[^\]]+\]\(|^\s*\|)/mu
 const CHAPTER_TITLE = /^# 第[0-9]+章\s+.+/u
@@ -598,7 +599,7 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
   if (MARKDOWN_RESIDUE.test(body)) {
     findings.push(finding('R-F-01', '正文含 Markdown 残留'))
   }
-  if (HTML_TAG.test(text)) findings.push(finding('R-F-02', '正文含 HTML 标签'))
+  if (HTML_TAG.test(text)) findings.push(finding('R-F-02', '正文含 HTML 标签/实体'))
   if (text.includes('"') && (text.includes('“') || text.includes('”'))) {
     findings.push(finding('R-F-03', '直引号与弯引号混用'))
   }
@@ -606,12 +607,14 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
   if (/\.{3,}|(?<!—)—(?!—)|(?<!-)--(?!-)/u.test(text)) {
     findings.push(finding('R-F-05', '省略号或破折号不合规'))
   }
+  if (/^[ \t]+/mu.test(text)) findings.push(finding('R-F-06', '段首出现空格或制表符'))
   if (/\n{3,}/u.test(text)) findings.push(finding('R-F-07', '连续空行超过 2 行'))
   if (!CHAPTER_TITLE.test(firstLine)) {
     findings.push(finding('R-F-08', '章节标题应为「# 第N章 标题」'))
   }
   if (/！！|。。|，，|？？|；；/u.test(text)) findings.push(finding('R-F-09', '出现重复标点'))
   if (!checkBrackets(text)) findings.push(finding('R-F-10', '括号不配对或中英括号混用'))
+  if (/[０-９]+|\d+万\s+字/u.test(text)) findings.push(finding('R-F-11', '数字与单位混排不合规'))
   if (ZERO_WIDTH.test(text)) findings.push(finding('R-F-12', '含零宽字符或不可见控制符'))
 
   for (const phrase of aiPhrases) {

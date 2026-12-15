@@ -278,6 +278,7 @@ const exportRequest = z.object({
       hooksVerified: z.boolean().optional(),
       coverCompliant: z.boolean().optional(),
       forbiddenWords: z.array(z.string().max(80)).max(100).optional(),
+      sensitiveFlags: z.array(z.string().max(80)).max(100).optional(),
     })
     .optional(),
 })

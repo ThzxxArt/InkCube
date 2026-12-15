@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-965%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.32%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.62-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-974%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.27%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.63-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.62**：重设计书架导出弹框为格式选择卡，5 种格式（含 `.inkproject` 整包）全部直接可见，不再受下拉层裁切/无法滚动影响；修复投稿包 SC-06/SC-07 自动合规检测、OpenCode 接口族 Base URL 与 `maxTokensField` 透传、设定集省略字段保护、修订标题归一化、整包排除 `exports/`、禁止跳过归档事务直接进入 `done` 与诊断日志 `oc_sk_` 密钥脱敏等缺陷。完整实测见发布说明。
+> **正式发行版 · v0.1.63**：补齐规则包§9.2 七条运行时编译断言（owner 唯一、引用完整、阈值/正则安全、词表卫生与 severity 只升不降）；设定集对账输出 `missing_in_ledger` / `missing_in_text` / `locked_drift` 结构化差异；投稿包 SC-09 与门控共用 `detectAll`（HTML 实体不再漏检）并补齐 `sensitiveFlags` 契约/CLI 透传；轨迹回放/分叉接入项目、单章与每日预算硬闸及全局预占；项目导出纳入项目级写锁；`INV-TX` 支持四位数章号；账本带 id 局部纠正保留省略字段；豁免写入 journal 审计。完整实测见发布说明。
 
 ---
 
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（965 个 / 104 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（974 个 / 105 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（100 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -415,10 +415,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **965 个测试 / 104 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.32%** / 分支 **89.04%** / 函数 **97.42%** / 行 **96.60%** |
+| Vitest | **974 个测试 / 105 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.27%** / 分支 **88.84%** / 函数 **97.38%** / 行 **96.57%** |
 | Chromium E2E | **100 个**（71 交互 + 14 验收 + 15 视觉基线） |
-| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过） |
+| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.63 实测单章 opt-in 通过：811 字 / 126 分归档） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **26 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -447,13 +447,14 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.62 可靠性修复与导出弹框重设计（2026-12-15）：**
+**v0.1.63 规则包断言、对账结构化与预算/安全边界修复（2026-12-15）：**
 
-- **书架导出弹框**：改为 2 列格式选择卡（整包通栏），Markdown / 纯文本 / DOCX / EPUB 3 / `.inkproject` 整包全部直接展示，带格式说明、当前项目信息与结果路径；目录开关只在 MD/DOCX 显示，避免 `n-select` 弹出层被弹框裁切无法滚动。
-- **投稿包自查不再假绿**：自动运行 `R-X-06`（阻断 SC-06）与 `R-X-01/R-X-02`（供编辑复核提示）；显式敏感标记/禁词仍生效，规则书 §7、§9.4 与附录 B 计数同步修正。
-- **OpenCode 设置修复**：切换 OpenAI Chat / Responses / Anthropic Messages 时同步官方 Go Base URL 并保留自定义网关；OpenCode Chat 可设置输出上限字段，`llm-config` 透传 `maxTokensField`。
-- **数据与流程可靠性**：`saveEntity` 省略可选字段不再清空锁定/首章/状态；物品账本人工纠错支持 `missing`；`transitionStage` 与 `PipelineEngine` 禁止绕过归档事务进入 `done`；`copyProject` 继承严格风格；P3/P5 共用标题归一化（校正错章号并清理重复标题）；`.inkproject` 排除 `exports/` 避免旧包套新包；诊断日志脱敏 `oc_sk_` 密钥。
-- **测试基线**：Vitest **965 个 / 104 文件**，覆盖率语句 **95.32%** / 分支 **89.04%** / 函数 **97.42%** / 行 **96.60%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；Provider 矩阵、15 场景 QA、风格评审、缓存、开书与人味探针结果见发布说明。
+- **规则包运行时编译断言补齐**：加载主包/平台扩展时执行 §9.2 第 2–7 条——未知码拒绝、owner 唯一与扩展 owner 冲突拒绝、`exemptions.allow`/`mutex` 引用完整、阈值区间与 `avgSentenceLen.min ≤ max`、正则可编译且无嵌套量词/1000 字符压测 < 5ms、词表唯一/≤64 字/无零宽/无前后空白/NFC、severity 只升不降（降级需显式 `downgrade: true`）；`check:contract` 同步调用 loader 验证内置规则包。
+- **结构化账本对账**：`reconcileLedger()` 在既有 R-C 机检冲突上输出 `LedgerConflict.diff`，区分 `missing_in_ledger`、`missing_in_text`、`locked_drift`；设定集对账面板显示差异类型，仍只报告不自动改稿。
+- **投稿包与 lint 口径统一**：SC-09 改用 `detectAll` 检查全部 R-F blocker（`&nbsp;` 等 HTML 实体不再漏检）；`lintText` 补齐 HTML 实体、R-F-06 段首空格与 R-F-11 数字混排；`SubmissionRequest`/IPC/主进程/CLI `--sensitive` 补齐 `sensitiveFlags` 透传。
+- **预算与锁边界**：轨迹回放/分叉调用前检查项目、单章与全局日预算并做 `GlobalCostPool` 预占，成功后成本写入 `cost_ledger`；项目导出与投稿包纳入项目级写锁，避免与生成写入竞态。
+- **账本/轨迹可靠性**：`saveLedgerEntry` 带 id 局部纠正省略字段保留原值（章号/时间/地点/别名/状态等）；`saveExemption` 写入 journal 审计；`INV-TX` 支持 `chapter-1000.md` 等四位数章号校验。
+- **测试基线**：Vitest **974 个 / 105 文件**，覆盖率语句 **95.27%** / 分支 **88.84%** / 函数 **97.38%** / 行 **96.57%**；Chromium E2E **100**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵与专项探针结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -489,7 +490,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.62** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.63** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

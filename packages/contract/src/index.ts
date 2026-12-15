@@ -854,12 +854,24 @@ export interface WorldEntityInput {
   reason?: string
 }
 
+export type LedgerDiffType = 'missing_in_ledger' | 'missing_in_text' | 'locked_drift'
+
+export interface LedgerDiffDetail {
+  type: LedgerDiffType
+  entity?: string
+  field?: string
+  expected?: string
+  actual?: string
+}
+
 export interface LedgerConflict {
   chapterNo: number
   code: string
   severity: GateSeverity
   message: string
   quote?: string
+  /** 结构化对账差异；只报告不自动修复。 */
+  diff?: LedgerDiffDetail
 }
 
 export interface ForeshadowLedgerRow {
@@ -1257,6 +1269,8 @@ export interface SubmissionRequest {
   hooksVerified?: boolean
   coverCompliant?: boolean
   forbiddenWords?: string[]
+  /** 作者显式标记的敏感项（如“未成年”“自伤细节”），命中即 SC-06 不通过。 */
+  sensitiveFlags?: string[]
 }
 
 export type SubmissionCheckSource = 'machine' | 'hybrid' | 'model'

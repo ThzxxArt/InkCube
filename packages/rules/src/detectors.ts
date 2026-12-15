@@ -9,6 +9,7 @@ export interface LedgerEntitySnapshot {
   aliases?: string[]
   status?: string
   locked?: Record<string, string>
+  firstChapter?: number
 }
 
 export interface LedgerSnapshot {

@@ -635,9 +635,15 @@ watch(projectId, async (next, previous) => {
           class="issue-card"
           :class="conflict.severity"
         >
-          <div class="issue-code">{{ conflict.code }}</div>
+          <div class="issue-code">
+            {{ conflict.code
+            }}<span v-if="conflict.diff" class="ink-muted"> · {{ conflict.diff.type }}</span>
+          </div>
           <p>{{ conflict.message }}</p>
           <p v-if="conflict.quote" class="ink-muted">“{{ conflict.quote }}”</p>
+          <p v-else-if="conflict.diff?.expected" class="ink-muted">
+            账本：{{ conflict.diff.expected }}
+          </p>
         </article>
       </div>
       <p v-else-if="reconciled" class="panel-note">第 {{ chapterNo }} 章未发现连续性冲突。</p>

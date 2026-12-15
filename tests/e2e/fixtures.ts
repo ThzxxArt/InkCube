@@ -1184,6 +1184,7 @@ export const test = base.extend({
               severity: 'blocking',
               message: '锁定字段漂移：沈砚.detail',
               quote: '左眼',
+              diff: { type: 'locked_drift', entity: '沈砚', field: 'detail', expected: '左眼' },
             },
           ],
           involved: async () => [

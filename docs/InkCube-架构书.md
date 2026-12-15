@@ -446,7 +446,7 @@ interface PipelineService {
 
 **唯一写入口的实现映射**：桌面 0.1.31 由 `WorkspaceService` 承担 `ctx.pipeline` 的写路径（`saveDraft` / `archive` / `applyLedgerDelta` / `transitionStage` 等），主进程 IPC 只调用该服务；插件侧没有直接写 `chapters/`、`ledger_*` 的 API，`fs.write` 权限编译会拒绝能匹配这些路径的 glob（ADR-0007）。`ctx.store` / `ctx.pipeline` 是面向未来 Agent Host 的服务名，当前 Cordis 宿主尚未把全部 Engine 服务注册成 `ctx.*`。
 
-**桌面主进程写锁**：IPC 边界按 `projectId` 维护项目级操作锁；同一项目的生成、人工阶段、蓝图与夜航互斥，不同项目可并行。插件安装、导出全部等全局写操作仍要求无运行任务。每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核；详见 ADR-0013。
+**桌面主进程写锁**：IPC 边界按 `projectId` 维护项目级操作锁；同一项目的生成、人工阶段、蓝图与夜航互斥，不同项目可并行；项目导出/投稿包同样受项目级写锁保护，避免与生成写入竞态。插件安装、导出全部等全局写操作仍要求无运行任务。每日预算按全部项目当日 `cost_ledger` 合计，并在每次模型调用前复核；轨迹回放/分叉在调用前同样检查项目、单章与全局日预算并做 in-flight 预占；详见 ADR-0013。
 
 **运行任务快照**：主进程锁同时保存取消键、章节号与开始时间，通过 `ink:runtime:snapshot` 暴露当前任务。渲染进程在启动、重载与运行时事件后拉取快照，恢复顶栏运行条、书架/切换器运行标记、夜航面板与稿件台写锁状态；取消仍走 `ink:run:cancel` 的操作键。详见 ADR-0014。
 
@@ -964,13 +964,14 @@ CREATE TABLE archive_digest (          -- 归档幂等（§8.4）
 | `styles/*.yaml` | 风格包（定性文风说明 + 参考指标） | `schemas/style.json` | 项目一次性选择 |
 | `pipelines/*.yaml` / `gates/*.yaml` | 阶段/门控编排 | 规划中 | 当前未实现，P0–P9 与 PG-01…15 固定在代码中 |
 
-**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过应拒绝启动并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.56 扩展**：15 维 / 150 分、67 码、26 blocking / 41 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性；运行时 loader 校验词表长度/零宽字符/阈值区间/扩展 `extends`，并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。以下 owner / mutex / 正则安全 / 降级纪律仍属规范目标：
+**规则包编译期断言**（规范共 7 条，完整定义见《规则书》§9.2；不通过拒绝加载并返回 `INK_RULEPACK_INVALID`）。**0.1.33 实现覆盖 / 0.1.56 扩展 / 0.1.63 补齐**：15 维 / 150 分、67 码、26 blocking / 41 advisory、6 组数量；`check:contract` 额外校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer、owner/exempt、`scores.R-W-08` 目标、规则包版本，以及 8 个风格包的 schema/id/指标/guidance 完整性，并实际调用运行时 loader 验证内置规则包；运行时 loader 校验 `extends`、词表长度/零宽字符/前后空白/NFC/重复、阈值区间与 `avgSentenceLen.min ≤ max`、正则编译与安全压测、owner 唯一性、`exemptions`/`mutex` 引用完整性与 severity 只升不降（降级需显式 `downgrade: true`），并把词表、阈值、`scores` 与 `codes` 严重度接入 `detectAll`/`lintText`/`scoreMachine`。运行时断言清单：
 
-1. 15 维权重合计 == 150；
-2. 每个规则码只有一个 owner；
-3. `exemptions` / `mutex` 引用的码必须存在；
-4. 阈值在合法区间；正则必须可编译且不含灾难性回溯；
-5. 词表条目唯一、长度上限 64 字符、不含零宽字符。
+1. 15 维权重合计 == 150（`assertRulepackIntegrity`）；
+2. 每个规则码只有一个 owner（主包声明 + 扩展冲突拒绝）；
+3. `exemptions.allow` / `mutex` 引用的码必须存在且 mutex 不得自引用；
+4. 阈值在合法区间；正则必须可编译、无嵌套量词且 1000 字符压测 < 5ms；
+5. 词表条目唯一、长度上限 64 字符、无零宽字符、无前后空白且 UTF-8 NFC；
+6. severity 只升不降，blocking 降级必须显式 `downgrade: true`。
 
 ---
 
@@ -1070,7 +1071,7 @@ type Scope =
 
 ### 13.2 回放与分叉
 
-- **回放**：重建 messages → 可选 `modelOverride` → 执行 → 产生新 run。当前 `run` 表没有 `parent_run_id` 列，父子关系未持久化。
+- **回放**：重建 messages → 可选 `modelOverride` → 执行 → 产生新 run。当前 `run` 表没有 `parent_run_id` 列，父子关系未持久化。回放/分叉与普通生成共用项目/单章/每日预算硬闸与 `GlobalCostPool` 预占，调用成功后成本写入 `cost_ledger`。
 - **分叉**：从第 N 个事件截断并重放，产生新 run；当前轨迹台按 run 平铺展示，未形成缩进分支树。
 - **成本归因**：`run` / `cost_ledger` 可聚合到章、书、日；卷级汇总与“每 1000 字成本”尚未实现。
 - **详情契约**：`trace.detail` 返回 `run` 聚合（耗时、token、缓存、成本）、`request`（完整消息、模型/purpose、temperature、maxOutputTokens、stream、context_meta、requestHash）、`response`（文本、推理、finishReason、usage、错误、responseHash）与原始 `events`。轨迹台不得只展示摘要而隐藏真实请求/响应。

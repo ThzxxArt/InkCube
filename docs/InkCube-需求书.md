@@ -212,7 +212,7 @@
 | FR-WB-04 | 引擎**必须**在 P7 依据正文 delta 自动更新账本；实体**只增不删**（退场改 `status`） | M | §8.1 |
 | FR-WB-05 | 用户**应当**能在 UI 内手工纠正账本条目，纠正写 `revision(kind=patch)` 并留审计 | S | §9.2 |
 | FR-WB-06 | 伏笔**必须**有状态机 `planted → advanced → paid`（或 `abandoned` 需理由），逾期未回收在指挥台"活跃线索"置顶 | M | §9.2 |
-| FR-WB-07 | 账本**必须**支持"对账"（`ctx.ledger.reconcile`）：差异报告列出正文提到但账本缺失的实体 | M | §6.5 |
+| FR-WB-07 | 账本**必须**支持"对账"（`ctx.ledger.reconcile`）：差异报告以结构化类型列出正文提到但账本缺失的实体（`missing_in_ledger`）、账本登记但正文缺失的实体（`missing_in_text`）与锁定字段漂移（`locked_drift`），只报告不自动修复 | M | §6.5 |
 
 **AC-WB-01**：Given 实体"沈砚"的 `eye` 字段被锁定为"左眼有疤"，When P3 生成"沈砚右眼有一道疤"，Then PG-06 报 blocker `R-C-03`，附原文引文与账本值对比。
 
@@ -233,7 +233,7 @@
 | FR-TR-01 | 系统**必须**把每次运行追加写 `run` + `run_event`（append-only，**不得** UPDATE/DELETE） | M | §9.2 |
 | FR-TR-02 | 轨迹**必须**能展示单次 run 的完整时间线：system/user/assistant/reasoning/tool/inject/gate/tx/error | M | §7.6 |
 | FR-TR-03 | 详情面板**必须**显示完整请求 payload（消息、模型/purpose、temperature、maxOutputTokens、stream、裁剪前后 token、`context_meta`）、响应（文本/推理/错误）、usage、成本、耗时、工具参数、门控快照 | M | §13.2 |
-| FR-TR-04 | **必须**支持"回放"（同模型重跑）与"分叉"（换模型重跑，产出新 runId，不改历史） | M | §13.2 |
+| FR-TR-04 | **必须**支持"回放"（同模型重跑）与"分叉"（换模型重跑，产出新 runId，不改历史）；回放/分叉同样受项目、单章与每日预算硬闸约束 | M | §13.2 |
 | FR-TR-05 | **必须**支持导出诊断包（脱敏：去掉密钥与绝对路径，保留 hash），供 issue 提交 | M | §13.3 |
 | FR-TR-06 | 不变量测试**必须**存在：由 `run_event` 重建的请求 `==` 原始请求（字段级） | M | §13.1 |
 

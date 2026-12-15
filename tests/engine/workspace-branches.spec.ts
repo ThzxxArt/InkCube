@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -217,6 +217,7 @@ describe('workspace branch coverage', () => {
         reason: '第二次覆盖同一章的同一码理由',
       })
       expect(service.exemptions(root, 1)).toHaveLength(1)
+      expect(readFileSync(join(root, 'journal.jsonl'), 'utf8')).toContain('gate.exemption')
       writeFileSync(
         join(root, 'state/exemptions.yaml'),
         [

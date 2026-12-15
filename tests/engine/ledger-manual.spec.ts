@@ -189,6 +189,86 @@ describe('ledger manual correction', () => {
     }
   })
 
+  it('带 id 的局部纠正保留省略字段', () => {
+    const { service, root } = workspace()
+    try {
+      create(service, root)
+      service.saveLedgerEntry(root, {
+        table: 'timeline',
+        data: {
+          chapterNo: 3,
+          storyTime: '雨夜',
+          summary: '沈砚拿到账本',
+          location: '第七码头',
+          cast: ['沈砚', '阿棠'],
+        },
+      })
+      const timeline = service.ledgerOverview(root).timeline[0]!
+      service.saveLedgerEntry(root, {
+        table: 'timeline',
+        id: timeline.id,
+        data: { summary: '沈砚藏起账本' },
+      })
+      expect(service.ledgerOverview(root).timeline[0]).toMatchObject({
+        chapterNo: 3,
+        storyTime: '雨夜',
+        summary: '沈砚藏起账本',
+        location: '第七码头',
+        cast: ['沈砚', '阿棠'],
+      })
+
+      service.saveLedgerEntry(root, {
+        table: 'item',
+        data: {
+          name: '旧船票',
+          owner: '沈砚',
+          state: 'holding',
+          chapterNo: 2,
+          evidence: '第 2 章票根',
+        },
+      })
+      const item = service.ledgerOverview(root).items[0]!
+      service.saveLedgerEntry(root, {
+        table: 'item',
+        id: item.id,
+        data: { owner: '阿棠' },
+      })
+      expect(service.ledgerOverview(root).items[0]).toMatchObject({
+        name: '旧船票',
+        owner: '阿棠',
+        state: 'holding',
+        chapterNo: 2,
+        evidence: '第 2 章票根',
+      })
+
+      service.saveLedgerEntry(root, {
+        table: 'faction',
+        data: {
+          a: '码头公会',
+          b: '巡夜人',
+          relation: '敌对',
+          since: 1,
+          evidence: '封城令',
+        },
+      })
+      const faction = service.ledgerOverview(root).factions[0]!
+      service.saveLedgerEntry(root, {
+        table: 'faction',
+        id: faction.id,
+        data: { relation: '停战' },
+      })
+      expect(service.ledgerOverview(root).factions[0]).toMatchObject({
+        a: '码头公会',
+        b: '巡夜人',
+        relation: '停战',
+        since: 1,
+        evidence: '封城令',
+      })
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('rejects invalid ledger fields', () => {
     const { service, root } = workspace()
     try {

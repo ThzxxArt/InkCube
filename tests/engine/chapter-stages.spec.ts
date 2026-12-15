@@ -1255,7 +1255,38 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(conflicts.map((item) => item.code)).toEqual(
         expect.arrayContaining(['R-C-02', 'R-C-03', 'R-C-07']),
       )
+      expect(conflicts.find((item) => item.code === 'R-C-03')?.diff).toMatchObject({
+        type: 'locked_drift',
+        entity: '沈砚',
+        field: 'eye',
+        expected: '左眼有疤',
+      })
       expect(service.reconcileLedger(root, 3)).toEqual([])
+
+      // 正文中没有出现账本首次登记的实体 → missing_in_text；
+      // 正文出现未登记说话人 → missing_in_ledger。
+      service.saveEntity(root, {
+        kind: '人物',
+        name: '未出场者',
+        aliases: [],
+        summary: '账本登记但本章未出现',
+        firstChapter: 2,
+      })
+      service.saveDraft(root, 2, `${DRAFT}\n\n沈砚的右眼在雾里发亮。\n\n陌生人说道：“雾要散了。”`)
+      const structured = service.reconcileLedger(root, 2)
+      expect(structured).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'R-C-01',
+            message: expect.stringContaining('未出场者'),
+            diff: expect.objectContaining({ type: 'missing_in_text', entity: '未出场者' }),
+          }),
+          expect.objectContaining({
+            code: 'R-C-11',
+            diff: expect.objectContaining({ type: 'missing_in_ledger' }),
+          }),
+        ]),
+      )
 
       service.markStage(root, 2, 'P6')
       service.saveReview(root, 2, {

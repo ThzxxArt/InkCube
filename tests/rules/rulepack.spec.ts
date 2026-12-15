@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BLOCKING_CODES,
+  DEFAULT_RULE_SEVERITIES,
   RULE_CODES,
   assertRulepackIntegrity,
   evaluateTextGates,
@@ -20,6 +21,9 @@ describe('规则包（规则书 §6）', () => {
     expect(RULE_CODES).toHaveLength(67)
     expect(BLOCKING_CODES).toHaveLength(26)
     expect(() => assertRulepackIntegrity()).not.toThrow()
+    expect(DEFAULT_RULE_SEVERITIES).toEqual(
+      Object.fromEntries(RULE_CODES.map((code) => [code.code, code.severity])),
+    )
   })
 
   it('干净正文通过确定性 lint', () => {

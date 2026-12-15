@@ -149,6 +149,24 @@ describe('IPC 参数校验', () => {
         { code: 'FS-001', title: '账本名字', state: 'paid', paidChapter: 3 },
       ]),
     ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.exportProject, [
+        projectId,
+        {
+          format: 'submission',
+          submission: {
+            synopsis: '简介',
+            tags: ['悬疑', '雾港', '长篇'],
+            updatePlan: '每周更新 3 章',
+            copyright: '作者保留全部版权',
+            aiAssisted: true,
+            notes: 'AI 辅助说明',
+            forbiddenWords: ['禁词'],
+            sensitiveFlags: ['未成年'],
+          },
+        },
+      ]),
+    ).not.toThrow()
   })
 
   it('拒绝非法字段 / 未知通道 / 类型错误', () => {

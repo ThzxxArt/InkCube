@@ -108,6 +108,7 @@ submission 选项:
   --cover-ok                     封面素材已确认
   --hooks-ok                     完读钩子已抽检
   --forbidden <a,b>              平台禁词
+  --sensitive <a,b>              显式敏感标记（SC-06 硬失败）
   --no-ai                        未使用 AI
 
 import 选项:
@@ -292,6 +293,7 @@ async function main(): Promise<number> {
       'cover-ok': { type: 'boolean', default: false },
       'hooks-ok': { type: 'boolean', default: false },
       forbidden: { type: 'string' },
+      sensitive: { type: 'string' },
       'no-ai': { type: 'boolean', default: false },
       project: { type: 'string' },
       commit: { type: 'boolean', default: false },
@@ -582,6 +584,10 @@ async function main(): Promise<number> {
         forbiddenWords: (values.forbidden ?? '')
           .split(',')
           .map((word) => word.trim())
+          .filter(Boolean),
+        sensitiveFlags: (values.sensitive ?? '')
+          .split(',')
+          .map((flag) => flag.trim())
           .filter(Boolean),
       })
       writeFileSync(values.out, buffer)

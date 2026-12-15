@@ -1377,6 +1377,11 @@ export class WorkspaceService {
       schema: 'inkcube/exemptions@1',
       items: next,
     })
+    this.appendJournalNote(root, handle.id, 'gate.exemption', exemption.reason, {
+      exemptionId: exemption.id,
+      chapterNo: exemption.chapterNo,
+      code: exemption.code,
+    })
     return exemption
   }
 
@@ -2411,7 +2416,7 @@ export class WorkspaceService {
     const entities = (
       db
         .prepare(
-          `SELECT name, aliases_json, locked_json, status
+          `SELECT name, aliases_json, locked_json, status, first_chapter
            FROM ledger_entity WHERE project_id = ? ORDER BY kind, name`,
         )
         .all(handle.id) as Array<{
@@ -2419,12 +2424,14 @@ export class WorkspaceService {
         aliases_json: string | null
         locked_json: string | null
         status: string | null
+        first_chapter: number | null
       }>
     ).map((row) => ({
       name: row.name,
       aliases: parseStringArray(row.aliases_json),
       locked: parseLockedRecord(row.locked_json),
       status: row.status ?? 'active',
+      ...(row.first_chapter !== null ? { firstChapter: row.first_chapter } : {}),
     }))
     const foreshadows = (
       db
@@ -2524,9 +2531,10 @@ export class WorkspaceService {
     const chapter = this.readChapter(root, chapterNo)
     if (!chapter.text.trim()) return []
     const plan = this.readChapterPlan(root, chapterNo)
-    return detectAll(chapter.text, {
+    const snapshot = this.ledgerSnapshot(root)
+    const conflicts: LedgerConflict[] = detectAll(chapter.text, {
       chapterNo,
-      ledger: this.ledgerSnapshot(root),
+      ledger: snapshot,
       plan: plan ?? undefined,
     })
       .filter((finding) => finding.code.startsWith('R-C-'))
@@ -2535,8 +2543,45 @@ export class WorkspaceService {
         code: finding.code,
         severity: finding.severity,
         message: finding.message,
-        quote: finding.quote,
+        ...(finding.quote !== undefined ? { quote: finding.quote } : {}),
       }))
+    for (const conflict of conflicts) {
+      if (conflict.code === 'R-C-03') {
+        const match = /^锁定字段漂移：(.+)\.([^.]+)$/u.exec(conflict.message)
+        if (match) {
+          const entityName = match[1] ?? ''
+          const field = match[2] ?? ''
+          const expected =
+            snapshot.entities?.find((entity) => entity.name === entityName)?.locked?.[field] ??
+            conflict.quote
+          conflict.diff = {
+            type: 'locked_drift',
+            entity: entityName,
+            field,
+            ...(expected !== undefined ? { expected } : {}),
+          }
+        }
+      } else if (conflict.code === 'R-C-11' && conflict.quote) {
+        conflict.diff = { type: 'missing_in_ledger', entity: conflict.quote }
+      }
+    }
+    // 账本登记了首次出场章，但正文完全没提到该实体（含别称）时报告
+    // missing_in_text；与 locked_drift / missing_in_ledger 一样只提示，不自动改稿。
+    for (const entity of snapshot.entities ?? []) {
+      if (entity.firstChapter !== chapterNo) continue
+      const mentioned =
+        chapter.text.includes(entity.name) ||
+        (entity.aliases ?? []).some((alias) => alias.length > 0 && chapter.text.includes(alias))
+      if (mentioned) continue
+      conflicts.push({
+        chapterNo,
+        code: 'R-C-01',
+        severity: 'advisory',
+        message: `账本实体未在正文出现：${entity.name}`,
+        diff: { type: 'missing_in_text', entity: entity.name, expected: entity.name },
+      })
+    }
+    return conflicts
   }
 
   involvedEntities(rootPathInput: string, chapterNo: number): WorldEntity[] {
@@ -3057,53 +3102,84 @@ export class WorkspaceService {
   saveLedgerEntry(rootPathInput: string, input: LedgerEntryInput): WorldLedgerOverview {
     const { root, handle } = this.handleFor(rootPathInput)
     const db = handle.database.db
-    const text = (field: string, max = 5000): string => {
+    const tableName: Record<LedgerTable, string> = {
+      timeline: 'ledger_timeline',
+      faction: 'ledger_faction',
+      power: 'ledger_power',
+      item: 'ledger_item',
+      address: 'ledger_address',
+      taboo: 'ledger_taboo',
+    }
+    const tableColumns: Record<LedgerTable, string> = {
+      timeline: 'chapter_no, story_time, summary, location, cast_json',
+      faction: 'chapter_no, a, b, relation, since, evidence',
+      power: 'chapter_no, owner, name, level, cost, limits, evidence',
+      item: 'chapter_no, name, owner, state, evidence',
+      address: 'chapter_no, from_entity, to_entity, term, context, evidence',
+      taboo: 'scope, rule, penalty',
+    }
+    const id = input.id ?? randomUUID()
+    if (!tableName[input.table]) {
+      throw new InkError('INK_PROJECT_INVALID_FIELD', `未知账本表：${String(input.table)}`)
+    }
+    const existingRow = input.id
+      ? (db
+          .prepare(
+            `SELECT ${tableColumns[input.table]} FROM "${tableName[input.table]}" WHERE project_id = ? AND id = ?`,
+          )
+          .get(handle.id, id) as Record<string, unknown> | undefined)
+      : undefined
+    // 带 id 的纠错必须是真实存在的行；否则 UPDATE 0 行后仍写审计并返回成功，
+    // 界面会以为已保存，实际账本没有任何变化。
+    if (input.id && !existingRow) {
+      throw new InkError('INK_PROJECT_NOT_FOUND', `账本条目不存在或已被删除：${id}`)
+    }
+    const fallbackText = (column: string): string =>
+      existingRow && existingRow[column] !== null && existingRow[column] !== undefined
+        ? String(existingRow[column])
+        : ''
+    const fallbackNumber = (column: string, fallback: number): number =>
+      existingRow && typeof existingRow[column] === 'number'
+        ? (existingRow[column] as number)
+        : fallback
+    const text = (field: string, max = 5000, fallback = ''): string => {
       const value = input.data[field]
-      const result =
-        typeof value === 'string' ? value.trim() : value === undefined ? '' : String(value).trim()
+      const raw =
+        value === undefined
+          ? fallback
+          : value === null
+            ? ''
+            : typeof value === 'string'
+              ? value
+              : String(value)
+      const result = raw.trim()
       if (result.length > max) {
         throw new InkError('INK_PROJECT_INVALID_FIELD', `字段 ${field} 过长`)
       }
       return result
     }
     const number = (field: string, fallback = 1): number => {
-      const value = Number(input.data[field] ?? fallback)
+      const value = Number(input.data[field] === undefined ? fallback : input.data[field])
       if (!Number.isFinite(value) || value < 1) {
         throw new InkError('INK_PROJECT_INVALID_FIELD', `字段 ${field} 必须是正整数`)
       }
       return Math.round(value)
     }
-    const id = input.id ?? randomUUID()
-    const chapterNo = number('chapterNo', 1)
-    if (input.id) {
-      const tableName: Record<LedgerTable, string> = {
-        timeline: 'ledger_timeline',
-        faction: 'ledger_faction',
-        power: 'ledger_power',
-        item: 'ledger_item',
-        address: 'ledger_address',
-        taboo: 'ledger_taboo',
-      }
-      const existing = db
-        .prepare(`SELECT 1 FROM "${tableName[input.table]}" WHERE project_id = ? AND id = ?`)
-        .get(handle.id, id)
-      // 带 id 的纠错必须是真实存在的行；否则 UPDATE 0 行后仍写审计并返回成功，
-      // 界面会以为已保存，实际账本没有任何变化。
-      if (!existing) {
-        throw new InkError('INK_PROJECT_NOT_FOUND', `账本条目不存在或已被删除：${id}`)
-      }
+    const cast = (field: string, fallback: string[]): string[] => {
+      const value = input.data[field]
+      if (value === undefined) return fallback
+      return Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : []
     }
+    const chapterNo = number('chapterNo', fallbackNumber('chapter_no', 1))
     db.transaction(() => {
       switch (input.table) {
         case 'timeline': {
           const row = {
-            story_time: text('storyTime', 200),
-            summary: text('summary', 20_000),
-            location: text('location', 500) || null,
+            story_time: text('storyTime', 200, fallbackText('story_time')),
+            summary: text('summary', 20_000, fallbackText('summary')),
+            location: text('location', 500, fallbackText('location')) || null,
             cast_json: JSON.stringify(
-              Array.isArray(input.data.cast)
-                ? input.data.cast.map((item) => String(item)).filter(Boolean)
-                : [],
+              cast('cast', parseStringArray(existingRow ? fallbackText('cast_json') : null)),
             ),
           }
           if (!row.story_time || !row.summary) {
@@ -3148,14 +3224,14 @@ export class WorkspaceService {
           break
         }
         case 'faction': {
-          const a = text('a')
-          const b = text('b')
-          const relation = text('relation')
+          const a = text('a', 5000, fallbackText('a'))
+          const b = text('b', 5000, fallbackText('b'))
+          const relation = text('relation', 5000, fallbackText('relation'))
           if (!a || !b || !relation) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '势力关系必须有 a/b/relation')
           }
-          const since = number('since', chapterNo)
-          const evidence = text('evidence', 20_000) || null
+          const since = number('since', fallbackNumber('since', chapterNo))
+          const evidence = text('evidence', 20_000, fallbackText('evidence')) || null
           if (input.id) {
             db.prepare(
               `UPDATE ledger_faction SET chapter_no = ?, a = ?, b = ?, relation = ?, since = ?, evidence = ?
@@ -3170,15 +3246,15 @@ export class WorkspaceService {
           break
         }
         case 'power': {
-          const owner = text('owner')
-          const name = text('name')
+          const owner = text('owner', 5000, fallbackText('owner'))
+          const name = text('name', 5000, fallbackText('name'))
           if (!owner || !name) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '能力条目必须有 owner/name')
           }
-          const level = text('level', 200) || null
-          const cost = text('cost', 5000) || null
-          const limits = text('limits', 5000) || null
-          const evidence = text('evidence', 20_000) || null
+          const level = text('level', 200, fallbackText('level')) || null
+          const cost = text('cost', 5000, fallbackText('cost')) || null
+          const limits = text('limits', 5000, fallbackText('limits')) || null
+          const evidence = text('evidence', 20_000, fallbackText('evidence')) || null
           if (input.id) {
             db.prepare(
               `UPDATE ledger_power SET chapter_no = ?, owner = ?, name = ?, level = ?, cost = ?, limits = ?, evidence = ?
@@ -3193,13 +3269,13 @@ export class WorkspaceService {
           break
         }
         case 'item': {
-          const name = text('name')
-          const state = text('state') || 'holding'
+          const name = text('name', 5000, fallbackText('name'))
+          const state = text('state', 5000, fallbackText('state')) || 'holding'
           if (!name || !['holding', 'destroyed', 'transferred', 'missing'].includes(state)) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '物品条目必须有 name 与合法 state')
           }
-          const owner = text('owner') || null
-          const evidence = text('evidence', 20_000) || null
+          const owner = text('owner', 5000, fallbackText('owner')) || null
+          const evidence = text('evidence', 20_000, fallbackText('evidence')) || null
           if (input.id) {
             db.prepare(
               `UPDATE ledger_item SET chapter_no = ?, name = ?, owner = ?, state = ?, evidence = ?
@@ -3214,14 +3290,14 @@ export class WorkspaceService {
           break
         }
         case 'address': {
-          const from = text('from')
-          const to = text('to')
-          const term = text('term')
+          const from = text('from', 5000, fallbackText('from_entity'))
+          const to = text('to', 5000, fallbackText('to_entity'))
+          const term = text('term', 5000, fallbackText('term'))
           if (!from || !to || !term) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '称谓条目必须有 from/to/term')
           }
-          const context = text('context', 5000) || null
-          const evidence = text('evidence', 20_000) || null
+          const context = text('context', 5000, fallbackText('context')) || null
+          const evidence = text('evidence', 20_000, fallbackText('evidence')) || null
           if (input.id) {
             db.prepare(
               `UPDATE ledger_address SET chapter_no = ?, from_entity = ?, to_entity = ?, term = ?, context = ?, evidence = ?
@@ -3236,12 +3312,12 @@ export class WorkspaceService {
           break
         }
         case 'taboo': {
-          const scope = text('scope')
-          const rule = text('rule')
+          const scope = text('scope', 5000, fallbackText('scope'))
+          const rule = text('rule', 5000, fallbackText('rule'))
           if (!scope || !rule) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '禁忌条目必须有 scope/rule')
           }
-          const penalty = text('penalty', 5000) || null
+          const penalty = text('penalty', 5000, fallbackText('penalty')) || null
           if (input.id) {
             db.prepare(
               'UPDATE ledger_taboo SET scope = ?, rule = ?, penalty = ? WHERE project_id = ? AND id = ?',
@@ -3624,7 +3700,7 @@ export class WorkspaceService {
           // 归档是幂等的，同正文重新归档不会产生新事务。历史事务追溯只校验
           // 章节正文；其余文件在事务 staging/readback 阶段已逐文件校验。
           const immutableTransactionFile = (path: string): boolean =>
-            /^chapters\/chapter-\d{3}\.md$/u.test(path)
+            /^chapters\/chapter-\d{3,}\.md$/u.test(path)
           if (!superseded) {
             for (const item of files) {
               if (!item || typeof item !== 'object') continue

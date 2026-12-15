@@ -366,6 +366,32 @@ describe('workspace real project chain', () => {
     }
   })
 
+  it('INV-TX 校验四位数章号归档文件（chapter-1000.md）', async () => {
+    const { root, service } = setup()
+    try {
+      service.create({ ...createInput(root), totalChapters: 2000 })
+      const body = '# 第1000章 雾\n\n雾把码头吃掉了。'
+      service.saveDraft(root, 1000, body)
+      await service.archive(root, 1000, '雾', body, 120)
+      const run = service
+        .runs(root)
+        .filter((item) => item.stage === 'P9')
+        .at(-1)
+      expect(run).toBeTruthy()
+      expect(service.verifyTrace(root, run!.id)).toMatchObject({
+        trace: true,
+        sequence: true,
+        transaction: true,
+      })
+      writeFileSync(join(root, 'chapters/chapter-1000.md'), `${body}\n篡改`, 'utf8')
+      const tampered = service.verifyTrace(root, run!.id)
+      expect(tampered.transaction).toBe(false)
+      expect(tampered.error).toContain('INV-TX')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('INV-TX 不把后续章节更新的账本聚合文件误判为篡改', async () => {
     const { root, service } = setup()
     try {

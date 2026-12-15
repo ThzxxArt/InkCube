@@ -200,6 +200,7 @@ import { loadAppSettings, saveAppSettings } from './settings'
 import { ImportPathAllowlist } from './import-paths'
 import { isInternalAppUrl, isSafeExternalUrl } from './navigation'
 import { GlobalCostPool, estimateCallCostCents } from './global-cost-pool'
+import { assertReplayBudget } from './trace-replay-budget'
 import {
   formatPermissionList,
   isTrustedToolOwner,
@@ -409,6 +410,7 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.checkpointPass,
   IPC_CHANNELS.checkpointSaveSettings,
   IPC_CHANNELS.importCommit,
+  IPC_CHANNELS.exportProject,
   IPC_CHANNELS.pluginsToggle,
   IPC_CHANNELS.pluginsReload,
   IPC_CHANNELS.pluginsInstall,
@@ -466,6 +468,7 @@ const PROJECT_SCOPED_MUTATIONS = new Set<string>([
   IPC_CHANNELS.checkpointPass,
   IPC_CHANNELS.checkpointSaveSettings,
   IPC_CHANNELS.importCommit,
+  IPC_CHANNELS.exportProject,
   IPC_CHANNELS.dataBackup,
   IPC_CHANNELS.dataMaintain,
   IPC_CHANNELS.traceReplay,
@@ -3405,6 +3408,7 @@ async function generateChapter(
           plan,
           semanticCheck: true,
           syncLedger: true,
+          thinking: llmThinking,
           onStage,
           shouldStop: () => cancelRequests.has(operationKey),
           onProgress: reportProgress,
@@ -3593,10 +3597,25 @@ async function replayTraceRun(
   const settings = loadLlmSettings(llmSettingsPath())
   const model = modelOverride?.trim() || replay.model || settings.models.drafter
   const provider = createLlmProvider(settings, apiKey)
+  const modelLimit = limitForAnyModel(model)
   const maxTokens =
     replay.maxOutputTokens === undefined
       ? undefined
-      : Math.min(replay.maxOutputTokens, limitForAnyModel(model).maxOutput)
+      : Math.min(replay.maxOutputTokens, modelLimit.maxOutput)
+  // 回放/分叉同样是真实模型调用：必须先过项目、单章与全局日预算硬闸，
+  // 否则用户可以通过轨迹台绕过预算并让成本账本失真。
+  const projectSettings = workspace.projectSettings(root)
+  const costSummary = workspace.costSummary(root)
+  assertReplayBudget({
+    projectCents: costSummary.projectCents,
+    projectLimitCents: projectSettings.budgetCents,
+    globalTodayCents: workspace.globalTodayCostCents(),
+    reservedCents: globalCostPool.reservedCents,
+    dayBudgetCents: appSettings.dayBudgetCents,
+    chapterBudgetCents: appSettings.chapterBudgetCents,
+    budgetAction: appSettings.budgetAction,
+  })
+  const price = modelPrices().get(model) ?? FALLBACK_PRICE
   const run = workspace.traceStart(root, {
     projectId,
     chapterNo: replay.run.chapterNo,
@@ -3615,7 +3634,14 @@ async function replayTraceRun(
   })
   const controller = new AbortController()
   activeAbortControllers.set(run.id, controller)
+  let releaseGlobalReservation: (() => void) | undefined
   try {
+    const inputChars = replay.messages.reduce((sum, message) => sum + message.content.length, 0)
+    const reservedTokens = Math.max(
+      1,
+      inputChars + (maxTokens ?? Math.min(modelLimit.maxOutput, 4096)),
+    )
+    releaseGlobalReservation = globalCostPool.reserve(estimateCallCostCents(reservedTokens, price))
     const response = await provider.complete({
       model,
       messages: replay.messages.map((message) => ({
@@ -3636,7 +3662,6 @@ async function replayTraceRun(
       jsonMode: replay.purpose ? purposeUsesJson(replay.purpose) : false,
       signal: controller.signal,
     })
-    const price = modelPrices().get(model) ?? FALLBACK_PRICE
     const input = response.usage?.promptTokens ?? 0
     const output = response.usage?.completionTokens ?? 0
     const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
@@ -3688,6 +3713,7 @@ async function replayTraceRun(
     workspace.traceFinish(root, run.id, aborted ? 'aborted' : 'failed')
     throw error
   } finally {
+    releaseGlobalReservation?.()
     activeAbortControllers.delete(run.id)
   }
 }
@@ -3736,6 +3762,7 @@ async function exportProjectPackage(
       hooksVerified: submission.hooksVerified,
       coverCompliant: submission.coverCompliant,
       forbiddenWords: submission.forbiddenWords,
+      sensitiveFlags: submission.sensitiveFlags,
     })
     const target = join(directory, `${slug}-submission.zip`)
     writeFileSync(target, buffer)

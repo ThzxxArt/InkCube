@@ -1,6 +1,6 @@
 # InkCube 规则书
 
-> **版本**：v1.1.1（`rulepackVersion: 1.1.1`）｜ **日期**：2026-12-14 ｜ **状态**：规范性文件（Normative）
+> **版本**：v1.1.1（`rulepackVersion: 1.1.1`）｜ **日期**：2026-12-15 ｜ **状态**：规范性文件（Normative）
 > **效力**：本册是 InkCube 的**唯一判定权威**。任何代码、文档、提示词与本册冲突时，以本册为准；修改本册必须同时升 `rulepackVersion` 并跑完全部门控夹具回归。
 > **优先级**：**《规则书》>《架构书》>《设计书》**；《需求书》只引用本册，不重定义。
 > **规范性关键词**：**必须**（MUST）/ **不得**（MUST NOT）/ **应当**（SHOULD）/ **可以**（MAY）。所有"必须"项均由代码强制执行，违反即产生对应错误码并阻断。
@@ -837,7 +837,9 @@ mutex:                           # 互斥码（命中一者即抑制另一者）
 
 > **0.1.33 运行时接线**：`packages/rules/src/rulepack-runtime.ts` 读取 `zh-base.rulepack.yaml` 与 `platform-<platform>.ext.yaml`，把词表（AI 套话/陈词滥调/平台禁词）、阈值（段落上限、句长、重复率、minScore）、`scores` 评分目标与 `codes`/`overrides` 严重度接入 `detectAll` / `lintText`。`WorkspaceService` 启动时用 `resources/rulepacks` 配置全局根；非法规则包抛出 `INK_RULEPACK_INVALID`，`activeRulepack` 在未显式传入时安全回退内置常量。
 
-> **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、26 blocking / 41 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer；运行时 loader 额外校验词表长度/零宽字符/阈值区间与扩展 `extends`。下面第 2–7 条（owner / mutex / 正则安全 / 降级纪律）仍是规范目标，尚未形成完整编译断言。
+> **0.1.33 编译断言覆盖**：`assertRulepackIntegrity()` 校验 15 维 / 150 分、67 码、26 blocking / 41 advisory 与 6 组数量；`check:contract` 校验 YAML 与 `RULE_CODES` 对齐、每条码有 guidance/consumer，并调用运行时 loader 验证内置规则包。
+>
+> **0.1.63 编译断言补齐**：`loadRulepackRuntime()` 在加载主包与平台扩展时执行下方第 2–7 条：未知规则码拒绝、每码 owner 唯一（扩展 owner 冲突即失败）、`exemptions.allow`/`mutex` 引用完整、阈值区间与 `avgSentenceLen.min ≤ max`、正则可编译且无嵌套量词/1000 字符压测 < 5ms、词表条目唯一/长度 ≤ 64/无零宽字符/无前后空白/UTF-8 NFC、severity 只升不降（blocking 降级必须显式 `downgrade: true`）。失败统一抛 `INK_RULEPACK_INVALID`。
 
 1. **权重合计 = 150**；维度 ID 必须恰为 `R-W-01..15`，无增无缺。
 2. **每码唯一 owner**：同一 `R-*-nn` 不得被两个包以不同级别声明（主包优先，扩展包冲突即失败）。
@@ -1212,7 +1214,7 @@ context_meta:
 1. **只增不删**：实体退场改 `status: dead|retired|gone`，**不得**物理删除（破坏追溯）。
 2. `locked_json` 内的字段为**不可漂移**：修改必须走 G-D 级确认，并写 `revision(kind=patch, actor=human:*)`。
 3. 每次账本变更**必须**记录 `chapter_no` 与来源 `evidence`（正文引文），便于回溯"这条设定从哪来的"。
-4. 对账当前复用 R-C 机检：`WorkspaceService.reconcileLedger()` 返回 `LedgerConflict[]`（code/severity/message/quote），尚未输出 `missing_in_ledger` / `missing_in_text` / `locked_drift` 三类结构化差异。差异**不得**自动修复，必须人工或 P7 事务处理。
+4. 对账复用 R-C 机检并输出结构化差异：`WorkspaceService.reconcileLedger()` 返回 `LedgerConflict[]`（code/severity/message/quote），每条冲突可携带 `diff: { type: 'missing_in_ledger' | 'missing_in_text' | 'locked_drift', entity?, field?, expected?, actual? }`。其中正文出现未登记说话人 → `missing_in_ledger`，账本首次登记实体未在本章正文出现 → `missing_in_text`，锁定字段漂移 → `locked_drift`。差异**不得**自动修复，必须人工或 P7 事务处理。
 5. P7 增量 upsert 只更新本次提供的字段；未提供的 `owner`、`level`、`cost`、`limits`、`context`、`evidence`、`since`、`location`、`cast` 等**必须**保留旧值，**不得**用空串清空。
 
 ### 14.2 伏笔回收窗口
@@ -1350,7 +1352,7 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 
 ### 18.2 回归门禁（CI 必跑）
 
-1. 规则包完整性断言通过（当前为计数类断言；完整 7 条编译断言见 §9.2 的实现边界）。
+1. 规则包完整性断言通过：计数类断言见 `assertRulepackIntegrity()`；§9.2 第 2–7 条由运行时 loader 执行，并由 `check:contract` 与规则包单测覆盖。
 2. 59 条机检码逐条至少 1 个命中夹具（防"写了但没跑"）；8 条 R-S 由 P4 风格评审夹具覆盖（跑偏稿必须给出原因与定位）。
 3. 15 维权重合计断言 = 150。
 4. 正例集误杀率 = 0（blocker 层面）；50 章真实稿规模是 NFR 目标，当前以真实风格夹具覆盖。advisory 允许 ≤ 5%。
@@ -1420,6 +1422,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 | 1.0.5 | 2026-12-13 | 取消每章“至少 2 个场景”的强制要求：R-P-02 降为 advisory，PG-03 与 R-W-14 不再按场景数阻断/扣分；只有真实转场才使用单独一行 `……`。blocking 28 / advisory 39 |
 | 1.1.0 | 2026-12-14 | 去 AI 味/反文青病口径升级：N-25 改为“作者不得抢在人物前面表演”；新增 N-37 反 AI 腔、N-38 生活毛边；R-L-13 从翻译腔单词表改为结构模式；R-W-10/11 明确 AI 味/文青病扣分口径；新增 §5.7 人味判定与参考体检。67 条机检码、15 门控、15 维 150 分不变 |
 | 1.1.1 | 2026-12-14 | 平台合规放宽：R-X-01 平台禁词、R-X-02 一般敏感内容降为 advisory，不再阻断 P4；保留 R-X-03 侵权与 R-X-06 未成年保护为 blocking。blocking 26 / advisory 41；67 条机检码、15 门控、15 维 150 分不变 |
+
+> **0.1.63 文档同步**：§9.2 七条编译断言已在运行时 loader 落地，§14.1 对账增加结构化差异、§18.2 更新断言口径；不改变任何阈值、级别或阻断集合，`rulepackVersion` 维持 `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

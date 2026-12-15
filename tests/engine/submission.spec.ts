@@ -91,6 +91,23 @@ describe('submission package', () => {
     expect(report.checks.find((check) => check.id === 'SC-10')?.passed).toBe(true)
   })
 
+  it('SC-09 与门控共用 detectAll：HTML 实体同样阻断排版规范', () => {
+    const report = evaluateSubmission(
+      input({
+        chapters: [
+          { ...chapters[0]!, content: '# 第1章 雾\n\n雾&nbsp;里有人。' },
+          chapters[1]!,
+          chapters[2]!,
+        ],
+      }),
+    )
+    const sc09 = report.checks.find((item) => item.id === 'SC-09')
+    expect(sc09?.passed).toBe(false)
+    expect(sc09?.note).toContain('R-F blocker')
+    expect(report.machinePassed).toBe(false)
+    expect(report.missing).toContain('SC-09')
+  })
+
   it('机器硬门槛失败时整体不通过', () => {
     const report = evaluateSubmission(
       input({
