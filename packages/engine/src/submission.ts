@@ -1,7 +1,7 @@
 import JSZip from 'jszip'
 import type { ProjectSummary } from '@inkcube/contract'
 import { countChars, formatChapterHeading } from '@inkcube/domain'
-import { lintText } from '@inkcube/rules'
+import { detectAll, lintText } from '@inkcube/rules'
 
 export type SubmissionCheckSource = 'machine' | 'hybrid' | 'model'
 
@@ -98,7 +98,33 @@ export function evaluateSubmission(input: SubmissionInput): SubmissionReport {
   const forbidden = (input.forbiddenWords ?? []).filter((word) =>
     input.chapters.some((chapter) => word && chapter.content.includes(word)),
   )
-  const sensitive = input.sensitiveFlags ?? []
+  const explicitSensitive = input.sensitiveFlags ?? []
+  const compliance = input.chapters.flatMap((chapter) =>
+    detectAll(chapterText(chapter), { platform: input.project.platform })
+      .filter((finding) => /^R-X-(01|02|06)$/u.test(finding.code))
+      .map((finding) => ({ ...finding, chapterNo: chapter.no })),
+  )
+  const rx06 = compliance.filter((finding) => finding.code === 'R-X-06')
+  const rx02 = compliance.filter((finding) => finding.code === 'R-X-02')
+  const rx01 = compliance.filter((finding) => finding.code === 'R-X-01')
+  const chapterList = (items: Array<{ chapterNo: number }>): string =>
+    [...new Set(items.map((item) => item.chapterNo))].sort((left, right) => left - right).join('、')
+  const sensitivePassed = explicitSensitive.length === 0 && rx06.length === 0
+  const sensitiveNote =
+    explicitSensitive.length > 0
+      ? explicitSensitive.join('、')
+      : rx06.length > 0
+        ? `检测到 R-X-06（第 ${chapterList(rx06)} 章）`
+        : rx02.length > 0
+          ? `无 R-X-06；R-X-02 提示第 ${chapterList(rx02)} 章，供编辑复核`
+          : '无标记'
+  const forbiddenPassed = forbidden.length === 0
+  const forbiddenNote =
+    forbidden.length > 0
+      ? `命中：${forbidden.join('、')}`
+      : rx01.length > 0
+        ? `R-X-01 提示第 ${chapterList(rx01)} 章，供编辑复核`
+        : '未命中'
   const formatBlockers = findings.filter(
     (finding) => finding.code.startsWith('R-F-') && finding.severity === 'blocking',
   )
@@ -136,20 +162,8 @@ export function evaluateSubmission(input: SubmissionInput): SubmissionReport {
       `${input.wordsMin}–${input.wordsMax} 字`,
     ),
     check('SC-05', '更新节奏声明', 'machine', input.updatePlan.trim().length > 0, input.updatePlan),
-    check(
-      'SC-06',
-      '敏感内容',
-      'machine',
-      sensitive.length === 0,
-      sensitive.length === 0 ? '无标记' : sensitive.join('、'),
-    ),
-    check(
-      'SC-07',
-      '平台禁词',
-      'machine',
-      forbidden.length === 0,
-      forbidden.length === 0 ? '未命中' : `命中：${forbidden.join('、')}`,
-    ),
+    check('SC-06', '敏感内容', 'machine', sensitivePassed, sensitiveNote),
+    check('SC-07', '平台禁词', 'machine', forbiddenPassed, forbiddenNote),
     check(
       'SC-08',
       '版权与 AI 声明',

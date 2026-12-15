@@ -2,6 +2,39 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.62] - 2026-12-15
+
+### Changed
+
+- **书架导出弹框重设计**：不再使用会被 `.n-modal.n-card { overflow: hidden }` 裁切、无法滚动的 `n-select` 下拉框，改为直接展示全部 5 种格式的选择卡（Markdown / 纯文本 / DOCX / EPUB 3 / `.inkproject` 整包），附格式说明、当前项目信息与导出结果路径；目录开关仅在 MD/DOCX 显示，整包卡片通栏并说明排除项与恢复方式。
+- **导出弹框可访问性**：格式卡使用 `role="radiogroup"` / `role="radio"` + `aria-checked`，支持键盘焦点与窄屏单列布局；切换格式会清空旧导出结果，避免误认路径。
+
+### Fixed
+
+- **投稿包 SC-06/SC-07 假绿**：`evaluateSubmission` 只用调用方传入的 `sensitiveFlags` / `forbiddenWords`，未传时即使正文含未成年保护违规或平台禁词也显示通过。现在自动运行 `R-X-06`（阻断 SC-06）与 `R-X-02`（SC-06 提示供编辑复核）；SC-07 自动提示 `R-X-01`，显式 `forbiddenWords` 仍判失败。`PlatformComplianceView` 文案与规则书 §9.4、附录 B（R-X blocking 2 / 合计 26）同步修正。
+- **OpenCode 接口族与 Base URL 脱节**：设置页切换 OpenCode 接口族时官方 Go Base URL 不更新，用户容易把 Anthropic 请求发到 OpenAI 端点；现在在官方端点之间联动（OpenAI Chat / Responses ↔ Anthropic Messages），保留自定义网关与非 Go 路径；OpenCode Chat 也展示“Chat 输出上限字段”控件。
+- **OpenCode `maxTokensField` 未透传**：`createLlmProvider` 的 `opencode` 分支现在把 `maxTokensField` 传给 Provider；`auto` 继续使用 OpenCode 的 `max_tokens` 默认。
+- **设定集保存清空省略字段**：`saveEntity` 在未传 `locked` / `firstChapter` / `status` 时保留原值，不再无端清空锁定字段或触发 G-D 误报；显式修改锁定字段仍必须填写 reason。人工账本纠错物品状态支持 `missing`，与模型 delta 和 P7 账本一致。
+- **跳过归档事务直接 done**：`WorkspaceService.transitionStage` 与 `PipelineEngine.transition` 拒绝直接迁移到 `done`，归档必须走七步事务与 P9 门控；复制项目继承源项目严格风格设置。
+- **修订标题错章号/重复标题**：新增共享 `normalizeChapterMarkdown`，P3 初稿、字数修复稿与 P5 修订稿统一校正为章卡标题，清理模型输出的错误章号或重复标题行，同时保留“第二天”等正常正文开头。
+- **整包把旧导出套进新包**：`.inkproject` 排除 `exports/`（整包默认就输出在那里，重复导出会套娃膨胀）；用户 `snapshots/` 仍随整包保留。
+- **诊断日志漏脱敏 OpenCode Key**：`oc_sk_...` 格式密钥此前不会被 `sk-...` 规则抹去；诊断包日志与插件错误/权限值现在都脱敏 `oc_sk_`、`sk-` 与 Bearer 令牌。
+- **结构化修复二次失败成本丢失**：`parseWithRepair` 在二次校验失败的 details 中记录累计 `costCents`；`nightrun-pipeline` 连续截断错误详情同步 2000–4999 字目标修复轮次为 6（而非 4）。
+- **稿件台快速切章竞态**：`refreshAncillary` 结果写回前同时校验 `chapterNo`，旧章节辅助数据不会落入新章。
+
+### Tests
+
+- Vitest **965 个 / 104 个文件**全部通过；覆盖率语句 **95.32%** / 分支 **89.04%** / 函数 **97.42%** / 行 **96.60%**。
+- Chromium E2E **100 通过**（验收测试新增导出格式卡断言：无下拉、5 张卡均可点、`.inkproject` 在视口内且导出参数正确）；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。
+- 真实模型、Provider 矩阵与回归探针结果见 `docs/release/v0.1.62.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个。
+- `.inkproject` 格式仍为 `inkcube/inkproject@1`；新包不再包含 `exports/`，旧包仍可恢复。
+- 旧项目无需迁移；已导出的旧 `.inkproject` 不追溯修改。
+
 ## [0.1.61] - 2026-12-14
 
 ### Fixed

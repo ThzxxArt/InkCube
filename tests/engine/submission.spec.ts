@@ -109,6 +109,47 @@ describe('submission package', () => {
     expect(report.missing).toEqual(expect.arrayContaining(['SC-05', 'SC-06', 'SC-07', 'SC-09']))
   })
 
+  it('自动检测 R-X-06 未成年保护并阻断 SC-06，不依赖调用方传 sensitiveFlags', () => {
+    const report = evaluateSubmission(
+      input({
+        chapters: [
+          { ...chapters[0]!, content: '# 第1章 雾\n\n未成年少女遭到性侵。' },
+          chapters[1]!,
+          chapters[2]!,
+        ],
+        forbiddenWords: undefined,
+        sensitiveFlags: undefined,
+      }),
+    )
+    const sc06 = report.checks.find((item) => item.id === 'SC-06')
+    expect(sc06?.passed).toBe(false)
+    expect(sc06?.note).toContain('R-X-06')
+    expect(report.machinePassed).toBe(false)
+    expect(report.passed).toBe(false)
+  })
+
+  it('R-X-01/R-X-02 自动提示供编辑复核，不阻断投稿自查', () => {
+    const report = evaluateSubmission(
+      input({
+        chapters: [
+          { ...chapters[0]!, content: '# 第1章 雾\n\n本书涉及政治与色情元素，但只作背景提及。' },
+          chapters[1]!,
+          chapters[2]!,
+        ],
+        forbiddenWords: undefined,
+        sensitiveFlags: undefined,
+      }),
+    )
+    const sc06 = report.checks.find((item) => item.id === 'SC-06')
+    const sc07 = report.checks.find((item) => item.id === 'SC-07')
+    expect(sc06?.passed).toBe(true)
+    expect(sc06?.note).toContain('R-X-02')
+    expect(sc07?.passed).toBe(true)
+    expect(sc07?.note).toContain('R-X-01')
+    expect(report.machinePassed).toBe(true)
+    expect(report.passed).toBe(true)
+  })
+
   it('模型与 hybrid 项缺失时低于通过线', () => {
     const report = evaluateSubmission(
       input({

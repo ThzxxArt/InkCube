@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { looksTruncated, mergeExcessParagraphs } from '@inkcube/engine'
+import { looksTruncated, mergeExcessParagraphs, normalizeChapterMarkdown } from '@inkcube/engine'
 
 const compact = (value: string): string => value.replace(/\s/gu, '')
 
@@ -46,6 +46,26 @@ describe('段落归并', () => {
   it('段数已经合规时原样返回', () => {
     const text = '# 第1章 雾\n\n第一段。\n\n第二段。\n'
     expect(mergeExcessParagraphs(text)).toBe(text)
+  })
+})
+
+describe('章节标题归一化', () => {
+  it('补齐缺失标题并校正错误章号/标题，同时清理重复标题行', () => {
+    expect(normalizeChapterMarkdown('没有标题的正文。', 1, '雾')).toBe(
+      '# 第1章 雾\n\n没有标题的正文。\n',
+    )
+    expect(normalizeChapterMarkdown('# 第9章 错题\n\n正文。', 1, '雾')).toBe(
+      '# 第1章 雾\n\n正文。\n',
+    )
+    expect(
+      normalizeChapterMarkdown('# 第2章 别的标题\n\n雾\n\n第1章 雾\n\n真正的第一段。', 1, '雾'),
+    ).toBe('# 第1章 雾\n\n真正的第一段。\n')
+  })
+
+  it('保留以“第二天”等正常叙述开头的正文', () => {
+    expect(normalizeChapterMarkdown('第二天的清晨，雾还没散。', 3, '归途')).toBe(
+      '# 第3章 归途\n\n第二天的清晨，雾还没散。\n',
+    )
   })
 })
 

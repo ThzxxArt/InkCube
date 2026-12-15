@@ -66,10 +66,51 @@ test('书架：删除必须输入完整书名，复制与导出携带真实参�
 
   await card.getByRole('button', { name: '导出' }).click()
   const exportModal = page.locator('.n-modal', { hasText: '导出项目' })
-  await exportModal.locator('.n-select').click()
-  await page.locator('.n-base-select-option', { hasText: 'EPUB 3' }).click()
+  const formatCards = exportModal.locator('.export-format-card')
+  await expect(formatCards).toHaveCount(5)
+  await expect(exportModal.locator('.n-select')).toHaveCount(0)
+  for (const label of ['Markdown', '纯文本', 'DOCX', 'EPUB 3', '.inkproject 整包']) {
+    await expect(exportModal.locator('.export-format-card', { hasText: label })).toBeVisible()
+  }
+  await exportModal.locator('.export-format-card', { hasText: 'EPUB 3' }).click()
+  await expect(exportModal.locator('.switch-row', { hasText: '生成目录' })).toBeHidden()
   await exportModal.getByRole('button', { name: '导出' }).click()
   await expect(exportModal).toContainText('/tmp/inkcube-demo/exports/book.epub')
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __calls?: Array<{ method: string; args: unknown[] }> }).__calls ??
+        [],
+    ),
+  ).toContainEqual(
+    expect.objectContaining({
+      method: 'export.project',
+      args: ['demo-wugang', expect.objectContaining({ format: 'epub', includeToc: true })],
+    }),
+  )
+
+  const bundleCard = exportModal.locator('.export-format-card', { hasText: '.inkproject 整包' })
+  await expect(bundleCard).toBeInViewport()
+  await bundleCard.click()
+  await expect(bundleCard).toHaveAttribute('aria-checked', 'true')
+  await expect(exportModal.locator('.export-format-card', { hasText: 'Markdown' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  )
+  await exportModal.getByRole('button', { name: '导出' }).click()
+  await expect(exportModal).toContainText('/tmp/inkcube-demo/exports/book.inkproject')
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __calls?: Array<{ method: string; args: unknown[] }> }).__calls ??
+        [],
+    ),
+  ).toContainEqual(
+    expect.objectContaining({
+      method: 'export.project',
+      args: ['demo-wugang', expect.objectContaining({ format: 'bundle' })],
+    }),
+  )
 })
 
 test('设置：主题即时生效、数据维护与项目参数保存走真实 IPC', async ({ page }) => {

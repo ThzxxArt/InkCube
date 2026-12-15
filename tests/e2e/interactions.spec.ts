@@ -1103,9 +1103,21 @@ test('模型设置支持本地无认证预设与能力覆盖', async ({ page }) 
   await page.locator('.model-preset-card', { hasText: '本地 / 自建' }).click()
   await expect(page.locator('.model-status-chips')).toContainText('无认证')
   await page.locator('.model-tabs .n-tabs-tab', { hasText: '连接与认证' }).click()
-  await expect(page.getByPlaceholder('https://api.example.com/v1')).toHaveValue(
-    'http://127.0.0.1:11434/v1',
-  )
+  const baseUrlInput = page.getByPlaceholder('https://api.example.com/v1')
+  await expect(baseUrlInput).toHaveValue('http://127.0.0.1:11434/v1')
+
+  await page.locator('.model-preset-card', { hasText: 'OpenCode Go' }).click()
+  await expect(baseUrlInput).toHaveValue('https://opencode.ai/inference/go/openai/v1')
+  await expect(page.locator('.field', { hasText: 'Chat 输出上限字段' })).toBeVisible()
+  const familyField = page.locator('.field', { hasText: 'OpenCode 接口族' })
+  await familyField.locator('.n-select').click()
+  await page.locator('.n-base-select-option', { hasText: 'Anthropic Messages' }).click()
+  await expect(baseUrlInput).toHaveValue('https://opencode.ai/inference/go/anthropic/v1')
+  await expect(page.locator('.field', { hasText: 'Chat 输出上限字段' })).toHaveCount(0)
+  await familyField.locator('.n-select').click()
+  await page.locator('.n-base-select-option', { hasText: 'OpenAI Chat' }).click()
+  await expect(baseUrlInput).toHaveValue('https://opencode.ai/inference/go/openai/v1')
+  await expect(page.locator('.field', { hasText: 'Chat 输出上限字段' })).toBeVisible()
 })
 
 test('开书向导铺满主舞台并实时预览创作档案', async ({ page }) => {

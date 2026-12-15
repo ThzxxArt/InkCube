@@ -104,6 +104,7 @@ export async function parseWithRepair<T>(
           firstError: error.message,
           repairError: second instanceof Error ? second.message : String(second),
           attempts: 2,
+          costCents: initial.costCents + repaired.costCents,
         },
       )
     }

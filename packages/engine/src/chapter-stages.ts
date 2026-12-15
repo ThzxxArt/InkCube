@@ -5,15 +5,10 @@ import {
   type LlmThinkingSettings,
   type ProjectSummary,
 } from '@inkcube/contract'
-import {
-  computeScore,
-  formatChapterHeading,
-  isPassingScore,
-  resolveWordTarget,
-} from '@inkcube/domain'
+import { computeScore, isPassingScore, resolveWordTarget } from '@inkcube/domain'
 import { measureStyleMetrics } from '@inkcube/rules'
 import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
-import { looksTruncated, mergeExcessParagraphs, sanitizeGeneratedMarkdown } from './markdown.js'
+import { looksTruncated, normalizeChapterMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
@@ -751,11 +746,7 @@ export class ChapterStageService {
 }
 
 function normalizeRevision(raw: string, chapterNo: number, title: string): string {
-  let value = sanitizeGeneratedMarkdown(raw)
-  if (!value.startsWith('# ')) {
-    value = `# ${formatChapterHeading(chapterNo, title)}\n\n${value}`
-  }
-  return mergeExcessParagraphs(`${value}\n`)
+  return normalizeChapterMarkdown(raw, chapterNo, title)
 }
 
 function parseWorldPlan(text: string): {

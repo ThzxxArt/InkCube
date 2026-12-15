@@ -48,6 +48,13 @@ export class PipelineEngine {
 
   transition(projectId: string, chapterNo: number, to: Stage, reason?: string): PipelineStatus {
     const current = this.status(projectId, chapterNo)
+    if (to === 'done') {
+      throw new InkError(
+        'INK_STAGE_ILLEGAL_TRANSITION',
+        '归档必须通过归档事务完成，不能直接迁移到 done',
+        { from: current.stage, to },
+      )
+    }
     assertLegalTransition(current.stage, to)
 
     const needsReason =

@@ -39,6 +39,14 @@ describe('pipeline engine branches', () => {
     expect(() => engine.submit('p1', 1, 'P2', clean)).toThrow(InkError)
   })
 
+  it('不能通过普通 transition 绕过归档事务直接进入 done', () => {
+    const engine = new PipelineEngine([
+      { projectId: 'p1', chapterNo: 3, stage: 'P9', blockingCount: 0, updatedAt: 'x' },
+    ])
+    expect(() => engine.transition('p1', 3, 'done')).toThrow(/归档事务/u)
+    expect(engine.status('p1', 3).stage).toBe('P9')
+  })
+
   it('archive 未配置归档服务时拒绝、isLegalTransition 导出', async () => {
     await expect(
       new PipelineEngine().archive({ projectId: 'p1', chapterNo: 1, title: 't', content: 'x' }),

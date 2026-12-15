@@ -462,7 +462,7 @@ export class WorkspaceService {
     this.handles.set(handle.rootPath, handle)
     this.bindProject(handle.id, handle.rootPath)
     this.register(handle.rootPath)
-    this.confirmStyle(handle.rootPath)
+    this.confirmStyle(handle.rootPath, this.styleStrict(sourceRoot))
     for (const directory of ['outline', 'plans', 'ledger', 'materials']) {
       const from = join(sourceRoot, directory)
       if (existsSync(from)) cpSync(from, join(handle.rootPath, directory), { recursive: true })
@@ -1787,6 +1787,13 @@ export class WorkspaceService {
     }
     const { root, handle } = this.handleFor(rootPathInput)
     const current = this.pipelineStatus(rootPathInput, chapterNo).stage as Stage
+    if (to === 'done') {
+      throw new InkError(
+        'INK_STAGE_ILLEGAL_TRANSITION',
+        '归档必须通过归档事务完成，不能直接迁移到 done',
+        { from: current, to },
+      )
+    }
     assertLegalTransition(current, to)
     const crossRollback = STAGE_INDEX[current] - STAGE_INDEX[to] > 1
     const backward =
@@ -1824,7 +1831,7 @@ export class WorkspaceService {
     if (to === 'P3') {
       rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
     }
-    if (to === 'P3' || to === 'idle' || to === 'done') {
+    if (to === 'P3' || to === 'idle') {
       this.clearRevisionBaseline(root, chapterNo)
     }
     return { stage: to, updatedAt: new Date(now).toISOString() }
@@ -2811,21 +2818,43 @@ export class WorkspaceService {
       input.id
         ? handle.database.db
             .prepare(
-              'SELECT id, fields_json, locked_json FROM ledger_entity WHERE project_id = ? AND id = ?',
+              `SELECT id, fields_json, locked_json, first_chapter, status
+               FROM ledger_entity WHERE project_id = ? AND id = ?`,
             )
             .get(handle.id, input.id)
         : handle.database.db
             .prepare(
-              'SELECT id, fields_json, locked_json FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?',
+              `SELECT id, fields_json, locked_json, first_chapter, status
+               FROM ledger_entity WHERE project_id = ? AND kind = ? AND name = ?`,
             )
             .get(handle.id, kind, name)
-    ) as { id: string; fields_json: string; locked_json: string | null } | undefined
+    ) as
+      | {
+          id: string
+          fields_json: string
+          locked_json: string | null
+          first_chapter: number | null
+          status: string | null
+        }
+      | undefined
     const id = existing?.id ?? input.id ?? randomUUID()
     const fields = { ...parseJsonObject(existing?.fields_json ?? '{}'), summary: input.summary }
-    const locked = input.locked?.trim() ? JSON.stringify(input.locked.trim()) : null
+    // 可选字段缺省表示“保留原值”；显式 null/空串才清空或改状态。
+    const locked =
+      input.locked === undefined
+        ? (existing?.locked_json ?? null)
+        : input.locked?.trim()
+          ? JSON.stringify(input.locked.trim())
+          : null
     if (existing && (existing.locked_json ?? null) !== locked && !input.reason?.trim()) {
       throw new InkError('INK_GATE_BLOCKED', '修改锁定字段必须走 G-D 并填写 reason')
     }
+    const firstChapter =
+      input.firstChapter === undefined ? (existing?.first_chapter ?? null) : input.firstChapter
+    const status =
+      input.status === undefined
+        ? (existing?.status ?? 'active')
+        : input.status.trim() || (existing?.status ?? 'active')
     if (existing) {
       handle.database.db
         .prepare(
@@ -2839,8 +2868,8 @@ export class WorkspaceService {
           JSON.stringify(input.aliases.filter(Boolean)),
           JSON.stringify(fields),
           locked,
-          input.firstChapter ?? null,
-          input.status ?? 'active',
+          firstChapter,
+          status,
           handle.id,
           id,
         )
@@ -2859,8 +2888,8 @@ export class WorkspaceService {
           JSON.stringify(input.aliases.filter(Boolean)),
           JSON.stringify(fields),
           locked,
-          input.firstChapter ?? null,
-          input.status ?? 'active',
+          firstChapter,
+          status,
         )
     }
     const entity = {
@@ -2869,14 +2898,17 @@ export class WorkspaceService {
       name,
       aliases: input.aliases.filter(Boolean),
       summary: input.summary,
-      locked: input.locked?.trim() || null,
-      firstChapter: input.firstChapter ?? null,
-      status: input.status ?? 'active',
+      locked:
+        input.locked === undefined
+          ? describeLocked(parseJsonValue(existing?.locked_json ?? null))
+          : input.locked?.trim() || null,
+      firstChapter,
+      status,
     }
     this.recordLedgerAudit(
       handle,
       root,
-      input.firstChapter ?? 1,
+      firstChapter ?? 1,
       'entity',
       {
         id,
@@ -2884,8 +2916,8 @@ export class WorkspaceService {
         name,
         aliases: input.aliases,
         summary: input.summary,
-        locked: input.locked ?? null,
-        status: input.status ?? 'active',
+        locked: entity.locked,
+        status,
         ...(input.reason ? { reason: input.reason } : {}),
       },
       existing ? 'updated' : 'created',
@@ -3163,7 +3195,7 @@ export class WorkspaceService {
         case 'item': {
           const name = text('name')
           const state = text('state') || 'holding'
-          if (!name || !['holding', 'destroyed', 'transferred'].includes(state)) {
+          if (!name || !['holding', 'destroyed', 'transferred', 'missing'].includes(state)) {
             throw new InkError('INK_PROJECT_INVALID_FIELD', '物品条目必须有 name 与合法 state')
           }
           const owner = text('owner') || null

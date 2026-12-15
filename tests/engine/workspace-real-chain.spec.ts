@@ -75,7 +75,10 @@ describe('workspace real project chain', () => {
         updateCadence: '日更 4000 字',
       })
       expect(detail.recovery.needsHumanReview).toBe(false)
-      expect(service.confirmStyle(root).stylePack).toBe('cold-suspense')
+      expect(service.confirmStyle(root, true)).toMatchObject({
+        stylePack: 'cold-suspense',
+        strict: true,
+      })
       expect(readFileSync(join(root, 'state/style-gate.yaml'), 'utf8')).toContain('confirmedAt')
 
       const updated = service.updateProject(root, {
@@ -119,6 +122,7 @@ describe('workspace real project chain', () => {
         rootPath: copyRoot,
       })
       expect(copied.title).toBe('雾港档案·副本')
+      expect(service.styleStrict(copyRoot)).toBe(true)
       expect(service.detail(copyRoot).meta).toMatchObject({
         author: '夜航员',
         tags: ['雾港', '账本'],

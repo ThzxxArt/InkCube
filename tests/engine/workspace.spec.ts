@@ -804,6 +804,21 @@ scores:
       expect(updated.summary).toContain('巡夜人')
       expect(updated.aliases).toContain('小沈')
       expect(updated.locked).toBeNull()
+      const preserved = service.saveEntity(root, {
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚'],
+        summary: '保留锁定字段',
+        firstChapter: 3,
+        status: 'alive',
+        locked: '右眼有痣',
+        reason: '作者确认锁定字段',
+      })
+      expect(preserved).toMatchObject({
+        locked: '右眼有痣',
+        firstChapter: 3,
+        status: 'alive',
+      })
       const byKey = service.saveEntity(root, {
         kind: '人物',
         name: '沈砚',
@@ -812,6 +827,11 @@ scores:
       })
       expect(byKey.id).toBe(created.id)
       expect(byKey.summary).toBe('按 kind + name 更新')
+      expect(byKey).toMatchObject({
+        locked: '右眼有痣',
+        firstChapter: 3,
+        status: 'alive',
+      })
       expect(() =>
         service.saveEntity(root, { kind: ' ', name: 'x', aliases: [], summary: '' }),
       ).toThrow(InkError)
@@ -1103,9 +1123,9 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
       service.transitionStage(root, 3, 'P7')
       service.transitionStage(root, 3, 'P8')
       service.transitionStage(root, 3, 'P9')
-      service.transitionStage(root, 3, 'done')
+      expect(() => service.transitionStage(root, 3, 'done')).toThrow(/归档事务/u)
+      expect(service.pipelineStatus(root, 3).stage).toBe('P9')
       expect(() => service.transitionStage(root, 3, 'P3')).toThrow(InkError)
-      expect(service.transitionStage(root, 3, 'P3', '重开').stage).toBe('P3')
       expect(() => service.transitionStage(root, 3, 'idle')).toThrow(InkError)
       expect(service.transitionStage(root, 3, 'idle', '放弃').stage).toBe('idle')
     } finally {

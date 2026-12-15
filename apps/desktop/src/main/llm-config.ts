@@ -291,10 +291,15 @@ export function saveLlmSettings(path: string, settings: LlmSettings): void {
   writeJsonAtomic(path, validateLlmSettings(settings))
 }
 
-export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
+export function openCodeBaseUrlForFamily(family: LlmSettings['opencodeFamily'], go = true): string {
+  const scope = go ? 'go/' : ''
   return family === 'anthropic'
-    ? 'https://opencode.ai/inference/go/anthropic/v1'
-    : 'https://opencode.ai/inference/go/openai/v1'
+    ? `https://opencode.ai/inference/${scope}anthropic/v1`
+    : `https://opencode.ai/inference/${scope}openai/v1`
+}
+
+export function openCodeBaseUrl(family: LlmSettings['opencodeFamily']): string {
+  return openCodeBaseUrlForFamily(family, true)
 }
 
 export function providerAuth(settings: LlmSettings): ProviderAuthOptions | undefined {
@@ -418,6 +423,11 @@ export function createLlmProvider(settings: LlmSettings, apiKey: string): Provid
         baseUrl: settings.baseUrl || openCodeBaseUrl(settings.opencodeFamily),
         family: settings.opencodeFamily,
         apiVersion: settings.apiVersion,
+        maxTokensField:
+          settings.maxTokensField === 'max_tokens' ||
+          settings.maxTokensField === 'max_completion_tokens'
+            ? settings.maxTokensField
+            : undefined,
       })
   }
 }

@@ -17,7 +17,6 @@ import {
   computeScore,
   countChars,
   countParagraphs,
-  formatChapterHeading,
   inspectWordCount,
   isPassingScore,
   resolveWordTarget,
@@ -25,12 +24,7 @@ import {
 } from '@inkcube/domain'
 import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
-import {
-  isSceneSeparator,
-  looksTruncated,
-  mergeExcessParagraphs,
-  sanitizeGeneratedMarkdown,
-} from './markdown.js'
+import { isSceneSeparator, looksTruncated, normalizeChapterMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
 import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
@@ -500,7 +494,7 @@ export class NightChapterPipeline {
       // 长章 5 轮。2000–4999 字章节超写时每轮常只删 100–300 字，
       // 4 轮不够把 5000 字压回 3200，给 6 轮；仅在未达门控时进入，
       // 不会给已合格稿额外调用。
-      const repairRounds = wordTarget.max >= 5000 ? 5 : wordTarget.max >= 2000 ? 6 : 4
+      const repairRounds = repairRoundsForTarget(wordTarget.max)
       let enlargeRepair = draftIncomplete
       for (
         let repairRound = 1;
@@ -661,7 +655,7 @@ export class NightChapterPipeline {
         {
           finishReason: 'length',
           words: draftWords.chars,
-          repairRounds: wordTarget.max >= 5000 ? 5 : 4,
+          repairRounds: repairRoundsForTarget(wordTarget.max),
         },
       )
     }
@@ -1443,6 +1437,10 @@ export class NightChapterPipeline {
   }
 }
 
+function repairRoundsForTarget(max: number): number {
+  return max >= 5000 ? 5 : max >= 2000 ? 6 : 4
+}
+
 interface DraftStructureInspection {
   paragraphs: number
   longParagraph: boolean
@@ -1802,46 +1800,5 @@ function extractJson(text: string): unknown {
 }
 
 function normalizeDraft(text: string, chapterNo: number, title: string): string {
-  const value = sanitizeGeneratedMarkdown(text)
-  const expectedHeading = `# ${formatChapterHeading(chapterNo, title)}`
-  const fullHeading = formatChapterHeading(chapterNo, title)
-  const duplicateHeadings = new Set([fullHeading, title, `第${chapterNo}章 ${title}`])
-  const withSingleHeading = (content: string): string => {
-    const output: string[] = []
-    let seenHeading = false
-    let headingText = ''
-    let bodyLines = 0
-    for (const line of content.split('\n')) {
-      if (/^#\s+/u.test(line)) {
-        if (seenHeading) continue
-        seenHeading = true
-        headingText = line.replace(/^#\s+/u, '').trim()
-        output.push(line)
-        continue
-      }
-      const trimmed = line.trim()
-      if (trimmed) {
-        bodyLines += 1
-        // 真实模型常在 H1 后重复一行纯文本标题；这不是正文，必须清掉。
-        if (
-          bodyLines <= 2 &&
-          (trimmed === headingText || duplicateHeadings.has(trimmed.replace(/^第\d+章\s*/u, '')))
-        ) {
-          continue
-        }
-      }
-      output.push(line)
-    }
-    return output
-      .join('\n')
-      .replace(/\n{3,}/gu, '\n\n')
-      .replace(/^\n+|\n+$/gu, '')
-  }
-  const cleaned = withSingleHeading(value)
-  const lines = cleaned.split('\n')
-  // 模型偶尔会把章号或标题写错；章卡 title 是唯一合同，必须校正首行，
-  // 否则正文会以错误章号落盘，后续 P4/P6/P7 全部对错章。
-  if (/^#\s+/u.test(lines[0] ?? '')) lines[0] = expectedHeading
-  else lines.unshift(expectedHeading, '')
-  return mergeExcessParagraphs(`${lines.join('\n').replace(/\n{3,}/gu, '\n\n')}\n`)
+  return normalizeChapterMarkdown(text, chapterNo, title)
 }

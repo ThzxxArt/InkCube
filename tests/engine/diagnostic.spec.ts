@@ -105,6 +105,7 @@ describe('diagnostic bundle', () => {
       logs: [
         JSON.stringify({ msg: `project at ${root}`, level: 'info' }),
         JSON.stringify({ msg: 'key sk-abcdefghijklmnop', level: 'warn' }),
+        JSON.stringify({ msg: 'key oc_sk_abcdefghijklmnop_qrstuv', level: 'warn' }),
         JSON.stringify({ msg: 'auth Bearer abc.def-123', level: 'error' }),
       ],
     })
@@ -113,9 +114,10 @@ describe('diagnostic bundle', () => {
     expect(logs).toContain('[path]')
     expect(logs).not.toContain(root)
     expect(logs).not.toContain('sk-abcdefghijklmnop')
+    expect(logs).not.toContain('oc_sk_abcdefghijklmnop_qrstuv')
     expect(logs).not.toContain('Bearer abc.def-123')
     const report = await reportFrom(buffer)
-    expect(report.logs?.lines).toBe(3)
+    expect(report.logs?.lines).toBe(4)
     expect(report.logs?.bytes).toBeGreaterThan(0)
     const windowsBuffer = await createDiagnosticBundle({
       app,

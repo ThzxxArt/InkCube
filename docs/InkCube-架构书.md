@@ -676,6 +676,8 @@ loop:
 
 崩溃恢复：启动时扫描 journal，`pending` 且无 `committed` → 分类为 `complete`（文件已全新）/ `untouched`（未动）/ `partial`（部分落地）→ `complete` 补写 committed；`partial` 用备份回滚并标 `needsHumanReview`。
 
+整包边界（0.1.62）：`.inkproject` 打包发布文件与 DB 快照，排除 `backups/`、`.staging/`、`exports/`、`journal.jsonl`；用户显式保存的 `snapshots/` 随包保留。`transitionStage` 与 `PipelineEngine.transition` 不得直接迁移到 `done`，归档必须经过上述事务。
+
 ### 8.4 轮次与幂等
 
 - 人工 P5 修订**不设硬轮次上限**；自动修订由 `autoReviseRounds`（0–5）控制尝试次数，超限停止自动重试并保留草稿。PG-08 保留分数回归、新增 blocker 与修订锚点检查。

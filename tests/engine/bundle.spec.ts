@@ -150,6 +150,27 @@ describe('project bundle', () => {
     }
   })
 
+  it('整包排除 exports 导出产物，避免旧包套新包；保留用户 snapshots', async () => {
+    const { root, service } = setup()
+    try {
+      mkdirSync(join(root, 'exports'), { recursive: true })
+      writeFileSync(join(root, 'exports/previous.inkproject'), 'old-bundle', 'utf8')
+      mkdirSync(join(root, 'snapshots'), { recursive: true })
+      writeFileSync(join(root, 'snapshots/ch001-手工快照.md'), '# 第1章 雾\n\n快照', 'utf8')
+      const target = join(root, 'exports/book.inkproject')
+      const manifest = await createProjectBundle(root, target)
+      expect(manifest.files?.some((file) => file.path.startsWith('exports/'))).toBe(false)
+      expect(manifest.files?.some((file) => file.path === 'snapshots/ch001-手工快照.md')).toBe(true)
+      const zip = await JSZip.loadAsync(readFileSync(target))
+      expect(zip.file('exports/previous.inkproject')).toBeNull()
+      expect(zip.file('exports/book.inkproject')).toBeNull()
+      expect(zip.file('snapshots/ch001-手工快照.md')).not.toBeNull()
+      expect(readFileSync(join(root, 'exports/previous.inkproject'), 'utf8')).toBe('old-bundle')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('章节文件缺失时拒绝打包', async () => {
     const { base, root, service } = setup()
     try {

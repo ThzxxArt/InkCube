@@ -93,10 +93,15 @@ function redactLogs(logs: string[], paths: string[]): string[] {
         output = output.split(variant).join('[path]')
       }
     }
-    return output
-      .replace(/sk-[A-Za-z0-9_-]{8,}/gu, '[redacted-key]')
-      .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
+    return redactSecrets(output)
   })
+}
+
+function redactSecrets(value: string): string {
+  return value
+    .replace(/\boc_sk_[A-Za-z0-9_-]{8,}/giu, '[redacted-key]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/giu, '[redacted-key]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
 }
 
 export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
@@ -203,8 +208,8 @@ export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
 
 function redactValue(value: unknown, secretPath?: string): unknown {
   if (typeof value === 'string') {
-    if (!secretPath) return value
-    return value.split(secretPath).join('[project]')
+    const sanitized = secretPath ? value.split(secretPath).join('[project]') : value
+    return redactSecrets(sanitized)
   }
   if (Array.isArray(value)) return value.map((item) => redactValue(item, secretPath))
   if (value && typeof value === 'object') {

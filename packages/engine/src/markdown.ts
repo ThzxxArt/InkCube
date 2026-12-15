@@ -1,3 +1,5 @@
+import { formatChapterHeading } from '@inkcube/domain'
+
 const SCENE_RULE = /^[ \t]*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)[ \t]*$/gmu
 const SCENE_SEPARATOR = /^(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)$/u
 
@@ -78,7 +80,7 @@ export function mergeExcessParagraphs(
  *
  * 目标：章节正文不出现任何 Markdown 标签。分割线统一转成单独一行 `……`，
  * 标题、强调、列表、引用、代码、链接、表格与 HTML 全部降级为纯文本；
- * 系统标题行由 normalizeDraft / normalizeRevision 重新补在最前面。
+ * 系统标题行由 normalizeChapterMarkdown 重新补在最前面。
  */
 export function sanitizeGeneratedMarkdown(text: string): string {
   return (
@@ -127,4 +129,49 @@ export function sanitizeGeneratedMarkdown(text: string): string {
       .replace(/\n{3,}/gu, '\n\n')
       .trim()
   )
+}
+
+const CHAPTER_HEADING_PREFIX = /^第[0-9一二三四五六七八九十百千零两]+章(?:\s|[:：、.．·-]|$)/u
+
+/**
+ * 统一章节正文标题：清洗 Markdown 后，无论模型返回无标题、错误章号、
+ * 错误标题还是重复标题，都只保留一个正确的 `# 第N章 标题` 首行。
+ * P3 初稿、字数修复稿与 P5 修订稿共用同一实现，避免只有一边校正标题。
+ */
+export function normalizeChapterMarkdown(raw: string, chapterNo: number, title: string): string {
+  const value = sanitizeGeneratedMarkdown(raw)
+  const fullHeading = formatChapterHeading(chapterNo, title)
+  const expectedHeading = `# ${fullHeading}`
+  const normalizedTitle = title
+    .trim()
+    .replace(/^第[0-9一二三四五六七八九十百千零两]+章[\s:：、.．·-]*/u, '')
+  const body: string[] = []
+  let scanningHead = true
+  let scannedLines = 0
+  for (const line of value.split('\n')) {
+    const trimmed = line.trim()
+    if (scanningHead && trimmed && scannedLines < 4) {
+      scannedLines += 1
+      const candidate = trimmed.replace(/^#{1,6}\s*/u, '').trim()
+      const candidateTitle = candidate
+        .replace(/^第[0-9一二三四五六七八九十百千零两]+章[\s:：、.．·-]*/u, '')
+        .trim()
+      if (
+        candidate === fullHeading ||
+        candidate === title.trim() ||
+        CHAPTER_HEADING_PREFIX.test(candidate) ||
+        (normalizedTitle && candidateTitle === normalizedTitle)
+      ) {
+        continue
+      }
+      scanningHead = false
+    }
+    body.push(line)
+  }
+  const cleaned = body
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .replace(/^\n+|\n+$/gu, '')
+  if (!cleaned) return `${expectedHeading}\n`
+  return mergeExcessParagraphs(`${expectedHeading}\n\n${cleaned}\n`)
 }

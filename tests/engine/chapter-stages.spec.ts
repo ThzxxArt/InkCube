@@ -377,6 +377,29 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P5 修订会校正错误章号并清理重复标题', async () => {
+    const { service, root, project } = setup()
+    try {
+      const chapter = service.readChapter(root, 1)
+      service.saveReview(root, 1, {
+        subjectHash: chapter.contentHash,
+        issues: [],
+        proofs: [],
+      })
+      const result = await new ChapterStageService(service).suggest(root, project, 1, {
+        async complete() {
+          return {
+            text: '# 第9章 错题\n\n雾\n\n第1章 雾\n\n修订后的正文。',
+            costCents: 1,
+          }
+        },
+      })
+      expect(result.text).toBe('# 第1章 雾\n\n修订后的正文。\n')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P5 修订后旧 P4 评审不能推进 P6/P7', async () => {
     const { service, root, project } = setup()
     try {

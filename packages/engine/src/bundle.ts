@@ -36,7 +36,9 @@ export interface ProjectBundleManifest {
 }
 
 // journal/backups 属于源项目的恢复状态；带进包后 old projectId 会在恢复项目里触发外键错误。
-const EXCLUDED = new Set(['backups', '.staging', 'journal.jsonl', '.DS_Store'])
+// exports 是导出产物，且整包默认输出在 exports/ 下，带进包会让旧包套新包、体积不断膨胀。
+// snapshots 是用户显式保存的快照，属于项目数据，随整包保留。
+const EXCLUDED = new Set(['backups', '.staging', 'exports', 'journal.jsonl', '.DS_Store'])
 
 /**
  * 整项目打包：文件 + SQLite 一致性快照 + manifest。

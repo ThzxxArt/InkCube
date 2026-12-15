@@ -1,14 +1,17 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   LLM_DEFAULTS,
   applyLlmLimits,
   applyModelOverrides,
+  createLlmProvider,
   llmConfigured,
   llmCredentialIdentity,
   envApiKey,
   loadLlmSettings,
+  openCodeBaseUrl,
+  openCodeBaseUrlForFamily,
   providerAuth,
   resolveLlmCredentialValue,
   saveLlmSettings,
@@ -390,6 +393,52 @@ describe('LLM settings migration', () => {
     expect(envApiKey('openai', { ...env, INKCUBE_LLM_API_KEY: 'sk-explicit-generic' })).toBe(
       'sk-explicit-generic',
     )
+  })
+
+  it('OpenCode 按接口族推导官方 Base URL，并透传 Chat 输出上限字段', async () => {
+    expect(openCodeBaseUrl('openai')).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(openCodeBaseUrl('openai-responses')).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(openCodeBaseUrl('anthropic')).toBe('https://opencode.ai/inference/go/anthropic/v1')
+    expect(openCodeBaseUrlForFamily('anthropic', false)).toBe(
+      'https://opencode.ai/inference/anthropic/v1',
+    )
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      })
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '可用' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    try {
+      const provider = createLlmProvider(
+        {
+          ...LLM_DEFAULTS.opencode,
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          models: { drafter: 'deepseek-v4.1-flash', reviewer: 'deepseek-v4.1-flash' },
+          maxTokensField: 'max_completion_tokens',
+        },
+        'oc_sk_test_key',
+      )
+      const response = await provider.complete({
+        model: 'deepseek-v4.1-flash',
+        messages: [{ role: 'user', content: '你好' }],
+        maxTokens: 16,
+        stream: false,
+      })
+      expect(response.text).toBe('可用')
+      expect(calls[0]?.url).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions')
+      expect(calls[0]?.body.max_completion_tokens).toBe(16)
+      expect(calls[0]?.body.max_tokens).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('LLM 设置原子保存并在主文件损坏时回退 .bak', () => {

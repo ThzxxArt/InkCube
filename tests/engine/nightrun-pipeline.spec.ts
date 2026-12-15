@@ -1310,7 +1310,10 @@ describe('night chapter pipeline', () => {
           { project, chapterNo: 1, attempt: 1, model },
           service.projectSettings(root),
         ),
-      ).rejects.toMatchObject({ code: 'INK_LLM_OUTPUT_TRUNCATED' })
+      ).rejects.toMatchObject({
+        code: 'INK_LLM_OUTPUT_TRUNCATED',
+        details: { repairRounds: 6 },
+      })
       expect(service.readChapter(root, 1).text).not.toContain('他摸')
     } finally {
       service.closeAll()

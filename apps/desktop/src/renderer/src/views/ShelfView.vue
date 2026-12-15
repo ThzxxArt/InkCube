@@ -248,13 +248,56 @@ const exportFormat = ref<ExportFormat>('md')
 const exportIncludeToc = ref(true)
 const exportBusy = ref(false)
 const exportResult = ref<string>('')
-const exportFormats = [
-  { label: 'Markdown', value: 'md' },
-  { label: '纯文本', value: 'txt' },
-  { label: 'DOCX', value: 'docx' },
-  { label: 'EPUB 3', value: 'epub' },
-  { label: '.inkproject 整包', value: 'bundle' },
+const exportFormats: Array<{
+  label: string
+  value: ExportFormat
+  extension: string
+  description: string
+  wide?: boolean
+}> = [
+  {
+    label: 'Markdown',
+    value: 'md',
+    extension: '.md',
+    description: '保留标题与分章，适合继续编辑或导入其它写作工具。',
+  },
+  {
+    label: '纯文本',
+    value: 'txt',
+    extension: '.txt',
+    description: '仅正文与章节标题，兼容所有阅读器与投稿系统。',
+  },
+  {
+    label: 'DOCX',
+    value: 'docx',
+    extension: '.docx',
+    description: 'Word 文档，适合打印、批注与编辑协作。',
+  },
+  {
+    label: 'EPUB 3',
+    value: 'epub',
+    extension: '.epub',
+    description: '电子书格式，带目录与章节导航，适合试读分发。',
+  },
+  {
+    label: '.inkproject 整包',
+    value: 'bundle',
+    extension: '.inkproject',
+    description: '正文、大纲、素材、账本、SQLite 快照与用户快照的完整备份，可恢复整本书。',
+    wide: true,
+  },
 ]
+const exportSupportsToc = computed(
+  () => exportFormat.value === 'md' || exportFormat.value === 'docx',
+)
+const selectedExportFormat = computed(
+  () => exportFormats.find((item) => item.value === exportFormat.value) ?? exportFormats[0]!,
+)
+
+function selectExportFormat(format: ExportFormat): void {
+  exportFormat.value = format
+  exportResult.value = ''
+}
 
 function openExport(project: ProjectSummary): void {
   exportTarget.value = project
@@ -670,26 +713,61 @@ onMounted(() => {
       v-model:show="showExport"
       preset="card"
       title="导出项目"
-      class="entity-modal"
+      class="entity-modal export-modal"
       :bordered="false"
     >
-      <label class="field">
-        <span>格式</span>
-        <n-select v-model:value="exportFormat" :options="exportFormats" />
-      </label>
-      <div v-if="exportFormat === 'md' || exportFormat === 'docx'" class="switch-row">
+      <div class="export-target">
+        <span class="export-target-label">当前项目</span>
+        <strong>{{ exportTarget?.title ?? '—' }}</strong>
+        <span class="ink-muted">
+          已归档 {{ exportTarget?.archivedChapters ?? 0 }} / {{ exportTarget?.totalChapters ?? 0 }}
+          章 · 写入项目目录 exports/
+        </span>
+      </div>
+
+      <div class="export-format-label" id="export-format-label">选择导出格式</div>
+      <div class="export-format-grid" role="radiogroup" aria-labelledby="export-format-label">
+        <button
+          v-for="format in exportFormats"
+          :key="format.value"
+          type="button"
+          role="radio"
+          class="export-format-card"
+          :class="{ active: exportFormat === format.value, wide: format.wide }"
+          :aria-checked="exportFormat === format.value"
+          @click="selectExportFormat(format.value)"
+        >
+          <span class="export-format-head">
+            <strong>{{ format.label }}</strong>
+            <code>{{ format.extension }}</code>
+          </span>
+          <small>{{ format.description }}</small>
+        </button>
+      </div>
+
+      <div v-if="exportSupportsToc" class="switch-row export-toc-row">
         <span>生成目录</span>
         <n-switch v-model:value="exportIncludeToc" />
       </div>
-      <p v-if="exportResult" class="panel-note">
-        已写入：<code>{{ exportResult }}</code>
+      <p class="panel-note export-format-note">
+        将导出为 {{ selectedExportFormat.label }}（{{ selectedExportFormat.extension }}）。
+        <template v-if="exportFormat === 'bundle'">
+          整包会排除导出目录与恢复状态，不包含 API Key，可在书架“恢复项目包”还原。
+        </template>
+        <template v-else-if="exportFormat === 'epub'"> EPUB 3 自带目录与章节导航。 </template>
       </p>
+      <div v-if="exportResult" class="export-result" role="status">
+        <span class="export-result-label">已写入</span>
+        <code>{{ exportResult }}</code>
+      </div>
       <div class="page-actions wrap">
         <n-button @click="showExport = false">关闭</n-button>
         <n-button v-if="exportResult" secondary @click="reveal(exportResult)"
           >打开所在文件夹</n-button
         >
-        <n-button type="primary" :loading="exportBusy" @click="confirmExport">导出</n-button>
+        <n-button type="primary" :loading="exportBusy" @click="confirmExport"
+          >导出 {{ selectedExportFormat.extension }}</n-button
+        >
       </div>
     </n-modal>
 

@@ -1610,31 +1610,38 @@ export const test = base.extend({
           },
         },
         export: {
-          project: async (_projectId: string, request: { format: string }) => ({
-            path: `/tmp/inkcube-demo/exports/book.${request.format}`,
-            bytes: 1024,
-            format: request.format,
-            submissionReport:
-              request.format === 'submission'
-                ? {
-                    checks: [
-                      {
-                        id: 'SC-01',
-                        name: '书名与标签',
-                        source: 'hybrid',
-                        weight: 2,
-                        passed: true,
-                        note: '书名 4 字，标签 3 个',
-                      },
-                    ],
-                    weightedScore: 19,
-                    maxScore: 19,
-                    passed: true,
-                    machinePassed: true,
-                    missing: [],
-                  }
-                : undefined,
-          }),
+          project: async (
+            _projectId: string,
+            request: { format: string; includeToc?: boolean },
+          ) => {
+            record('export.project', _projectId, request)
+            const extension = request.format === 'bundle' ? 'inkproject' : request.format
+            return {
+              path: `/tmp/inkcube-demo/exports/book.${extension}`,
+              bytes: 1024,
+              format: request.format,
+              submissionReport:
+                request.format === 'submission'
+                  ? {
+                      checks: [
+                        {
+                          id: 'SC-01',
+                          name: '书名与标签',
+                          source: 'hybrid',
+                          weight: 2,
+                          passed: true,
+                          note: '书名 4 字，标签 3 个',
+                        },
+                      ],
+                      weightedScore: 19,
+                      maxScore: 19,
+                      passed: true,
+                      machinePassed: true,
+                      missing: [],
+                    }
+                  : undefined,
+            }
+          },
         },
         cost: {
           summary: async () => ({

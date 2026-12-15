@@ -54,7 +54,7 @@ describe('structured output repair', () => {
       ),
     ).rejects.toMatchObject({
       code: 'INK_SCHEMA_PARSE_FAILED',
-      details: { attempts: 2 },
+      details: { attempts: 2, costCents: 8 },
     })
     expect(repair).toHaveBeenCalledTimes(1)
   })

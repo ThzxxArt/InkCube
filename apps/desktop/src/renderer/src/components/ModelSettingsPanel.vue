@@ -343,6 +343,11 @@ const activePreset = computed(
 )
 
 const authVisible = computed(() => authScheme.value !== 'none')
+const maxTokensFieldVisible = computed(
+  () =>
+    (provider.value === 'openai' && openaiMode.value === 'chat') ||
+    (provider.value === 'opencode' && opencodeFamily.value === 'openai'),
+)
 
 function hasOverride(id: string): boolean {
   return modelOverrides.value.some((item) => item.id === id)
@@ -368,6 +373,27 @@ function setAuthScheme(scheme: LlmAuthScheme): void {
   authScheme.value = scheme
   authHeader.value = defaultAuthHeader(provider.value, scheme)
   authPrefix.value = defaultAuthPrefix(scheme)
+}
+
+const OPENCODE_OFFICIAL_BASE_URL =
+  /^https:\/\/opencode\.ai\/inference\/(go\/)?(openai|anthropic)\/v1\/?$/u
+
+function openCodeFamilyBaseUrl(family: OpenCodeFamily, go: boolean): string {
+  const scope = go ? 'go/' : ''
+  return family === 'anthropic'
+    ? `https://opencode.ai/inference/${scope}anthropic/v1`
+    : `https://opencode.ai/inference/${scope}openai/v1`
+}
+
+/** 切换 OpenCode 接口族时同步官方 Base URL；自定义网关地址保持不变。 */
+function setOpenCodeFamily(next: OpenCodeFamily): void {
+  opencodeFamily.value = next
+  llmTestResult.value = null
+  if (provider.value !== 'opencode') return
+  const current = baseUrl.value.trim().replace(/\/+$/u, '')
+  if (current && !OPENCODE_OFFICIAL_BASE_URL.test(baseUrl.value.trim())) return
+  const keepGo = !current || current.includes('/inference/go/')
+  baseUrl.value = openCodeFamilyBaseUrl(next, keepGo)
 }
 
 function setProvider(next: LlmProviderId): void {
@@ -788,13 +814,17 @@ defineExpose({ load, save })
               </label>
               <label v-if="provider === 'opencode'" class="field">
                 <span>OpenCode 接口族</span>
-                <n-select v-model:value="opencodeFamily" :options="opencodeFamilyOptions" />
+                <n-select
+                  :value="opencodeFamily"
+                  :options="opencodeFamilyOptions"
+                  @update:value="(value: OpenCodeFamily) => setOpenCodeFamily(value)"
+                />
               </label>
               <label v-if="provider === 'anthropic' || provider === 'opencode'" class="field">
                 <span>Anthropic-Version</span>
                 <n-input v-model:value="apiVersion" placeholder="2026-10-21" />
               </label>
-              <label v-if="provider === 'openai' && openaiMode === 'chat'" class="field">
+              <label v-if="maxTokensFieldVisible" class="field">
                 <span>Chat 输出上限字段</span>
                 <n-select v-model:value="maxTokensField" :options="maxTokensFieldOptions" />
               </label>

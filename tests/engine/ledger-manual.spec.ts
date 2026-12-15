@@ -130,6 +130,12 @@ describe('ledger manual correction', () => {
         owner: '阿棠',
         state: 'transferred',
       })
+      service.saveLedgerEntry(root, {
+        table: 'item',
+        id: item.id,
+        data: { name: '旧船票', owner: '阿棠', state: 'missing', chapterNo: 3 },
+      })
+      expect(service.ledgerOverview(root).items[0]?.state).toBe('missing')
 
       service.saveLedgerEntry(root, {
         table: 'faction',

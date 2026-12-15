@@ -405,7 +405,13 @@ async function refreshAncillary(): Promise<void> {
     window.ink.checkpoint.status(targetProject),
     window.ink.blueprint.gate(targetProject),
   ])
-  if (token !== ancillaryToken || projectId.value !== targetProject) return
+  if (
+    token !== ancillaryToken ||
+    projectId.value !== targetProject ||
+    chapterNo.value !== targetChapter
+  ) {
+    return
+  }
   // 单项读取失败时保留旧值，不能因为 compare/统计失败把章卡和评分一起清空。
   const [
     nextPlan,
