@@ -131,6 +131,11 @@ import {
   type Stage,
   type StylePackId,
   type UpdateCheckResult,
+  type UpdateCheckSource,
+  type UpdateInstallMode,
+  type UpdateReleaseInfo,
+  type UpdateState,
+  type UpdateStateEvent,
   type WorldEntityInput,
 } from '@inkcube/contract'
 import {
@@ -183,7 +188,16 @@ import {
 } from '@inkcube/kernel'
 import { SCHEMA_VERSION } from '@inkcube/store'
 import { createSafeStorageKeychain } from './secrets'
-import { RELEASE_PAGE_URL, shouldAutoCheckUpdate, updateResult, updateSupport } from './updater'
+import {
+  RELEASE_API_URL,
+  RELEASE_PAGE_URL,
+  parseReleasePayload,
+  releaseFromUpdateInfo,
+  resolveUpdateFeedUrl,
+  shouldAutoCheckUpdate,
+  updateResult,
+  updateSupport,
+} from './updater'
 import { createAppLogger, type AppLogger, type AppLogLevel } from './app-logger'
 import { securityHeaders } from '../../security-policy'
 import {
@@ -226,6 +240,8 @@ let tray: Tray | null = null
 let isQuitting = false
 let updaterConfigured = false
 let updateCheckPromise: Promise<UpdateCheckResult> | null = null
+let updateDownloadPromise: Promise<void> | null = null
+let updateState: UpdateState | null = null
 const promptedUpdateVersions = new Set<string>()
 let nightRunActive = false
 const operationLocks = new ProjectOperationLocks()
@@ -1282,8 +1298,6 @@ function brandIconPath(): string {
     : resolve(__dirname, '../../../..', 'resources', 'branding', 'icon.png')
 }
 
-type UpdateCheckSource = 'auto' | 'manual' | 'tray'
-
 async function openReleasePage(): Promise<void> {
   appLog('info', 'update.release-page', { url: RELEASE_PAGE_URL })
   await shell.openExternal(RELEASE_PAGE_URL)
@@ -1324,7 +1338,13 @@ async function createTray(): Promise<void> {
       Menu.buildFromTemplate([
         { label: '显示主窗口', click: () => showMainWindow() },
         { type: 'separator' },
-        { label: '检查更新…', click: () => void checkForUpdates('tray') },
+        {
+          label: '检查更新…',
+          click: () => {
+            showMainWindow()
+            void checkForUpdates('tray')
+          },
+        },
         { type: 'separator' },
         {
           label: '退出 InkCube',
@@ -1347,12 +1367,76 @@ async function createTray(): Promise<void> {
   }
 }
 
-function showUpdateDialog(
-  options: Electron.MessageBoxOptions,
-): Promise<Electron.MessageBoxReturnValue> {
-  return mainWindow && !mainWindow.isDestroyed()
-    ? dialog.showMessageBox(mainWindow, options)
-    : dialog.showMessageBox(options)
+function updateSnapshot(): UpdateState {
+  const currentVersion = app.getVersion()
+  const base: UpdateState = updateState ?? {
+    phase: 'idle',
+    currentVersion,
+    canAutoUpdate: false,
+    platform: process.platform,
+  }
+  return {
+    ...base,
+    currentVersion,
+    platform: process.platform,
+    busy: anyOperationBusy(),
+  }
+}
+
+function sendUpdateState(state: UpdateState, open: boolean): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const event: UpdateStateEvent = { state, open }
+  mainWindow.webContents.send(IPC_CHANNELS.appUpdateStateChanged, event)
+}
+
+/** 更新中心状态单一来源：所有检查/下载/安装变化都写回并推送渲染进程。 */
+function publishUpdateState(patch: Partial<UpdateState>, open = false): UpdateState {
+  updateState = { ...updateSnapshot(), ...patch }
+  const snapshot = updateSnapshot()
+  sendUpdateState(snapshot, open)
+  return snapshot
+}
+
+const MAX_RELEASE_RESPONSE_BYTES = 768 * 1024
+
+async function fetchLatestReleaseInfo(): Promise<UpdateReleaseInfo> {
+  const url = resolveUpdateFeedUrl(process.env)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 6_000)
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': `InkCube/${app.getVersion()}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+    }
+    const token = process.env['INKCUBE_GITHUB_TOKEN']?.trim()
+    // 只有官方 API 端点才附带 GitHub Token；自定义 feed 不能带走凭据。
+    if (token && url === RELEASE_API_URL) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+    const response = await fetch(url, { headers, signal: controller.signal })
+    if (!response.ok) throw new Error(`更新源返回 HTTP ${response.status}`)
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (Number.isFinite(declared) && declared > MAX_RELEASE_RESPONSE_BYTES) {
+      throw new Error('Release 元数据超过大小上限')
+    }
+    const text = await response.text()
+    if (text.length > MAX_RELEASE_RESPONSE_BYTES) throw new Error('Release 元数据超过大小上限')
+    let payload: unknown
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      throw new Error('Release 元数据不是有效 JSON')
+    }
+    const release = parseReleasePayload(payload)
+    if (!release) throw new Error('Release 元数据缺少版本或名称')
+    return release
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('读取 Release 元数据超时', { cause: error })
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function setUpdateProgress(value: number): void {
@@ -1370,83 +1454,149 @@ function configureUpdater(): void {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.on('download-progress', (progress) => {
-    setUpdateProgress(Math.max(0, Math.min(1, progress.percent / 100)))
+    const percent = Math.max(0, Math.min(100, progress.percent))
+    setUpdateProgress(Math.max(0, Math.min(1, percent / 100)))
+    if (updateSnapshot().phase !== 'downloading') return
+    publishUpdateState(
+      {
+        phase: 'downloading',
+        progress: {
+          percent: Math.round(percent * 10) / 10,
+          transferredBytes: Math.max(0, Math.round(progress.transferred ?? 0)),
+          totalBytes: Math.max(0, Math.round(progress.total ?? 0)),
+          bytesPerSecond: Math.max(0, Math.round(progress.bytesPerSecond ?? 0)),
+        },
+      },
+      false,
+    )
   })
   autoUpdater.on('update-downloaded', (info) => {
     setUpdateProgress(-1)
-    appLog('info', 'update.downloaded', { version: info.version })
-    void promptInstallUpdate(info.version)
+    const current = updateSnapshot()
+    const version = typeof info.version === 'string' ? info.version.replace(/^v/iu, '') : ''
+    const release = current.release ?? (version ? releaseFromUpdateInfo(info) : null) ?? undefined
+    appLog('info', 'update.downloaded', { version: version || current.release?.version || '' })
+    const busy = anyOperationBusy()
+    const totalBytes = current.progress?.totalBytes ?? 0
+    publishUpdateState(
+      {
+        phase: 'downloaded',
+        release,
+        message: busy
+          ? '更新已下载完成；当前仍有生成/夜航任务在运行，建议退出时安装'
+          : '更新已下载完成，可立即重启安装',
+        progress: {
+          percent: 100,
+          transferredBytes: totalBytes,
+          totalBytes,
+          bytesPerSecond: 0,
+        },
+      },
+      true,
+    )
   })
   autoUpdater.on('error', (error) => {
     setUpdateProgress(-1)
-    smokeLog(`updater error: ${error instanceof Error ? error.message : String(error)}`)
+    const message = error instanceof Error ? error.message : String(error)
+    smokeLog(`updater error: ${message}`)
     appLog('error', 'update.error', { error })
+    if (updateSnapshot().phase === 'downloading') {
+      publishUpdateState(
+        {
+          phase: 'error',
+          message: `下载更新失败：${message}`,
+          progress: undefined,
+        },
+        true,
+      )
+    }
   })
 }
 
-async function promptDownloadUpdate(version: string): Promise<void> {
-  const result = await showUpdateDialog({
-    type: 'info',
-    title: '发现新版本',
-    message: `InkCube ${version} 已发布`,
-    detail: `当前版本 ${app.getVersion()}。可以先下载安装包；下载完成后会再次询问是否重启。`,
-    buttons: ['下载并安装', '稍后'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  })
-  if (result.response !== 0) return
-  try {
-    await autoUpdater.downloadUpdate()
-  } catch (error) {
-    setUpdateProgress(-1)
-    const choice = await showUpdateDialog({
-      type: 'error',
-      title: '下载更新失败',
-      message: `无法下载 InkCube ${version}`,
-      detail: `${error instanceof Error ? error.message : String(error)}\n\n可打开发布页手动下载。`,
-      buttons: ['打开发布页', '知道了'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true,
-    })
-    if (choice.response === 0) await openReleasePage()
+function startUpdateDownload(): UpdateState {
+  const current = updateSnapshot()
+  if (
+    current.phase === 'downloading' ||
+    current.phase === 'downloaded' ||
+    current.phase === 'scheduled'
+  ) {
+    return current
   }
+  if (current.phase !== 'available' || !current.canAutoUpdate) {
+    throw new InkError(
+      'INK_STAGE_ILLEGAL_TRANSITION',
+      '当前版本不支持应用内下载；请打开发布页手动下载',
+    )
+  }
+  configureUpdater()
+  const initial = publishUpdateState(
+    {
+      phase: 'downloading',
+      message: '正在下载更新安装包…',
+      progress: { percent: 0, transferredBytes: 0, totalBytes: 0, bytesPerSecond: 0 },
+    },
+    true,
+  )
+  if (updateDownloadPromise) return initial
+  updateDownloadPromise = (async () => {
+    try {
+      await autoUpdater.downloadUpdate()
+    } catch (error) {
+      setUpdateProgress(-1)
+      if (updateSnapshot().phase !== 'error') {
+        const message = error instanceof Error ? error.message : String(error)
+        smokeLog(`update download failed: ${message}`)
+        appLog('error', 'update.download.failed', { error })
+        publishUpdateState(
+          {
+            phase: 'error',
+            message: `下载更新失败：${message}`,
+            progress: undefined,
+          },
+          true,
+        )
+      }
+    } finally {
+      updateDownloadPromise = null
+    }
+  })()
+  return initial
 }
 
-async function promptInstallUpdate(version: string): Promise<void> {
-  if (isQuitting) return
-  if (anyOperationBusy()) {
-    await showUpdateDialog({
-      type: 'warning',
-      title: '更新已下载',
-      message: `InkCube ${version} 已下载完成`,
-      detail: '当前仍有生成/夜航任务在运行。关闭应用时再安装，避免中断写作事务。',
-      buttons: ['退出时安装', '知道了'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    })
-    return
+function scheduleUpdateInstall(mode: UpdateInstallMode): UpdateState {
+  const current = updateSnapshot()
+  if (current.phase !== 'downloaded' && current.phase !== 'scheduled') {
+    throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', '更新尚未下载完成，无法安排安装')
   }
-  const result = await showUpdateDialog({
-    type: 'info',
-    title: '更新已下载',
-    message: `InkCube ${version} 可以安装`,
-    detail: '立即重启会关闭当前窗口并应用更新；选择稍后则在退出应用时安装。',
-    buttons: ['立即重启安装', '退出时安装'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  })
-  if (result.response === 0) {
+  if (mode === 'now') {
+    if (anyOperationBusy()) {
+      throw new InkError(
+        'INK_PIPE_ALREADY_RUNNING',
+        '仍有生成/夜航任务在运行；请等待完成或选择退出时安装',
+      )
+    }
+    const state = publishUpdateState({ phase: 'scheduled', message: '正在重启并安装更新…' }, false)
     isQuitting = true
     setImmediate(() => autoUpdater.quitAndInstall())
+    return state
   }
+  if (current.phase === 'scheduled' && current.message === '将在退出应用时自动安装更新') {
+    return current
+  }
+  return publishUpdateState({ phase: 'scheduled', message: '将在退出应用时自动安装更新' }, false)
 }
 
 async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion()
+  if (updateCheckPromise) {
+    if (source === 'tray') {
+      showMainWindow()
+      sendUpdateState(updateSnapshot(), true)
+    } else if (source === 'manual') {
+      sendUpdateState(updateSnapshot(), true)
+    }
+    return updateCheckPromise
+  }
   const disabled =
     automationMode ||
     process.env['INKCUBE_DISABLE_AUTO_UPDATE'] === '1' ||
@@ -1458,72 +1608,236 @@ async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckRe
     appImage: process.env['APPIMAGE'],
     disabled,
   })
-  if (!support.supported) {
-    const message = support.message ?? '当前环境不支持自动更新'
-    appLog('info', 'update.unsupported', { source, message })
-    if (source === 'tray') {
-      const result = await showUpdateDialog({
-        type: 'info',
-        title: '检查更新',
-        message,
-        detail: '可打开发布页手动下载对应平台的安装包。',
-        buttons: ['打开发布页', '知道了'],
-        defaultId: 0,
-        cancelId: 1,
-        noLink: true,
-      })
-      if (result.response === 0) await openReleasePage()
+  const task = (async (): Promise<UpdateCheckResult> => {
+    const checkedAt = new Date().toISOString()
+    publishUpdateState(
+      {
+        phase: 'checking',
+        message: '正在检查最新版本…',
+        source,
+        canAutoUpdate: support.supported,
+        supportMessage: support.message,
+        checkedAt,
+        progress: undefined,
+      },
+      source !== 'auto',
+    )
+    let latestRelease: UpdateReleaseInfo | undefined
+    let releaseError: string | undefined
+    const shouldFetchFeed = !disabled && (support.supported || source !== 'auto')
+    if (shouldFetchFeed) {
+      try {
+        latestRelease = await fetchLatestReleaseInfo()
+      } catch (error) {
+        releaseError = error instanceof Error ? error.message : String(error)
+        appLog('warn', 'update.release.failed', { source, message: releaseError })
+      }
     }
-    return updateResult('unsupported', currentVersion, { message })
-  }
-  configureUpdater()
-  if (updateCheckPromise) return updateCheckPromise
-  updateCheckPromise = (async () => {
+    if (!support.supported) {
+      const supportMessage = support.message ?? '当前环境不支持自动更新'
+      if (shouldFetchFeed && releaseError) {
+        const message = `无法获取 Release 信息：${releaseError}`
+        appLog('warn', 'update.check.failed', { source, message })
+        const state = publishUpdateState(
+          {
+            phase: 'error',
+            message,
+            supportMessage,
+            canAutoUpdate: false,
+            release: latestRelease,
+            progress: undefined,
+            checkedAt,
+            source,
+          },
+          source !== 'auto',
+        )
+        return updateResult('error', currentVersion, {
+          message,
+          ...(state.release ? { release: state.release } : {}),
+          canAutoUpdate: false,
+          supportMessage,
+          checkedAt,
+          source,
+        })
+      }
+      if (latestRelease) {
+        if (compareVersions(latestRelease.version, currentVersion) > 0) {
+          const message = `发现新版本 v${latestRelease.version}，可打开发布页手动下载`
+          appLog('info', 'update.available', {
+            source,
+            currentVersion,
+            version: latestRelease.version,
+            manual: true,
+          })
+          publishUpdateState(
+            {
+              phase: 'available',
+              message,
+              supportMessage,
+              canAutoUpdate: false,
+              release: latestRelease,
+              checkedAt,
+              source,
+              progress: undefined,
+            },
+            true,
+          )
+          return updateResult('available', currentVersion, {
+            version: latestRelease.version,
+            message,
+            release: latestRelease,
+            canAutoUpdate: false,
+            supportMessage,
+            checkedAt,
+            source,
+          })
+        }
+        const message =
+          source === 'auto'
+            ? supportMessage
+            : `当前已是最新版本（最新发布 v${latestRelease.version}）`
+        publishUpdateState(
+          {
+            phase: 'not-available',
+            message,
+            supportMessage,
+            canAutoUpdate: false,
+            release: latestRelease,
+            checkedAt,
+            source,
+            progress: undefined,
+          },
+          source !== 'auto',
+        )
+        return updateResult('not-available', currentVersion, {
+          ...(source === 'auto' ? {} : { message }),
+          release: latestRelease,
+          canAutoUpdate: false,
+          supportMessage,
+          checkedAt,
+          source,
+        })
+      }
+      appLog('info', 'update.unsupported', { source, message: supportMessage })
+      publishUpdateState(
+        {
+          phase: 'unsupported',
+          message: supportMessage,
+          supportMessage,
+          canAutoUpdate: false,
+          release: undefined,
+          checkedAt,
+          source,
+          progress: undefined,
+        },
+        source !== 'auto',
+      )
+      return updateResult('unsupported', currentVersion, {
+        message: supportMessage,
+        supportMessage,
+        canAutoUpdate: false,
+        checkedAt,
+        source,
+      })
+    }
+    configureUpdater()
     try {
       const result = await autoUpdater.checkForUpdates()
-      const latest = result?.updateInfo?.version
+      const rawVersion = result?.updateInfo?.version
+      const latest = rawVersion ? String(rawVersion).trim().replace(/^v/iu, '') : ''
+      const infoRelease = releaseFromUpdateInfo(result?.updateInfo) ?? undefined
+      let release = latestRelease ?? infoRelease
+      if (
+        latest &&
+        infoRelease &&
+        (!latestRelease || compareVersions(latestRelease.version, latest) !== 0)
+      ) {
+        release = infoRelease
+      }
       if (latest && compareVersions(latest, currentVersion) > 0) {
         appLog('info', 'update.available', { source, currentVersion, version: latest })
         const shouldPrompt = source !== 'auto' || !promptedUpdateVersions.has(latest)
-        if (shouldPrompt) {
-          promptedUpdateVersions.add(latest)
-          await promptDownloadUpdate(latest)
-        }
-        return updateResult('available', currentVersion, { version: latest })
-      }
-      if (source === 'tray') {
-        await showUpdateDialog({
-          type: 'info',
-          title: '检查更新',
-          message: '当前已是最新版本',
-          detail: `InkCube ${currentVersion}`,
-          buttons: ['知道了'],
+        if (shouldPrompt) promptedUpdateVersions.add(latest)
+        const message =
+          releaseError && !release ? `已发现新版本，但读取发布说明失败：${releaseError}` : undefined
+        const state = publishUpdateState(
+          {
+            phase: 'available',
+            message,
+            supportMessage: undefined,
+            canAutoUpdate: true,
+            release,
+            checkedAt,
+            source,
+            progress: undefined,
+          },
+          shouldPrompt,
+        )
+        return updateResult('available', currentVersion, {
+          version: latest,
+          ...(state.message ? { message: state.message } : {}),
+          ...(release ? { release } : {}),
+          canAutoUpdate: true,
+          checkedAt,
+          source,
         })
       }
-      return updateResult('not-available', currentVersion)
+      const message = releaseError
+        ? `已是最新版本；读取发布说明失败：${releaseError}`
+        : '当前已是最新版本'
+      const state = publishUpdateState(
+        {
+          phase: 'not-available',
+          message,
+          supportMessage: undefined,
+          canAutoUpdate: true,
+          release,
+          checkedAt,
+          source,
+          progress: undefined,
+        },
+        source !== 'auto',
+      )
+      return updateResult('not-available', currentVersion, {
+        message,
+        ...(state.release ? { release: state.release } : {}),
+        canAutoUpdate: true,
+        checkedAt,
+        source,
+      })
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      smokeLog(`update check failed: ${message}`)
-      appLog('warn', 'update.check.failed', { source, message })
-      if (source === 'tray') {
-        const choice = await showUpdateDialog({
-          type: 'error',
-          title: '检查更新失败',
-          message: '无法连接更新源或读取更新元数据',
-          detail: `${message}\n\n可打开发布页手动下载。`,
-          buttons: ['打开发布页', '知道了'],
-          defaultId: 0,
-          cancelId: 1,
-          noLink: true,
-        })
-        if (choice.response === 0) await openReleasePage()
-      }
-      return updateResult('error', currentVersion, { message })
-    } finally {
-      updateCheckPromise = null
+      const raw = error instanceof Error ? error.message : String(error)
+      const message = `检查更新失败：${raw}`
+      smokeLog(`update check failed: ${raw}`)
+      appLog('warn', 'update.check.failed', { source, message: raw })
+      const state = publishUpdateState(
+        {
+          phase: 'error',
+          message,
+          supportMessage: undefined,
+          canAutoUpdate: true,
+          release: latestRelease,
+          checkedAt,
+          source,
+          progress: undefined,
+        },
+        source !== 'auto',
+      )
+      return updateResult('error', currentVersion, {
+        message,
+        ...(state.release ? { release: state.release } : {}),
+        canAutoUpdate: true,
+        checkedAt,
+        source,
+      })
     }
   })()
-  return updateCheckPromise
+  updateCheckPromise = task
+  try {
+    return await task
+  } finally {
+    if (updateCheckPromise === task) updateCheckPromise = null
+  }
 }
 
 function installSecurityHeaders(): void {
@@ -4460,6 +4774,11 @@ function registerIpc(): void {
     logLevel: appSettings.logLevel,
   }))
   handle(IPC_CHANNELS.appCheckUpdate, (): Promise<UpdateCheckResult> => checkForUpdates('manual'))
+  handle(IPC_CHANNELS.appUpdateState, (): UpdateState => updateSnapshot())
+  handle(IPC_CHANNELS.appUpdateDownload, (): UpdateState => startUpdateDownload())
+  handle(IPC_CHANNELS.appUpdateInstall, (_event, mode: UpdateInstallMode): UpdateState =>
+    scheduleUpdateInstall(mode),
+  )
   handle(IPC_CHANNELS.appOpenReleasePage, () => openReleasePage())
   handle(IPC_CHANNELS.runtimeSnapshot, (): RuntimeSnapshot => runtimeSnapshot())
 

@@ -287,6 +287,8 @@ const exportRequest = z.object({
 const noArgs = new Set<string>([
   IPC_CHANNELS.appInfo,
   IPC_CHANNELS.appOpenReleasePage,
+  IPC_CHANNELS.appUpdateState,
+  IPC_CHANNELS.appUpdateDownload,
   IPC_CHANNELS.runtimeSnapshot,
   IPC_CHANNELS.projectList,
   IPC_CHANNELS.pluginsList,
@@ -723,6 +725,9 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         return
       case IPC_CHANNELS.appCheckUpdate:
         exact(channel, args, [])
+        return
+      case IPC_CHANNELS.appUpdateInstall:
+        exact(channel, args, [z.enum(['now', 'quit'])])
         return
       default:
         throw new InkError('INK_IPC_FORBIDDEN_CHANNEL', `未登记 IPC 通道：${channel}`)

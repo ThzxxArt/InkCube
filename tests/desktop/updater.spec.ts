@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  RELEASE_API_URL,
   RELEASE_PAGE_URL,
+  isAllowedUpdateFeedUrl,
+  parseReleasePayload,
+  releaseFromUpdateInfo,
+  resolveUpdateFeedUrl,
   shouldAutoCheckUpdate,
+  updateAssetKind,
   updateResult,
   updateSupport,
 } from '../../apps/desktop/src/main/updater.js'
@@ -51,5 +57,149 @@ describe('update support matrix', () => {
       currentVersion: '0.1.29',
       version: '0.1.30',
     })
+    const release = {
+      version: '0.1.30',
+      tag: 'v0.1.30',
+      name: 'InkCube v0.1.30',
+      url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.30',
+      notes: '# 说明',
+      assets: [],
+    }
+    expect(
+      updateResult('available', '0.1.29', {
+        version: '0.1.30',
+        release,
+        canAutoUpdate: true,
+        supportMessage: '支持自动更新',
+        checkedAt: '2026-12-16T00:00:00.000Z',
+        source: 'manual',
+      }),
+    ).toMatchObject({
+      release,
+      canAutoUpdate: true,
+      supportMessage: '支持自动更新',
+      checkedAt: '2026-12-16T00:00:00.000Z',
+      source: 'manual',
+    })
+  })
+})
+
+describe('update release metadata', () => {
+  it('解析 GitHub Release Markdown、日期、官方链接与资产类型', () => {
+    const parsed = parseReleasePayload({
+      tag_name: 'v0.1.66',
+      name: 'InkCube v0.1.66',
+      body: '# InkCube v0.1.66\n\n> 更新中心\n\n| 项 | 值 |\n| --- | --- |\n| 版本 | v0.1.66 |',
+      html_url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.66',
+      published_at: '2026-12-16T12:00:00Z',
+      prerelease: false,
+      draft: false,
+      assets: [
+        { name: 'inkcube-0.1.66-x64.exe', size: 123456 },
+        { name: 'inkcube-0.1.66-arm64.dmg', size: 222222 },
+        { name: 'inkcube-0.1.66-x86_64.AppImage', size: 333333 },
+        { name: 'latest.yml', size: 1000 },
+        { name: 'checksums.txt', size: 500 },
+        { name: '', size: 10 },
+        null,
+      ],
+    })
+    expect(parsed).toEqual({
+      version: '0.1.66',
+      tag: 'v0.1.66',
+      name: 'InkCube v0.1.66',
+      publishedAt: '2026-12-16T12:00:00.000Z',
+      url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.66',
+      notes: expect.stringContaining('更新中心'),
+      prerelease: false,
+      assets: [
+        { name: 'inkcube-0.1.66-x64.exe', sizeBytes: 123456, kind: 'windows' },
+        { name: 'inkcube-0.1.66-arm64.dmg', sizeBytes: 222222, kind: 'macos' },
+        { name: 'inkcube-0.1.66-x86_64.AppImage', sizeBytes: 333333, kind: 'linux' },
+        { name: 'latest.yml', sizeBytes: 1000, kind: 'metadata' },
+        { name: 'checksums.txt', sizeBytes: 500, kind: 'other' },
+      ],
+    })
+  })
+
+  it('拒绝 draft/缺版本/非法 tag，并强制官方发布页链接', () => {
+    expect(parseReleasePayload(null)).toBeNull()
+    expect(parseReleasePayload({ draft: true, tag_name: 'v0.1.0' })).toBeNull()
+    expect(parseReleasePayload({ tag_name: '' })).toBeNull()
+    expect(parseReleasePayload({ tag_name: 'bad tag' })).toBeNull()
+    const hijacked = parseReleasePayload({
+      tag_name: 'v0.2.0',
+      body: '',
+      html_url: 'https://evil.example/releases/v0.2.0',
+    })
+    expect(hijacked?.url).toBe('https://github.com/ThzxxArt/InkCube/releases/tag/v0.2.0')
+    expect(hijacked?.name).toBe('InkCube v0.2.0')
+    expect(hijacked?.publishedAt).toBeUndefined()
+    expect(hijacked?.notes).toBe('')
+    expect(hijacked?.assets).toEqual([])
+  })
+
+  it('从 electron-updater UpdateInfo 兜底生成 Release 展示信息', () => {
+    const info = releaseFromUpdateInfo({
+      version: '0.1.67',
+      releaseName: 'InkCube v0.1.67',
+      releaseDate: '2026-12-17T08:00:00.000Z',
+      releaseNotes: [
+        { version: '0.1.67', note: '### 修复\n\n- 下载进度' },
+        { version: '0.1.66', note: '- 更新中心' },
+      ],
+      files: [
+        {
+          url: 'https://github.com/ThzxxArt/InkCube/releases/download/v0.1.67/inkcube-0.1.67-x64.exe',
+          size: 100,
+        },
+        { url: '', name: 'latest.yml', size: 10 },
+        { url: '', size: 5 },
+      ],
+    })
+    expect(info).toMatchObject({
+      version: '0.1.67',
+      tag: 'v0.1.67',
+      name: 'InkCube v0.1.67',
+      publishedAt: '2026-12-17T08:00:00.000Z',
+      url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.67',
+    })
+    expect(info?.notes).toContain('### 0.1.67')
+    expect(info?.notes).toContain('- 更新中心')
+    expect(info?.assets).toEqual([
+      { name: 'inkcube-0.1.67-x64.exe', sizeBytes: 100, kind: 'windows' },
+      { name: 'latest.yml', sizeBytes: 10, kind: 'metadata' },
+    ])
+    expect(releaseFromUpdateInfo({ version: '0.2.0', releaseNotes: '纯文本说明' })?.notes).toBe(
+      '纯文本说明',
+    )
+    expect(releaseFromUpdateInfo({ releaseNotes: 'missing version' })).toBeNull()
+    expect(releaseFromUpdateInfo(null)).toBeNull()
+  })
+
+  it('release feed 只允许 HTTPS 或本机 HTTP，且不带凭据', () => {
+    expect(isAllowedUpdateFeedUrl(RELEASE_API_URL)).toBe(true)
+    expect(isAllowedUpdateFeedUrl('https://mirror.example/release.json')).toBe(true)
+    expect(isAllowedUpdateFeedUrl('http://127.0.0.1:4567/release')).toBe(true)
+    expect(isAllowedUpdateFeedUrl('http://localhost:3000/release')).toBe(true)
+    expect(isAllowedUpdateFeedUrl('http://example.com/release')).toBe(false)
+    expect(isAllowedUpdateFeedUrl('https://user:pass@example.com/release')).toBe(false)
+    expect(isAllowedUpdateFeedUrl('ftp://example.com/release')).toBe(false)
+    expect(isAllowedUpdateFeedUrl('not a url')).toBe(false)
+    expect(resolveUpdateFeedUrl({})).toBe(RELEASE_API_URL)
+    expect(resolveUpdateFeedUrl({ INKCUBE_UPDATE_FEED_URL: 'http://evil.example/x' })).toBe(
+      RELEASE_API_URL,
+    )
+    expect(resolveUpdateFeedUrl({ INKCUBE_UPDATE_FEED_URL: 'http://127.0.0.1:9999/release' })).toBe(
+      'http://127.0.0.1:9999/release',
+    )
+  })
+
+  it('发布资产类型按扩展名归类', () => {
+    expect(updateAssetKind('inkcube.exe')).toBe('windows')
+    expect(updateAssetKind('InkCube.DMG')).toBe('macos')
+    expect(updateAssetKind('inkcube.deb')).toBe('linux')
+    expect(updateAssetKind('latest-linux.yml')).toBe('metadata')
+    expect(updateAssetKind('blockmap')).toBe('other')
   })
 })

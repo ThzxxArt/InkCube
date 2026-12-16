@@ -26,12 +26,14 @@ import NextStepCard from './components/NextStepCard.vue'
 import PluginSlot from './components/PluginSlot.vue'
 import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import StageRail from './components/StageRail.vue'
+import UpdateCenterModal from './components/UpdateCenterModal.vue'
 import { useProjectStore } from './stores/project'
 import { useGateStore } from './stores/gates'
 import { contributionAppliesToStyle, usePluginStore } from './stores/plugins'
 import { useRuntimeStore } from './stores/runtime'
 import { useSettingsStore } from './stores/settings'
 import { useSyncStore } from './stores/sync'
+import { useUpdateStore } from './stores/update'
 import { useUiStore } from './stores/ui'
 import { createThemeOverrides } from './theme'
 import { entityKindClass } from './utils/entity-kind'
@@ -45,6 +47,7 @@ const gateStore = useGateStore()
 const pluginStore = usePluginStore()
 const runtimeStore = useRuntimeStore()
 const settingsStore = useSettingsStore()
+const updateStore = useUpdateStore()
 const sync = useSyncStore()
 const ui = useUiStore()
 const appVersion = ref('')
@@ -343,6 +346,8 @@ async function toggleTheme(): Promise<void> {
 }
 
 onMounted(() => {
+  updateStore.bind()
+  void updateStore.load()
   sync.bind()
   void runtimeStore.refresh()
   void pluginStore.refresh().then(() => applyContributionTokens(pluginStore.contributions))
@@ -432,6 +437,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  updateStore.dispose()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('inkcube:plugins-changed', onPluginsChanged)
   if (timer) clearInterval(timer)
@@ -752,6 +758,7 @@ function onKeydown(event: KeyboardEvent): void {
           </next-step-card>
         </footer>
         <command-palette />
+        <update-center-modal />
         <n-modal
           :show="Boolean(ui.pluginContribution)"
           preset="card"

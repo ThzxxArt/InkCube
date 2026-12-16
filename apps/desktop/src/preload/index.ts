@@ -6,6 +6,15 @@ const api: InkBridge = {
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
     checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.appCheckUpdate),
+    updateState: () => ipcRenderer.invoke(IPC_CHANNELS.appUpdateState),
+    downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.appUpdateDownload),
+    installUpdate: (mode) => ipcRenderer.invoke(IPC_CHANNELS.appUpdateInstall, mode),
+    onUpdateState: (listener) => {
+      const handler = (_event: unknown, event: Parameters<typeof listener>[0]): void =>
+        listener(event)
+      ipcRenderer.on(IPC_CHANNELS.appUpdateStateChanged, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.appUpdateStateChanged, handler)
+    },
     openReleasePage: () => ipcRenderer.invoke(IPC_CHANNELS.appOpenReleasePage),
   },
   runtime: {

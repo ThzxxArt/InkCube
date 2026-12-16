@@ -1292,6 +1292,66 @@ export interface AppInfo {
 }
 
 export type UpdateCheckStatus = 'available' | 'not-available' | 'unsupported' | 'error'
+export type UpdateCheckSource = 'auto' | 'manual' | 'tray'
+export type UpdateInstallMode = 'now' | 'quit'
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'unsupported'
+  | 'downloading'
+  | 'downloaded'
+  | 'scheduled'
+  | 'error'
+export type UpdateAssetKind = 'windows' | 'macos' | 'linux' | 'metadata' | 'other'
+
+export interface UpdateReleaseAsset {
+  name: string
+  sizeBytes: number
+  kind: UpdateAssetKind
+}
+
+/** 应用更新中心展示的 GitHub Release 元数据（正文为 Markdown）。 */
+export interface UpdateReleaseInfo {
+  version: string
+  tag: string
+  name: string
+  publishedAt?: string
+  /** 固定为官方发布页或官方 tag 页；不接受远端任意 URL。 */
+  url: string
+  notes: string
+  assets: UpdateReleaseAsset[]
+  prerelease?: boolean
+}
+
+export interface UpdateProgress {
+  percent: number
+  transferredBytes: number
+  totalBytes: number
+  bytesPerSecond: number
+}
+
+/** 更新中心状态快照：检查、下载、安装进度统一经主进程推送。 */
+export interface UpdateState {
+  phase: UpdatePhase
+  currentVersion: string
+  release?: UpdateReleaseInfo
+  message?: string
+  supportMessage?: string
+  canAutoUpdate: boolean
+  platform: string
+  progress?: UpdateProgress
+  checkedAt?: string
+  source?: UpdateCheckSource
+  busy?: boolean
+}
+
+export interface UpdateStateEvent {
+  state: UpdateState
+  /** 主进程请求打开更新中心（自动发现新版本、托盘检查或下载完成）。 */
+  open: boolean
+}
 
 export interface UpdateCheckResult {
   status: UpdateCheckStatus
@@ -1300,6 +1360,13 @@ export interface UpdateCheckResult {
   version?: string
   /** unsupported / error 时给用户的可读原因。 */
   message?: string
+  /** 最新 Release 的完整展示元数据（含 Markdown 正文与资产列表）。 */
+  release?: UpdateReleaseInfo
+  /** 当前环境是否可自动下载安装；false 时由更新中心引导打开发布页。 */
+  canAutoUpdate?: boolean
+  supportMessage?: string
+  checkedAt?: string
+  source?: UpdateCheckSource
 }
 
 /* ------------------------------------------------------------------ */
@@ -2042,6 +2109,10 @@ export class InkError extends Error {
 export const IPC_CHANNELS = {
   appInfo: 'ink:app:info',
   appCheckUpdate: 'ink:app:check-update',
+  appUpdateState: 'ink:app:update-state',
+  appUpdateStateChanged: 'ink:app:update-state-changed',
+  appUpdateDownload: 'ink:app:update-download',
+  appUpdateInstall: 'ink:app:update-install',
   appOpenReleasePage: 'ink:app:open-release-page',
   runtimeSnapshot: 'ink:runtime:snapshot',
   projectList: 'ink:project:list',
@@ -2175,6 +2246,10 @@ export interface InkBridge {
   app: {
     info(): Promise<AppInfo>
     checkUpdate(): Promise<UpdateCheckResult>
+    updateState(): Promise<UpdateState>
+    downloadUpdate(): Promise<UpdateState>
+    installUpdate(mode: UpdateInstallMode): Promise<UpdateState>
+    onUpdateState(listener: (event: UpdateStateEvent) => void): () => void
     openReleasePage(): Promise<void>
   }
   runtime: {

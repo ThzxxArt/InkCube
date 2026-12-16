@@ -10,8 +10,8 @@ import {
   type ProjectDetail,
   type ProjectMeta,
   type ThemeMode,
-  type UpdateCheckResult,
 } from '@inkcube/contract'
+import AppUpdatePanel from '@/components/AppUpdatePanel.vue'
 import ModelSettingsPanel from '@/components/ModelSettingsPanel.vue'
 import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
@@ -29,8 +29,6 @@ const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
 const maintenance = ref<DataMaintenanceResult | null>(null)
 const maintaining = ref(false)
-const checkingUpdate = ref(false)
-const updateStatus = ref<UpdateCheckResult | null>(null)
 const modelPanel = ref<{ load: () => Promise<void>; save: () => Promise<boolean> } | null>(null)
 const modelSummary = ref({ provider: 'deepseek', drafter: 'deepseek-flash' })
 const projectMeta = ref<ProjectMeta | null>(null)
@@ -253,34 +251,6 @@ async function diagnostic(): Promise<void> {
     if (path) message.success(`诊断包：${path}`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
-async function openReleasePage(): Promise<void> {
-  try {
-    await window.ink?.app.openReleasePage()
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
-async function checkUpdate(): Promise<void> {
-  if (!window.ink || checkingUpdate.value) return
-  checkingUpdate.value = true
-  try {
-    const result = await window.ink.app.checkUpdate()
-    updateStatus.value = result
-    if (result.status === 'available') {
-      message.success(`发现 InkCube ${result.version ?? ''}；已弹出下载提示`)
-    } else if (result.status === 'not-available') {
-      message.success('当前已是最新版本')
-    } else {
-      message.warning(result.message ?? '当前环境不支持自动更新')
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    checkingUpdate.value = false
   }
 }
 
@@ -612,9 +582,10 @@ watch(
             <div>
               <p class="eyebrow">04 · Data</p>
               <h2>数据与诊断</h2>
-              <p>备份、数据库维护、全量导出、诊断包与运行环境信息。</p>
+              <p>备份、数据库维护、全量导出、应用更新、诊断包与运行环境信息。</p>
             </div>
           </header>
+          <app-update-panel v-model:auto-check="appSettings.autoCheckUpdates" />
           <div class="settings-grid">
             <section class="panel">
               <div class="panel-head"><h2>数据</h2></div>
@@ -707,25 +678,6 @@ watch(
                 运行日志写入数据目录 logs/inkcube.log（JSON Lines，2MB × 3
                 轮转），设置保存后日志级别立即生效。
               </p>
-              <div class="switch-row">
-                <span>启动后自动检查更新（手动检查不受影响）</span>
-                <n-switch v-model:value="appSettings.autoCheckUpdates" />
-              </div>
-              <div class="page-actions wrap">
-                <n-button secondary :loading="checkingUpdate" @click="checkUpdate"
-                  >检查更新</n-button
-                >
-                <n-button secondary @click="openReleasePage">打开发布页</n-button>
-                <span v-if="updateStatus" class="ink-muted">
-                  {{
-                    updateStatus.status === 'available'
-                      ? `可更新到 ${updateStatus.version}`
-                      : updateStatus.status === 'not-available'
-                        ? '已是最新版本'
-                        : (updateStatus.message ?? updateStatus.status)
-                  }}
-                </span>
-              </div>
             </section>
           </div>
         </section>

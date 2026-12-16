@@ -79,6 +79,14 @@ describe('IPC 参数校验', () => {
     expect(() => validateIpcArgs(IPC_CHANNELS.styleProfile, ['cold-suspense'])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.appCheckUpdate, ['extra'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateState, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateState, ['extra'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateDownload, [])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateDownload, ['extra'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateInstall, ['now'])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateInstall, ['quit'])).not.toThrow()
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateInstall, ['later'])).toThrow(InkError)
+    expect(() => validateIpcArgs(IPC_CHANNELS.appUpdateInstall, [])).toThrow(InkError)
     expect(() => validateIpcArgs(IPC_CHANNELS.appOpenReleasePage, [])).not.toThrow()
     expect(() => validateIpcArgs(IPC_CHANNELS.appOpenReleasePage, ['extra'])).toThrow(InkError)
     expect(() =>
@@ -291,6 +299,7 @@ describe('IPC 参数校验', () => {
       IPC_CHANNELS.modelActivity,
       IPC_CHANNELS.dataChanged,
       IPC_CHANNELS.pipelineProgress,
+      IPC_CHANNELS.appUpdateStateChanged,
     ])
     const unregistered: string[] = []
     for (const channel of Object.values(IPC_CHANNELS)) {

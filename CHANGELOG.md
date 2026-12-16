@@ -2,6 +2,41 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.66] - 2026-12-16
+
+### Added
+
+- **应用内更新中心**：新增宽幅 `UpdateCenterModal` 与设置页“应用更新”卡片（`AppUpdatePanel`）；展示当前/最新版本轨道、状态徽标、Release 名称/标签/发布时间/资产清单、平台支持说明、下载进度条与速度、错误提示和安装操作；彻底移除更新流程中的原生 `dialog.showMessageBox` 弹框（检查/下载/安装/失败/平台说明全部在应用内呈现）。
+- **Release 描述样式与安全渲染**：新增 `apps/desktop/src/renderer/src/utils/release-notes.ts`（`renderReleaseNotes` / `releaseNotesExcerpt` / `escapeReleaseHtml`）与 `update-format.ts`；支持标题、段落、引用块（含内部 Markdown）、有序/无序/嵌套/任务列表、表格与对齐、围栏代码块（语言栏）、行内代码、粗体/斜体/删除线、链接与分隔线；原始 HTML 一律转义，危险协议拒绝，远端图片不加载，链接点击统一打开发布页；配套完整暗/亮主题排版样式与两张视觉基线。
+- **GitHub Release 元数据与状态机**：主进程新增 `UpdateState` 单一状态源（`idle/checking/available/not-available/unsupported/downloading/downloaded/scheduled/error`）、`UpdateStateEvent { state, open }` 与事件推送；`updater.ts` 新增 `parseReleasePayload` / `releaseFromUpdateInfo` / `resolveUpdateFeedUrl` / `isAllowedUpdateFeedUrl` / `updateAssetKind`；请求 GitHub Releases API（6s 超时、768KB 上限、仅官方端点附带 `INKCUBE_GITHUB_TOKEN`），回退 electron-updater `UpdateInfo`；`INKCUBE_UPDATE_FEED_URL` 仅允许 HTTPS 或本机 HTTP 且拒绝带凭据 URL。
+- **新增 IPC / preload**：`ink:app:update-state`、`ink:app:update-state-changed`、`ink:app:update-download`、`ink:app:update-install`（`now` / `quit`，zod 白名单）；`InkBridge.app` 新增 `updateState` / `downloadUpdate` / `installUpdate` / `onUpdateState`；`UpdateCheckResult` 扩展可选 `release` / `canAutoUpdate` / `supportMessage` / `checkedAt` / `source`。
+- **下载与安装体验**：实时 `download-progress` 写入百分比/已传/总量/速度并更新任务栏进度；下载完成进入 `downloaded`；支持“立即重启安装 / 退出时安装”；有生成或夜航任务运行时 UI 禁用立即安装且主进程二次校验拒绝，避免中断写作事务。
+
+### Changed
+
+- **检查入口统一**：设置页“检查更新”、托盘“检查更新…”（先显示主窗口再打开更新中心）与启动 15s 自动检查共享同一套更新状态与更新中心；自动检查仅首次发现新版本弹窗，手动/托盘始终打开；开发态/macOS/deb 手动检查仍读取 Release 说明与资产并以 `canAutoUpdate: false` 引导手动下载；自动/冒烟/`INKCUBE_DISABLE_AUTO_UPDATE=1` 不联网。
+- **设置页“数据与诊断”**：新增独立应用更新面板（墨印光晕、三格版本信息、Release 摘要、自动检查开关、支持矩阵），原诊断面板中的更新开关/按钮/状态迁移到更新面板；窄设置栏自动折成单列。
+- **文档口径**：需求书 FR-SET-08、设计书 §7.8/§7.9/§9、架构书 §15、README、docs 导航与 CHANGELOG 同步 0.1.66 更新中心与 Release Notes 安全渲染口径。
+
+### Fixed
+
+- **更新原生弹框样式割裂**：更新检查/可用/下载失败/下载完成/不支持平台等不再弹 Electron 原生 MessageBox，统一在应用内更新中心展示并可继续操作。
+- **Release 描述从不展示**：更新中心完整展示 GitHub Release 正文并带 Markdown 样式；旧 `UpdateCheckResult` 只带版本号的问题修复；API 不可用时回退 `UpdateInfo` 的 releaseNotes/files。
+- **非自动更新平台信息缺失**：macOS、deb、源码环境与开发态手动检查可读取完整 Release 说明、日期、标签与资产列表（即使无法应用内安装），不再只有一句“不支持自动更新”。
+- **安装安全**：忙碌任务运行时“立即重启安装”在 UI 与主进程双重拒绝；下载/检查错误均有更新中心内可行动错误与重试/发布页入口。
+
+### Tests
+
+- Vitest **1006 个 / 107 个文件**全部通过；覆盖率语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%**（per-file ≥85%）。
+- 新增/更新回归：`tests/desktop/updater.spec.ts`（+5）、`tests/renderer/release-notes.spec.ts`（5）、`tests/contract/ipc-validation.spec.ts`（新通道/安装模式校验）、`tests/e2e/update.spec.ts`（4 项更新中心交互）、`tests/e2e/visual.spec.ts`（更新中心与设置更新面板 2 张视觉基线）、`tests/e2e/acceptance.spec.ts`（设置检查更新打开更新中心并关闭）、`tests/electron/update.spec.ts`（真实 Electron 本地 Release feed、Markdown 渲染/HTML 转义、0 次原生弹框、1024 布局与非法 IPC 校验）。
+- Chromium E2E **107 通过**；Electron **8 通过 + 4 个真实模型 opt-in 跳过**。真实模型、专项探针与矩阵结果见 `docs/release/v0.1.66.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；更新中心不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- `UpdateCheckResult` 与 `InkBridge.app` 仅新增可选/新增方法；旧调用方与旧项目无需迁移；不触发更新检查时不产生额外网络请求。
+
 ## [0.1.65] - 2026-12-16
 
 ### Added

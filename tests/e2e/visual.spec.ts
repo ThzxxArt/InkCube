@@ -64,6 +64,111 @@ test('视觉基线 · 命令面板', async ({ page }) => {
   })
 })
 
+test('视觉基线 · 更新中心', async ({ page }) => {
+  await page.goto('/#/settings')
+  await page.waitForSelector('.app-update-panel')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setUpdateMock?: (patch: Record<string, unknown>) => void
+    }
+    state.__setUpdateMock?.({
+      result: {
+        status: 'available',
+        currentVersion: '0.1.50',
+        version: '0.1.66',
+        canAutoUpdate: true,
+        checkedAt: '2026-12-16T12:00:00Z',
+        release: {
+          version: '0.1.66',
+          tag: 'v0.1.66',
+          name: 'InkCube v0.1.66 · 更新中心与发布说明渲染',
+          publishedAt: '2026-12-16T12:00:00Z',
+          url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.66',
+          notes: [
+            '# InkCube v0.1.66 · 更新中心与发布说明渲染',
+            '',
+            '> **功能发行版** ｜ 规则包 `1.1.1` ｜ 应用内更新中心',
+            '',
+            '## 更新中心',
+            '',
+            '- 富文本 Release Notes 渲染',
+            '  - 标题、表格、代码块与链接',
+            '- [x] 原生弹框替换为应用内更新中心',
+            '',
+            '| 场景 | 结果 |',
+            '| --- | ---: |',
+            '| 下载进度 | **实时** |',
+            '',
+            '```ts',
+            'const phase = "available"',
+            '```',
+          ].join('\n'),
+          assets: [
+            { name: 'inkcube-0.1.66-x64.exe', sizeBytes: 86 * 1024 * 1024, kind: 'windows' },
+            {
+              name: 'inkcube-0.1.66-x86_64.AppImage',
+              sizeBytes: 92 * 1024 * 1024,
+              kind: 'linux',
+            },
+            { name: 'latest.yml', sizeBytes: 1024, kind: 'metadata' },
+          ],
+        },
+      },
+    })
+  })
+  await page.locator('.app-update-panel').getByRole('button', { name: '检查更新' }).click()
+  await page.waitForSelector('.update-center-modal')
+  await stabilize(page)
+  await assertNoHorizontalOverflow(page)
+  await expect(page).toHaveScreenshot('update-center.png', {
+    fullPage: false,
+    animations: 'disabled',
+  })
+})
+
+test('视觉基线 · 设置更新面板', async ({ page }) => {
+  await page.goto('/#/settings')
+  await page.waitForSelector('.app-update-panel')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setUpdateMock?: (patch: Record<string, unknown>) => void
+    }
+    state.__setUpdateMock?.({
+      result: {
+        status: 'available',
+        currentVersion: '0.1.50',
+        version: '0.1.66',
+        canAutoUpdate: true,
+        checkedAt: '2026-12-16T12:00:00Z',
+        release: {
+          version: '0.1.66',
+          tag: 'v0.1.66',
+          name: 'InkCube v0.1.66 · 更新中心与发布说明渲染',
+          publishedAt: '2026-12-16T12:00:00Z',
+          url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.66',
+          notes:
+            '# InkCube v0.1.66\n\n> **功能发行版**\n\n- 富文本 Release Notes 渲染\n- 更新中心内下载与安装确认',
+          assets: [
+            { name: 'inkcube-0.1.66-x64.exe', sizeBytes: 86 * 1024 * 1024, kind: 'windows' },
+            { name: 'latest.yml', sizeBytes: 1024, kind: 'metadata' },
+          ],
+        },
+      },
+    })
+  })
+  await page.locator('.app-update-panel').getByRole('button', { name: '检查更新' }).click()
+  const modal = page.locator('.update-center-modal')
+  await expect(modal).toBeVisible()
+  await modal.getByRole('button', { name: '稍后' }).click()
+  await expect(modal).toBeHidden()
+  await page.locator('.app-update-panel').scrollIntoViewIfNeeded()
+  await stabilize(page)
+  await assertNoHorizontalOverflow(page)
+  await expect(page.locator('.app-update-panel')).toHaveScreenshot('update-panel.png', {
+    animations: 'disabled',
+  })
+})
+
 test('视觉基线 · 项目切换器', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/command')
   await stabilize(page)

@@ -141,7 +141,12 @@ test('设置：主题即时生效、数据维护与项目参数保存走真实 I
     '诊断包：/tmp/inkcube-diagnostic.zip',
   )
   await page.getByRole('button', { name: '检查更新' }).click()
-  await expect(page.locator('.n-message').last()).toContainText('当前已是最新版本')
+  const updateModal = page.locator('.update-center-modal')
+  await expect(updateModal).toBeVisible()
+  await expect(updateModal).toContainText('已是最新版本')
+  await expect(updateModal.locator('.release-notes')).toContainText('InkCube v0.1.50')
+  await updateModal.getByRole('button', { name: '稍后' }).click()
+  await expect(updateModal).toBeHidden()
 
   const projectPanel = page.locator('#settings-project')
   await projectPanel.locator('input').first().fill('45')

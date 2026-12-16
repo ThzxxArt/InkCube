@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-996%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-1006%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.39%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.65-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.66-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.65**：针对 v0.1.64 定点去 AI 味精修做深度加固——逐字修改对增加确定性事实守卫（拒绝删除唯一数字/编号、账本人物/别称/物品与章卡 POV/hook 专名、拒绝新增数字、相邻重复句与 Markdown/HTML/零宽字符/标题注入，标题章号不参与豁免），修复重叠匹配重复定位漏洞；体检摘要补齐弱化副词/上帝视角/三连排比/短句连续/段长节奏；CLI `polish` 接入 `--budget` 与 `CostService` 预占结算；真实探针扩至 5 场景并新增 Electron IPC 主链回归。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
+> **正式发行版 · v0.1.66**：重做应用的检查与更新体验——移除丑陋的更新原生弹框，改为全局**应用内更新中心**：设置页“应用更新”卡片 + 宽幅更新中心弹框，展示当前/最新版本轨道、Release 标题/发布时间/标签/资产清单与**安全 Markdown 渲染的完整 Release 描述**（标题、引用、表格、列表、任务项、代码块、行内格式、链接拦截与原始 HTML 转义）；支持实时下载进度/速度、下载完成、立即重启安装、退出时安装与运行任务忙碌保护；手动/托盘/自动检查统一走主进程 `UpdateState` 事件驱动，GitHub Releases API 读取元数据并带超时/大小/凭据边界与 `electron-updater` 兜底。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
 
 ---
 
@@ -279,7 +279,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
 | 配置层 | 桌面实际使用 `settings.json` / `llm.json` / `model-capabilities.json`；`inkcube.yml` + `patch` + `profiles` 的内核加载器仍在，桌面启动尚未接入 |
-| 应用更新 | Windows NSIS / Linux AppImage 自动更新；启动自动检查可关闭；macOS、deb、源码包与检查/下载失败可一键打开发布页 |
+| 应用更新 | 应用内更新中心（非原生弹框）：检查 GitHub Release、安全渲染带样式的完整 Release 描述（Markdown 标题/引用/表格/列表/代码/链接）、发布资产清单、下载进度与速度、立即重启/退出时安装与忙碌保护；Windows NSIS / Linux AppImage 支持自动更新；macOS、deb、源码包与失败场景展示平台说明并可一键打开发布页；启动自动检查可关闭 |
 
 插件清单（`plugin.yaml`）必须声明 `apiVersion`、`id`、`name`、`version`、`kind`、`engines`、`entry`；`permissions` / `config` / `trust` 可缺省并按空值归一化。清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（996 个 / 106 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（1006 个 / 107 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（100 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -415,10 +415,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **996 个测试 / 106 个文件**，全部通过 |
+| Vitest | **1006 个测试 / 107 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%** |
-| Chromium E2E | **101 个**（72 交互 + 14 验收 + 15 视觉基线） |
-| Electron | **7 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.65 实测单章 opt-in 通过） |
+| Chromium E2E | **107 个**（72 交互 + 14 验收 + 4 更新中心 + 17 视觉基线） |
+| Electron | **8 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链 + 真实更新中心读取本地 Release feed/Markdown 渲染/无原生弹框；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.66 实测单章 opt-in 通过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **26 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -448,12 +448,13 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.65 深度测试与边界加固：定点去 AI 味精修（2026-12-16）：**
+**v0.1.66 应用检查与更新重做：应用内更新中心与 Release 描述渲染（2026-12-16）：**
 
-- **确定性事实与格式守卫**：在 `validateHumanPolishEdits()` / `applyHumanPolishEdits()` 增加 `protectedTokens`（账本实体名/别称、物品名、章卡 POV 与 hook），拒绝删除文本中唯一出现的数字/编号或受保护专名，也拒绝凭空新增数字；修复 `body.indexOf(before, start + 1)` 重叠匹配重复定位漏洞，拒绝替换文本与相邻原文重复、拒绝引入 Markdown/HTML/零宽字符或标题，标题行的章号不参与“别处出现过”的豁免。
-- **体检摘要与稿件台/CLI**：`HumanPolishAuditSummary`、稿件台“去 AI 味”弹框与 CLI 输出补齐弱化副词计数/密度、上帝视角、三连排比、连续短句、段长 CV 与单句成段占比；CLI `inkcube polish` 新增 `--budget` 并按项目剩余预算经 `CostService` 预占/结算，预算耗尽、非法预算、缺 Key 均在模型调用前拒绝。
-- **真实探针与 Electron 回归**：`pnpm check:polish` 扩至 5 个场景（流式/非流式 × 思考开/关 × low/high/max），预置账本人物/别称/物品验证专名保护并输出 `rejectedReasons`；新增 Electron 本地兼容模型“去 AI 味精修生成、选择性应用与 stale 校验”IPC 主链测试；E2E 校验 1024 宽度弹框不溢出与新指标展示。
-- **测试基线**：Vitest **996 个 / 106 文件**，覆盖率语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%**；Chromium E2E **101**；Electron **7 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵与专项探针结果见发布说明。
+- **应用内更新中心**：设置页新增“应用更新”富信息卡片（当前/最新版本、更新方式、Release 摘要与资产数、下载进度、自动检查开关、支持矩阵）；检查发现新版本、托盘“检查更新…”与下载完成均打开宽幅全局更新中心弹框，**彻底移除更新流程中的原生 `MessageBox`**。
+- **Release 描述样式与安全渲染**：主进程读取 GitHub Releases API（6s 超时、768KB 上限、官方端点才附带 Token；`INKCUBE_UPDATE_FEED_URL` 仅允许 HTTPS/本机 HTTP），回退 `electron-updater` 的 `UpdateInfo`；`renderReleaseNotes()` 将 Markdown 渲染为受控 HTML（标题、引用、表格、嵌套/任务列表、代码块、行内格式、链接、分隔线），原始 HTML 转义、危险协议拒绝、远端图片不加载，链接点击统一打开发布页。
+- **下载与安装流程**：`UpdateState` 状态机与 IPC 事件推送（`updateState`/`update-state-changed`/`downloadUpdate`/`installUpdate`）统一驱动弹框与设置卡片；实时显示下载百分比、已传/总量与速度；下载完成后支持“立即重启安装 / 退出时安装”，仍有生成或夜航任务时禁用立即安装且主进程二次拒绝，避免中断写作事务。
+- **平台与错误处理**：Windows NSIS / Linux AppImage 保持应用内自动更新；macOS、deb、源码包及开发态手动检查仍展示 Release 说明、资产与平台说明并引导打开发布页；错误、无发布说明、空资产与非法 IPC 均有明确可行动展示。
+- **测试基线**：Vitest 新增更新元数据解析/feed 安全/Release Notes 渲染/格式与 IPC 校验回归；Chromium E2E 新增 4 项更新中心交互与 2 项视觉基线；Electron 新增真实本地 Release feed 更新中心主链测试；具体数量与真实模型回归结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -490,7 +491,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.65** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.66** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口、应用内更新中心与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

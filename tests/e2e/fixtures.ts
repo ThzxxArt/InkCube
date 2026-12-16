@@ -562,6 +562,58 @@ export const test = base.extend({
       const record = (method: string, ...args: unknown[]): void => {
         calls.push({ method, args })
       }
+      const updateListeners: Array<(event: unknown) => void> = []
+      const defaultUpdateRelease = {
+        version: '0.1.50',
+        tag: 'v0.1.50',
+        name: 'InkCube v0.1.50',
+        publishedAt: '2026-12-03T09:00:00+08:00',
+        url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.50',
+        notes:
+          '# InkCube v0.1.50\n\n> **已是最新版本** ｜ 规则包 `1.1.1`\n\n- 界面与流程修复\n- 构建与发布稳定性提升',
+        assets: [
+          { name: 'inkcube-0.1.50-x64.exe', sizeBytes: 86_000_000, kind: 'windows' },
+          { name: 'inkcube-0.1.50-x86_64.AppImage', sizeBytes: 92_000_000, kind: 'linux' },
+        ],
+      }
+      const updateMock: {
+        result: Record<string, unknown>
+        state: Record<string, unknown>
+      } = {
+        result: {
+          status: 'not-available',
+          currentVersion: '0.1.50',
+          message: '当前已是最新版本',
+          canAutoUpdate: true,
+          checkedAt: now,
+          release: defaultUpdateRelease,
+        },
+        state: {
+          phase: 'idle',
+          currentVersion: '0.1.50',
+          canAutoUpdate: false,
+          platform: 'linux',
+          busy: false,
+        },
+      }
+      ;(
+        window as unknown as { __setUpdateMock?: (patch: Record<string, unknown>) => void }
+      ).__setUpdateMock = (patch) => {
+        if (patch['result'] && typeof patch['result'] === 'object') {
+          updateMock.result = patch['result'] as Record<string, unknown>
+        }
+        if (patch['state'] && typeof patch['state'] === 'object') {
+          updateMock.state = patch['state'] as Record<string, unknown>
+        }
+      }
+      ;(
+        window as unknown as {
+          __emitUpdateState?: (event: { state: unknown; open: boolean }) => void
+        }
+      ).__emitUpdateState = (event) => {
+        updateMock.state = event.state as Record<string, unknown>
+        for (const listener of updateListeners) listener(event)
+      }
       ;(globalThis as unknown as { ink: unknown }).ink = {
         app: {
           info: async () => ({
@@ -574,8 +626,68 @@ export const test = base.extend({
             rulepackVersion,
             logLevel: appSettingsState.logLevel,
           }),
-          checkUpdate: async () => ({ status: 'not-available', currentVersion: '0.1.50' }),
-          openReleasePage: async () => undefined,
+          checkUpdate: async () => {
+            record('app.checkUpdate')
+            const result = updateMock.result as {
+              status: string
+              currentVersion?: string
+              release?: Record<string, unknown>
+              message?: string
+              supportMessage?: string
+              canAutoUpdate?: boolean
+              checkedAt?: string
+            }
+            const phase =
+              result.status === 'available'
+                ? 'available'
+                : result.status === 'not-available'
+                  ? 'not-available'
+                  : result.status === 'unsupported'
+                    ? 'unsupported'
+                    : 'error'
+            updateMock.state = {
+              phase,
+              currentVersion: result.currentVersion ?? '0.1.50',
+              ...(result.release ? { release: result.release } : {}),
+              ...(result.message ? { message: result.message } : {}),
+              ...(result.supportMessage ? { supportMessage: result.supportMessage } : {}),
+              canAutoUpdate: result.canAutoUpdate ?? false,
+              platform: 'linux',
+              busy: false,
+              ...(result.checkedAt ? { checkedAt: result.checkedAt } : {}),
+            }
+            return result
+          },
+          updateState: async () => updateMock.state,
+          downloadUpdate: async () => {
+            record('app.downloadUpdate')
+            updateMock.state = {
+              ...updateMock.state,
+              phase: 'downloading',
+              message: '正在下载更新安装包…',
+              progress: { percent: 0, transferredBytes: 0, totalBytes: 0, bytesPerSecond: 0 },
+            }
+            return updateMock.state
+          },
+          installUpdate: async (mode: 'now' | 'quit') => {
+            record('app.installUpdate', mode)
+            updateMock.state = {
+              ...updateMock.state,
+              phase: 'scheduled',
+              message: mode === 'now' ? '正在重启并安装更新…' : '将在退出应用时自动安装更新',
+            }
+            return updateMock.state
+          },
+          onUpdateState: (listener: (event: unknown) => void) => {
+            updateListeners.push(listener)
+            return () => {
+              const index = updateListeners.indexOf(listener)
+              if (index >= 0) updateListeners.splice(index, 1)
+            }
+          },
+          openReleasePage: async () => {
+            record('app.openReleasePage')
+          },
         },
         runtime: {
           snapshot: async () => {
