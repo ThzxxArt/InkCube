@@ -8,6 +8,7 @@ import {
   InkError,
 } from '@inkcube/contract'
 import type {
+  ChapterHumanPolishReport,
   Genre,
   HumanPolishAuditSummary,
   HumanPolishEdit,
@@ -130,6 +131,8 @@ export interface HeadlessPolishOptions extends HeadlessModelOptions {
   shelfPath?: string
   /** 缺省使用下一个未完成章 */
   chapter?: number
+  /** 本次运行预算（分）；缺省项目剩余预算 */
+  budgetCents?: number
   /** 生成修改对后直接应用到草稿（写入 revision 并推进 P5） */
   apply?: boolean
   onProgress?: (message: string) => void
@@ -407,57 +410,85 @@ export async function polishHeadless(
     const project = workspace.open(root)
     const settings = workspace.projectSettings(root)
     const currentCost = workspace.costSummary(root)
-    if (currentCost.projectCents >= settings.budgetCents) {
+    const remaining = Math.max(0, settings.budgetCents - currentCost.projectCents)
+    if (remaining <= 0) {
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
     }
-    const chapterNo = options.chapter ?? workspace.nextChapterNo(root)
-    const provider = createHeadlessProvider(options)
-    const nightModel = createHeadlessModel(workspace, root, project.id, provider, options)
-    const stageModel: StageModel = {
-      async complete(request) {
-        const response = await nightModel.complete({
-          purpose: request.purpose,
-          chapterNo,
-          modelRole: 'drafter',
-          system: request.system,
-          prompt: request.prompt,
-          maxTokens: request.maxTokens,
-          temperature: request.temperature,
-          ...(request.contextMeta ? { contextMeta: request.contextMeta } : {}),
-          ...(request.budget ? { budget: request.budget } : {}),
-          ...(request.thinking ? { thinking: request.thinking } : {}),
-        })
-        return {
-          text: response.text,
-          costCents: response.costCents,
-          ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
-        }
-      },
+    const requestedBudget = options.budgetCents ?? remaining
+    if (!Number.isFinite(requestedBudget) || requestedBudget < 1) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '本次运行预算必须 ≥ 1 分')
     }
-    options.onProgress?.(`第 ${chapterNo} 章：生成去 AI 味逐字修改对`)
-    const stages = new ChapterStageService(workspace)
-    const report = await stages.suggestHumanPolish(root, project, chapterNo, stageModel)
-    let text = report.text
-    let applied = false
-    const rejected = [...report.rejected]
-    if (options.apply && report.edits.length > 0) {
-      const result = await stages.applyHumanPolish(root, chapterNo, report.edits)
-      text = result.text
-      applied = result.applied > 0
-      rejected.push(...result.rejected)
+    const runBudget = Math.max(1, Math.min(Math.floor(requestedBudget), remaining))
+    const cost = workspace.costService(
+      root,
+      { projectCents: remaining, chapterCents: runBudget, dayCents: runBudget },
+      false,
+    )
+    const reservation = cost.reserve(1, { agentId: 'drafter', projectId: project.id })
+    let settled = false
+    const settle = (actualCents: number): void => {
+      if (settled) return
+      settled = true
+      cost.settle(reservation, actualCents, { agentId: 'drafter', projectId: project.id })
     }
-    return {
-      projectId: project.id,
-      projectTitle: project.title,
-      rootPath: root,
-      chapterNo,
-      applied,
-      edits: report.edits,
-      rejected,
-      costCents: report.costCents,
-      before: report.before,
-      after: report.after,
-      text,
+    try {
+      const chapterNo = options.chapter ?? workspace.nextChapterNo(root)
+      const provider = createHeadlessProvider(options)
+      const nightModel = createHeadlessModel(workspace, root, project.id, provider, options)
+      const stageModel: StageModel = {
+        async complete(request) {
+          const response = await nightModel.complete({
+            purpose: request.purpose,
+            chapterNo,
+            modelRole: 'drafter',
+            system: request.system,
+            prompt: request.prompt,
+            maxTokens: request.maxTokens,
+            temperature: request.temperature,
+            ...(request.contextMeta ? { contextMeta: request.contextMeta } : {}),
+            ...(request.budget ? { budget: request.budget } : {}),
+            ...(request.thinking ? { thinking: request.thinking } : {}),
+          })
+          return {
+            text: response.text,
+            costCents: response.costCents,
+            ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
+          }
+        },
+      }
+      options.onProgress?.(`第 ${chapterNo} 章：生成去 AI 味逐字修改对`)
+      const stages = new ChapterStageService(workspace)
+      const report: ChapterHumanPolishReport = await stages.suggestHumanPolish(
+        root,
+        project,
+        chapterNo,
+        stageModel,
+      )
+      settle(report.costCents)
+      let text = report.text
+      let applied = false
+      const rejected = [...report.rejected]
+      if (options.apply && report.edits.length > 0) {
+        const result = await stages.applyHumanPolish(root, chapterNo, report.edits)
+        text = result.text
+        applied = result.applied > 0
+        rejected.push(...result.rejected)
+      }
+      return {
+        projectId: project.id,
+        projectTitle: project.title,
+        rootPath: root,
+        chapterNo,
+        applied,
+        edits: report.edits,
+        rejected,
+        costCents: report.costCents,
+        before: report.before,
+        after: report.after,
+        text,
+      }
+    } finally {
+      settle(0)
     }
   } finally {
     workspace.closeAll()

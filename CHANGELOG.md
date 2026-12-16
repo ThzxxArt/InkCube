@@ -2,6 +2,39 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.65] - 2026-12-16
+
+### Added
+
+- **定点精修确定性事实/格式守卫**：`validateHumanPolishEdits()` / `applyHumanPolishEdits()` 新增 `HumanPolishValidateOptions.protectedTokens`；拒绝删除仅在修改范围内出现的数字/编号、拒绝编辑凭空新增数字、拒绝删除账本实体名/别称/物品名与章卡 POV/hook 专名；拒绝替换文本与相邻原文重复，拒绝引入标题/Markdown/HTML/零宽字符。`ChapterStageService.polishProtectedTokens()` 从账本与章卡收集保护 token，`suggestHumanPolish()` 与 `applyHumanPolish()` 双重校验。
+- **人味摘要扩展**：`HumanPolishAuditSummary` 与 `summarizeHumanTextureAudit()` 新增弱化副词计数、上帝视角、三连排比、最长连续短句、段长变异系数、单句成段占比；稿件台“去 AI 味”弹框与 CLI `polish` 输出同步展示；`pnpm check:human` 的 severe 阈值补齐上帝视角、三连排比、弱化副词密度与电报体短句。
+- **CLI `polish` 预算硬闸**：新增 `--budget <yuan>`（缺省为项目剩余预算），校验运行预算 ≥1 分并用 `CostService` 预占项目/运行/全局预算，调用结束或异常在 `finally` 结算/释放；项目预算耗尽、非法预算、缺 Key 均不发起模型调用。
+- **真实探针与 IPC 主链回归**：`pnpm check:polish` 扩至 5 场景（`stream/on/low`、`non-stream/on/high`、`stream/on/max`、`stream/off`、`non-stream/off`），预置账本人物/别称/物品并输出 `rejectedReasons`；新增 Electron 本地兼容模型“去 AI 味精修生成、选择性应用与 stale 校验”测试与 E2E 弹框宽度/新指标断言。
+
+### Changed
+
+- **提示词与规则口径**：humanizer/执笔/评审/修订提示词新增数字、编号、日期、金额与专有名词逐字保留、不得新增原文没有的数字、不得引入 Markdown/HTML/零宽字符；规则书 §5.7、N-37/N-38、需求书 FR-PIPE-10/FR-MS-05 与设计/架构/文档导航同步 0.1.65 口径。
+- **精修校验细节**：修改理由超过 500 字时截断为 501 字内（含省略号），避免单条 `rejected`/`edits` 携带超长理由。
+
+### Fixed
+
+- **重叠匹配漏检重复定位**：之前 `body.indexOf(before, start + before.length)` 会漏掉重叠出现（如 `"哈哈哈"` 在 `"哈哈哈哈"` 中），导致非唯一 `before` 被误应用；改为从 `start + 1` 复查并拒绝。
+- **标题章号掩护正文事实被删**：标题行（`#`/多级标题、可带前导空格）中的章号/标题不再计入“别处出现过”的豁免，正文唯一的 `1 号柜` 等数字不会因标题含 `1` 而被误删豁免。
+- **事实与格式注入假绿**：模型提出删除 `0713` 等唯一编号、删除 `沈砚` 等账本专名、新增 `1999`、复制相邻原句或引入 Markdown/HTML/零宽字符时，现进入 `rejected` 且不写入正文；不再依赖模型自觉。
+- **`check:polish` 场景覆盖与 CLI 输出**：补齐流式/非流式、思考开/关、low/high/max 共 5 个配置并校验账本专名保护；E2E 验证 1024 宽度下弹框不溢出。
+
+### Tests
+
+- Vitest **996 个 / 106 个文件**全部通过；覆盖率语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%**（per-file ≥85%）。
+- 新增/更新回归：重叠匹配、数字/专名/相邻重复/格式注入拒绝、标题章号不豁免、新增数字拒绝、理由截断、账本别称/物品与无章卡保护、humanizer 提示词数字/格式约束；CLI polish 预算耗尽与非法 `--budget`；Electron IPC 去 AI 味精修生成/选择性应用/stale 校验；E2E 新指标与弹框布局。
+- Chromium E2E **101 通过**；Electron **7 通过 + 4 个真实模型 opt-in 跳过**。真实模型、Provider 矩阵、人味体检/定点精修/开书/QA 矩阵结果见 `docs/release/v0.1.65.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；人味体检、定点精修与新增守卫不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个（humanizer 为提示角色）。
+- `HumanPolishAuditSummary` 只新增字段；`HumanPolishValidateOptions` 为新可选参数，旧调用方与旧项目无需迁移。
+
 ## [0.1.64] - 2026-12-16
 
 ### Added

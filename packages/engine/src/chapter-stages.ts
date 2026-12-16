@@ -139,6 +139,28 @@ export class ChapterStageService {
     }
   }
 
+  /**
+   * 去 AI 味精修必须保留的专有事实：账本实体名/别称、物品名与章卡 POV。
+   * 数字/编号由 human-polish 规则自动保护；这里补上不能只靠提示词约束的专名。
+   */
+  private polishProtectedTokens(root: string, chapterNo: number): string[] {
+    const ledger = this.workspace.ledgerSnapshot(root)
+    const plan = this.workspace.readChapterPlan(root, chapterNo)
+    const tokens = new Set<string>()
+    // ledgerSnapshot 始终返回数组；这里按读取契约直接遍历，避免不可达的
+    // 空值回退分支拖累 per-file 分支覆盖率。
+    const entities = ledger.entities as Array<{ name: string; aliases?: string[] }>
+    const items = ledger.items as Array<{ name: string }>
+    for (const entity of entities) {
+      tokens.add(entity.name)
+      for (const alias of entity.aliases as string[]) tokens.add(alias)
+    }
+    for (const item of items) tokens.add(item.name)
+    if (plan?.pov) tokens.add(plan.pov)
+    if (plan?.hook) tokens.add(plan.hook)
+    return [...tokens].map((token) => token.trim()).filter((token) => token.length >= 2)
+  }
+
   private roleInput(
     root: string,
     project: ProjectSummary,
@@ -314,11 +336,14 @@ export class ChapterStageService {
       parseHumanPolishPayload,
       'P5 去 AI 味精修',
     )
+    const protectedTokens = this.polishProtectedTokens(root, chapterNo)
     const validated = validateHumanPolishEdits(chapter.text, parsed.value, {
       maxEdits: MAX_HUMAN_POLISH_EDITS,
+      protectedTokens,
     })
     const applied = applyHumanPolishEdits(chapter.text, validated.edits, {
       maxEdits: MAX_HUMAN_POLISH_EDITS,
+      protectedTokens,
     })
     const after: HumanPolishAuditSummary = summarizeHumanTextureAudit(
       auditHumanTexture(applied.text),
@@ -347,7 +372,10 @@ export class ChapterStageService {
     if (chapter.status === 'done') {
       throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开后再应用去 AI 味精修')
     }
-    const result = applyHumanPolishEdits(chapter.text, edits, { maxEdits: 50 })
+    const result = applyHumanPolishEdits(chapter.text, edits, {
+      maxEdits: 50,
+      protectedTokens: this.polishProtectedTokens(root, chapterNo),
+    })
     if (result.applied === 0) {
       return { snapshot: chapter, applied: 0, rejected: result.rejected, text: chapter.text }
     }

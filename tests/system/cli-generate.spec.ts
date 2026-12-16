@@ -529,6 +529,94 @@ describe('headless CLI 生成 P0–P9', { timeout: 180_000 }, () => {
     expect(result.stderr).toContain('未找到 API Key')
   })
 
+  it('polish 项目预算耗尽时在模型调用前拒绝，且忽略 --budget 非法值', async () => {
+    const exhaustedRoot = join(tempRoot, 'polish-exhausted')
+    const init = await runCli(
+      [
+        'init',
+        exhaustedRoot,
+        '--title',
+        'CLI 精修预算测试',
+        '--genre',
+        '悬疑',
+        '--style',
+        'cold-suspense',
+        '--words-min',
+        '20',
+        '--words-max',
+        '500',
+        '--budget',
+        '0.01',
+        '--shelf',
+        shelfPath,
+      ],
+      {},
+    )
+    expect(init.status, init.stderr).toBe(0)
+    const service = new WorkspaceService(shelfPath)
+    try {
+      service.open(exhaustedRoot)
+      service.saveDraft(exhaustedRoot, 1, '# 第1章 雾\n\n他走了。\n')
+      service.recordCost(exhaustedRoot, {
+        agentId: 'drafter',
+        model: 'fake-model',
+        tokensIn: 1,
+        tokensOut: 1,
+        costCents: 1,
+      })
+    } finally {
+      service.closeAll()
+    }
+    requests.length = 0
+    const result = await runCli(
+      [
+        'polish',
+        exhaustedRoot,
+        '--chapter',
+        '1',
+        '--provider',
+        'openai',
+        '--base-url',
+        baseUrl,
+        '--model',
+        'fake-model',
+        '--auth',
+        'none',
+        '--budget',
+        '0.01',
+        '--shelf',
+        shelfPath,
+        '--json',
+      ],
+      {},
+    )
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('项目预算已耗尽')
+    expect(requests).toHaveLength(0)
+    const invalid = await runCli(
+      [
+        'polish',
+        exhaustedRoot,
+        '--provider',
+        'openai',
+        '--base-url',
+        baseUrl,
+        '--model',
+        'fake-model',
+        '--auth',
+        'none',
+        '--budget',
+        '0',
+        '--shelf',
+        shelfPath,
+      ],
+      {},
+    )
+    expect(invalid.status).not.toBe(0)
+    expect(invalid.stderr).toContain('运行预算')
+    expect(requests).toHaveLength(0)
+  })
+
   it('缺少 Key 时给出可行动错误且不产生调用', async () => {
     const result = await runCli(
       ['generate', bookRoot, '--provider', 'deepseek', '--model', 'deepseek-flash'],

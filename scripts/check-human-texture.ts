@@ -208,8 +208,13 @@ for (const scenario of scenarios) {
     const severe =
       audit.counts.translationese > 3 ||
       audit.counts.aiCliche > 8 ||
+      audit.counts.omniscient > 3 ||
+      audit.counts.parallel > 3 ||
+      audit.weakModifierDensity > 12 ||
       audit.abstractDensity > 15 ||
-      (audit.sentenceCount >= 10 && audit.sentenceLengthCv > 0 && audit.sentenceLengthCv < 0.15)
+      (audit.sentenceCount >= 10 && audit.sentenceLengthCv > 0 && audit.sentenceLengthCv < 0.15) ||
+      (audit.narrationSentenceCount >= 10 &&
+        (audit.shortSentenceRatio >= 0.8 || audit.shortSentenceRun >= 10))
     const inspection = inspectWordCount(record.words, {
       min: scenario.wordsMin,
       max: scenario.wordsMax,

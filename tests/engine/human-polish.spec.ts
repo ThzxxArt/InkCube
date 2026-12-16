@@ -123,6 +123,94 @@ describe('去 AI 味精修纯函数', () => {
     expect(result.rejected.some((item) => item.reason.includes('重叠'))).toBe(true)
   })
 
+  it('唯一性检查识别重叠匹配，且拒绝引入 Markdown/HTML/标题/零宽字符', () => {
+    const body = `${TITLE}哈哈哈哈哈。\n\n他说完了。`
+    const result = validateHumanPolishEdits(body, [
+      { before: '哈哈哈', after: '他笑了' },
+      { before: '他说完了。', after: '**他说完了。**' },
+      { before: '他说完了。', after: '<b>他说完了。</b>' },
+      { before: '他说完了。', after: '`他说完了。`' },
+      { before: '他说完了。', after: '  # 新标题\n他说完了。' },
+      { before: '他说完了。', after: '他说\u200B完了。' },
+      { before: '他说完了。', after: '- 他说完了。' },
+    ])
+    expect(result.edits).toEqual([])
+    expect(result.rejected.map((item) => item.reason)).toEqual(
+      expect.arrayContaining([
+        '原文出现多次，需要包含更长上下文才能唯一定位',
+        '修改不得引入 Markdown/HTML 或零宽字符',
+      ]),
+    )
+    expect(result.rejected.some((item) => item.reason.includes('章节标题'))).toBe(true)
+    expect(result.rejected.filter((item) => item.reason.includes('Markdown/HTML')).length).toBe(5)
+    // 正常中文标点与普通句子不被格式注入规则误伤。
+    const clean = validateHumanPolishEdits('他走了。门开了。', [
+      { before: '他走了。', after: '他转身走了。' },
+    ])
+    expect(clean.edits).toHaveLength(1)
+    expect(clean.rejected).toEqual([])
+  })
+
+  it('拒绝删除唯一编号/受保护专名，也拒绝把相邻原句复制成重复句', () => {
+    const body = `${TITLE}沈砚把编号 0713 的旧船票塞进口袋。`
+    const removed = validateHumanPolishEdits(
+      body,
+      [{ before: '沈砚把编号 0713 的旧船票塞进口袋。', after: '他把船票塞进口袋。' }],
+      { protectedTokens: ['沈砚', '旧船票'] },
+    )
+    expect(removed.edits).toEqual([])
+    expect(removed.rejected[0]?.reason).toContain('数字/编号：0713')
+    const keptNumber = validateHumanPolishEdits(
+      body,
+      [
+        {
+          before: '沈砚把编号 0713 的旧船票塞进口袋。',
+          after: '沈砚把 0713 的旧船票塞进口袋。',
+          reason: '说'.repeat(900),
+        },
+      ],
+      { protectedTokens: ['沈砚', '旧船票'] },
+    )
+    expect(keptNumber.edits).toHaveLength(1)
+    expect(keptNumber.rejected).toEqual([])
+    expect(keptNumber.edits[0]?.reason.length).toBeLessThanOrEqual(501)
+
+    const removedName = validateHumanPolishEdits(
+      `${TITLE}沈砚把旧船票塞进口袋。`,
+      [{ before: '沈砚把旧船票塞进口袋。', after: '他把旧船票塞进口袋。' }],
+      { protectedTokens: ['沈砚'] },
+    )
+    expect(removedName.edits).toEqual([])
+    expect(removedName.rejected[0]?.reason).toContain('事实/专名：沈砚')
+
+    const elsewhere = validateHumanPolishEdits(
+      `${TITLE}沈砚拿票。\n\n沈砚走了。`,
+      [{ before: '沈砚走了。', after: '他走了。' }],
+      { protectedTokens: ['沈砚'] },
+    )
+    expect(elsewhere.edits).toHaveLength(1)
+    expect(elsewhere.rejected).toEqual([])
+
+    const duplicate = validateHumanPolishEdits(`${TITLE}他走了。\n\n他走了。\n\n门开了。`, [
+      { before: '他走了。\n\n他走了。', after: '门开了。' },
+    ])
+    expect(duplicate.edits).toEqual([])
+    expect(duplicate.rejected[0]?.reason).toContain('相邻原文重复')
+
+    // 标题里的“第1章”不能掩护正文唯一的“1号柜”事实被删。
+    const titleNumber = validateHumanPolishEdits(`# 第1章 雾\n\n他拿起 1 号柜的钥匙。`, [
+      { before: '他拿起 1 号柜的钥匙。', after: '他拿起钥匙。' },
+    ])
+    expect(titleNumber.edits).toEqual([])
+    expect(titleNumber.rejected[0]?.reason).toContain('数字/编号：1')
+
+    const fabricatedNumber = validateHumanPolishEdits(`${TITLE}他走了。`, [
+      { before: '他走了。', after: '他在 1999 年走了。' },
+    ])
+    expect(fabricatedNumber.edits).toEqual([])
+    expect(fabricatedNumber.rejected[0]?.reason).toContain('新增了原文没有的数字/编号：1999')
+  })
+
   it('超过 maxEdits 的条目与单条超长都被拒绝', () => {
     const body = `${TITLE}第一句。第二句。第三句。第四句。`
     const result = validateHumanPolishEdits(
@@ -161,7 +249,13 @@ describe('去 AI 味精修纯函数', () => {
     expect(summary.chars).toBeGreaterThan(50)
     expect(summary.translationese).toBeGreaterThan(0)
     expect(summary.weakModifierDensity).toBeGreaterThan(0)
+    expect(summary.weakModifier).toBeGreaterThan(0)
+    expect(summary.omniscient).toBeGreaterThan(0)
+    expect(summary.parallel).toBeGreaterThanOrEqual(0)
     expect(summary.shortSentenceRatio).toBeGreaterThanOrEqual(0)
+    expect(summary.shortSentenceRun).toBeGreaterThanOrEqual(1)
+    expect(summary.paragraphLengthCv).toBeGreaterThanOrEqual(0)
+    expect(summary.singleSentenceParagraphRatio).toBeGreaterThanOrEqual(0)
     expect(summary.signals.length).toBeGreaterThan(0)
   })
 })
@@ -211,6 +305,7 @@ describe('ChapterStageService 定点去 AI 味精修', () => {
     expect(request?.system).toContain('人味编辑')
     expect(request?.system).toContain('定点去 AI 味精修规程（preservation-first）')
     expect(request?.system).toContain('删除测试')
+    expect(request?.system).toContain('数字、编号、日期、金额与专有名词')
     expect(request?.system).toContain('短句是工具，不是默认')
     expect(request?.system).toContain('不得为了“更像人”编造原文没有的道具')
     expect(request?.system).toContain('N-37')
@@ -260,6 +355,128 @@ describe('ChapterStageService 定点去 AI 味精修', () => {
     expect(calls).toBe(2)
     expect(report.costCents).toBe(5)
     expect(report.edits).toHaveLength(1)
+  })
+
+  it('账本实体别称/物品与无章卡项目均纳入保护 token，且不影响合法修改', async () => {
+    const { service, root, project } = setup(
+      `${TITLE}沈砚把旧船票塞进口袋。\n\n阿棠看了一眼账本。\n\n他缓缓抬头。`,
+    )
+    service.applyLedgerDelta(root, 1, [
+      {
+        op: 'entity.upsert',
+        kind: '人物',
+        name: '沈砚',
+        aliases: ['阿砚'],
+        summary: '主角',
+        locked: '左眼有疤',
+        status: 'active',
+      },
+      {
+        op: 'entity.upsert',
+        kind: '人物',
+        name: '阿棠',
+        aliases: [],
+        summary: '引路人',
+        status: 'active',
+      },
+      { op: 'item.upsert', name: '旧船票', owner: '沈砚', state: 'holding', evidence: '票' },
+      { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'holding', evidence: '册' },
+    ])
+    const model: StageModel = {
+      async complete() {
+        return {
+          text: JSON.stringify({
+            edits: [
+              {
+                category: 'ai-cliche',
+                before: '他缓缓抬头。',
+                after: '他抬头。',
+                reason: '压缩冗词',
+              },
+            ],
+          }),
+          costCents: 2,
+        }
+      },
+    }
+    const report = await new ChapterStageService(service).suggestHumanPolish(
+      root,
+      project,
+      1,
+      model,
+    )
+    expect(report.edits).toHaveLength(1)
+    expect(report.rejected).toEqual([])
+
+    // 无章卡项目：plan 为空时保护 token 仍应包含账本实体，不抛异常。
+    const bareBase = tempProject()
+    const bareRoot = join(bareBase, 'bare')
+    const bareService = new WorkspaceService(join(bareBase, 'shelf.json'))
+    const bareProject = bareService.create({
+      title: '无章卡',
+      genre: '悬疑',
+      platform: 'fanqie',
+      stylePack: 'cold-suspense',
+      totalChapters: 2,
+      wordsMin: 10,
+      wordsMax: 2000,
+      budgetCents: 1000,
+      rootPath: bareRoot,
+    })
+    bareService.saveDraft(bareRoot, 1, `${TITLE}沈砚走了。`)
+    const bareReport = await new ChapterStageService(bareService).suggestHumanPolish(
+      bareRoot,
+      bareProject,
+      1,
+      {
+        async complete() {
+          return { text: JSON.stringify({ edits: [] }), costCents: 1 }
+        },
+      },
+    )
+    expect(bareReport.edits).toEqual([])
+    expect(bareReport.rejected).toEqual([])
+  })
+
+  it('删除唯一编号/专名的 fake 响应进入 rejected，不写入候选正文', async () => {
+    const { service, root, project } = setup(
+      `${TITLE}他不知道的是，多年以后，沈砚会想起编号 0713 的旧船票。\n\n他缓缓抬头，淡淡看了一眼账本。`,
+    )
+    const model: StageModel = {
+      async complete() {
+        return {
+          text: JSON.stringify({
+            edits: [
+              {
+                category: 'summary',
+                before: '他不知道的是，多年以后，沈砚会想起编号 0713 的旧船票。',
+                after: '沈砚把旧船票翻过来，背面沾着白灰。',
+                reason: '去掉预告',
+              },
+              {
+                category: 'weak-modifier',
+                before: '他缓缓抬头，淡淡看了一眼账本。',
+                after: '他抬头看了一眼账本。',
+                reason: '删弱化副词',
+              },
+            ],
+          }),
+          costCents: 3,
+        }
+      },
+    }
+    const report = await new ChapterStageService(service).suggestHumanPolish(
+      root,
+      project,
+      1,
+      model,
+    )
+    expect(report.edits).toHaveLength(1)
+    expect(report.edits[0]?.after).toBe('他抬头看了一眼账本。')
+    expect(report.rejected).toHaveLength(1)
+    expect(report.rejected[0]?.reason).toContain('数字/编号')
+    expect(report.text).toContain('多年以后')
+    expect(report.text).not.toContain('缓缓抬头')
   })
 
   it('应用勾选修改后写入 revision 并推进 P5；失效修改返回 rejected 不改正文', async () => {

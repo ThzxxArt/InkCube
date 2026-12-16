@@ -235,6 +235,8 @@ describe('角色上下文装配', () => {
     expect(request.system).toContain('不得为了“更像人”编造原文没有的道具')
     expect(request.system).toContain('删除测试')
     expect(request.system).toContain('三层顺序')
+    expect(request.system).toContain('数字、编号、日期、金额与专有名词')
+    expect(request.system).toContain('HTML、零宽字符')
     expect(request.system).toContain('短句是工具，不是默认')
     expect(request.system).toContain('风格包与人物既定声口优先')
     expect(request.system).toContain('N-37')

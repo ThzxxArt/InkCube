@@ -84,6 +84,8 @@ interface PolishScenario {
 const scenarios: PolishScenario[] = [
   { id: 'stream/on/low', stream: true, thinking: 'on', effort: 'low' },
   { id: 'non-stream/on/high', stream: false, thinking: 'on', effort: 'high' },
+  { id: 'stream/on/max', stream: true, thinking: 'on', effort: 'max' },
+  { id: 'stream/off', stream: true, thinking: 'off', effort: 'none' },
   { id: 'non-stream/off', stream: false, thinking: 'off', effort: 'none' },
 ]
 
@@ -91,6 +93,7 @@ interface PolishResult {
   id: string
   edits: number
   rejected: number
+  rejectedReasons: string[]
   applied: boolean
   costCents: number
   before: {
@@ -99,6 +102,7 @@ interface PolishResult {
     abstractDensity: number
     weakModifierDensity: number
     omniscient: number
+    parallel: number
     signals: string[]
   }
   after: {
@@ -107,6 +111,7 @@ interface PolishResult {
     abstractDensity: number
     weakModifierDensity: number
     omniscient: number
+    parallel: number
     signals: string[]
   }
   categories: string[]
@@ -152,6 +157,49 @@ for (const scenario of scenarios) {
         ],
       })
       service.saveDraft(rootPath, 1, AI_DRAFT)
+      service.applyLedgerDelta(rootPath, 1, [
+        {
+          op: 'entity.upsert',
+          kind: '人物',
+          name: '沈砚',
+          aliases: ['阿砚'],
+          summary: '主角',
+          locked: '左眼有疤',
+          status: 'active',
+        },
+        {
+          op: 'entity.upsert',
+          kind: '人物',
+          name: '阿棠',
+          aliases: [],
+          summary: '引路人',
+          status: 'active',
+        },
+        {
+          op: 'entity.upsert',
+          kind: '人物',
+          name: '老刁',
+          aliases: [],
+          summary: '码头管事',
+          status: 'active',
+        },
+        {
+          op: 'entity.upsert',
+          kind: '地点',
+          name: '第七码头',
+          aliases: [],
+          summary: '常年浓雾的旧码头',
+          status: 'active',
+        },
+        { op: 'item.upsert', name: '账本', owner: '沈砚', state: 'holding', evidence: '账本一页' },
+        {
+          op: 'item.upsert',
+          name: '旧船票',
+          owner: '沈砚',
+          state: 'holding',
+          evidence: '编号 0713',
+        },
+      ])
 
       const provider = createOpenCodeProvider({
         apiKey,
@@ -263,6 +311,7 @@ for (const scenario of scenarios) {
         id: scenario.id,
         edits: report.edits.length,
         rejected: report.rejected.length,
+        rejectedReasons: report.rejected.map((item) => item.reason),
         applied: applied.applied > 0,
         costCents: report.costCents,
         before: {
@@ -271,6 +320,7 @@ for (const scenario of scenarios) {
           abstractDensity: Math.round(before.abstractDensity * 10) / 10,
           weakModifierDensity: Math.round(before.weakModifierDensity * 10) / 10,
           omniscient: before.counts.omniscient,
+          parallel: before.counts.parallel,
           signals: before.signals,
         },
         after: {
@@ -279,6 +329,7 @@ for (const scenario of scenarios) {
           abstractDensity: Math.round(after.abstractDensity * 10) / 10,
           weakModifierDensity: Math.round(after.weakModifierDensity * 10) / 10,
           omniscient: after.counts.omniscient,
+          parallel: after.counts.parallel,
           signals: after.signals,
         },
         categories: [...new Set(report.edits.map((edit) => edit.category))],
@@ -287,7 +338,7 @@ for (const scenario of scenarios) {
       }
       results.push(result)
       process.stdout.write(
-        `[${failures.length === 0 ? 'OK' : 'FAIL'}] ${scenario.id} · ${report.edits.length} 处修改 · 套话 ${before.counts.aiCliche}→${after.counts.aiCliche} · 翻译腔 ${before.counts.translationese}→${after.counts.translationese} · 神视 ${before.counts.omniscient}→${after.counts.omniscient} · 弱化 ${before.weakModifierDensity.toFixed(1)}→${after.weakModifierDensity.toFixed(1)}/千字 · 成本 ${report.costCents} 分\n`,
+        `[${failures.length === 0 ? 'OK' : 'FAIL'}] ${scenario.id} · ${report.edits.length} 处修改 · 套话 ${before.counts.aiCliche}→${after.counts.aiCliche} · 翻译腔 ${before.counts.translationese}→${after.counts.translationese} · 神视 ${before.counts.omniscient}→${after.counts.omniscient} · 排比 ${before.counts.parallel}→${after.counts.parallel} · 弱化 ${before.weakModifierDensity.toFixed(1)}→${after.weakModifierDensity.toFixed(1)}/千字 · 成本 ${report.costCents} 分\n`,
       )
       if (failures.length > 0) process.stdout.write(`       ${failures.join(' | ')}\n`)
     } finally {
@@ -300,6 +351,7 @@ for (const scenario of scenarios) {
       id: scenario.id,
       edits: 0,
       rejected: 0,
+      rejectedReasons: [],
       applied: false,
       costCents: 0,
       before: {
@@ -308,6 +360,7 @@ for (const scenario of scenarios) {
         abstractDensity: 0,
         weakModifierDensity: 0,
         omniscient: 0,
+        parallel: 0,
         signals: [],
       },
       after: {
@@ -316,6 +369,7 @@ for (const scenario of scenarios) {
         abstractDensity: 0,
         weakModifierDensity: 0,
         omniscient: 0,
+        parallel: 0,
         signals: [],
       },
       categories: [],

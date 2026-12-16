@@ -665,10 +665,16 @@ export interface HumanPolishAuditSummary {
   translationese: number
   aiCliche: number
   abstractDensity: number
+  weakModifier: number
   weakModifierDensity: number
+  omniscient: number
+  parallel: number
   metaphorDensity: number
   sentenceLengthCv: number
   shortSentenceRatio: number
+  shortSentenceRun: number
+  paragraphLengthCv: number
+  singleSentenceParagraphRatio: number
   dialogueRatio: number
   shortDialogueRatio: number
   signals: string[]

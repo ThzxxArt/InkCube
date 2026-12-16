@@ -95,6 +95,7 @@ generate 选项:
 polish 选项:
   --chapter <n>                  目标章号（默认下一个未完成章）
   --apply                        应用修改对到草稿（写 revision 并推进 P5）
+  --budget <yuan>                本次运行预算（元；缺省项目剩余预算）
   模型选项与 generate 相同（--provider / --base-url / --model / --stream /
   --thinking / --effort / --context / --max-output / --api-key-env 等）
 
@@ -578,6 +579,11 @@ async function main(): Promise<number> {
         ...(values.chapter !== undefined
           ? { chapter: intOption(values.chapter, '章号', 1, 1, 100_000) }
           : {}),
+        ...(values.budget !== undefined
+          ? {
+              budgetCents: Math.round(numberOption(values.budget, '运行预算', 30, 0.01, 1e6) * 100),
+            }
+          : {}),
         apply: values.apply === true,
         onProgress: (message) => {
           if (!values.json) process.stderr.write(`${message}\n`)
@@ -595,7 +601,7 @@ async function main(): Promise<number> {
           process.stdout.write(`[忽略] ${rejected.reason}：${rejected.before}\n`)
         }
         process.stdout.write(
-          `第 ${result.chapterNo} 章：${result.edits.length} 处修改 · 套话 ${result.before.aiCliche}→${result.after.aiCliche} · 翻译腔 ${result.before.translationese}→${result.after.translationese} · 空泛大词 ${result.before.abstractDensity}→${result.after.abstractDensity}/千字 · ${
+          `第 ${result.chapterNo} 章：${result.edits.length} 处修改 · 套话 ${result.before.aiCliche}→${result.after.aiCliche} · 翻译腔 ${result.before.translationese}→${result.after.translationese} · 空泛大词 ${result.before.abstractDensity}→${result.after.abstractDensity}/千字 · 弱化副词 ${result.before.weakModifierDensity}→${result.after.weakModifierDensity}/千字 · 上帝视角 ${result.before.omniscient}→${result.after.omniscient} · 三连排比 ${result.before.parallel}→${result.after.parallel} · ${
             result.applied
               ? '已应用'
               : result.edits.length > 0

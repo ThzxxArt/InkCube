@@ -2105,11 +2105,27 @@ onBeforeUnmount(() => {
       <div v-if="polishBefore && polishAfter" class="polish-audit">
         <span
           >修改前：套话 {{ polishBefore.aiCliche }} · 翻译腔 {{ polishBefore.translationese }} ·
-          空泛大词 {{ polishBefore.abstractDensity }}/千字</span
+          空泛大词 {{ polishBefore.abstractDensity }}/千字 · 弱化副词
+          {{ polishBefore.weakModifierDensity }}/千字 · 上帝视角 {{ polishBefore.omniscient }} ·
+          三连排比 {{ polishBefore.parallel }}</span
+        >
+        <span
+          >句法：短句占比 {{ (polishBefore.shortSentenceRatio * 100).toFixed(1) }}% · 连续短句
+          {{ polishBefore.shortSentenceRun }} · 单句成段
+          {{ (polishBefore.singleSentenceParagraphRatio * 100).toFixed(1) }}% · 段长CV
+          {{ polishBefore.paragraphLengthCv }}</span
         >
         <span
           >修改后：套话 {{ polishAfter.aiCliche }} · 翻译腔 {{ polishAfter.translationese }} ·
-          空泛大词 {{ polishAfter.abstractDensity }}/千字</span
+          空泛大词 {{ polishAfter.abstractDensity }}/千字 · 弱化副词
+          {{ polishAfter.weakModifierDensity }}/千字 · 上帝视角 {{ polishAfter.omniscient }} ·
+          三连排比 {{ polishAfter.parallel }}</span
+        >
+        <span
+          >句法：短句占比 {{ (polishAfter.shortSentenceRatio * 100).toFixed(1) }}% · 连续短句
+          {{ polishAfter.shortSentenceRun }} · 单句成段
+          {{ (polishAfter.singleSentenceParagraphRatio * 100).toFixed(1) }}% · 段长CV
+          {{ polishAfter.paragraphLengthCv }}</span
         >
       </div>
       <p v-if="polishRejected.length" class="panel-note">

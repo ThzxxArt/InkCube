@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-991%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.37%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.64-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-996%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.39%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.65-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.64**：基于 2026 去 AI 味调研升级人味体检 2.0（弱化副词、上帝视角/预告、三连排比、短句电报体与段落均匀度）与 humanizer 定点精修：稿件台新增“去 AI 味”逐条确认、CLI 新增 `inkcube polish`，只接受逐字唯一、不重叠、不改标题的 search/replace 修改对，坚持 preservation-first（不编造原文没有的道具/经历/数据、风格声口优先、删除测试与三层顺序）；不改变 67 条机检码、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
+> **正式发行版 · v0.1.65**：针对 v0.1.64 定点去 AI 味精修做深度加固——逐字修改对增加确定性事实守卫（拒绝删除唯一数字/编号、账本人物/别称/物品与章卡 POV/hook 专名、拒绝新增数字、相邻重复句与 Markdown/HTML/零宽字符/标题注入，标题章号不参与豁免），修复重叠匹配重复定位漏洞；体检摘要补齐弱化副词/上帝视角/三连排比/短句连续/段长节奏；CLI `polish` 接入 `--budget` 与 `CostService` 预占结算；真实探针扩至 5 场景并新增 Electron IPC 主链回归。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
 
 ---
 
@@ -329,7 +329,7 @@ pnpm dev                # 启动 Electron + Vue 工作台
 | `pnpm dev` | Electron 开发模式（主进程 + preload + renderer HMR） |
 | `pnpm build` | 构建桌面应用 |
 | `pnpm package` | electron-builder 打包（Windows NSIS / macOS DMG / Linux AppImage + deb） |
-| `pnpm test` | Vitest 单测 / 集成测试（974 个 / 105 文件） |
+| `pnpm test` | Vitest 单测 / 集成测试（996 个 / 106 文件） |
 | `pnpm test:coverage` | 覆盖率门禁（per-file ≥ 85%） |
 | `pnpm test:e2e` | Playwright Chromium E2E + 视觉回归（100 个测试） |
 | `pnpm test:electron` | 真实 Electron：启动冒烟 + 22 张 1280×900 截图基线 + 布局断言 + IPC 主链路 |
@@ -415,10 +415,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **974 个测试 / 105 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.27%** / 分支 **88.84%** / 函数 **97.38%** / 行 **96.57%** |
+| Vitest | **996 个测试 / 106 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%** |
 | Chromium E2E | **101 个**（72 交互 + 14 验收 + 15 视觉基线） |
-| Electron | **6 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.64 实测单章 opt-in 通过：1010 字 / 122.5 分归档） |
+| Electron | **7 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.65 实测单章 opt-in 通过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **26 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -448,12 +448,12 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.64 去 AI 味调研落地：人味体检 2.0 与定点精修（2026-12-16）：**
+**v0.1.65 深度测试与边界加固：定点去 AI 味精修（2026-12-16）：**
 
-- **人味体检 2.0**：新增弱化副词（微微/淡淡/缓缓/轻轻）密度、上帝视角/预告（殊不知/多年以后/他不知道的是等）、三连排比/递进堆叠命中与分组提示；新增叙述层短句（≤8 字）占比/最长连续短句、单句成段占比与段长变异系数，提示“电报体短句/段落过于均匀”。全部仍为参考体检，不是门控，不改变 R-W-10 评分与规则包 `1.1.1`。
-- **定点去 AI 味精修（Human Polish）**：新增独立 `humanizer` 提示角色与 `suggestHumanPolish` / `applyHumanPolish`，输出最多 12 条逐字 `before/after/category/reason` 修改对；校验唯一逐字定位、不重叠、不改/不增标题、前后非空且不同；应用选中条目走既有 `applyRevision` 写 revision 并推进 P5，不自动归档。稿件台新增“去 AI 味”弹框逐条确认，CLI 新增 `inkcube polish --apply`，新增 `pnpm check:polish` 真实探针。
-- **去 AI 味规程升级（preservation-first）**：执笔/评审/humanizer system 与 P5 修订边界写入“删除测试、故事→用笔→表达三层顺序、短句是工具不是默认、风格声口优先、不得为显得人味而编造原文没有的道具/手续/经历/数据”；调研归档与落地映射见 `docs/de-ai-writing-research.md`。
-- **测试基线**：Vitest **991 个 / 106 文件**，覆盖率语句 **95.37%** / 分支 **88.99%** / 函数 **97.50%** / 行 **96.66%**；Chromium E2E **101**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵与专项探针结果见发布说明。
+- **确定性事实与格式守卫**：在 `validateHumanPolishEdits()` / `applyHumanPolishEdits()` 增加 `protectedTokens`（账本实体名/别称、物品名、章卡 POV 与 hook），拒绝删除文本中唯一出现的数字/编号或受保护专名，也拒绝凭空新增数字；修复 `body.indexOf(before, start + 1)` 重叠匹配重复定位漏洞，拒绝替换文本与相邻原文重复、拒绝引入 Markdown/HTML/零宽字符或标题，标题行的章号不参与“别处出现过”的豁免。
+- **体检摘要与稿件台/CLI**：`HumanPolishAuditSummary`、稿件台“去 AI 味”弹框与 CLI 输出补齐弱化副词计数/密度、上帝视角、三连排比、连续短句、段长 CV 与单句成段占比；CLI `inkcube polish` 新增 `--budget` 并按项目剩余预算经 `CostService` 预占/结算，预算耗尽、非法预算、缺 Key 均在模型调用前拒绝。
+- **真实探针与 Electron 回归**：`pnpm check:polish` 扩至 5 个场景（流式/非流式 × 思考开/关 × low/high/max），预置账本人物/别称/物品验证专名保护并输出 `rejectedReasons`；新增 Electron 本地兼容模型“去 AI 味精修生成、选择性应用与 stale 校验”IPC 主链测试；E2E 校验 1024 宽度弹框不溢出与新指标展示。
+- **测试基线**：Vitest **996 个 / 106 文件**，覆盖率语句 **95.39%** / 分支 **89.06%** / 函数 **97.45%** / 行 **96.67%**；Chromium E2E **101**；Electron **7 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵与专项探针结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -490,7 +490,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.64** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口与去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.65** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

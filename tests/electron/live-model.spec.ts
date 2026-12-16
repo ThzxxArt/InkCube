@@ -99,6 +99,24 @@ function replyFor(system: string): string {
       })),
     })
   }
+  if (system.includes('人味编辑')) {
+    return JSON.stringify({
+      edits: [
+        {
+          category: 'ai-cliche',
+          before: '他心中涌起一股难以言喻的情绪。',
+          after: '他攥着筷子的手停在半空。',
+          reason: '把空泛情绪落到具体动作上',
+        },
+        {
+          category: 'weak-modifier',
+          before: '门外脚步声停了。',
+          after: '门外脚步停住。',
+          reason: '压缩冗词，保留声音信息',
+        },
+      ],
+    })
+  }
   if (system.includes('账本整理员')) return JSON.stringify({ delta: [] })
   if (system.includes('归档整理员')) {
     return JSON.stringify({
@@ -531,6 +549,218 @@ test('真实 IPC 主链：非流式设置不会被 onDelta 静默改成 SSE', as
     expect(result.cost.projectCents).toBeGreaterThan(0)
     expect(streams.length).toBeGreaterThanOrEqual(5)
     expect(streams.every((value) => value === false)).toBe(true)
+  } finally {
+    try {
+      await app.close()
+    } finally {
+      server.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  }
+})
+
+test('真实 IPC 主链：去 AI 味精修生成、选择性应用与 stale 校验', async () => {
+  let calls = 0
+  let requestSystem = ''
+  const server = createServer((request, response) => {
+    if (request.method !== 'POST') {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      calls += 1
+      const payload = JSON.parse(body) as ChatPayload
+      requestSystem = payload.messages?.find((message) => message.role === 'system')?.content ?? ''
+      const content = replyFor(requestSystem)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          choices: [{ message: { content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 },
+        }),
+      )
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const userData = mkdtempSync(join(tmpdir(), 'inkcube-live-polish-'))
+  const rootPath = join(userData, 'book')
+  const draft = [
+    '# 第1章 雾',
+    '',
+    '他心中涌起一股难以言喻的情绪。',
+    '',
+    '门外脚步声停了。',
+    '',
+  ].join('\n')
+  const app = await electron.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-gpu-compositing',
+      '--disable-dev-shm-usage',
+      `--user-data-dir=${userData}`,
+      join(process.cwd(), 'tests/electron/wrapper'),
+    ],
+    chromiumSandbox: false,
+    env: {
+      ...process.env,
+      INKCUBE_USER_DATA: userData,
+      INKCUBE_DISABLE_SAFE_STORAGE: '1',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+    },
+  })
+  try {
+    const page = await app.firstWindow({ timeout: 60_000 })
+    await page.waitForSelector('.app-shell')
+    const result = await page.evaluate(
+      async ({ baseUrl, projectRoot, draftText }) => {
+        const ink = (
+          globalThis as unknown as {
+            ink: {
+              project: {
+                create(input: unknown): Promise<{ id: string }>
+                confirmStyle(id: string): Promise<unknown>
+              }
+              llm: { save(request: unknown): Promise<unknown> }
+              chapter: {
+                saveDraft(projectId: string, chapterNo: number, text: string): Promise<unknown>
+                read(
+                  projectId: string,
+                  chapterNo: number,
+                ): Promise<{ text: string; status: string }>
+                humanPolish(
+                  projectId: string,
+                  chapterNo: number,
+                  request: unknown,
+                ): Promise<{
+                  edits: Array<{
+                    id: string
+                    category: string
+                    before: string
+                    after: string
+                    reason: string
+                  }>
+                  rejected: Array<{ before: string; reason: string }>
+                  costCents: number
+                  before: Record<string, unknown>
+                  after: Record<string, unknown>
+                  text: string
+                }>
+                applyHumanPolish(
+                  projectId: string,
+                  chapterNo: number,
+                  edits: unknown[],
+                ): Promise<{
+                  applied: number
+                  rejected: Array<{ before: string; reason: string }>
+                  text: string
+                }>
+                revisions(projectId: string, chapterNo: number): Promise<unknown[]>
+              }
+              pipeline: { status(projectId: string, chapterNo: number): Promise<{ stage: string }> }
+              cost: { summary(projectId: string): Promise<{ projectCents: number }> }
+            }
+          }
+        ).ink
+        const project = await ink.project.create({
+          title: 'IPC 去 AI 味精修验证',
+          genre: '悬疑',
+          platform: 'fanqie',
+          stylePack: 'cold-suspense',
+          totalChapters: 3,
+          wordsMin: 10,
+          wordsMax: 2000,
+          budgetCents: 1000,
+          rootPath: projectRoot,
+        })
+        await ink.project.confirmStyle(project.id)
+        await ink.llm.save({
+          provider: 'openai',
+          baseUrl,
+          apiVersion: '2026-10-21',
+          openaiMode: 'chat',
+          opencodeFamily: 'openai',
+          models: { drafter: 'fake-model', reviewer: 'fake-model' },
+          maxTokensField: 'max_tokens',
+          stream: false,
+          thinking: {
+            mode: 'on',
+            effort: 'low',
+            budgetTokens: null,
+            display: 'summarized',
+          },
+          limits: { drafter: null, reviewer: null },
+          apiKey: 'sk-local-fake-12345678',
+        })
+        await ink.chapter.saveDraft(project.id, 1, draftText)
+        const report = await ink.chapter.humanPolish(project.id, 1, {})
+        const preview = await ink.chapter.read(project.id, 1)
+        const applied = await ink.chapter.applyHumanPolish(project.id, 1, [report.edits[0]])
+        const after = await ink.chapter.read(project.id, 1)
+        const stale = await ink.chapter.applyHumanPolish(project.id, 1, [report.edits[0]])
+        let invalidIpc = ''
+        try {
+          await ink.chapter.applyHumanPolish(project.id, 1, [
+            {
+              id: 'invalid-1',
+              category: 'unknown-category',
+              before: '门外脚步声停了。',
+              after: '门外脚步停了。',
+              reason: '测试非法 IPC',
+            },
+          ])
+        } catch (error) {
+          invalidIpc = error instanceof Error ? error.message : String(error)
+        }
+        return {
+          report,
+          preview,
+          applied,
+          after,
+          stale,
+          invalidIpc,
+          revisions: await ink.chapter.revisions(project.id, 1),
+          status: await ink.pipeline.status(project.id, 1),
+          cost: await ink.cost.summary(project.id),
+        }
+      },
+      { baseUrl: `http://127.0.0.1:${port}/v1`, projectRoot: rootPath, draftText: draft },
+    )
+    expect(calls).toBeGreaterThanOrEqual(1)
+    expect(requestSystem).toContain('人味编辑')
+    expect(requestSystem).toContain('preservation-first')
+    expect(result.report.edits).toHaveLength(2)
+    expect(result.report.rejected).toEqual([])
+    expect(result.report.before.aiCliche).toBe(2)
+    expect(result.report.before.abstractDensity).toBe(0)
+    expect(result.report.before.weakModifier).toBe(0)
+    expect(result.report.before.omniscient).toBe(0)
+    expect(result.report.before.parallel).toBe(0)
+    expect(result.report.before.shortSentenceRun).toBeGreaterThanOrEqual(0)
+    expect(result.report.before.paragraphLengthCv).toBeGreaterThanOrEqual(0)
+    expect(result.report.before.singleSentenceParagraphRatio).toBeGreaterThanOrEqual(0)
+    expect(result.report.after.aiCliche).toBe(0)
+    expect(result.report.text).toContain('他攥着筷子的手停在半空。')
+    expect(result.report.text).toContain('门外脚步停住。')
+    expect(result.preview.text).toContain('他心中涌起一股难以言喻的情绪。')
+    expect(result.preview.status).not.toBe('done')
+    expect(result.applied.applied).toBe(1)
+    expect(result.applied.text).toContain('他攥着筷子的手停在半空。')
+    expect(result.applied.text).toContain('门外脚步声停了。')
+    expect(result.applied.text).not.toContain('门外脚步停住。')
+    expect(result.after.text).toBe(result.applied.text)
+    expect(result.after.status).toBe('P5')
+    expect(result.stale.applied).toBe(0)
+    expect(result.stale.rejected).toHaveLength(1)
+    expect(result.stale.text).toBe(result.applied.text)
+    expect(result.invalidIpc).toContain('IPC 参数不合法')
+    expect(result.revisions.length).toBeGreaterThanOrEqual(2)
+    expect(result.status.stage).toBe('P5')
+    expect(result.cost.projectCents).toBeGreaterThan(0)
   } finally {
     try {
       await app.close()

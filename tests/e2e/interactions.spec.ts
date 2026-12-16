@@ -368,7 +368,15 @@ test('稿件台空章禁用阶段动作，只保留生成入口', async ({ page 
   })
   await page.waitForSelector('.ink-editor-content')
   await expect(page).toHaveURL(/\/manuscript\/6/)
-  for (const name of ['评审 P4', '修订 P5', '一致性 P6', '语义 P6', '同步账本 P7', '定稿 P8']) {
+  for (const name of [
+    '评审 P4',
+    '修订 P5',
+    '去 AI 味',
+    '一致性 P6',
+    '语义 P6',
+    '同步账本 P7',
+    '定稿 P8',
+  ]) {
     await expect(page.getByRole('button', { name })).toBeDisabled()
   }
   await expect(page.getByRole('button', { name: '提交 P4 门控' })).toBeDisabled()
@@ -854,7 +862,15 @@ test('流程运行中稿件台阶段按钮禁用，结束后恢复', async ({ pa
       at: new Date().toISOString(),
     })
   })
-  for (const name of ['评审 P4', '修订 P5', '一致性 P6', '语义 P6', '同步账本 P7', '定稿 P8']) {
+  for (const name of [
+    '评审 P4',
+    '修订 P5',
+    '去 AI 味',
+    '一致性 P6',
+    '语义 P6',
+    '同步账本 P7',
+    '定稿 P8',
+  ]) {
     await expect(page.getByRole('button', { name })).toBeDisabled()
   }
   await expect(page.getByRole('button', { name: '生成这一章' })).toBeDisabled()
@@ -1522,9 +1538,17 @@ test('稿件台去 AI 味精修：逐条勾选并应用，只改所选条目', a
   await expect(modal).toBeVisible()
   await expect(modal).toContainText('逐条确认')
   await expect(modal).toContainText('修改前：套话 2')
+  await expect(modal).toContainText('弱化副词 0.4/千字')
+  await expect(modal).toContainText('上帝视角 1')
+  await expect(modal).toContainText('短句占比 25.0%')
   await expect(modal).toContainText('修改后：套话 0')
   await expect(modal.locator('.suggestion-hunk')).toHaveCount(2)
   await expect(modal).toContainText('把泛化套话换成本场可见的具体画面')
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const box = await modal.boundingBox()
+  expect(box?.x ?? 0).toBeGreaterThanOrEqual(16)
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(1024 - 16)
+  await page.setViewportSize({ width: 1440, height: 900 })
   // 取消第二处修改，只应用第一处，确保不是整章重写。
   await modal.getByRole('checkbox').nth(1).uncheck()
   await modal.getByRole('button', { name: /应用所选（1 处）/ }).click()
