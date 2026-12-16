@@ -73,6 +73,26 @@ export const STYLE_PACKS = [
 ] as const
 export type StylePackId = (typeof STYLE_PACKS)[number]
 
+/**
+ * 定点去 AI 味精修（Human Polish）的修改类别。
+ * 与规则层人味体检的 hit kind 对齐，并保留改写用途分类。
+ */
+export const HUMAN_POLISH_CATEGORIES = [
+  'translationese',
+  'ai-cliche',
+  'abstract',
+  'summary',
+  'contrast',
+  'weak-modifier',
+  'omniscient',
+  'parallel',
+  'telegraph',
+  'dialogue',
+  'rhythm',
+  'other',
+] as const
+export type HumanPolishCategory = (typeof HUMAN_POLISH_CATEGORIES)[number]
+
 export interface StyleMetricRange {
   min: number
   max: number
@@ -618,6 +638,60 @@ export interface ChapterReviseReport {
   text: string
   costCents: number
   issues: number
+}
+
+/** 一条可逐字定位、可单独接受/拒绝的去 AI 味修改。 */
+export interface HumanPolishEdit {
+  id: string
+  category: HumanPolishCategory
+  /** 必须逐字出现在当前正文中且唯一，用于定位替换范围。 */
+  before: string
+  /** 替换后的文本；只改表达，不改剧情事实。 */
+  after: string
+  /** 给作者看的中文理由：问题在哪类表达、为何这样改。 */
+  reason: string
+}
+
+export interface HumanPolishRejected {
+  before: string
+  reason: string
+}
+
+/** 人味体检摘要；用于修改前后对比，不是门控分数。 */
+export interface HumanPolishAuditSummary {
+  chars: number
+  sentenceCount: number
+  paragraphCount: number
+  translationese: number
+  aiCliche: number
+  abstractDensity: number
+  weakModifierDensity: number
+  metaphorDensity: number
+  sentenceLengthCv: number
+  shortSentenceRatio: number
+  dialogueRatio: number
+  shortDialogueRatio: number
+  signals: string[]
+}
+
+export interface ChapterHumanPolishRequest {
+  drafterModel?: string
+}
+
+export interface ChapterHumanPolishReport {
+  edits: HumanPolishEdit[]
+  rejected: HumanPolishRejected[]
+  costCents: number
+  before: HumanPolishAuditSummary
+  after: HumanPolishAuditSummary
+  /** 应用全部有效 edits 后的候选正文（未落盘）。 */
+  text: string
+}
+
+export interface ChapterHumanPolishApplyReport {
+  applied: number
+  rejected: HumanPolishRejected[]
+  text: string
 }
 
 export interface ChapterReviewRequest {
@@ -1991,6 +2065,8 @@ export const IPC_CHANNELS = {
   chapterSemanticCheck: 'ink:chapter:semantic-check',
   chapterSuggest: 'ink:chapter:suggest',
   chapterApplyRevision: 'ink:chapter:apply-revision',
+  chapterHumanPolish: 'ink:chapter:human-polish',
+  chapterApplyHumanPolish: 'ink:chapter:apply-human-polish',
   chapterRejectSuggestion: 'ink:chapter:reject-suggestion',
   chapterRevisions: 'ink:chapter:revisions',
   chapterRevisionContent: 'ink:chapter:revision-content',
@@ -2162,6 +2238,16 @@ export interface InkBridge {
       request: ChapterReviseRequest,
     ): Promise<ChapterReviseReport>
     applyRevision(projectId: string, chapterNo: number, text: string): Promise<ChapterSnapshot>
+    humanPolish(
+      projectId: string,
+      chapterNo: number,
+      request: ChapterHumanPolishRequest,
+    ): Promise<ChapterHumanPolishReport>
+    applyHumanPolish(
+      projectId: string,
+      chapterNo: number,
+      edits: HumanPolishEdit[],
+    ): Promise<ChapterHumanPolishApplyReport>
     rejectSuggestion(projectId: string, chapterNo: number, reason: string): Promise<void>
     revisions(projectId: string, chapterNo: number): Promise<ChapterRevisionSummary[]>
     revisionContent(

@@ -9,6 +9,9 @@ import {
 } from '@inkcube/contract'
 import type {
   Genre,
+  HumanPolishAuditSummary,
+  HumanPolishEdit,
+  HumanPolishRejected,
   LlmThinkingSettings,
   NightRunChapterRecord,
   PipelineStage,
@@ -16,6 +19,7 @@ import type {
   StylePackId,
 } from '@inkcube/contract'
 import {
+  ChapterStageService,
   computeModelBudget,
   NightChapterPipeline,
   NightRunService,
@@ -27,6 +31,7 @@ import {
   type NightModel,
   type NightModelRequest,
   type NightModelResponse,
+  type StageModel,
 } from '@inkcube/engine'
 import {
   createAnthropicCompatibleProvider,
@@ -118,6 +123,31 @@ export interface HeadlessGenerateReport {
   records: NightRunChapterRecord[]
   chapters: HeadlessChapterStatus[]
   error?: string
+}
+
+export interface HeadlessPolishOptions extends HeadlessModelOptions {
+  /** 书架索引路径；缺省 ~/.inkcube/cli-shelf.json 或 INKCUBE_CLI_SHELF */
+  shelfPath?: string
+  /** 缺省使用下一个未完成章 */
+  chapter?: number
+  /** 生成修改对后直接应用到草稿（写入 revision 并推进 P5） */
+  apply?: boolean
+  onProgress?: (message: string) => void
+}
+
+export interface HeadlessPolishReport {
+  projectId: string
+  projectTitle: string
+  rootPath: string
+  chapterNo: number
+  applied: boolean
+  edits: HumanPolishEdit[]
+  rejected: HumanPolishRejected[]
+  costCents: number
+  before: HumanPolishAuditSummary
+  after: HumanPolishAuditSummary
+  /** 应用全部有效修改后的候选正文（apply=false 时未落盘）。 */
+  text: string
 }
 
 export interface HeadlessInitOptions {
@@ -365,6 +395,75 @@ export async function generateHeadless(
   }
 }
 
+export async function polishHeadless(
+  rootPath: string,
+  options: HeadlessPolishOptions,
+): Promise<HeadlessPolishReport> {
+  validateGenerateOptions({ ...options, reviewerModel: options.reviewerModel || options.model })
+  const shelfPath = resolve(options.shelfPath?.trim() || defaultShelfPath())
+  const workspace = new WorkspaceService(shelfPath)
+  try {
+    const root = resolve(rootPath)
+    const project = workspace.open(root)
+    const settings = workspace.projectSettings(root)
+    const currentCost = workspace.costSummary(root)
+    if (currentCost.projectCents >= settings.budgetCents) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
+    }
+    const chapterNo = options.chapter ?? workspace.nextChapterNo(root)
+    const provider = createHeadlessProvider(options)
+    const nightModel = createHeadlessModel(workspace, root, project.id, provider, options)
+    const stageModel: StageModel = {
+      async complete(request) {
+        const response = await nightModel.complete({
+          purpose: request.purpose,
+          chapterNo,
+          modelRole: 'drafter',
+          system: request.system,
+          prompt: request.prompt,
+          maxTokens: request.maxTokens,
+          temperature: request.temperature,
+          ...(request.contextMeta ? { contextMeta: request.contextMeta } : {}),
+          ...(request.budget ? { budget: request.budget } : {}),
+          ...(request.thinking ? { thinking: request.thinking } : {}),
+        })
+        return {
+          text: response.text,
+          costCents: response.costCents,
+          ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
+        }
+      },
+    }
+    options.onProgress?.(`第 ${chapterNo} 章：生成去 AI 味逐字修改对`)
+    const stages = new ChapterStageService(workspace)
+    const report = await stages.suggestHumanPolish(root, project, chapterNo, stageModel)
+    let text = report.text
+    let applied = false
+    const rejected = [...report.rejected]
+    if (options.apply && report.edits.length > 0) {
+      const result = await stages.applyHumanPolish(root, chapterNo, report.edits)
+      text = result.text
+      applied = result.applied > 0
+      rejected.push(...result.rejected)
+    }
+    return {
+      projectId: project.id,
+      projectTitle: project.title,
+      rootPath: root,
+      chapterNo,
+      applied,
+      edits: report.edits,
+      rejected,
+      costCents: report.costCents,
+      before: report.before,
+      after: report.after,
+      text,
+    }
+  } finally {
+    workspace.closeAll()
+  }
+}
+
 function validateGenerateOptions(options: HeadlessGenerateOptions): void {
   if (!options.model.trim()) throw new InkError('INK_PROJECT_INVALID_FIELD', '模型 ID 不能为空')
   if (!options.reviewerModel.trim()) {
@@ -540,7 +639,7 @@ function stageForPurpose(purpose: NightModelRequest['purpose']): string {
   if (purpose === 'plan' || purpose === 'plans') return 'P2'
   if (purpose === 'draft') return 'P3'
   if (purpose === 'review') return 'P4'
-  if (purpose === 'revise') return 'P5'
+  if (purpose === 'revise' || purpose === 'polish') return 'P5'
   if (purpose === 'semantic') return 'P6'
   if (purpose === 'ledger') return 'P7'
   if (purpose === 'summary') return 'P8'
@@ -556,7 +655,7 @@ function agentForPurpose(
   if (purpose === 'review') return 'reviewer'
   if (purpose === 'semantic') return 'continuity'
   if (purpose === 'ledger' || purpose === 'summary') return 'showrunner'
-  if (purpose === 'revise') return 'drafter'
+  if (purpose === 'revise' || purpose === 'polish') return 'drafter'
   return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
 }
 

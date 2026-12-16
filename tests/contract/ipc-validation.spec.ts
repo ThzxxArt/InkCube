@@ -25,6 +25,38 @@ const validSettings = {
 } as const
 
 describe('IPC 参数校验', () => {
+  it('去 AI 味精修通道校验请求与逐字修改对', () => {
+    expect(() => validateIpcArgs(IPC_CHANNELS.chapterHumanPolish, [projectId, 4, {}])).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.chapterHumanPolish, [projectId, 4, { drafterModel: 'm' }]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.chapterApplyHumanPolish, [
+        projectId,
+        4,
+        [
+          {
+            id: 'edit-1',
+            category: 'ai-cliche',
+            before: '心中涌起',
+            after: '手停住',
+            reason: '具体化',
+          },
+        ],
+      ]),
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.chapterApplyHumanPolish, [
+        projectId,
+        4,
+        [{ id: 'edit-1', category: 'not-a-category', before: 'a', after: 'b', reason: 'x' }],
+      ]),
+    ).toThrow(InkError)
+    expect(() =>
+      validateIpcArgs(IPC_CHANNELS.chapterApplyHumanPolish, [projectId, 4, 'bad']),
+    ).toThrow(InkError)
+  })
+
   it('接收合法项目 / 章节 / 阶段参数', () => {
     expect(() =>
       validateIpcArgs(IPC_CHANNELS.projectCreate, [

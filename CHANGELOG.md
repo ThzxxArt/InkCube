@@ -2,6 +2,41 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.64] - 2026-12-16
+
+### Added
+
+- **去 AI 味调研与落地口径**：新增 `docs/de-ai-writing-research.md`，梳理 2026 中文网文改稿/英文 humanize 实践，确定 preservation-first、删除测试、故事→用笔→表达三层顺序、短句是工具不是默认、风格声口优先等口径，并映射到人味指南、P5 修订边界与 N-37/N-38。
+- **人味体检 2.0**：扩展 `auditHumanTexture()`——新增弱化副词（微微/淡淡/缓缓/轻轻）密度与命中、上帝视角/预告（殊不知/多年以后/他不知道的是/预示着等）、三连排比/递进堆叠命中；新增叙述层短句（≤8 字）占比/最长连续短句、单句成段占比与段长变异系数；`formatHumanTextureAudit()` 分组展示并强调“不机械删除、不编造原文没有的道具/经历/数据”。仍只作参考，不是门控。
+- **定点去 AI 味精修（Human Polish）**：新增 `packages/engine/src/human-polish.ts`（`parseHumanPolishPayload` / `validateHumanPolishEdits` / `applyHumanPolishEdits` / `summarizeHumanTextureAudit`）、独立 `humanizer` 提示角色（`PromptRole`，消费执笔规则子集与 14 条叙事规则）与 `ChapterStageService.suggestHumanPolish()` / `applyHumanPolish()`；单次最多 12 条逐字 search/replace 修改对，校验唯一逐字定位、前后非空且不同、长度上限、不重叠、不改/不增章节标题，失效条目返回 `rejected` 不写正文；应用选中条目走既有 `applyRevision` 写 revision 并推进 P5，不自动归档。
+- **稿件台“去 AI 味”入口**：操作栏新增按钮与逐条确认弹框，显示修改前后人味体检摘要、问题类别、中文理由与红删绿增对比，支持逐条勾选/取消、取消关闭；沿用已归档只读、空正文与运行中写锁禁用规则。
+- **CLI 与真实探针**：新增 `inkcube polish <projectRoot>`（默认 dry-run 输出修改对，`--apply` 落盘；复用 generate 的 Provider/流式/思考/effort/上下文参数与成本轨迹），新增 `pnpm check:polish` 真实模型探针与 `pnpm check:human` 的 thinking off 场景。
+- **IPC 与契约**：新增 `HUMAN_POLISH_CATEGORIES`、`HumanPolishEdit` / `HumanPolishRejected` / `HumanPolishAuditSummary` / `ChapterHumanPolishReport` / `ChapterHumanPolishApplyReport`、`chapterHumanPolish` / `chapterApplyHumanPolish` 通道与 preload 绑定；IPC zod 校验限制最多 50 条、类别枚举、before/after ≤4000 字。
+
+### Changed
+
+- **执笔/评审/humanizer 提示词**：增补“短句是工具不是默认（常态逗号长句约 20–30 字，短句留关键重拍，防电报体）”“先保事实再谈人味，不得编造原文没有的道具/手续/经历/数据”“删除测试与三层顺序”“风格声口优先”等硬约束；评审 AI 味 issue 口径与 `humanTextureGuidance` 同步。
+- **P5 修订边界**：自动修订与人工修订的人味 block 增加 preservation-first、删除测试、防电报体与风格声口优先约束，仍然只改 blocker 涉及段落。
+- **模型 plumbing**：`polish` purpose 映射 P5 / drafter agent / `humanizer` 缓存角色 / JSON 模式 / 动态输出预算；不引入新模型角色 YAML 或新依赖，智能体仍为 8 个、内置插件仍为 12 个。
+
+### Fixed
+
+- **人味体检与修订二次盲区**：P5 人味修订此前只有“不得新增未发生事件”一句，缺少“不得为显得人味编造道具/经历”“不要改成电报体”“风格声口优先”；现已写入执笔、评审、humanizer、自动修订边界与 N-37/N-38 规则说明。
+- **体检节奏盲区**：此前句长变异/短对白只能发现“太均匀/太完整”，无法提示通篇短句电报体与单句成段过碎；人味体检 2.0 补齐短句占比、连续短句、单句成段比例与段长 CV 参考信号。
+- **对话口吻豁免**：叙述层新增的弱化副词/上帝视角/三连排比体检与既有对比句/破折号一样先剥离引号内容，不误伤角色台词。
+
+### Tests
+
+- Vitest **991 个 / 106 个文件**全部通过；覆盖率语句 **95.37%** / 分支 **88.99%** / 函数 **97.50%** / 行 **96.66%**（per-file ≥ 85%）。
+- 新增/更新回归：人味体检 2.0 新信号与对话豁免、humanizer system/prompt/缓存稳定、逐字校验全部拒绝分支（空/过短/无变化/未找到/重复/标题/重叠/超长/超限）、JSON 修复成本累加、应用写 revision 与 P5、归档/空章保护、IPC 校验、CLI polish dry-run/apply/缺 Key、E2E 逐条勾选只应用所选条目。
+- Chromium E2E **101 通过**；Electron **6 通过 + 4 个真实模型 opt-in 跳过**。真实模型、Provider 矩阵、人味体检/定点精修探针与 QA 矩阵结果见 `docs/release/v0.1.64.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；人味体检与定点精修不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- `InkBridge` 仅新增 `chapter.humanPolish` / `chapter.applyHumanPolish`，旧调用方与旧项目无需迁移；已归档章、旧导出包与旧 `.inkproject` 不受影响。
+
 ## [0.1.63] - 2026-12-15
 
 ### Added

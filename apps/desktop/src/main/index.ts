@@ -120,6 +120,10 @@ import {
   type ProjectSampleInput,
   type ProjectSettingsInput,
   type ProjectSummary,
+  type ChapterHumanPolishApplyReport,
+  type ChapterHumanPolishReport,
+  type ChapterHumanPolishRequest,
+  type HumanPolishEdit,
   type RecoveryStatus,
   type RunEvent,
   type RuntimeSnapshot,
@@ -388,6 +392,8 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.chapterSemanticCheck,
   IPC_CHANNELS.chapterSuggest,
   IPC_CHANNELS.chapterApplyRevision,
+  IPC_CHANNELS.chapterHumanPolish,
+  IPC_CHANNELS.chapterApplyHumanPolish,
   IPC_CHANNELS.chapterRejectSuggestion,
   IPC_CHANNELS.chapterRestoreRevision,
   IPC_CHANNELS.chapterExempt,
@@ -446,6 +452,8 @@ const PROJECT_SCOPED_MUTATIONS = new Set<string>([
   IPC_CHANNELS.chapterSemanticCheck,
   IPC_CHANNELS.chapterSuggest,
   IPC_CHANNELS.chapterApplyRevision,
+  IPC_CHANNELS.chapterHumanPolish,
+  IPC_CHANNELS.chapterApplyHumanPolish,
   IPC_CHANNELS.chapterRejectSuggestion,
   IPC_CHANNELS.chapterRestoreRevision,
   IPC_CHANNELS.chapterExempt,
@@ -2718,7 +2726,7 @@ function stageForPurpose(purpose: string): string {
   if (purpose === 'plan' || purpose === 'plans') return 'P2'
   if (purpose === 'draft') return 'P3'
   if (purpose === 'review') return 'P4'
-  if (purpose === 'revise') return 'P5'
+  if (purpose === 'revise' || purpose === 'polish') return 'P5'
   if (purpose === 'semantic') return 'P6'
   if (purpose === 'ledger') return 'P7'
   if (purpose === 'summary') return 'P8'
@@ -2731,7 +2739,7 @@ function agentForPurpose(purpose: string, modelRole: NightModelRequest['modelRol
   if (purpose === 'review') return 'reviewer'
   if (purpose === 'semantic') return 'continuity'
   if (purpose === 'ledger' || purpose === 'summary') return 'showrunner'
-  if (purpose === 'revise') return 'drafter'
+  if (purpose === 'revise' || purpose === 'polish') return 'drafter'
   return modelRole === 'reviewer' ? 'reviewer' : 'drafter'
 }
 
@@ -3937,6 +3945,62 @@ async function suggestChapter(
   }
 }
 
+async function humanPolishChapter(
+  projectId: string,
+  chapterNo: number,
+  request: ChapterHumanPolishRequest,
+): Promise<ChapterHumanPolishReport> {
+  const apiKey = requireLlmApiKey()
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
+  try {
+    const root = rootFor(projectId)
+    const project = requireProject(projectId)
+    return await runWithStage(projectId, chapterNo, 'P5', '去 AI 味精修', (activity, signal) =>
+      new ChapterStageService(workspace).suggestHumanPolish(
+        root,
+        project,
+        chapterNo,
+        createStageModel(
+          apiKey,
+          request.drafterModel,
+          {
+            projectId,
+            chapterNo,
+            stage: 'P5',
+            agentId: 'drafter',
+          },
+          activity,
+          signal,
+        ),
+      ),
+    )
+  } finally {
+    endProjectOperation(projectId, 'stage')
+  }
+}
+
+async function applyHumanPolishChapter(
+  projectId: string,
+  chapterNo: number,
+  edits: HumanPolishEdit[],
+): Promise<ChapterHumanPolishApplyReport> {
+  beginProjectOperation(projectId, 'stage', {
+    key: `chapter:${projectId}:${chapterNo}`,
+    chapterNo,
+  })
+  try {
+    const result = await runWithStage(projectId, chapterNo, 'P5', '应用去 AI 味修改', async () =>
+      new ChapterStageService(workspace).applyHumanPolish(rootFor(projectId), chapterNo, edits),
+    )
+    return { applied: result.applied, rejected: result.rejected, text: result.text }
+  } finally {
+    endProjectOperation(projectId, 'stage')
+  }
+}
+
 async function reviewChapter(
   projectId: string,
   chapterNo: number,
@@ -4499,6 +4563,16 @@ function registerIpc(): void {
     IPC_CHANNELS.chapterApplyRevision,
     (_event, projectId: string, chapterNo: number, text: string) =>
       applyChapterRevision(projectId, chapterNo, text),
+  )
+  handle(
+    IPC_CHANNELS.chapterHumanPolish,
+    (_event, projectId: string, chapterNo: number, request: ChapterHumanPolishRequest) =>
+      humanPolishChapter(projectId, chapterNo, request),
+  )
+  handle(
+    IPC_CHANNELS.chapterApplyHumanPolish,
+    (_event, projectId: string, chapterNo: number, edits: HumanPolishEdit[]) =>
+      applyHumanPolishChapter(projectId, chapterNo, edits),
   )
   handle(
     IPC_CHANNELS.chapterRejectSuggestion,

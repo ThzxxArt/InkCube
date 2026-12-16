@@ -93,6 +93,23 @@ describe('动态模型输出预算', () => {
     expect(summary).toBe(1200)
   })
 
+  it('定点精修按正文长度计算可见预算并保留 requestedTokens 下限', () => {
+    const visible = visibleOutputBudget({
+      purpose: 'polish',
+      textChars: 3000,
+      modelMaxOutput: MODEL_MAX,
+    })
+    expect(visible).toBe(1700)
+    const budget = computeModelBudget({
+      purpose: 'polish',
+      textChars: 3000,
+      requestedTokens: 12000,
+      modelMaxOutput: 128000,
+    })
+    expect(budget.visibleTokens).toBe(12000)
+    expect(budget.totalTokens).toBeGreaterThanOrEqual(12000)
+  })
+
   it('账本/世界观/兜底预算按实体规模计算', () => {
     expect(
       visibleOutputBudget({

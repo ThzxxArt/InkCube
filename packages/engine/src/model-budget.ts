@@ -19,6 +19,7 @@ export function rewriteThinking(): LlmThinkingSettings {
 export type ModelBudgetPurpose =
   | 'draft'
   | 'revise'
+  | 'polish'
   | 'plan'
   | 'blueprint'
   | 'plans'
@@ -110,6 +111,10 @@ export function visibleOutputBudget(input: ModelBudgetInput): number {
     case 'revise':
       // 正文按目标字数折算成中文 token；不能再按 1 token = 1 字放大。
       visible = draftTokensForChars(wordTarget)
+      break
+    case 'polish':
+      // 定点精修只输出最多 12 条 search/replace JSON，不需要整章输出预算。
+      visible = 1200 + textTokens * 0.25
       break
     case 'plan':
       visible = Math.ceil(wordTarget * 0.4)

@@ -14,6 +14,9 @@ import type {
   ChapterRevisionStats,
   ChapterRevisionSummary,
   CheckpointStatus,
+  HumanPolishAuditSummary,
+  HumanPolishEdit,
+  HumanPolishRejected,
   ModelActivity as ModelActivityEvent,
   ReviewDetail,
   WorldEntity,
@@ -150,7 +153,9 @@ let unsubscribeActivity: (() => void) | undefined
 let generationPoll: ReturnType<typeof setInterval> | undefined
 let generationStateToken = 0
 const generationStateRunning = ref(false)
-const stageBusy = ref<'review' | 'revise' | 'check' | 'semantic' | 'ledger' | 'finalize' | ''>('')
+const stageBusy = ref<
+  'review' | 'revise' | 'polish' | 'check' | 'semantic' | 'ledger' | 'finalize' | ''
+>('')
 const stageMessage = ref('')
 const stageRunning = computed(
   () => Boolean(stageBusy.value) && currentStageProgress.value?.status === 'running',
@@ -222,6 +227,13 @@ const suggestionHunks = ref<ParagraphDiffHunk[]>([])
 const suggestionAccepted = ref<boolean[]>([])
 const showSuggestion = ref(false)
 const suggestionApplying = ref(false)
+const showPolish = ref(false)
+const polishEdits = ref<HumanPolishEdit[]>([])
+const polishAccepted = ref<boolean[]>([])
+const polishRejected = ref<HumanPolishRejected[]>([])
+const polishBefore = ref<HumanPolishAuditSummary | null>(null)
+const polishAfter = ref<HumanPolishAuditSummary | null>(null)
+const polishApplying = ref(false)
 const showReject = ref(false)
 const rejectReason = ref('')
 const rejecting = ref(false)
@@ -259,6 +271,9 @@ const acceptedChanges = computed(
 )
 const changedHunks = computed(() =>
   suggestionHunks.value.map((hunk, index) => ({ hunk, index })).filter((item) => item.hunk.changed),
+)
+const selectedPolishEdits = computed(() =>
+  polishEdits.value.filter((_, index) => polishAccepted.value[index]),
 )
 const suggestionText = computed(() =>
   suggestionHunks.value.length
@@ -640,6 +655,79 @@ async function revise(): Promise<void> {
     }
   } finally {
     if (token === stageToken) stageBusy.value = ''
+  }
+}
+
+async function humanPolish(): Promise<void> {
+  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!hasText.value) {
+    message.warning('正文为空：先生成或粘贴正文，再运行去 AI 味精修')
+    return
+  }
+  const context = chapterContext()
+  const token = ++stageToken
+  stageBusy.value = 'polish'
+  stageMessage.value = 'P5 生成去 AI 味修改对中…'
+  try {
+    if (!(await saveIfDirty())) return
+    if (!isContextCurrent(context)) return
+    const result = await window.ink.chapter.humanPolish(context.projectId, context.chapterNo, {})
+    if (token !== stageToken || !isContextCurrent(context)) return
+    polishBefore.value = result.before
+    polishAfter.value = result.after
+    polishEdits.value = result.edits
+    polishAccepted.value = result.edits.map(() => true)
+    polishRejected.value = result.rejected
+    if (result.edits.length === 0) {
+      stageMessage.value = result.rejected.length
+        ? `去 AI 味精修未找到可安全定位的修改对（忽略 ${result.rejected.length} 条）`
+        : '去 AI 味精修未发现需要定点修改的问题'
+      message[result.rejected.length ? 'warning' : 'info'](stageMessage.value)
+      return
+    }
+    showPolish.value = true
+    stageMessage.value = `去 AI 味精修生成 ${result.edits.length} 处建议 · 待逐条确认`
+  } catch (error) {
+    if (token === stageToken && isContextCurrent(context)) {
+      stageMessage.value = ''
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (token === stageToken) stageBusy.value = ''
+  }
+}
+
+async function acceptPolish(): Promise<void> {
+  if (!projectId.value || !window.ink || polishApplying.value || operationBusy.value) return
+  const selected = selectedPolishEdits.value
+  if (selected.length === 0) {
+    message.warning('至少接受一处修改，或取消关闭')
+    return
+  }
+  polishApplying.value = true
+  const context = chapterContext()
+  try {
+    const result = await window.ink.chapter.applyHumanPolish(
+      context.projectId,
+      context.chapterNo,
+      selected,
+    )
+    if (!isContextCurrent(context)) return
+    text.value = result.text
+    await chapterStore.load(context.projectId, context.chapterNo)
+    await refreshAncillary()
+    showPolish.value = false
+    stageMessage.value = `去 AI 味精修已应用 ${result.applied} 处修改`
+    message.success('去 AI 味修改已写入草稿')
+    if (result.rejected.length > 0) {
+      message.warning(`另有 ${result.rejected.length} 条修改因原文变化被忽略`)
+    }
+  } catch (error) {
+    if (isContextCurrent(context)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (isContextCurrent(context)) polishApplying.value = false
   }
 }
 
@@ -1329,6 +1417,13 @@ watch(
     revisionBusy.value = false
     snapshotBusy.value = false
     suggestionApplying.value = false
+    polishApplying.value = false
+    showPolish.value = false
+    polishEdits.value = []
+    polishAccepted.value = []
+    polishRejected.value = []
+    polishBefore.value = null
+    polishAfter.value = null
     exempting.value = false
     rejecting.value = false
     reopening.value = false
@@ -1719,6 +1814,13 @@ onBeforeUnmount(() => {
       <n-button
         size="small"
         :disabled="isDone || operationBusy || !hasText"
+        :loading="stageBusy === 'polish'"
+        @click="humanPolish"
+        >去 AI 味</n-button
+      >
+      <n-button
+        size="small"
+        :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'check'"
         @click="check"
         >一致性 P6</n-button
@@ -1989,6 +2091,59 @@ onBeforeUnmount(() => {
       </div>
     </n-modal>
 
+    <n-modal
+      v-model:show="showPolish"
+      preset="card"
+      title="去 AI 味 · 逐条确认"
+      class="suggestion-modal polish-modal"
+      :bordered="false"
+      :mask-closable="false"
+    >
+      <p class="ink-muted">
+        AI 只给出逐字可定位的最小修改对；勾选你要接受的条目，未修改段落保持原样。
+      </p>
+      <div v-if="polishBefore && polishAfter" class="polish-audit">
+        <span
+          >修改前：套话 {{ polishBefore.aiCliche }} · 翻译腔 {{ polishBefore.translationese }} ·
+          空泛大词 {{ polishBefore.abstractDensity }}/千字</span
+        >
+        <span
+          >修改后：套话 {{ polishAfter.aiCliche }} · 翻译腔 {{ polishAfter.translationese }} ·
+          空泛大词 {{ polishAfter.abstractDensity }}/千字</span
+        >
+      </div>
+      <p v-if="polishRejected.length" class="panel-note">
+        已忽略 {{ polishRejected.length }} 条无法安全定位到当前正文的修改：
+        {{ polishRejected.map((item) => item.reason).join('；') }}
+      </p>
+      <div class="suggestion-list">
+        <article v-for="(edit, index) in polishEdits" :key="edit.id" class="suggestion-hunk">
+          <div class="polish-head">
+            <n-checkbox
+              :checked="polishAccepted[index]"
+              @update:checked="(value: boolean) => (polishAccepted[index] = value)"
+              >采用第 {{ index + 1 }} 处</n-checkbox
+            >
+            <n-tag size="small" type="info">{{ edit.category }}</n-tag>
+          </div>
+          <p class="panel-note">{{ edit.reason }}</p>
+          <div class="suggestion-diff">
+            <p class="diff-delete">{{ edit.before }}</p>
+            <p class="diff-insert">{{ edit.after }}</p>
+          </div>
+        </article>
+      </div>
+      <div class="page-actions wrap">
+        <n-button :disabled="operationBusy" @click="showPolish = false">取消</n-button>
+        <n-button
+          type="primary"
+          :loading="polishApplying"
+          :disabled="selectedPolishEdits.length === 0 || operationBusy"
+          @click="acceptPolish"
+          >应用所选（{{ selectedPolishEdits.length }} 处）</n-button
+        >
+      </div>
+    </n-modal>
     <n-modal
       v-model:show="showSuggestion"
       preset="card"

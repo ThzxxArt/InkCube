@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   GENRES,
+  HUMAN_POLISH_CATEGORIES,
   IPC_CHANNELS,
   InkError,
   PIPELINE_STAGES,
@@ -406,6 +407,7 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
       case IPC_CHANNELS.chapterWorldPlan:
       case IPC_CHANNELS.chapterSemanticCheck:
       case IPC_CHANNELS.chapterSuggest:
+      case IPC_CHANNELS.chapterHumanPolish:
       case IPC_CHANNELS.chapterSyncLedger:
       case IPC_CHANNELS.chapterFinalize:
         exact(channel, args, [
@@ -416,6 +418,23 @@ export function validateIpcArgs(channel: string, args: unknown[]): void {
         return
       case IPC_CHANNELS.chapterApplyRevision:
         exact(channel, args, [projectId, chapterNo, text])
+        return
+      case IPC_CHANNELS.chapterApplyHumanPolish:
+        exact(channel, args, [
+          projectId,
+          chapterNo,
+          z
+            .array(
+              z.object({
+                id: z.string().trim().min(1).max(80),
+                category: z.enum(HUMAN_POLISH_CATEGORIES),
+                before: z.string().min(1).max(4000),
+                after: z.string().min(1).max(4000),
+                reason: z.string().max(1000),
+              }),
+            )
+            .max(50),
+        ])
         return
       case IPC_CHANNELS.chapterRejectSuggestion:
         exact(channel, args, [projectId, chapterNo, z.string().trim().min(5).max(2000)])

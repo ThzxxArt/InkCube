@@ -26,7 +26,14 @@ import { materialKindLabel, type MaterialSnapshot } from './materials.js'
 import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
 export type PromptRole =
-  'showrunner' | 'outliner' | 'worldsmith' | 'drafter' | 'reviewer' | 'continuity' | 'archivist'
+  | 'showrunner'
+  | 'outliner'
+  | 'worldsmith'
+  | 'drafter'
+  | 'humanizer'
+  | 'reviewer'
+  | 'continuity'
+  | 'archivist'
 
 export type ArchivistMode = 'summary' | 'ledger'
 
@@ -114,13 +121,36 @@ const GROUP_ORDER = ['F', 'L', 'P', 'C', 'X', 'S'] as const
  * 至少被一个模型角色消费，并全部被机检门控消费。
  */
 export function ruleCodesForRole(role: PromptRole): string[] {
-  return RULE_CODES.filter((definition) => RULE_CONSUMERS[definition.code]?.includes(role)).map(
+  // 人味编辑是执笔的定点精修模式，复用执笔消费的格式/语言/风格规则子集，
+  // 但仍使用独立的 system 前缀，避免与初稿生成共用输出契约。
+  const consumer = role === 'humanizer' ? 'drafter' : role
+  return RULE_CODES.filter((definition) => RULE_CONSUMERS[definition.code]?.includes(consumer)).map(
     (definition) => definition.code,
   )
 }
 
+const HUMANIZER_NARRATIVE_RULE_IDS = new Set([
+  'N-03',
+  'N-05',
+  'N-06',
+  'N-07',
+  'N-08',
+  'N-09',
+  'N-10',
+  'N-25',
+  'N-28',
+  'N-30',
+  'N-31',
+  'N-32',
+  'N-37',
+  'N-38',
+])
+
 /** 当前角色消费的叙事规则；每条 N-* 规则都必须在规则包中声明 consumers。 */
 export function narrativeRulesForRole(role: PromptRole): NarrativeRule[] {
+  if (role === 'humanizer') {
+    return NARRATIVE_RULES.filter((rule) => HUMANIZER_NARRATIVE_RULE_IDS.has(rule.id))
+  }
   return NARRATIVE_RULES.filter((rule) => rule.consumers.includes(role))
 }
 
@@ -388,6 +418,10 @@ function humanTextureGuidance(role: 'drafter' | 'reviewer' | 'outliner' | 'showr
     '- 没有生活摩擦：人物不需要找钥匙、算钱、等车、上厕所；场景只有功能，没有杂物。',
     '- 完美闭环：所有伏笔当章解释，所有情绪有原因，所有选择正确；没有遗憾、误会、无用细节。',
     '- 翻译腔/公文腔：“使得”“对于……来说”“进行了一个……的动作”“与此同时”“当……的时候”；主语完整、连接词齐全、从句套从句。',
+    '- 弱化副词泛滥：“微微/淡淡/缓缓/轻轻”每千字超过 3 次，动作被修饰词抹平。',
+    '- 短句默认化/电报体：通篇 3–8 字短句、每段一句，看似利落，实际把叙事切成提纲。',
+    '- 三连排比/递进堆叠：为了凑“完整”硬凑三项同构，信息没有增加。',
+    '- 假悬念/预告：“殊不知”“多年以后”“他不知道的是”“这将改变”……作者提前卖关子。',
     '- 每段都像结尾：每段都要金句、都要升华，读者喘不过气。',
     '- 信息均匀：每段信息量相同，没有详略，视线不偏。',
     '判断方法：遮住人名，问三句：这段只能发生在这本书、这个人、这个时刻吗？读者能不能从动作/物件自己得出结论？人物说话像不像他会说的话？',
@@ -412,6 +446,10 @@ function humanTextureGuidance(role: 'drafter' | 'reviewer' | 'outliner' | 'showr
     '- 允许不完美：误会可以暂时不解开，话可以没说完，选择可以有代价；但“不完美”不是错别字、病句、逻辑漏洞、断章或故意烂尾。',
     '- 情绪从行为漏出来：不写“他很难过”，写他把烟按灭在没吃完的饭里。',
     '- 比喻从人物经验里长出来：渔民不懂朝堂典故，赶车人不会把月亮比作“命运的凝视”。',
+    '- 短句是工具，不是默认：常态叙述用逗号承接 2–4 个动作或信息（逗号间约 8–12 字，整句约 20–30 字）；短句只留给发现、威胁、摊牌等重拍；不要通篇电报体，也不要一长一短机械交替。',
+    '- 先保事实，再谈人味：不得为了显得具体而凭空添加原文/章卡没有的道具、手续、动作、经历或数据；只能改写已有内容。',
+    '- 删除测试与三遍顺序：先看故事因果是否成立，再看场景用笔详略，最后才清表达层；对每个可疑句问“删掉它损失了伏笔/钩子/信息/人物/因果/声口/节奏中的哪一项”，有损失就保功能只修表达，没有损失才删。',
+    '- 风格声口优先：作者已有声口、风格包叙述声音与人物说话方式高于通用去 AI 规则；不要把不同题材都磨成同一种冷硬/简洁口吻。',
     '- 句子长短不齐：该短就短，该啰嗦就啰嗦；不是每句都精修。',
     '- 段落停在动作、物件、未答的话上，不要每段都总结升华。',
     '- 生活化不等于流水账：每场仍要有目标、阻力、变化；生活细节必须服务人物/情节/情绪，不能随机注水。',
@@ -433,8 +471,10 @@ function humanTextureGuidance(role: 'drafter' | 'reviewer' | 'outliner' | 'showr
     '- 对话里有没有人答非所问、停顿、改口、没说完？',
     '- 有没有一处情绪是读者自己推出来的，而不是作者说破的？',
     '- 有没有一个生活麻烦（钱、时间、身体、关系）在碍事？',
+    '- 短句是否只在关键重拍上？常态叙述有没有自然的逗号长句承接动作与信息？',
     '- 章末停在哪里？是动作/物件/未答的话，还是总结升华？',
     '- 如果删掉所有比喻和形容词，故事还成立吗？',
+    '- 这些具体细节是否来自现有设定与场景，而不是为了显得“像人”凭空塞进来的？',
   ]
 
   if (role === 'reviewer') {
@@ -448,10 +488,56 @@ function humanTextureGuidance(role: 'drafter' | 'reviewer' | 'outliner' | 'showr
       '- 区分“朴素”与“平淡”：朴素但有具体信息/人物，不扣；平淡是读完不知道发生了什么。',
       '- 区分“留白”与“含糊”：留白有可核对的动作/物件，含糊是作者也没想清楚。',
       '- 不要把“不完美”理解成错别字、病句、逻辑漏洞；人味是注意力的偏斜和生活的毛边，不是质量缺陷。',
+      '- 按三层顺序判断：先看故事因果，再看场景用笔详略，最后才看表达层；不要用“去 AI 味”掩盖剧情/连续性硬伤，也不要把表达层问题升级成 blocking。',
+      '- 短句是工具不是默认：只有能指出通篇碎片化/电报体，或三连排比、弱化副词、假悬念预告让读者出戏时，才结合引文扣 R-W-10/11 或写 N-37/N-38；单个短句、单个比喻、单个破折号不是证据。',
+      '- 不得建议添加原文没有的道具、经历、数据来“显得人味”；证据只能来自现有正文。',
       '- 不要为了显得严格而给每章都写 AI 味 issue；没有具体引文就判 aligned/通过。',
     ].join('\n')
   }
   return shared.join('\n')
+}
+
+/**
+ * 定点去 AI 味精修规程（humanizer 专用）。
+ *
+ * 只做表达层的 search/replace 最小编辑；把“先保事实 / 删除测试 / 三层顺序 /
+ * 风格声口优先 / 不编造新细节”写成硬约束，避免去味变成整章重写或换壳。
+ */
+function humanPolishGuidance(): string {
+  return [
+    '## 定点去 AI 味精修规程（preservation-first）',
+    '',
+    '### 1. 边界：只改表达层，保事实与声口',
+    '- 这是定向精修，不是重写：只输出逐字可定位的 search/replace 修改对；未涉及的段落必须逐字保留。',
+    '- 保留全部剧情事实：人物、关系、地点、物品归属、时间线、数字、角色知识边界、章卡节拍与章末钩子不得改变。',
+    '- 不得为了“更像人”编造原文没有的道具、账单、手续、动作、经历、数据、新台词或新事件；不能把概括改写成新的具体事实。',
+    '- 不得改动第一行章节标题；不得新增标题、Markdown、解释性前后缀或创作说明。',
+    '- 风格包与人物既定声口优先于通用“去 AI 味”：朴素/口语/方言/短句/留白/未说完的话如果是人物声口就保留；不要把不同书磨成同一种简洁腔。',
+    '',
+    '### 2. 三层顺序与删除测试',
+    '- 顺序：故事因果与连续性 → 场景详略与推进 → 词句表达。只处理能明确引用原句的表达层问题；发现因果硬伤不要借精修改剧情，留给 P4/P5。',
+    '- 删除测试：对每个候选句问：删掉它，伏笔、钩子、关键信息、人物性格、因果、视角或节奏是否会损失？',
+    '  - 四项都没有损失：才删空泛套话、重复解释、无功能比喻或总结句。',
+    '  - 至少有一项损失：保功能，只把表达改得更具体、自然或有毛边；不要为了“去味”删掉必要信息。',
+    '- 去味不是抽干：不要把所有段落改成短句/电报体；也不要为了保留细节硬加解释。',
+    '',
+    '### 3. 定点改法（按问题类型选最小修改）',
+    '- 翻译腔/公文腔：改成中文口语语序或动作顺序，删壳（使得/对于…来说/进行了一个…动作/与此同时）。',
+    '- 过度解释/总结：删“这意味着/换句话说/他终于明白/之所以…是因为/不是…而是”；把结论改成已有动作、物件、对话或身体反应，不新增事实。',
+    '- 空泛大词/套话/弱化副词：把“命运/时代/灵魂/心中涌起/缓缓/淡淡”等换成本句已有的具体人、物、时间、钱、身体动作；不能新增道具或经历。',
+    '- 上帝视角/假悬念：删“殊不知/多年以后/他不知道的是/预示着/命中注定”；只留角色此刻可知的信息。',
+    '- 三连排比/递进堆叠：保留信息最实的一项，其余合并或删；不要把三句换成另一组排比。',
+    '- 句法节奏/电报体：常态叙述可把相邻碎片动作合并成逗号承接的长句（逗号间约 8–12 字，整句约 20–30 字）；短句只留给发现、威胁、摊牌重拍；按风格包句法说明执行，不追求全章统一句长。',
+    '- 对话毛边：保留或改出停顿、改口、答非所问、没说完；只改已有对话的表达与断句，不发明新信息或新台词。',
+    '- 单句/单个比喻/一个破折号/方言不是证据；没有把握或功能成立的句子不要改。',
+    '',
+    '### 4. 输出纪律',
+    '- 最多 12 条修改；没有足够证据时允许输出 {"edits":[]}，禁止为凑数硬找问题。',
+    '- 每条 before 必须从当前正文逐字复制，包含足够上下文以全章唯一；不得用省略号、引号或转述代替原文。',
+    '- 每条 after 必须完整替换 before，并保持原意、事实、标点风格与段落结构；不能只改同义词换壳。',
+    '- 每条只解决一个问题，category 使用契约枚举，reason 用中文说清“问题在哪类表达、读者感受、为何这样改”。',
+    '- 修改之间不得重叠；不要修改标题行。',
+  ].join('\n')
 }
 
 function reasoningDiscipline(role: PromptRole): string {
@@ -464,6 +550,8 @@ function reasoningDiscipline(role: PromptRole): string {
   const roleLine: Record<PromptRole, string> = {
     drafter:
       '动笔前只确定：视角、场景顺序、5 个节拍落点与章末钩子；其余边写边定。内部推理控制在约 800 字以内；单场景足够时不要为凑转场硬切场景。',
+    humanizer:
+      '先读正文与体检块，只挑 1–8 处最有证据的 AI 味表达；每条候选做删除测试并在心里确认 before 全章唯一，然后立即输出 JSON；不要逐句重写，不为凑数硬找问题。内部推理控制在约 400 字以内。',
     reviewer:
       '每个候选问题只核对一次：有无逐字引文、是否违反明确规则。没有引文就放弃；评分按 15 维快速判定，不做全文逐句润色。风格结论先看整体定性，再看指标；指标只提示可能的问题，不作为偏离证据。内部推理控制在约 500 字以内。',
     continuity:
@@ -556,6 +644,28 @@ export function systemPromptFor(
         '- 叙述层不要用“不是……而是……”“他明白/他知道/这意味着”替读者解释；让动作、物件和对话自己说话。',
         '- 补字数或扩写时，优先补具体动作、对话、感官与生活细节；不得用排比、比喻、总结句、空泛抒情灌水。',
         '- 修订模式下输出修订后的完整正文，不要只输出补丁；必须逐条解决用户消息中的 issues。',
+      ].join('\n')
+    case 'humanizer':
+      return [
+        common,
+        '',
+        '## 风格包基线（声口与句法优先于通用去 AI 规则）',
+        style,
+        '- 风格包定性说明与人物既定声口高于通用“简洁/口语”偏好；不得把不同题材磨成同一种口吻。',
+        '- 参考指标只作辅助，不得为凑指标增删原文事实或改动剧情。',
+        '',
+        humanTextureGuidance('drafter'),
+        '',
+        humanPolishGuidance(),
+        '',
+        '## 输出契约',
+        '只输出 JSON，不要 Markdown 代码围栏，不要解释：',
+        '{"edits":[{"category":"ai-cliche","before":"正文中逐字出现且唯一的原文","after":"改写后的文本","reason":"问题在哪类表达、读者感受、为何这样改"}]}',
+        '- edits 最多 12 条；没有足够证据时输出 {"edits":[]}。',
+        '- before 必须与当前正文逐字一致且全章唯一，不能只给关键词或带省略号的片段；不得修改第一行标题。',
+        '- category 只能是 translationese / ai-cliche / abstract / summary / contrast / weak-modifier / omniscient / parallel / telegraph / dialogue / rhythm / other。',
+        '- after 必须保留原句全部事实、人物、地点、物品、时间、数字与视角边界，不得凭空添加新道具、经历、数据、新台词或新事件。',
+        '- 未涉及的段落逐字保留；修改之间不得重叠；每条只解决一个问题。',
       ].join('\n')
     case 'reviewer':
       return [
@@ -706,6 +816,8 @@ function roleTitle(role: PromptRole, mode?: ArchivistMode): string {
       return '世界观约束整理员'
     case 'drafter':
       return '执笔'
+    case 'humanizer':
+      return '人味编辑'
     case 'reviewer':
       return '评审官'
     case 'continuity':
@@ -727,6 +839,8 @@ function roleObjective(role: PromptRole, mode?: ArchivistMode): string {
       return '负责本章的世界切片，把蓝图与账本转成正文可直接遵守的硬约束。'
     case 'drafter':
       return '负责把本章章卡写成可归档正文，并对前文、账本与规则保持连续。'
+    case 'humanizer':
+      return '负责对正文做最小、逐字可定位的去 AI 味精修，只改表达层，不改剧情事实与章节钩子。'
     case 'reviewer':
       return '负责本章的 15 维评分、问题清单与 3 段阅读证明。'
     case 'continuity':
@@ -811,6 +925,7 @@ export function contextBlocksFor(
   const isReviewer = role === 'reviewer'
   const isContinuity = role === 'continuity'
   const isDrafter = role === 'drafter'
+  const isHumanizer = role === 'humanizer'
   const isArchivist = role === 'archivist'
   const mode = options.archivistMode
 
@@ -834,7 +949,7 @@ export function contextBlocksFor(
       content: jsonBlock('blueprint', 'blueprint', input.blueprint),
     })
   }
-  if (input.blueprint && (isDrafter || isReviewer || isContinuity || isArchivist)) {
+  if (input.blueprint && (isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist)) {
     add({
       id: 'blueprint_cast',
       kind: 'blueprint',
@@ -893,7 +1008,7 @@ export function contextBlocksFor(
 
   if (
     input.worldPlan &&
-    (isDrafter || isReviewer || isContinuity || isArchivist || role === 'worldsmith')
+    (isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist || role === 'worldsmith')
   ) {
     add({
       id: 'world_plan',
@@ -907,7 +1022,7 @@ export function contextBlocksFor(
 
   if (
     input.plan &&
-    (isDrafter || isReviewer || isContinuity || role === 'outliner' || isArchivist)
+    (isDrafter || isHumanizer || isReviewer || isContinuity || role === 'outliner' || isArchivist)
   ) {
     add({
       id: 'chapter_plan',
@@ -930,7 +1045,8 @@ export function contextBlocksFor(
           id: `summary_ch${padded(item.chapterNo)}`,
           kind: 'prev_summary',
           priority: 10 + index,
-          required: isPrevious && (isDrafter || isReviewer || isContinuity || isArchivist),
+          required:
+            isPrevious && (isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist),
           source: `summary/ch${padded(item.chapterNo)}.card.yaml`,
           // 紧凑 JSON 不丢字段；缩进空白在 1M 上下文里也是真实输入成本。
           content: JSON.stringify(item.summary),
@@ -972,7 +1088,7 @@ export function contextBlocksFor(
     })
   }
 
-  if (input.previous && (isDrafter || isReviewer || isContinuity)) {
+  if (input.previous && (isDrafter || isHumanizer || isReviewer || isContinuity)) {
     add({
       id: `previous_text_ch${padded(input.previous.chapterNo)}`,
       kind: 'prev_text',
@@ -996,6 +1112,7 @@ export function contextBlocksFor(
   if (
     input.ledger &&
     (isDrafter ||
+      isHumanizer ||
       isReviewer ||
       isContinuity ||
       isArchivist ||
@@ -1006,7 +1123,7 @@ export function contextBlocksFor(
       id: 'ledger',
       kind: 'ledger',
       priority: 32,
-      required: isDrafter || isReviewer || isContinuity || isArchivist,
+      required: isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist,
       source: 'inkcube.db#ledger_*',
       content: jsonBlock('ledger', 'ledger', input.ledger),
     })
@@ -1038,7 +1155,7 @@ export function contextBlocksFor(
   }
 
   const isRevision = options.revise === true || (options.attempt ?? 1) > 1
-  if (input.currentText?.trim() && (isReviewer || (isDrafter && isRevision))) {
+  if (input.currentText?.trim() && (isReviewer || isHumanizer || (isDrafter && isRevision))) {
     add({
       id: 'human_texture_audit',
       kind: 'extra',
@@ -1049,13 +1166,13 @@ export function contextBlocksFor(
   }
   if (
     input.currentText &&
-    (isReviewer || isContinuity || isArchivist || (isDrafter && isRevision))
+    (isReviewer || isHumanizer || isContinuity || isArchivist || (isDrafter && isRevision))
   ) {
     add({
       id: 'current_text',
       kind: 'chapter_text',
       priority: 50,
-      required: isReviewer || isContinuity || isArchivist || isRevision,
+      required: isReviewer || isHumanizer || isContinuity || isArchivist || isRevision,
       source: `chapters/chapter-${padded(input.chapterNo)}.md`,
       content: input.currentText.trim(),
     })
@@ -1106,6 +1223,8 @@ function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMo
       return title
         ? `写${book}${chapter}初稿；${targetLine}。第一行标题必须是「# 第${input.chapterNo}章 ${title}」。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
         : `写${book}${chapter}初稿；${targetLine}。第一行标题必须是「# 第${input.chapterNo}章 标题」，标题使用章卡 title。前文正文、近章摘要、账本、世界规则和章卡都在下面；先对账再落笔。`
+    case 'humanizer':
+      return `对${book}${chapter}正文做定点去 AI 味精修；不改剧情事实，只输出逐字可定位的 search/replace 修改对，最多 12 条。先读人味体检与正文，按删除测试筛选；没有证据可输出空数组。`
     case 'reviewer':
       return `评审${book}${chapter}正文；${targetLine}。必须对照章卡、前两章正文、近章摘要、账本、世界规则与机检结果。`
     case 'continuity':
@@ -1220,6 +1339,10 @@ function revisionInstructions(input: RoleContextInput): string {
         '- 对话允许停顿、改口、答非所问、没说完；不要把每句都修得完整、礼貌、有道理。',
         '- 允许人物失败、话没说完、误会暂时不解开；但不得新增错别字、病句、逻辑漏洞或随机注水。',
         '- 不要为了“去 AI 味”把正常比喻、短句、口语、方言一并删掉；先看问题段落的功能，再决定删改。',
+        '- 先保事实再谈人味：不得为了显得具体而凭空添加原文没有的道具、手续、动作、经历或数据。',
+        '- 对每个可疑句做删除测试：删掉它损失了伏笔/钩子/信息/人物/因果/声口/节奏中的哪一项？有损失就保功能只修表达。',
+        '- 短句是工具不是默认：不要把整章改成电报体；常态叙述用逗号长句承接动作与信息，短句留给关键重拍。',
+        '- 风格包与人物既定声口优先于通用去 AI 偏好，不要把不同书磨成同一种简洁腔。',
         '- 未涉及段落尽量逐字保留；不得借人味修订改动主线结果、人物关系、地点、物品归属与章末钩子。',
       ].join('\n'),
     )

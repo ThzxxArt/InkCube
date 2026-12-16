@@ -19,6 +19,7 @@ describe('提示词前缀缓存', () => {
     expect(cacheRoleForPurpose('plans')).toBe('outliner')
     expect(cacheRoleForPurpose('world')).toBe('worldsmith')
     expect(cacheRoleForPurpose('draft')).toBe('drafter')
+    expect(cacheRoleForPurpose('polish')).toBe('humanizer')
     expect(cacheRoleForPurpose('review')).toBe('reviewer')
     expect(cacheRoleForPurpose('semantic')).toBe('continuity')
     expect(cacheRoleForPurpose('ledger')).toBe('archivist')
@@ -35,6 +36,7 @@ describe('提示词前缀缓存', () => {
       'semantic',
       'ledger',
       'summary',
+      'polish',
     ]) {
       expect(purposeUsesJson(purpose), purpose).toBe(true)
     }

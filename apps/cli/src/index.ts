@@ -20,7 +20,7 @@ import { splitManuscript, WorkspaceService } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
-import { defaultPrice, generateHeadless, initHeadlessProject } from './headless.js'
+import { defaultPrice, generateHeadless, initHeadlessProject, polishHeadless } from './headless.js'
 import type { HeadlessAuth, HeadlessProviderId } from './headless.js'
 
 function appVersion(): string {
@@ -42,6 +42,7 @@ const HELP = `InkCube CLI (headless)
   inkcube count <file>           按规则书 §11.1 统计字数
   inkcube init <dir>             初始化一个可写项目（G-A 风格确认）
   inkcube generate <dir>         Headless 生成 P0–P9（支持单章/多章、流式/非流式、思考与 effort）
+  inkcube polish <projectRoot>   定点去 AI 味精修（逐字 search/replace 修改对；--apply 落盘）
   inkcube export <projectRoot>   导出整本书（md / txt / docx / epub）
   inkcube import <file>          预览既有稿切分（--commit 落盘）
   inkcube submission <root>      生成平台投稿包（13 项自查）
@@ -90,6 +91,12 @@ generate 选项:
   --max-retries <n>              瞬时错误重试次数（默认 ${DEFAULT_LLM_MAX_RETRIES}）
   --timeout <ms>                 单次请求响应头超时（默认 ${DEFAULT_LLM_REQUEST_TIMEOUT_MS}）
   --shelf <path>                 书架索引路径（默认 ~/.inkcube/cli-shelf.json 或 INKCUBE_CLI_SHELF）
+
+polish 选项:
+  --chapter <n>                  目标章号（默认下一个未完成章）
+  --apply                        应用修改对到草稿（写 revision 并推进 P5）
+  模型选项与 generate 相同（--provider / --base-url / --model / --stream /
+  --thinking / --effort / --context / --max-output / --api-key-env 等）
 
 export 选项:
   -o, --out <file>               输出文件；目录则按书名生成
@@ -333,6 +340,7 @@ async function main(): Promise<number> {
       'max-retries': { type: 'string' },
       timeout: { type: 'string' },
       shelf: { type: 'string' },
+      apply: { type: 'boolean', default: false },
     },
     allowPositionals: true,
   })
@@ -488,6 +496,115 @@ async function main(): Promise<number> {
         if (result.error) process.stderr.write(`${result.error}\n`)
       }
       return result.completed === result.chaptersRequested && !result.paused ? 0 : 1
+    }
+    case 'polish': {
+      const root = args[0]
+      if (!root) throw new Error('缺少项目目录')
+      const provider = oneOf(values.provider, PROVIDERS, 'deepseek', 'Provider')
+      const auth = oneOf(values.auth, AUTH_SCHEMES, defaultAuth(provider), '认证方式')
+      const opencodeFamily = oneOf(
+        values['opencode-family'],
+        ['openai', 'openai-responses', 'anthropic'] as const,
+        'openai',
+        'OpenCode 接口族',
+      )
+      const model = values.model?.trim() || 'deepseek-flash'
+      const thinkingMode = oneOf(values.thinking, THINKING_MODES, 'auto', '思考模式')
+      const effort = oneOf(values.effort, REASONING_EFFORTS, 'default', '推理强度')
+      const apiKey = auth === 'none' ? '' : apiKeyFromEnv(values['api-key-env'], provider)
+      if (auth !== 'none' && !apiKey) {
+        throw new Error(
+          `未找到 API Key：请设置 ${
+            values['api-key-env']?.trim() ||
+            (provider === 'deepseek'
+              ? 'INKCUBE_LLM_API_KEY 或 DEEPSEEK_API_KEY'
+              : provider === 'opencode'
+                ? 'INKCUBE_LLM_API_KEY 或 OPENCODE_API_KEY'
+                : 'INKCUBE_LLM_API_KEY')
+          } 环境变量`,
+        )
+      }
+      const price = defaultPrice(model)
+      const result = await polishHeadless(root, {
+        provider,
+        baseUrl:
+          values['base-url']?.trim() ||
+          (provider === 'opencode' ? openCodeBaseUrl(opencodeFamily) : defaultBaseUrl(provider)),
+        ...(values['models-url']?.trim() ? { modelsUrl: values['models-url'].trim() } : {}),
+        apiKey,
+        apiMode:
+          provider === 'opencode'
+            ? opencodeFamily === 'openai-responses'
+              ? 'responses'
+              : 'chat'
+            : oneOf(values['api-mode'], ['chat', 'responses'] as const, 'chat', '接口族'),
+        ...(provider === 'opencode' ? { opencodeFamily } : {}),
+        apiVersion: values['api-version']?.trim() || '2026-10-21',
+        auth,
+        model,
+        reviewerModel: model,
+        stream: values.stream === true,
+        ...(values.shelf?.trim() ? { shelfPath: values.shelf.trim() } : {}),
+        thinking: {
+          mode: thinkingMode,
+          effort,
+          budgetTokens:
+            values['budget-tokens'] !== undefined
+              ? intOption(values['budget-tokens'], '思考预算', 0, 1024, 1_000_000)
+              : null,
+          display: 'summarized',
+        },
+        context: intOption(values.context, '上下文', 1_048_576, 1, 10_000_000),
+        maxOutput: intOption(values['max-output'], '最大输出', 393_216, 1, 10_000_000),
+        price: {
+          inputPerMTok: numberOption(values['price-in'], '输入价格', price.inputPerMTok, 0, 1e6),
+          outputPerMTok: numberOption(values['price-out'], '输出价格', price.outputPerMTok, 0, 1e6),
+          cacheHitPerMTok: numberOption(
+            values['price-cache'],
+            '缓存价格',
+            price.cacheHitPerMTok,
+            0,
+            1e6,
+          ),
+        },
+        maxRetries: intOption(values['max-retries'], '重试次数', DEFAULT_LLM_MAX_RETRIES, 0, 5),
+        timeoutMs: intOption(
+          values.timeout,
+          '请求超时',
+          DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+          5000,
+          3_600_000,
+        ),
+        ...(values.chapter !== undefined
+          ? { chapter: intOption(values.chapter, '章号', 1, 1, 100_000) }
+          : {}),
+        apply: values.apply === true,
+        onProgress: (message) => {
+          if (!values.json) process.stderr.write(`${message}\n`)
+        },
+      })
+      if (values.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      } else {
+        for (const edit of result.edits) {
+          process.stdout.write(
+            `[${edit.category}] ${edit.reason}\n  - ${edit.before}\n  + ${edit.after}\n`,
+          )
+        }
+        for (const rejected of result.rejected) {
+          process.stdout.write(`[忽略] ${rejected.reason}：${rejected.before}\n`)
+        }
+        process.stdout.write(
+          `第 ${result.chapterNo} 章：${result.edits.length} 处修改 · 套话 ${result.before.aiCliche}→${result.after.aiCliche} · 翻译腔 ${result.before.translationese}→${result.after.translationese} · 空泛大词 ${result.before.abstractDensity}→${result.after.abstractDensity}/千字 · ${
+            result.applied
+              ? '已应用'
+              : result.edits.length > 0
+                ? '未落盘（加 --apply 应用）'
+                : '正文未改动'
+          }\n`,
+        )
+      }
+      return 0
     }
     case 'rules': {
       assertRulepackIntegrity()

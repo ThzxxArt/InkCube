@@ -31,6 +31,8 @@ export function cacheRoleForPurpose(purpose: string): string {
     case 'draft':
     case 'revise':
       return 'drafter'
+    case 'polish':
+      return 'humanizer'
     case 'review':
       return 'reviewer'
     case 'semantic':
@@ -52,6 +54,7 @@ const JSON_PURPOSES = new Set([
   'semantic',
   'ledger',
   'summary',
+  'polish',
 ])
 
 /** 结构化阶段启用 JSON 输出约束；正文生成与修订保持 Markdown。 */

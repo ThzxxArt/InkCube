@@ -1,0 +1,232 @@
+import {
+  HUMAN_POLISH_CATEGORIES,
+  InkError,
+  type HumanPolishAuditSummary,
+  type HumanPolishCategory,
+  type HumanPolishEdit,
+  type HumanPolishRejected,
+} from '@inkcube/contract'
+import type { HumanTextureAudit } from '@inkcube/rules'
+import { parseModelJson } from './model-json.js'
+
+/** 单次定点精修最多接受的逐字修改对；避免模型把整章拆成几十处微改。 */
+export const MAX_HUMAN_POLISH_EDITS = 12
+const MAX_EDIT_CHARS = 4000
+const MAX_PAYLOAD_EDITS = 50
+
+export interface RawHumanPolishEdit {
+  before?: unknown
+  after?: unknown
+  category?: unknown
+  reason?: unknown
+}
+
+export interface ValidatedHumanPolishResult {
+  edits: HumanPolishEdit[]
+  rejected: HumanPolishRejected[]
+}
+
+interface ResolvedEdit {
+  edit: HumanPolishEdit
+  start: number
+  end: number
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function categoryOf(value: unknown): HumanPolishCategory {
+  return typeof value === 'string' && (HUMAN_POLISH_CATEGORIES as readonly string[]).includes(value)
+    ? (value as HumanPolishCategory)
+    : 'other'
+}
+
+function clipReason(value: string, max = 80): string {
+  const compact = value.replace(/\s+/gu, ' ').trim()
+  return compact.length <= max ? compact : `${compact.slice(0, max)}…`
+}
+
+/**
+ * 解析模型返回的定点精修 JSON。只做结构校验；逐字定位、唯一性与重叠
+ * 校验由 validateHumanPolishEdits 完成，结构损坏时交给上层 JSON 修复。
+ */
+export function parseHumanPolishPayload(raw: string): RawHumanPolishEdit[] {
+  const parsed = parseModelJson(raw, '去 AI 味精修')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '去 AI 味精修输出必须是对象')
+  }
+  const edits = (parsed as { edits?: unknown }).edits
+  if (!Array.isArray(edits)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '去 AI 味精修输出缺 edits 数组')
+  }
+  if (edits.length > MAX_PAYLOAD_EDITS) {
+    throw new InkError(
+      'INK_SCHEMA_FIELD_MISSING',
+      `去 AI 味精修 edits 超过 ${MAX_PAYLOAD_EDITS} 条上限`,
+    )
+  }
+  return edits.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `edits[${index}] 必须是对象`)
+    }
+    const record = item as Record<string, unknown>
+    if (typeof record.before !== 'string' || typeof record.after !== 'string') {
+      throw new InkError('INK_SCHEMA_FIELD_MISSING', `edits[${index}] 必须包含 before/after 字符串`)
+    }
+    return {
+      before: record.before,
+      after: record.after,
+      category: record.category,
+      reason: record.reason,
+    }
+  })
+}
+
+function headingEndOf(body: string): number {
+  if (!body.startsWith('# ')) return 0
+  const newline = body.indexOf('\n')
+  return newline < 0 ? body.length : newline
+}
+
+function hasHeadingInjection(after: string): boolean {
+  return /(?:^|\n)#{1,6}\s/u.test(after)
+}
+
+function resolveHumanPolishEdits(
+  body: string,
+  rawEdits: ReadonlyArray<RawHumanPolishEdit>,
+  maxEdits: number,
+): { resolved: ResolvedEdit[]; rejected: HumanPolishRejected[] } {
+  const headingEnd = headingEndOf(body)
+  const rejected: HumanPolishRejected[] = []
+  const accepted: Array<{
+    raw: RawHumanPolishEdit
+    before: string
+    after: string
+    start: number
+    end: number
+  }> = []
+  const reject = (before: string, reason: string): void => {
+    rejected.push({ before: clipReason(before), reason })
+  }
+
+  for (const raw of rawEdits) {
+    const before = text(raw.before)
+    const after = text(raw.after)
+    if (!before || !after) {
+      reject(before || '(空)', '修改前/后文本不能为空')
+      continue
+    }
+    if (before === after) {
+      reject(before, '修改前后相同，未产生变化')
+      continue
+    }
+    if (before.length < 2) {
+      reject(before, '定位文本过短，无法安全定位')
+      continue
+    }
+    if (before.length > MAX_EDIT_CHARS || after.length > MAX_EDIT_CHARS) {
+      reject(before, `单条修改超过 ${MAX_EDIT_CHARS} 字上限`)
+      continue
+    }
+    if (hasHeadingInjection(after)) {
+      reject(before, '定点修改不得新增或改写章节标题')
+      continue
+    }
+    const start = body.indexOf(before)
+    if (start < 0) {
+      reject(before, '原文未在正文中逐字出现')
+      continue
+    }
+    if (body.indexOf(before, start + before.length) >= 0) {
+      reject(before, '原文出现多次，需要包含更长上下文才能唯一定位')
+      continue
+    }
+    const end = start + before.length
+    if (headingEnd > 0 && start < headingEnd) {
+      reject(before, '定点修改不得改动章节标题')
+      continue
+    }
+    if (accepted.some((item) => start < item.end && end > item.start)) {
+      reject(before, '与前面的修改范围重叠')
+      continue
+    }
+    if (accepted.length >= maxEdits) {
+      reject(before, `超过单次最多 ${maxEdits} 处修改上限`)
+      continue
+    }
+    accepted.push({ raw, before, after, start, end })
+  }
+
+  accepted.sort((left, right) => left.start - right.start)
+  const resolved = accepted.map((item, index) => ({
+    start: item.start,
+    end: item.end,
+    edit: {
+      id: `edit-${index + 1}`,
+      category: categoryOf(item.raw.category),
+      before: item.before,
+      after: item.after,
+      reason: text(item.raw.reason) || '调整表达，使语义更具体自然。',
+    },
+  }))
+  return { resolved, rejected }
+}
+
+export function validateHumanPolishEdits(
+  body: string,
+  rawEdits: ReadonlyArray<RawHumanPolishEdit>,
+  options: { maxEdits?: number } = {},
+): ValidatedHumanPolishResult {
+  const { resolved, rejected } = resolveHumanPolishEdits(
+    body,
+    rawEdits,
+    options.maxEdits ?? MAX_HUMAN_POLISH_EDITS,
+  )
+  return { edits: resolved.map((item) => item.edit), rejected }
+}
+
+export function applyHumanPolishEdits(
+  body: string,
+  edits: ReadonlyArray<RawHumanPolishEdit>,
+  options: { maxEdits?: number } = {},
+): { text: string; applied: number; rejected: HumanPolishRejected[]; edits: HumanPolishEdit[] } {
+  const { resolved, rejected } = resolveHumanPolishEdits(
+    body,
+    edits,
+    options.maxEdits ?? MAX_PAYLOAD_EDITS,
+  )
+  if (resolved.length === 0) return { text: body, applied: 0, rejected, edits: [] }
+  const chunks: string[] = []
+  let cursor = 0
+  for (const item of resolved) {
+    chunks.push(body.slice(cursor, item.start), item.edit.after)
+    cursor = item.end
+  }
+  chunks.push(body.slice(cursor))
+  return {
+    text: chunks.join(''),
+    applied: resolved.length,
+    rejected,
+    edits: resolved.map((item) => item.edit),
+  }
+}
+
+export function summarizeHumanTextureAudit(audit: HumanTextureAudit): HumanPolishAuditSummary {
+  return {
+    chars: audit.chars,
+    sentenceCount: audit.sentenceCount,
+    paragraphCount: audit.paragraphCount,
+    translationese: audit.counts.translationese,
+    aiCliche: audit.counts.aiCliche,
+    abstractDensity: Math.round(audit.abstractDensity * 10) / 10,
+    weakModifierDensity: Math.round(audit.weakModifierDensity * 10) / 10,
+    metaphorDensity: Math.round(audit.metaphorDensity * 10) / 10,
+    sentenceLengthCv: Math.round(audit.sentenceLengthCv * 100) / 100,
+    shortSentenceRatio: Math.round(audit.shortSentenceRatio * 1000) / 1000,
+    dialogueRatio: Math.round(audit.dialogueRatio * 1000) / 1000,
+    shortDialogueRatio: Math.round(audit.shortDialogueRatio * 1000) / 1000,
+    signals: audit.signals,
+  }
+}

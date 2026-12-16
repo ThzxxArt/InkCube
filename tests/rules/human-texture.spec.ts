@@ -115,6 +115,53 @@ describe('人味体检', () => {
     expect(text).toContain('空泛大词')
   })
 
+  it('识别弱化副词、上帝视角预告与三连排比，并在体检文本中分组展示', () => {
+    const audit = auditHumanTexture(
+      '她缓缓抬头，淡淡看了一眼账本。他微微一笑，轻轻合上门。多年以后，沈砚才明白这一天。殊不知，账本早已被人换过。他不知道的是，门外还有人。她是船工，是账房，更是守夜人。',
+    )
+    expect(audit.counts.weakModifier).toBe(4)
+    expect(audit.weakModifierDensity).toBeGreaterThan(3)
+    expect(audit.counts.omniscient).toBeGreaterThanOrEqual(3)
+    expect(audit.counts.parallel).toBeGreaterThanOrEqual(1)
+    expect(audit.signals.some((signal) => signal.includes('弱化副词'))).toBe(true)
+    expect(audit.signals.some((signal) => signal.includes('上帝视角'))).toBe(true)
+    expect(audit.signals.some((signal) => signal.includes('三连排比'))).toBe(true)
+    const formatted = formatHumanTextureAudit(audit)
+    expect(formatted).toContain('弱化副词：')
+    expect(formatted).toContain('上帝视角/预告：')
+    expect(formatted).toContain('三连排比/递进堆叠：')
+  })
+
+  it('对话内的弱化副词不计入叙述层体检', () => {
+    const audit = auditHumanTexture('“我淡淡说了一句。”他说。\n\n“你缓缓走吧。”她答。')
+    expect(audit.counts.weakModifier).toBe(0)
+    expect(audit.signals.some((signal) => signal.includes('弱化副词'))).toBe(false)
+  })
+
+  it('短句默认化与单句成段过于整齐时提示电报体/段落均匀，但不作为门控分数', () => {
+    const telegraph = auditHumanTexture(
+      '他进门。他坐下。他喝水。他起身。他出门。他点烟。他回头。他皱眉。他叹气。他走开。',
+    )
+    expect(telegraph.narrationSentenceCount).toBe(10)
+    expect(telegraph.shortSentenceRatio).toBe(1)
+    expect(telegraph.shortSentenceRun).toBe(10)
+    expect(telegraph.signals.some((signal) => signal.includes('电报体'))).toBe(true)
+    const uniform = auditHumanTexture(
+      Array.from(
+        { length: 8 },
+        (_, index) => `沈砚沿着潮湿的石阶慢慢走向第七码头，数到第${index + 1}盏灯时停下。`,
+      ).join('\n\n'),
+    )
+    expect(uniform.paragraphLengthCv).toBeLessThan(0.25)
+    expect(uniform.singleSentenceParagraphRatio).toBe(1)
+    expect(uniform.signals.some((signal) => signal.includes('段落过于均匀'))).toBe(true)
+    expect(uniform.signals.some((signal) => signal.includes('单句成段'))).toBe(true)
+    const formatted = formatHumanTextureAudit(telegraph)
+    expect(formatted).toContain('句法节奏：叙述层短句')
+    expect(formatted).toContain('短句默认化的电报体')
+    expect(formatted).toContain('不得为了显得像人而添加原文没有的道具')
+  })
+
   it('机检 R-L-13 使用结构模式，正常短句不命中', () => {
     const bad = new Set(
       detectAll(`${title}对于他来说，这个决定使得他进行了一个多余的动作。`).map(

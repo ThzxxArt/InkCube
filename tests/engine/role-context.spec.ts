@@ -227,6 +227,42 @@ describe('角色上下文装配', () => {
     expect(revision.prompt).toContain('这是修订模式')
   })
 
+  it('humanizer：定点精修的独立 system 与上下文（体检/正文/章卡/账本）', () => {
+    const request = buildRoleRequest('humanizer', roleInput(), { reservedOut: 12_000 })
+    expect(request.role).toBe('humanizer')
+    expect(request.system).toContain('人味编辑')
+    expect(request.system).toContain('定点去 AI 味精修规程（preservation-first）')
+    expect(request.system).toContain('不得为了“更像人”编造原文没有的道具')
+    expect(request.system).toContain('删除测试')
+    expect(request.system).toContain('三层顺序')
+    expect(request.system).toContain('短句是工具，不是默认')
+    expect(request.system).toContain('风格包与人物既定声口优先')
+    expect(request.system).toContain('N-37')
+    expect(request.system).toContain('N-25')
+    expect(request.system).not.toContain('N-01')
+    expect(request.system).toContain('"edits"')
+    expect(request.prompt).toContain('### human_texture_audit')
+    expect(request.prompt).toContain('### current_text')
+    expect(request.prompt).toContain('### chapter_plan')
+    expect(request.prompt).toContain('### ledger')
+    expect(request.prompt).toContain('沈砚翻开账本')
+    expect(request.prompt).not.toContain('### revision_instructions')
+    const blocks = request.contextMeta.included.map((item) => item.block)
+    expect(blocks).toContain('human_texture_audit')
+    expect(blocks).toContain('current_text')
+
+    const second = buildRoleRequest(
+      'humanizer',
+      roleInput({
+        chapterNo: 9,
+        plan: { ...plan, title: '另一章标题' },
+        currentText: '# 第9章 标题\n\n另一段正文。',
+      }),
+      { reservedOut: 12_000 },
+    )
+    expect(second.system).toBe(request.system)
+  })
+
   it('system 前缀与章节解耦：同一本书跨章逐字一致，缓存才能真正命中', () => {
     const first = buildRoleRequest('drafter', roleInput(), { reservedOut: 4000 })
     const second = buildRoleRequest(

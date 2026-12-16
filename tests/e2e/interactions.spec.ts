@@ -1514,6 +1514,34 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await expect(page.locator('.stage-toolbar')).toContainText('P8 定稿完成')
 })
 
+test('稿件台去 AI 味精修：逐条勾选并应用，只改所选条目', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/4')
+  await page.waitForSelector('.ink-editor-content')
+  await page.getByRole('button', { name: '去 AI 味' }).click()
+  const modal = page.locator('.polish-modal')
+  await expect(modal).toBeVisible()
+  await expect(modal).toContainText('逐条确认')
+  await expect(modal).toContainText('修改前：套话 2')
+  await expect(modal).toContainText('修改后：套话 0')
+  await expect(modal.locator('.suggestion-hunk')).toHaveCount(2)
+  await expect(modal).toContainText('把泛化套话换成本场可见的具体画面')
+  // 取消第二处修改，只应用第一处，确保不是整章重写。
+  await modal.getByRole('checkbox').nth(1).uncheck()
+  await modal.getByRole('button', { name: /应用所选（1 处）/ }).click()
+  await expect(modal).toBeHidden()
+  await expect(page.locator('.stage-toolbar')).toContainText('去 AI 味精修已应用 1 处修改')
+  await expect(page.locator('.ink-editor-content')).toContainText('雾把整座码头吞掉了')
+  await expect(page.locator('.ink-editor-content')).toContainText(
+    '沈砚想要找到账本，却听见身后有人喊他。',
+  )
+  const calls = await page.evaluate(
+    () => (window as unknown as { __calls?: Array<{ method: string; args: unknown[] }> }).__calls,
+  )
+  const applied = calls?.filter((call) => call.method === 'chapter.applyHumanPolish') ?? []
+  expect(applied).toHaveLength(1)
+  expect((applied[0]?.args?.[2] as unknown[] | undefined)?.length).toBe(1)
+})
+
 test('质量台下载 Markdown 审稿报告', async ({ page }) => {
   await page.goto('/#/p/demo-wugang/quality')
   await page.waitForSelector('.data-table')

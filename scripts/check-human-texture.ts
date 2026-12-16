@@ -72,6 +72,16 @@ const scenarios: HumanScenario[] = [
     thinking: 'on',
     effort: 'max',
   },
+  {
+    id: 'cold-suspense-900-off-nonstream',
+    genre: '悬疑',
+    stylePack: 'cold-suspense',
+    wordsMin: 900,
+    wordsMax: 1200,
+    stream: false,
+    thinking: 'off',
+    effort: 'none',
+  },
 ]
 
 interface HumanResult {
@@ -86,8 +96,15 @@ interface HumanResult {
     translationese: number
     aiCliche: number
     abstractDensity: number
+    weakModifierDensity: number
     metaphorDensity: number
     sentenceLengthCv: number
+    shortSentenceRatio: number
+    shortSentenceRun: number
+    paragraphLengthCv: number
+    singleSentenceParagraphRatio: number
+    omniscient: number
+    parallel: number
     dialogueRatio: number
     shortDialogueRatio: number
     signals: string[]
@@ -160,8 +177,15 @@ for (const scenario of scenarios) {
           translationese: 0,
           aiCliche: 0,
           abstractDensity: 0,
+          weakModifierDensity: 0,
           metaphorDensity: 0,
           sentenceLengthCv: 0,
+          shortSentenceRatio: 0,
+          shortSentenceRun: 0,
+          paragraphLengthCv: 0,
+          singleSentenceParagraphRatio: 0,
+          omniscient: 0,
+          parallel: 0,
           dialogueRatio: 0,
           shortDialogueRatio: 0,
           signals: [],
@@ -208,8 +232,15 @@ for (const scenario of scenarios) {
         translationese: audit.counts.translationese,
         aiCliche: audit.counts.aiCliche,
         abstractDensity: Math.round(audit.abstractDensity * 10) / 10,
+        weakModifierDensity: Math.round(audit.weakModifierDensity * 10) / 10,
         metaphorDensity: Math.round(audit.metaphorDensity * 10) / 10,
         sentenceLengthCv: Math.round(audit.sentenceLengthCv * 100) / 100,
+        shortSentenceRatio: Math.round(audit.shortSentenceRatio * 1000) / 10,
+        shortSentenceRun: audit.shortSentenceRun,
+        paragraphLengthCv: Math.round(audit.paragraphLengthCv * 100) / 100,
+        singleSentenceParagraphRatio: Math.round(audit.singleSentenceParagraphRatio * 1000) / 10,
+        omniscient: audit.counts.omniscient,
+        parallel: audit.counts.parallel,
         dialogueRatio: Math.round(audit.dialogueRatio * 1000) / 10,
         shortDialogueRatio: Math.round(audit.shortDialogueRatio * 1000) / 10,
         signals: audit.signals,
@@ -223,9 +254,13 @@ for (const scenario of scenarios) {
         record.score ?? '—'
       }分 · ${record.status} · 翻译腔 ${audit.counts.translationese} · 套话 ${
         audit.counts.aiCliche
-      } · 大词 ${audit.abstractDensity.toFixed(1)}/千字 · 句长CV ${audit.sentenceLengthCv.toFixed(
-        2,
-      )} · 对话 ${(audit.dialogueRatio * 100).toFixed(1)}%\n`,
+      } · 大词 ${audit.abstractDensity.toFixed(1)}/千字 · 弱化 ${audit.weakModifierDensity.toFixed(
+        1,
+      )}/千字 · 神视 ${audit.counts.omniscient} · 电报 ${(audit.shortSentenceRatio * 100).toFixed(
+        0,
+      )}% · 句长CV ${audit.sentenceLengthCv.toFixed(2)} · 对话 ${(
+        audit.dialogueRatio * 100
+      ).toFixed(1)}%\n`,
     )
     if (failures.length > 0) process.stdout.write(`       ${failures.join(' | ')}\n`)
   } catch (error) {
@@ -243,8 +278,15 @@ for (const scenario of scenarios) {
         translationese: 0,
         aiCliche: 0,
         abstractDensity: 0,
+        weakModifierDensity: 0,
         metaphorDensity: 0,
         sentenceLengthCv: 0,
+        shortSentenceRatio: 0,
+        shortSentenceRun: 0,
+        paragraphLengthCv: 0,
+        singleSentenceParagraphRatio: 0,
+        omniscient: 0,
+        parallel: 0,
         dialogueRatio: 0,
         shortDialogueRatio: 0,
         signals: [],

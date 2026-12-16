@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { WorkspaceService } from '@inkcube/engine'
 import { openDatabase } from '@inkcube/store'
 
 const repoRoot = process.cwd()
@@ -98,6 +99,18 @@ const SUMMARY = {
 }
 
 function replyFor(system: string): string {
+  if (system.includes('人味编辑')) {
+    return JSON.stringify({
+      edits: [
+        {
+          category: 'ai-cliche',
+          before: '沈砚向前一步，雾更浓了。',
+          after: '沈砚向前一步。雾压下来。',
+          reason: '拆开机械短句，保留原动作与雾的变化',
+        },
+      ],
+    })
+  }
   if (system.includes('章卡策划')) return JSON.stringify(PLAN)
   if (system.includes('评审官')) return JSON.stringify(REVIEW)
   if (system.includes('连续性审稿员')) return JSON.stringify(SEMANTIC)
@@ -394,6 +407,126 @@ describe('headless CLI 生成 P0–P9', { timeout: 180_000 }, () => {
     } finally {
       database.close()
     }
+  })
+
+  it('polish 生成逐字修改对，--apply 后落盘并推进 P5', async () => {
+    const polishRoot = join(tempRoot, 'polish-book')
+    const init = await runCli(
+      [
+        'init',
+        polishRoot,
+        '--title',
+        'CLI 精修测试',
+        '--genre',
+        '悬疑',
+        '--style',
+        'cold-suspense',
+        '--words-min',
+        '20',
+        '--words-max',
+        '500',
+        '--shelf',
+        shelfPath,
+      ],
+      {},
+    )
+    expect(init.status, init.stderr).toBe(0)
+    const service = new WorkspaceService(shelfPath)
+    try {
+      service.open(polishRoot)
+      service.saveDraft(
+        polishRoot,
+        1,
+        '# 第1章 雾\n\n沈砚向前一步，雾更浓了。\n\n账本最后一页写着他自己的名字。',
+      )
+    } finally {
+      service.closeAll()
+    }
+    requests.length = 0
+    const preview = await runCli(
+      [
+        'polish',
+        polishRoot,
+        '--chapter',
+        '1',
+        '--provider',
+        'openai',
+        '--base-url',
+        baseUrl,
+        '--model',
+        'fake-model',
+        '--auth',
+        'none',
+        '--shelf',
+        shelfPath,
+        '--json',
+      ],
+      {},
+    )
+    expect(preview.status, preview.stderr).toBe(0)
+    const previewPayload = JSON.parse(preview.stdout) as {
+      applied: boolean
+      edits: Array<{ before: string; after: string }>
+      costCents: number
+    }
+    expect(previewPayload.applied).toBe(false)
+    expect(previewPayload.edits).toHaveLength(1)
+    expect(previewPayload.edits[0]?.after).toBe('沈砚向前一步。雾压下来。')
+    expect(readFileSync(join(polishRoot, 'chapters', 'chapter-001.md'), 'utf8')).toContain(
+      '雾更浓了',
+    )
+    expect(requests.length).toBe(1)
+    expect(requests[0]?.stream).toBe(false)
+    const applied = await runCli(
+      [
+        'polish',
+        polishRoot,
+        '--chapter',
+        '1',
+        '--provider',
+        'openai',
+        '--base-url',
+        baseUrl,
+        '--model',
+        'fake-model',
+        '--auth',
+        'none',
+        '--stream',
+        '--thinking',
+        'on',
+        '--effort',
+        'low',
+        '--apply',
+        '--shelf',
+        shelfPath,
+        '--json',
+      ],
+      {},
+    )
+    expect(applied.status, applied.stderr).toBe(0)
+    const appliedPayload = JSON.parse(applied.stdout) as { applied: boolean }
+    expect(appliedPayload.applied).toBe(true)
+    expect(readFileSync(join(polishRoot, 'chapters', 'chapter-001.md'), 'utf8')).toContain(
+      '雾压下来',
+    )
+    expect(requests[requests.length - 1]?.stream).toBe(true)
+    const inspect = new WorkspaceService(shelfPath)
+    try {
+      inspect.open(polishRoot)
+      expect(inspect.pipelineStatus(polishRoot, 1).stage).toBe('P5')
+    } finally {
+      inspect.closeAll()
+    }
+  })
+
+  it('polish 缺少 Key 时给出可行动错误且不产生调用', async () => {
+    const result = await runCli(['polish', bookRoot, '--provider', 'deepseek'], {
+      INKCUBE_CLI_SHELF: shelfPath,
+      DEEPSEEK_API_KEY: '',
+      INKCUBE_LLM_API_KEY: '',
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('未找到 API Key')
   })
 
   it('缺少 Key 时给出可行动错误且不产生调用', async () => {

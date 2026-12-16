@@ -51,6 +51,7 @@ export type NightModelPurpose =
   | 'plans'
   | 'world'
   | 'revise'
+  | 'polish'
 
 export interface NightModelRequest {
   purpose: NightModelPurpose
@@ -439,7 +440,7 @@ export class NightChapterPipeline {
                         `- B${index + 1} 目标：${beat.goal}；阻力：${beat.obstacle}；转折：${beat.turn}`,
                     ),
                     `- 章末钩子：${plan.hook || '（章卡未提供，保留原章末钩子）'}`,
-                    '只改 blocker 涉及的句子与段落；未涉及的段落尽量逐字保留。严禁新增未发生事件来“修文风”。',
+                    '只改 blocker 涉及的句子与段落；未涉及的段落尽量逐字保留。严禁新增未发生事件、道具、手续或经历来“修文风”；短句是工具不是默认，不要把整章改成电报体。',
                   ].join('\n'),
                 },
               ],

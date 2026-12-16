@@ -869,6 +869,63 @@ export const test = base.extend({
             costCents: 5,
             issues: 1,
           }),
+          humanPolish: async (projectId: string, no: number) => {
+            const textValue = chapter(projectId, no).text
+            const summary = {
+              chars: textValue.length,
+              sentenceCount: 4,
+              paragraphCount: 4,
+              translationese: 0,
+              aiCliche: 2,
+              abstractDensity: 0,
+              weakModifierDensity: 0,
+              metaphorDensity: 0,
+              sentenceLengthCv: 0.4,
+              shortSentenceRatio: 0.25,
+              dialogueRatio: 0,
+              shortDialogueRatio: 0,
+              signals: ['AI/文青套话 2 处'],
+            }
+            return {
+              edits: [
+                {
+                  id: 'edit-1',
+                  category: 'ai-cliche',
+                  before: '雾把码头吃掉了，连灯都只剩一团黄。',
+                  after: '雾把整座码头吞掉了，连灯只剩一团昏黄。',
+                  reason: '把泛化套话换成本场可见的具体画面',
+                },
+                {
+                  id: 'edit-2',
+                  category: 'weak-modifier',
+                  before: '沈砚想要找到账本，却听见身后有人喊他。',
+                  after: '沈砚想找账本，身后有人喊他。',
+                  reason: '删掉冗词，保留目标与突发声音',
+                },
+              ],
+              rejected: [],
+              costCents: 4,
+              before: summary,
+              after: { ...summary, aiCliche: 0, signals: [] },
+              text: textValue
+                .replace(
+                  '雾把码头吃掉了，连灯都只剩一团黄。',
+                  '雾把整座码头吞掉了，连灯只剩一团昏黄。',
+                )
+                .replace('沈砚想要找到账本，却听见身后有人喊他。', '沈砚想找账本，身后有人喊他。'),
+            }
+          },
+          applyHumanPolish: async (
+            projectId: string,
+            no: number,
+            edits: Array<{ before: string; after: string }>,
+          ) => {
+            record('chapter.applyHumanPolish', projectId, no, edits)
+            let textValue = chapter(projectId, no).text
+            for (const edit of edits) textValue = textValue.replace(edit.before, edit.after)
+            chapterTexts.set(`${projectId}:${no}`, textValue)
+            return { applied: edits.length, rejected: [], text: textValue }
+          },
           applyRevision: async (projectId: string, no: number, textValue: string) => ({
             ...chapter(projectId, no),
             text: textValue,

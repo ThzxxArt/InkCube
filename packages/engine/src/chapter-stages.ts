@@ -1,12 +1,23 @@
 import {
   InkError,
   type ArchiveReceipt,
+  type ChapterHumanPolishReport,
   type GateReport,
+  type HumanPolishAuditSummary,
+  type HumanPolishEdit,
+  type HumanPolishRejected,
   type LlmThinkingSettings,
   type ProjectSummary,
 } from '@inkcube/contract'
 import { computeScore, isPassingScore, resolveWordTarget } from '@inkcube/domain'
-import { measureStyleMetrics } from '@inkcube/rules'
+import { auditHumanTexture, measureStyleMetrics } from '@inkcube/rules'
+import {
+  applyHumanPolishEdits,
+  MAX_HUMAN_POLISH_EDITS,
+  parseHumanPolishPayload,
+  summarizeHumanTextureAudit,
+  validateHumanPolishEdits,
+} from './human-polish.js'
 import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
 import { looksTruncated, normalizeChapterMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
@@ -25,7 +36,7 @@ import type {
 } from './workspace.js'
 
 export interface StageModelRequest {
-  purpose: 'revise' | 'ledger' | 'summary' | 'review' | 'world' | 'semantic'
+  purpose: 'revise' | 'polish' | 'ledger' | 'summary' | 'review' | 'world' | 'semantic'
   system: string
   prompt: string
   maxTokens: number
@@ -50,6 +61,13 @@ export interface ReviseReport {
   text: string
   costCents: number
   issues: number
+}
+
+export interface ApplyHumanPolishStageReport {
+  snapshot: ChapterSnapshot
+  applied: number
+  rejected: HumanPolishRejected[]
+  text: string
 }
 
 export interface LedgerSyncReport extends LedgerDeltaResult {
@@ -256,6 +274,90 @@ export class ChapterStageService {
     const report = await this.suggest(root, project, chapterNo, model)
     this.applyRevision(root, chapterNo, report.text)
     return report
+  }
+
+  /**
+   * 定点去 AI 味精修：让模型只输出逐字可定位的 search/replace 修改对，
+   * 不重写整章；返回修改建议与修改前后体检摘要，由用户逐条确认后落盘。
+   */
+  async suggestHumanPolish(
+    root: string,
+    project: ProjectSummary,
+    chapterNo: number,
+    model: StageModel,
+  ): Promise<ChapterHumanPolishReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做去 AI 味精修')
+    if (chapter.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开后再做去 AI 味精修')
+    }
+    const before = summarizeHumanTextureAudit(auditHumanTexture(chapter.text))
+    const request = buildRoleRequest(
+      'humanizer',
+      this.roleInput(root, project, chapterNo, {
+        currentText: chapter.text,
+      }),
+      { reservedOut: 12_000 },
+    )
+    const stageRequest: StageModelRequest = {
+      purpose: 'polish',
+      system: request.system,
+      prompt: request.prompt,
+      maxTokens: 12_000,
+      temperature: 0.4,
+      contextMeta: request.contextMeta,
+      budget: { textChars: chapter.text.length },
+    }
+    const parsed = await this.completeStructured(
+      model,
+      stageRequest,
+      parseHumanPolishPayload,
+      'P5 去 AI 味精修',
+    )
+    const validated = validateHumanPolishEdits(chapter.text, parsed.value, {
+      maxEdits: MAX_HUMAN_POLISH_EDITS,
+    })
+    const applied = applyHumanPolishEdits(chapter.text, validated.edits, {
+      maxEdits: MAX_HUMAN_POLISH_EDITS,
+    })
+    const after: HumanPolishAuditSummary = summarizeHumanTextureAudit(
+      auditHumanTexture(applied.text),
+    )
+    return {
+      edits: validated.edits,
+      rejected: validated.rejected,
+      costCents: parsed.costCents,
+      before,
+      after,
+      text: applied.text,
+    }
+  }
+
+  /**
+   * 应用用户在定点精修中勾选的修改对。重新对当前正文做逐字定位/唯一性/
+   * 重叠/标题保护校验，失效的条目进入 rejected，不写入正文。
+   */
+  async applyHumanPolish(
+    root: string,
+    chapterNo: number,
+    edits: ReadonlyArray<HumanPolishEdit>,
+  ): Promise<ApplyHumanPolishStageReport> {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法应用去 AI 味精修')
+    if (chapter.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开后再应用去 AI 味精修')
+    }
+    const result = applyHumanPolishEdits(chapter.text, edits, { maxEdits: 50 })
+    if (result.applied === 0) {
+      return { snapshot: chapter, applied: 0, rejected: result.rejected, text: chapter.text }
+    }
+    const snapshot = this.applyRevision(root, chapterNo, result.text)
+    return {
+      snapshot,
+      applied: result.applied,
+      rejected: result.rejected,
+      text: result.text,
+    }
   }
 
   applyRevision(root: string, chapterNo: number, text: string): ChapterSnapshot {

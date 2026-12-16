@@ -1,6 +1,6 @@
 # InkCube 文档导航
 
-> 文档基线：**v1.1.1** ｜ 最近修订：**2026-12-15** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.63 实现对齐
+> 文档基线：**v1.1.1** ｜ 最近修订：**2026-12-16** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.64 实现对齐
 
 ## 先读哪一本
 
@@ -44,7 +44,8 @@
 | 数据表 | 26 张表 + 5 个显式索引（8 张账本表） |
 | 归档事务 | 七步：staging → validate → backup → pending → rename → readback → committed |
 | UI 插槽 | 16 个（规则书 §12.4 为唯一权威） |
-| 智能体 | 8 角色 |
+| 智能体 | 8 角色（执笔/评审/连续性/归档/章卡/世界观/总编/人物）+ humanizer 定点精修提示角色（复用 drafter 模型与工具边界） |
+| 去 AI 味精修 | humanizer 提示角色 + 最多 12 条逐字 search/replace 修改对；稿件台逐条确认 / CLI `polish`；只改表达层、不改门控与规则包 `1.1.1` |
 | Headless 入口 | `inkcube init` / `generate`；与桌面同一 P0–P9 / 门控 / 账本；支持 DeepSeek / OpenAI / Anthropic / OpenCode、流式、非流式、思考与 effort |
 | 需求规模 | 100 FR（M 89 / S 11）、42 NFR、7 DR、15 AC、16 条工程 ADR |
 
@@ -62,5 +63,6 @@
 - 仓库首页：[../README.md](../README.md)
 - 第三方插件开发与 GitHub 发布：[plugin-publishing.md](./plugin-publishing.md)
 - Provider 真实接口实测：[provider-compatibility.md](./provider-compatibility.md)
+- 去 AI 味调研与落地映射：[de-ai-writing-research.md](./de-ai-writing-research.md)
 - 贡献指南：[../CONTRIBUTING.md](../CONTRIBUTING.md)
 - 安全策略：[../SECURITY.md](../SECURITY.md)

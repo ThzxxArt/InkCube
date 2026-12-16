@@ -71,6 +71,10 @@ const api: InkBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.chapterSuggest, projectId, chapterNo, request),
     applyRevision: (projectId, chapterNo, text) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterApplyRevision, projectId, chapterNo, text),
+    humanPolish: (projectId, chapterNo, request) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterHumanPolish, projectId, chapterNo, request),
+    applyHumanPolish: (projectId, chapterNo, edits) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chapterApplyHumanPolish, projectId, chapterNo, edits),
     rejectSuggestion: (projectId, chapterNo, reason) =>
       ipcRenderer.invoke(IPC_CHANNELS.chapterRejectSuggestion, projectId, chapterNo, reason),
     revisions: (projectId, chapterNo) =>
