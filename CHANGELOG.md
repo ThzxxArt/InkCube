@@ -2,6 +2,39 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.67] - 2026-12-17
+
+### Added
+
+- **共享账本 delta 解析与校验**：新增 `packages/engine/src/ledger-delta.ts`，导出 `parseLedgerDeltaPayload()` / `validateLedgerDeltaOperations()` / `normalizeLedgerItemState()`；在模型返回解析阶段即校验七类 op（`entity.upsert` / `item.upsert` / `foreshadow.upsert` / `timeline.add` / `faction.upsert` / `power.upsert` / `address.upsert`）的必填字段与枚举，支持 `story_time -> storyTime` 别名，`timeline.add` 必须含非空 `storyTime`/`summary`，未知 op 拒绝；物品状态统一归一化 `holding/destroyed/transferred/missing` 与常见别名（`held/lost/持有/遗失/转交` 等）。
+- **阶段推进统一守卫**：`WorkspaceService` 新增/强化 `assertReviewFreshAndPassing()`、`assertP7Passed()`、`assertP8Finalized()` 与 `assertStageAdvanceAllowed()`；`transitionStage()` 进入 P6/P7/P8/P9 强制校验当前正文绑定的 P4 评审/P4+P5 门控、P6 检查、P7 delta 与 P7 门控、P8 final 与 P8 门控；`submitStage(P6+)`、`ChapterStageService.check/semanticCheck/syncLedger/finalize` 与 `archiveChapter` 复用同一守卫链。
+- **新增回归测试**：`tests/engine/ledger-delta.spec.ts`（七类合法 op、`story_time` 别名、缺字段/枚举/未知 op/超限拒绝、物品状态归一化）；`tests/engine/nightrun-pipeline.spec.ts` 与 `tests/engine/chapter-stages.spec.ts` 新增 P7 账本 delta 一次修复后成功、二次仍缺字段不写账本、P5 修订后跳级拒绝、缺失评审快照/P6 校验/P7 delta/P8 final 拒绝、P5 回归门控覆盖顺序等回归；`tests/renderer/next-step.spec.ts` 增加 P5 下一步文案断言。
+
+### Changed
+
+- **账本提示词契约**：账本整理员 system 契约列出七类 op 必填字段与枚举，明确 `timeline.add` 必须输出非空 `storyTime` 与 `summary`，补充示例并禁止未知 op / 合并 op。
+- **阶段推进与旧评审收紧**：缺少 `subjectHash` 的 P4 评审不再被快照守卫跳过；P5 修订/去 AI 味精修后正文变化，必须先重新评审 P4；存在当前正文修订基线时，比最新 P4 通过记录更新的 P5 回归门控失败也会阻止进入 P6+（人工复审合并入 P4 门控后可覆盖旧失败）。
+- **稿件台与指挥台阶段引导**：`ManuscriptView` 读取流水线阶段并提示下一步；接受 P5 修订或应用去 AI 味精修后高亮“评审 P4”，显示“P5 修订后正文已变化：请先重新评审 P4，再运行 P6/P7”；P6 按钮仅 P4/P6 可用、P7 仅 P6/P7、P8 仅 P7/P8，其余阶段禁用并带 title 提示；`PipelineBoard` 增加 P4/P5 的“运行 P4 评审”与 P4/P6 的“运行 P6 机检”，隐藏“转到 P6/P7/P8/P9/done”绕过按钮并显示 P5 回归提示；`buildNextStep()` 的 P5 文案明确先重新评审 P4。
+- **文档口径**：需求书 FR-PIPE-02/07、FR-WB-04，设计书 §7.2/7.3，架构书 §8.2/8.4/8.5，规则书 §2.1/§14.1/PG-12 与附录 C 同步 0.1.67 守卫与账本解析契约；规则包 `1.1.1` 与既有门控阈值不变。
+
+### Fixed
+
+- **P7 `timeline.add` 缺字段绕过修复**：旧解析器只检查 `delta` 数组与 `op`，缺 `summary/storyTime` 的 `timeline.add` 会绕过 `parseWithRepair()`，直到 `applyLedgerDelta()` 才抛错；现在解析期统一调用 `parseLedgerDeltaPayload()`，缺字段会带明确校验错误触发一次定向修复，修复后继续归档；二次仍非法直接拒绝且不写账本/delta、不推进 P7。
+- **P5 修订后未重新评审 P4 即可进入 P6/P7**：引擎在 `transitionStage`、`submitStage`、`check/semanticCheck`、`syncLedger`、`finalize`、`archiveChapter` 强制 review 快照与门控校验，并对缺失 `subjectHash`、旧快照、P4/P5 门控失败给出明确中文提示；手动阶段迁移不能再绕过 P4 复审、P6 校验、P7 账本或 P8 定稿。
+- **手动点 P7/P6 前置提示混乱**：稿件台/指挥台按钮按当前阶段禁用或提供正确动作，P5 阶段明确提示先重新评审 P4，避免点 P7/P6 才收到笼统的“先完成 P6 校验”。
+
+### Tests
+
+- Vitest **1019 个 / 108 个文件**全部通过；覆盖率语句 **95.47%** / 分支 **89.13%** / 函数 **97.47%** / 行 **96.75%**（per-file ≥85%）。
+- Chromium E2E **107 通过**（新增/扩展稿件台 P5 禁用与重新评审引导、指挥台 P5 提示与隐藏绕过按钮断言，全量 2.1 分钟）。
+- Electron **8 通过 + 4 个真实模型 opt-in 跳过**；真实模型、专项探针与矩阵结果见 `docs/release/v0.1.67.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- 新增解析器与守卫为增量 API；历史项目中缺少 `subjectHash` 的旧 P4 评审需重新评审 P4 才能进入 P6+，这是修复绕过漏洞的有意收紧。
+
 ## [0.1.66] - 2026-12-16
 
 ### Added

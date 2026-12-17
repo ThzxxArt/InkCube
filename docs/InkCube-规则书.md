@@ -94,7 +94,7 @@ idle → P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → done
                        ↑      ↓
                        └ P5 ←┘（P4 不达标 / P6 发现 blocker → 修订，轮次 +1）
 P5 → P3（重写整章）
-P5 → P6（修订后直接进入一致性校验；必须通过 review.subjectHash 守卫）
+P5 → P6（修订后必须先重新评审 P4；仅当 review.subjectHash 绑定当前正文且 P4/P5 门控通过时合法）
 P6 → P3（结构性问题，重写）
 任意 → 前一阶段（rollback，原因必填）
 done → P3（重开，需 G-D 且原因必填）
@@ -105,7 +105,7 @@ done → P3（重开，需 G-D 且原因必填）
 
 > 主链顺序固定为 **P4 评审 → P6 一致性校验 → P7 状态同步 → P8 终审 → P9 归档**：P5 只是 P4/P6 的**回路**，不占主链位置。这样安排的原因：P6 的机检需要正文已定稿，而 P7 的账本写入必须发生在 P8 终审之前才能被终审核对；P8 之后不再有内容变更，P9 只做交接与归档。此图与《架构书》§8.2 迁移表**逐边等价**，以该表为实现依据。
 >
-> **快照约束**：P5 修订会改写正文但不会自动重写 P4 评审。因此 P6/P7/P8/P9 提交前必须校验 `review.subjectHash` 与当前正文一致；不一致时直接拒绝并要求重新评审 P4。P7 及之后还要求 `check.subjectHash` 与当前正文一致。`ledger/chNNN.delta.yaml` 同样记录 `subjectHash`，旧正文的账本产物不得通过 P7。
+> **快照约束**：P5 修订会改写正文但不会自动重写 P4 评审。因此 P6/P7/P8/P9 提交前必须校验 `review.subjectHash` 非空且与当前正文一致、评审分数/阻断达标与 P4 门控通过；存在修订基线时还必须校验 P5 回归门控未失败。不一致、缺失 `subjectHash` 或门控未通过时直接拒绝并要求重新评审 P4。P7 及之后还要求 `check.subjectHash` 与当前正文一致；`ledger/chNNN.delta.yaml` 必须记录并与当前正文 `subjectHash` 一致且 P7 门控通过；P9 归档前还要求 `reviews/chNNN.final.yaml` 绑定当前正文且 P8 门控通过。以上守卫在 `submitStage`、`transitionStage`、`check/semanticCheck`、`syncLedger`、`finalize` 与 `archiveChapter` 统一执行，不得通过手动迁移绕过。
 
 **规则**：
 - 除上表与“任意→紧邻前一阶段”外的迁移**必须**被拒绝（`INK_STAGE_ILLEGAL_TRANSITION`），状态不变、不写文件。
@@ -346,6 +346,7 @@ digest: 'sha256:...'
 
 - **管什么**：① 三端一致：`chapter.content_hash == review.subjectHash == check.subjectHash`；② 账本 delta 与正文 diff 的实体消长一致（新增实体都能在正文找到首现句）；③ `journal` 该 `txid` 状态为 `pending` / `committed` / `rolled_back` 且与文件实际一致；④ `run_event` 中该章事件序列连续（`seq` 无洞）。
 - **0.1.29 实现**：`submitStage` 用实际正文 SHA256 作为 `subjectHash` 求值；P4/P5/P6/P7/P8 前置调用 `WorkspaceService.verifyChapterHash()`，磁盘正文与 `chapter.content_hash` 不一致时直接 `INK_SCHEMA_DIGEST_MISMATCH`，不会先写账本再失败。`assertP6Passed()` 也按实际正文 hash 比较，不信任可能过期的 DB 投影。
+- **0.1.67 实现**：`assertReviewFreshAndPassing()` 补齐缺失 `subjectHash` 的旧评审漏洞并要求 P4/P5 门控结果；`assertP7Passed()` / `assertP8Finalized()` 补齐 P7 账本 delta 与 P8 定稿产物/门控校验；`transitionStage()` 前进到 P6/P7/P8/P9 时强制走同一守卫链。P7 账本 delta 在模型解析期即校验七类 op 必填字段（`timeline.add` 的 `storyTime`/`summary` 非空，兼容 `story_time` 别名）与枚举，配合 `parseWithRepair()` 做一次定向修复；二次仍非法直接拒绝，不写账本、不推进阶段。
 - **判定**：`machine`（§15 七步事务的第 2 与第 6 步复用此逻辑）。
 - **不通过示例**：正文已 rename 但 DB `chapter.status` 仍为 P8。
 - **错误码**：`INK_TXN_READBACK_MISMATCH`、`INK_DELTA_LEDGER_INCONSISTENT`。
@@ -1235,6 +1236,7 @@ context_meta:
 3. 每次账本变更**必须**记录 `chapter_no` 与来源 `evidence`（正文引文），便于回溯"这条设定从哪来的"。
 4. 对账复用 R-C 机检并输出结构化差异：`WorkspaceService.reconcileLedger()` 返回 `LedgerConflict[]`（code/severity/message/quote），每条冲突可携带 `diff: { type: 'missing_in_ledger' | 'missing_in_text' | 'locked_drift', entity?, field?, expected?, actual? }`。其中正文出现未登记说话人 → `missing_in_ledger`，账本首次登记实体未在本章正文出现 → `missing_in_text`，锁定字段漂移 → `locked_drift`。差异**不得**自动修复，必须人工或 P7 事务处理。
 5. P7 增量 upsert 只更新本次提供的字段；未提供的 `owner`、`level`、`cost`、`limits`、`context`、`evidence`、`since`、`location`、`cast` 等**必须**保留旧值，**不得**用空串清空。
+6. P7 账本 delta **必须**先通过解析期结构校验：支持 7 类 op（`entity.upsert` / `item.upsert` / `foreshadow.upsert` / `timeline.add` / `faction.upsert` / `power.upsert` / `address.upsert`），每类必填字段非空；`timeline.add` 必须同时含非空 `storyTime`（兼容 `story_time` 别名）与 `summary`；`item.upsert.state` 归一化为 `holding/destroyed/transferred/missing`（`held/lost/持有/遗失` 等常见别名归一化）；`foreshadow.upsert.state` 仅允许 `planted/advanced/paid/abandoned`；未知 op 拒绝。缺字段/非法项必须触发一次带明确校验错误的定向修复，二次仍失败直接拒绝且不得写入账本或 `ledger/chNNN.delta.yaml`、不得推进 P7。
 
 ### 14.2 伏笔回收窗口
 
@@ -1447,6 +1449,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.64 文档同步**：§5.7 增补 2026 去 AI 味调研口径（弱化副词、电报体短句、三连排比、假悬念预告、删除测试/三层顺序/preservation-first）与人味体检 2.0 / 定点去 AI 味精修说明；仅扩展参考体检与精修工作流，不改变 67 条机检码、15 门控、15 维 150 分与任何判定阈值，`rulepackVersion` 维持 `1.1.1`。
 >
 > **0.1.65 文档同步**：§5.7 定点精修补入确定性事实守卫（唯一数字/编号与账本人物/别称/物品/章卡 POV/hook 专名不得被删、标题章号不参与别处豁免、不得新增数字、不得与相邻原文重复、不得引入 Markdown/HTML/零宽字符与标题），并扩展参考体检摘要字段（弱化副词计数、上帝视角、三连排比、连续短句、段长 CV、单句成段占比）；仍不改变 67 条机检码、26 blocking / 41 advisory、15 门控与 15 维 150 分，`rulepackVersion` 维持 `1.1.1`。
+>
+> **0.1.67 文档同步**：§2.1 明确 P5 修订后先重新评审 P4，P5→P6 仅在 `review.subjectHash` 绑定当前正文且 P4/P5 门控通过时合法；§2.1 快照约束与 PG-12 补齐 P6–P9 手动迁移与提交统一守卫（禁止缺失 `subjectHash` 绕过，P7 delta / P8 final 均校验当前正文与门控）；§14.1 补入 P7 账本 delta 解析期七类 op 必填字段/枚举与 `timeline.add` 必须含 `storyTime`/`summary` 的契约及一次定向修复要求。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与任何判定阈值，`rulepackVersion` 维持 `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

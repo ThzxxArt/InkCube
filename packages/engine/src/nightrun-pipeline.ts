@@ -26,6 +26,7 @@ import type { ContextMetaV2 } from './context.js'
 import { evaluateGates, type GateContext } from './gates.js'
 import { isSceneSeparator, looksTruncated, normalizeChapterMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { parseLedgerDeltaPayload } from './ledger-delta.js'
 import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from './role-context.js'
@@ -38,7 +39,7 @@ import {
   rewriteThinking,
   type ModelBudgetHint,
 } from './model-budget.js'
-import type { LedgerDeltaOperation, ProjectSettings, WorkspaceService } from './workspace.js'
+import type { ProjectSettings, WorkspaceService } from './workspace.js'
 
 export type NightModelPurpose =
   | 'plan'
@@ -1111,7 +1112,7 @@ export class NightChapterPipeline {
       const ledgerResponse = await model.complete(ledgerCompletion)
       const parsedLedger = await parseWithRepair(
         { text: ledgerResponse.text, costCents: ledgerResponse.costCents },
-        parseLedgerDelta,
+        (text: string) => parseLedgerDeltaPayload(text),
         async (error, previous) =>
           model.complete({
             ...ledgerCompletion,
@@ -1773,23 +1774,6 @@ export function parseSemantic(text: string): SemanticPayload[] {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '语义检查 id 必须是 SEM-01..05 且唯一')
   }
   return semantic
-}
-
-function parseLedgerDelta(text: string): LedgerDeltaOperation[] {
-  const raw = extractJson(text) as { delta?: unknown }
-  if (!Array.isArray(raw.delta) || raw.delta.length > 100) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
-  }
-  return raw.delta.map((item) => {
-    if (!item || typeof item !== 'object') {
-      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 项必须是对象')
-    }
-    const operation = item as Record<string, unknown>
-    if (typeof operation.op !== 'string') {
-      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 缺 op')
-    }
-    return operation as LedgerDeltaOperation
-  })
 }
 
 function parseSummary(text: string): SummaryPayload {

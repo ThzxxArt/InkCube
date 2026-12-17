@@ -68,7 +68,6 @@ import {
   diffText,
   extractChapterTitle,
   isLegalTransition,
-  isPassingScore,
   resolveWordTarget,
   SCORE_DIMENSIONS,
   STAGE_INDEX,
@@ -97,6 +96,7 @@ import {
   type MaterialSnapshot,
 } from './materials.js'
 import type { NightRunReport } from './nightrun.js'
+import { normalizeLedgerItemState } from './ledger-delta.js'
 import { parseSemanticPass } from './model-json.js'
 import { buildQualityReport, type QualityReportIssue } from './quality-report.js'
 import { scoreMachine } from './scoring.js'
@@ -1800,6 +1800,7 @@ export class WorkspaceService {
       )
     }
     assertLegalTransition(current, to)
+    this.assertStageAdvanceAllowed(root, chapterNo, current, to)
     const crossRollback = STAGE_INDEX[current] - STAGE_INDEX[to] > 1
     const backward =
       STAGE_INDEX[to] < STAGE_INDEX[current] &&
@@ -1966,27 +1967,7 @@ export class WorkspaceService {
     // 旧 P4 结论会带着新正文一路走进 P6/P7，直到 PG-12 才失败；那时
     // P7 的账本写入已经发生，留下与正文不一致的状态。
     if (stage === 'P6' || stage === 'P7' || stage === 'P8' || stage === 'P9') {
-      const review = this.reviewDetail(root, chapterNo)
-      if (
-        !review ||
-        !isPassingScore(
-          { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
-          settings.minScore,
-        )
-      ) {
-        throw new InkError(
-          'INK_SCORE_BELOW_THRESHOLD',
-          '进入 P6 及后续阶段前必须先通过 P4 评审门槛',
-        )
-      }
-      const reviewHash = typeof reviewRaw?.subjectHash === 'string' ? reviewRaw.subjectHash : ''
-      if (reviewHash && reviewHash !== subjectHash) {
-        throw new InkError(
-          'INK_SCHEMA_DIGEST_MISMATCH',
-          'P4 评审快照与当前正文不一致；请先重新评审 P4',
-          { stage, reviewHash, subjectHash },
-        )
-      }
+      this.assertReviewFreshAndPassing(root, chapterNo, stage)
       if (stage !== 'P6') this.assertP6Passed(root, chapterNo)
     }
     const semantic = Array.isArray(checkRaw?.semantic)
@@ -3540,26 +3521,10 @@ export class WorkspaceService {
     if (stage !== 'P8' && stage !== 'P9') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P9 归档前必须先完成 P8 定稿')
     }
-    const rawReview = this.readReview(root, chapterNo)
-    if (
-      rawReview &&
-      typeof rawReview.subjectHash === 'string' &&
-      rawReview.subjectHash &&
-      rawReview.subjectHash !== contentHash
-    ) {
-      throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '评审对象与当前正文不一致，请重新评审')
-    }
-    const review = this.reviewDetail(root, chapterNo)
-    const settings = this.projectSettings(root)
-    if (
-      !review ||
-      !isPassingScore(
-        { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
-        settings.minScore,
-      )
-    ) {
-      throw new InkError('INK_SCORE_BELOW_THRESHOLD', 'P9 归档前必须存在通过质量门槛的 P4 评审')
-    }
+    const review = this.assertReviewFreshAndPassing(root, chapterNo, 'P9')
+    this.assertP6Passed(root, chapterNo)
+    this.assertP7Passed(root, chapterNo)
+    this.assertP8Finalized(root, chapterNo)
     const report = this.submitStage(root, chapterNo, 'P9', chapter.text)
     if (!report.pass) {
       throw new InkError(
@@ -4448,6 +4413,161 @@ export class WorkspaceService {
   }
 
   /**
+   * P4 评审必须与当前正文逐字绑定、分数/阻断达标，并且 P4 门控已经真实通过。
+   *
+   * 旧实现只在 `reviewHash && reviewHash !== subjectHash` 时拒绝：缺少
+   * subjectHash 的旧评审、或手工写入的无效评审可以绕过快照守卫；P5 修订后
+   * 也可能靠旧评审直接进入 P6/P7。这里统一补齐缺失 hash、阻断项和 P4 门控结果。
+   */
+  assertReviewFreshAndPassing(
+    rootPathInput: string,
+    chapterNo: number,
+    target: Stage = 'P6',
+  ): ReviewDetail {
+    const { handle } = this.handleFor(rootPathInput)
+    const subjectHash = this.verifyChapterHash(rootPathInput, chapterNo)
+    const review = this.reviewDetail(rootPathInput, chapterNo)
+    if (!review) {
+      throw new InkError(
+        'INK_SCORE_BELOW_THRESHOLD',
+        `进入 ${target} 前必须先完成 P4 评审；请先运行 P4 评审或定向修订`,
+      )
+    }
+    const rawReview = this.readReview(rootPathInput, chapterNo)
+    const reviewHash =
+      typeof rawReview?.subjectHash === 'string' ? rawReview.subjectHash.trim() : ''
+    if (!reviewHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        `P4 评审缺少正文快照绑定；请先重新评审 P4，再进入 ${target}`,
+        { target, subjectHash },
+      )
+    }
+    if (reviewHash !== subjectHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        `正文在 P4 评审后已变化；请先重新评审 P4，再进入 ${target}`,
+        { target, reviewHash, subjectHash },
+      )
+    }
+    if (!review.pass) {
+      const reasons = (review.blockingReasons ?? []).slice(0, 4).join('；')
+      throw new InkError(
+        'INK_SCORE_BELOW_THRESHOLD',
+        `进入 ${target} 前必须先通过 P4 评审门槛${
+          reasons ? `：${reasons}` : ''
+        }；请先运行 P4 评审或定向修订`,
+      )
+    }
+    // P4 门控（PG-07/PG-09/PG-14）必须真实通过：reviewDetail.pass 只覆盖分数与
+    // blocker，不覆盖阅读证明、严格风格等门控结论；没有门控记录不能当通过。
+    const p4Gate = this.latestGateResult(handle, chapterNo, 'P4')
+    if (!p4Gate || !p4Gate.pass) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `进入 ${target} 前必须先通过 P4 门控；请先重新评审 P4 并处理阻断`,
+      )
+    }
+    // P5 修订后的正文若带有最新修订基线，回归门控（PG-08）必须已通过；
+    // pipeline 会按阶段记录 P5 gate_result，人工复审则把 P5 合并进 P4 门控结果。
+    const baseline = this.readRevisionBaseline(rootPathInput, chapterNo)
+    if (baseline?.subjectHash === subjectHash) {
+      const p5Gate = this.latestGateResult(handle, chapterNo, 'P5')
+      // 只有比当前 P4 通过记录更新的 P5 失败才代表“复审后回归仍失败”；
+      // 人工 P4 复审会把 P5 回归合并进 P4 门控，旧的 P5 失败记录应被覆盖。
+      if (p5Gate && p5Gate.rowid > p4Gate.rowid && !p5Gate.pass) {
+        throw new InkError(
+          'INK_GATE_BLOCKED',
+          `P5 修订回归门控未通过；请先重新评审 P4 并处理阻断，再进入 ${target}`,
+        )
+      }
+    }
+    return review
+  }
+
+  /** P7+ 的前置不变式：账本 delta 必须存在、绑定当前正文，且 P7 门控已通过。 */
+  assertP7Passed(rootPathInput: string, chapterNo: number): void {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const subjectHash = this.verifyChapterHash(rootPathInput, chapterNo)
+    const delta = readYamlObject(join(root, 'ledger', `ch${padded(chapterNo)}.delta.yaml`))
+    if (!delta) {
+      throw new InkError('INK_PROOF_MISSING', '缺少 P7 账本 delta 产物；请先运行 P7 账本同步')
+    }
+    const deltaHash = typeof delta.subjectHash === 'string' ? delta.subjectHash.trim() : ''
+    if (!deltaHash || deltaHash !== subjectHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        'P7 账本 delta 与当前正文不一致；请先重新运行 P7 账本同步',
+        { deltaHash, subjectHash },
+      )
+    }
+    const p7Gate = this.latestGateResult(handle, chapterNo, 'P7')
+    if (!p7Gate || !p7Gate.pass) {
+      throw new InkError('INK_GATE_BLOCKED', 'P7 账本同步尚未通过 PG-12 门控；请先完成 P7 账本同步')
+    }
+  }
+
+  private latestGateResult(
+    handle: ProjectHandle,
+    chapterNo: number,
+    stage: PipelineStage,
+  ): { pass: boolean; evaluatedAt: string; rowid: number } | null {
+    const row = handle.database.db
+      .prepare(
+        `SELECT rowid, pass, evaluated_at FROM gate_result
+         WHERE project_id = ? AND chapter_no = ? AND stage = ?
+         ORDER BY evaluated_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(handle.id, chapterNo, stage) as
+      { rowid: number; pass: number; evaluated_at: string } | undefined
+    return row ? { rowid: row.rowid, pass: Boolean(row.pass), evaluatedAt: row.evaluated_at } : null
+  }
+
+  /** 手动推进阶段也必须遵守门控链：不能绕过 P4 复审 / P6 校验 / P7 同步。 */
+  private assertStageAdvanceAllowed(
+    rootPathInput: string,
+    chapterNo: number,
+    from: Stage,
+    to: Stage,
+  ): void {
+    if (STAGE_INDEX[to] <= STAGE_INDEX[from]) return
+    if (to === 'P6' || to === 'P7' || to === 'P8' || to === 'P9') {
+      this.assertReviewFreshAndPassing(rootPathInput, chapterNo, to)
+    }
+    if (to === 'P7' || to === 'P8' || to === 'P9') {
+      this.assertP6Passed(rootPathInput, chapterNo)
+    }
+    if (to === 'P8' || to === 'P9') {
+      this.assertP7Passed(rootPathInput, chapterNo)
+    }
+    if (to === 'P9') {
+      this.assertP8Finalized(rootPathInput, chapterNo)
+    }
+  }
+
+  /** P9 归档前必须存在绑定当前正文的 P8 定稿产物，且 P8 门控已通过。 */
+  private assertP8Finalized(rootPathInput: string, chapterNo: number): void {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const subjectHash = this.verifyChapterHash(rootPathInput, chapterNo)
+    const final = readYamlObject(join(root, 'reviews', `ch${padded(chapterNo)}.final.yaml`))
+    if (!final) {
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P9 归档前必须先完成 P8 定稿')
+    }
+    const finalHash = typeof final.subjectHash === 'string' ? final.subjectHash.trim() : ''
+    if (!finalHash || finalHash !== subjectHash) {
+      throw new InkError(
+        'INK_SCHEMA_DIGEST_MISMATCH',
+        'P8 定稿产物与当前正文不一致；请重新定稿 P8',
+        { finalHash, subjectHash },
+      )
+    }
+    const p8Gate = this.latestGateResult(handle, chapterNo, 'P8')
+    if (!p8Gate || !p8Gate.pass) {
+      throw new InkError('INK_GATE_BLOCKED', 'P8 定稿门控尚未通过；请先完成 P8 定稿')
+    }
+  }
+
+  /**
    * P7+ 的前置不变式：P6 检查必须存在、绑定当前正文、verdict=pass，
    * 且没有仍未通过的语义项/机检 blocking。缺失 check 不能当成通过。
    */
@@ -4721,28 +4841,8 @@ export class WorkspaceService {
               operation.state === undefined ? undefined : String(operation.state).trim()
             // 模型常用 missing/lost 表示“卷宗/物品下落不明”，这是有效叙事状态；
             // 旧表只允许 holding/destroyed/transferred 会让真实章节在 P7 直接失败。
-            const stateAliases: Record<string, string> = {
-              held: 'holding',
-              hold: 'holding',
-              持有: 'holding',
-              保管: 'holding',
-              lost: 'missing',
-              遗失: 'missing',
-              失踪: 'missing',
-              下落不明: 'missing',
-              destroyed: 'destroyed',
-              销毁: 'destroyed',
-              损毁: 'destroyed',
-              transferred: 'transferred',
-              转移: 'transferred',
-              转交: 'transferred',
-            }
-            const state = rawState === undefined ? undefined : (stateAliases[rawState] ?? rawState)
-            if (
-              !name ||
-              (state !== undefined &&
-                !['holding', 'destroyed', 'transferred', 'missing'].includes(state))
-            ) {
+            const state = rawState === undefined ? undefined : normalizeLedgerItemState(rawState)
+            if (!name || (rawState !== undefined && !state)) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'item.upsert 参数非法')
             }
             const existing = handle.database.db

@@ -117,7 +117,27 @@ const showRevision = ref(false)
 const revisionBusy = ref(false)
 const chars = computed(() => countChars(text.value))
 const status = computed(() => chapterStore.current?.status ?? 'idle')
+const pipelineStage = ref('P4')
 const isDone = computed(() => status.value === 'done')
+const currentStage = computed(() => pipelineStage.value || status.value)
+const needsReReview = computed(() => currentStage.value === 'P5')
+const canEnterP6 = computed(() => ['P4', 'P6'].includes(currentStage.value))
+const canSyncP7 = computed(() => ['P6', 'P7'].includes(currentStage.value))
+const canFinalizeP8 = computed(() => ['P7', 'P8'].includes(currentStage.value))
+const stageGuidance = computed(() => {
+  switch (currentStage.value) {
+    case 'P3':
+      return '请先运行 P4 评审，再进入 P6 一致性校验与 P7 账本同步'
+    case 'P5':
+      return 'P5 修订后正文已变化：请先重新评审 P4，再运行 P6 一致性校验与 P7 账本同步'
+    case 'P6':
+      return 'P6 通过后请同步 P7 账本，再定稿 P8'
+    case 'P7':
+      return 'P7 已通过：可定稿 P8 并归档'
+    default:
+      return ''
+  }
+})
 const title = computed(
   () => plan.value?.title || chapterStore.current?.title || `第${chapterNo.value}章`,
 )
@@ -419,6 +439,7 @@ async function refreshAncillary(): Promise<void> {
     window.ink.quality.detail(targetProject, targetChapter),
     window.ink.checkpoint.status(targetProject),
     window.ink.blueprint.gate(targetProject),
+    window.ink.pipeline.status(targetProject, targetChapter),
   ])
   if (
     token !== ancillaryToken ||
@@ -438,6 +459,7 @@ async function refreshAncillary(): Promise<void> {
     nextReview,
     nextCheckpoint,
     nextBlueprint,
+    nextPipeline,
   ] = results
   if (nextPlan?.status === 'fulfilled' && nextPlan.value) plan.value = nextPlan.value
   if (nextIssues?.status === 'fulfilled') issues.value = nextIssues.value
@@ -454,6 +476,9 @@ async function refreshAncillary(): Promise<void> {
   if (nextReview?.status === 'fulfilled') reviewDetail.value = nextReview.value
   if (nextCheckpoint?.status === 'fulfilled') checkpoint.value = nextCheckpoint.value
   if (nextBlueprint?.status === 'fulfilled') blueprintGate.value = nextBlueprint.value
+  if (nextPipeline?.status === 'fulfilled' && nextPipeline.value?.stage) {
+    pipelineStage.value = nextPipeline.value.stage
+  }
   try {
     await loadRevisions()
   } catch {
@@ -717,8 +742,8 @@ async function acceptPolish(): Promise<void> {
     await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
     showPolish.value = false
-    stageMessage.value = `去 AI 味精修已应用 ${result.applied} 处修改`
-    message.success('去 AI 味修改已写入草稿')
+    stageMessage.value = `去 AI 味精修已应用 ${result.applied} 处修改 · 请先重新评审 P4，再进入 P6 / P7`
+    message.success('去 AI 味修改已写入草稿；请先重新评审 P4')
     if (result.rejected.length > 0) {
       message.warning(`另有 ${result.rejected.length} 条修改因原文变化被忽略`)
     }
@@ -939,8 +964,8 @@ async function acceptSuggestion(): Promise<void> {
     await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
     showSuggestion.value = false
-    stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订`
-    message.success('修订建议已写入草稿')
+    stageMessage.value = `P5 已接受 ${acceptedChanges.value} 段修订 · 请先重新评审 P4，再进入 P6 / P7`
+    message.success('修订建议已写入草稿；请先重新评审 P4')
   } catch (error) {
     if (isContextCurrent(context)) {
       message.error(error instanceof Error ? error.message : String(error))
@@ -1002,6 +1027,7 @@ async function check(): Promise<void> {
     gateStore.applyReport(report)
     stageMessage.value = report.pass ? 'P6 通过' : `P6 阻断 ${report.blocking.length} 项`
     message[report.pass ? 'success' : 'warning'](stageMessage.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
   } catch (error) {
     if (token === stageToken && isContextCurrent(context)) {
@@ -1034,6 +1060,7 @@ async function semanticCheck(): Promise<void> {
         ? 'P6 语义 5 项通过'
         : `P6 语义 ${result.issues} 项失败 · ${result.report.pass ? '已修复阻断' : `阻断 ${result.report.blocking.length} 项`}`
     message[result.issues === 0 ? 'success' : 'warning'](stageMessage.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
   } catch (error) {
     if (token === stageToken && isContextCurrent(context)) {
@@ -1065,6 +1092,7 @@ async function syncLedger(): Promise<void> {
       ? `P7 同步：实体 ${result.entities} / 物品 ${result.items} / 伏笔 ${result.foreshadows} / 时间线 ${result.timeline} / 势力 ${result.factions} / 能力 ${result.powers} / 称谓 ${result.addresses}`
       : `P7 阻断 ${result.report.blocking.length} 项，请先修复连续性冲突`
     message[result.report.pass ? 'success' : 'warning'](stageMessage.value)
+    await chapterStore.load(context.projectId, context.chapterNo)
     await refreshAncillary()
   } catch (error) {
     if (token === stageToken && isContextCurrent(context)) {
@@ -1799,6 +1827,7 @@ onBeforeUnmount(() => {
     <div class="stage-toolbar panel">
       <n-button
         size="small"
+        :type="needsReReview ? 'primary' : 'default'"
         :disabled="isDone || operationBusy || !hasText"
         :loading="stageBusy === 'review'"
         @click="review"
@@ -1820,32 +1849,37 @@ onBeforeUnmount(() => {
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !canEnterP6"
         :loading="stageBusy === 'check'"
+        :title="!canEnterP6 ? '请先完成 P4 评审' : ''"
         @click="check"
         >一致性 P6</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !canEnterP6"
         :loading="stageBusy === 'semantic'"
+        :title="!canEnterP6 ? '请先完成 P4 评审' : ''"
         @click="semanticCheck"
         >语义 P6</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !canSyncP7"
         :loading="stageBusy === 'ledger'"
+        :title="!canSyncP7 ? '请先完成 P6 一致性校验' : ''"
         @click="syncLedger"
         >同步账本 P7</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !canFinalizeP8"
         :loading="stageBusy === 'finalize'"
+        :title="!canFinalizeP8 ? '请先完成 P7 账本同步' : ''"
         @click="finalize"
         >定稿 P8</n-button
       >
+      <span v-if="stageGuidance && !isDone" class="stage-guidance">{{ stageGuidance }}</span>
       <n-button v-if="changedHunks.length" size="small" @click="showSuggestion = true"
         >查看修订建议</n-button
       >

@@ -52,6 +52,18 @@ describe('buildNextStep', () => {
     expect(step.to).toBe('/p/p1/quality')
   })
 
+  it('P5 修订后下一步明确先重新评审 P4', () => {
+    const step = buildNextStep({
+      projectId: 'p1',
+      chapter: 4,
+      stage: 'P5',
+      totalChapters: 120,
+    })
+    expect(step.title).toContain('重新评审 P4')
+    expect(step.description).toContain('先重新评审 P4')
+    expect(step.to).toBe('/p/p1/manuscript/4')
+  })
+
   it('章节号被夹在项目范围内', () => {
     const step = buildNextStep({
       projectId: 'p1',

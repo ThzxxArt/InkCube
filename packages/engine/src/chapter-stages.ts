@@ -9,7 +9,7 @@ import {
   type LlmThinkingSettings,
   type ProjectSummary,
 } from '@inkcube/contract'
-import { computeScore, isPassingScore, resolveWordTarget } from '@inkcube/domain'
+import { computeScore, resolveWordTarget } from '@inkcube/domain'
 import { auditHumanTexture, measureStyleMetrics } from '@inkcube/rules'
 import {
   applyHumanPolishEdits,
@@ -21,6 +21,7 @@ import {
 import { applyStyleSeverity, groundReview, parseReview } from './nightrun-pipeline.js'
 import { looksTruncated, normalizeChapterMarkdown } from './markdown.js'
 import { normalizeSummaryPayload, parseModelJson, parseSemanticPass } from './model-json.js'
+import { parseLedgerDeltaPayload } from './ledger-delta.js'
 import { isLengthFinish } from './output-recovery.js'
 import { buildJsonRepairPrompt, parseWithRepair } from './structured-output.js'
 import { draftTokensForChars, repairThinking, type ModelBudgetHint } from './model-budget.js'
@@ -29,7 +30,6 @@ import { buildRoleRequest, collectNarrativeContext, type RoleContextInput } from
 import { scoreMachine } from './scoring.js'
 import type {
   ChapterSnapshot,
-  LedgerDeltaOperation,
   LedgerDeltaResult,
   ProjectSettings,
   WorkspaceService,
@@ -688,32 +688,9 @@ export class ChapterStageService {
   }
 
   private assertCanEnterP6(root: string, chapterNo: number): void {
-    const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
-    const review = this.workspace.reviewDetail(root, chapterNo)
-    const settings = this.workspace.projectSettings(root)
-    if (
-      !review ||
-      !isPassingScore(
-        { total: review.total, groupA: review.groupA, dimensions: review.dimensions },
-        settings.minScore,
-      )
-    ) {
-      throw new InkError(
-        'INK_SCORE_BELOW_THRESHOLD',
-        '进入 P6 前必须先通过 P4 评审门槛；请先运行 P4 评审或定向修订',
-      )
-    }
-    // P5 修订只推进阶段，不会自动重写 review。没有这层校验时，
-    // check/semanticCheck 会拿旧评审结论给新正文放行，直到 P7 才失败。
-    const reviewRaw = this.workspace.readReview(root, chapterNo)
-    const reviewHash = typeof reviewRaw?.subjectHash === 'string' ? reviewRaw.subjectHash : ''
-    if (reviewHash && reviewHash !== subjectHash) {
-      throw new InkError(
-        'INK_SCHEMA_DIGEST_MISMATCH',
-        '正文在 P4 评审后已变化；请先重新评审 P4，再进入 P6',
-        { reviewHash, subjectHash },
-      )
-    }
+    // 统一入口：要求 P4 评审绑定当前正文、分数/阻断达标、P4 门控已通过，
+    // 并且 P5 修订后的回归门控没有失败。P5 修改正文后必须先重新评审 P4。
+    this.workspace.assertReviewFreshAndPassing(root, chapterNo, 'P6')
   }
 
   async finalize(
@@ -729,33 +706,8 @@ export class ChapterStageService {
     if (stage !== 'P7' && stage !== 'P8') {
       throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P8 定稿前必须先完成 P7 账本同步')
     }
-    const rawReview = this.workspace.readReview(root, chapterNo)
-    if (
-      rawReview &&
-      typeof rawReview.subjectHash === 'string' &&
-      rawReview.subjectHash &&
-      rawReview.subjectHash !== subjectHash
-    ) {
-      throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '评审对象与当前正文不一致，请重新评审')
-    }
-    const review = this.workspace.reviewDetail(root, chapterNo)
-    const settings = this.workspace.projectSettings(root)
-    if (
-      !review ||
-      !isPassingScore(
-        {
-          total: review.total,
-          groupA: review.groupA,
-          dimensions: review.dimensions,
-        },
-        settings.minScore,
-      )
-    ) {
-      throw new InkError(
-        'INK_SCORE_BELOW_THRESHOLD',
-        'P8 定稿前必须存在通过质量门槛的 P4 评审；请先完成 P4 评审并达到门槛',
-      )
-    }
+    this.workspace.assertReviewFreshAndPassing(root, chapterNo, 'P8')
+    this.workspace.assertP7Passed(root, chapterNo)
     // 先跑 P3/P5/P4 内容门槛，再调用摘要模型。否则字数不达标的章节
     // 也会先落一份 summary/final，随后 P8 才失败，留下与新正文不一致的产物。
     const preflight = this.workspace.submitStage(
@@ -834,7 +786,11 @@ export class ChapterStageService {
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     const stage = this.workspace.pipelineStatus(root, chapterNo).stage
     if (stage !== 'P6' && stage !== 'P7') {
-      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', 'P7 账本同步前必须先完成 P6 一致性校验')
+      const hint =
+        stage === 'P5'
+          ? 'P5 修订后必须先重新评审 P4，再完成 P6 一致性校验，才能同步 P7 账本'
+          : 'P7 账本同步前必须先完成 P6 一致性校验；请先完成 P4 评审与 P6 校验'
+      throw new InkError('INK_STAGE_ILLEGAL_TRANSITION', hint)
     }
     this.assertCanEnterP6(root, chapterNo)
     // 必须在 applyLedgerDelta 之前校验 P6；否则失败的一致性校验也会污染账本。
@@ -860,7 +816,7 @@ export class ChapterStageService {
     const parsedLedger = await this.completeStructured(
       model,
       ledgerStageRequest,
-      parseDelta,
+      parseLedgerDeltaPayload,
       'P7 账本 delta',
     )
     const applied = this.workspace.applyLedgerDelta(
@@ -972,22 +928,4 @@ function parseSummary(text: string): {
     }
   }
   return parsed
-}
-
-function parseDelta(text: string): LedgerDeltaOperation[] {
-  const raw = extractJsonObject(text, '账本 delta')
-  const delta = (raw as { delta?: unknown }).delta
-  if (!Array.isArray(delta) || delta.length > 100) {
-    throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
-  }
-  return delta.map((item) => {
-    if (!item || typeof item !== 'object') {
-      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 项必须是对象')
-    }
-    const operation = item as Record<string, unknown>
-    if (typeof operation.op !== 'string') {
-      throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', '账本 delta 缺 op')
-    }
-    return operation as LedgerDeltaOperation
-  })
 }

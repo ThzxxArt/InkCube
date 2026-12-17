@@ -1036,7 +1036,11 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
         subjectHash: hash,
         scores,
         issues: [{ code: 'R-P-01', severity: 'blocking', message: '机检误报：末段有钩子' }],
-        proofs: [],
+        proofs: [
+          { kind: 'opening', quote: '第1段没有任何目标词。\n\n第2段没有任何目标词。' },
+          { kind: 'turn', quote: '第4段没有任何目标词。\n\n第5段没有任何目标词。' },
+          { kind: 'ending', quote: '第10段没有任何目标词。\n\n第11段没有任何目标词。' },
+        ],
         machineOverrides: ['R-P-01', 'R-P-03', 'R-P-04', 'R-P-08'].map((code) => ({
           code,
           reason: '人工核对正文后确认机检误报',
@@ -1045,6 +1049,7 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
       })
       // 被复核为误报的 review issue 不应继续出现在批注区。
       expect(service.issues(root, 1).some((issue) => issue.code === 'R-P-01')).toBe(false)
+      expect(service.submitStage(root, 1, 'P4', text).pass).toBe(true)
       service.saveCheck(root, 1, {
         schema: 'inkcube/check@1',
         chapter: 1,
@@ -1113,16 +1118,21 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
 
       service.saveDraft(root, 2, text)
       service.transitionStage(root, 2, 'P4')
-      service.transitionStage(root, 2, 'P6')
+      // 未完成 P4 评审前，手动推进 P6 必须被拒绝，不能靠“转到 P6”绕过评审。
+      expect(() => service.transitionStage(root, 2, 'P6')).toThrow(/P4 评审/u)
+      service.markStage(root, 2, 'P6')
       expect(() => service.transitionStage(root, 2, 'P3')).toThrow(InkError)
       expect(service.transitionStage(root, 2, 'P3', '结构重写').stage).toBe('P3')
 
       service.saveDraft(root, 3, text)
       service.transitionStage(root, 3, 'P4')
-      service.transitionStage(root, 3, 'P6')
-      service.transitionStage(root, 3, 'P7')
-      service.transitionStage(root, 3, 'P8')
-      service.transitionStage(root, 3, 'P9')
+      // 未完成 P4 复审 / P6 校验 / P7 账本同步时，P6–P9 的前进迁移均被守卫拦住。
+      expect(() => service.transitionStage(root, 3, 'P6')).toThrow(InkError)
+      service.markStage(root, 3, 'P6')
+      expect(() => service.transitionStage(root, 3, 'P7')).toThrow(InkError)
+      service.markStage(root, 3, 'P7')
+      expect(() => service.transitionStage(root, 3, 'P8')).toThrow(InkError)
+      service.markStage(root, 3, 'P9')
       expect(() => service.transitionStage(root, 3, 'done')).toThrow(/归档事务/u)
       expect(service.pipelineStatus(root, 3).stage).toBe('P9')
       expect(() => service.transitionStage(root, 3, 'P3')).toThrow(InkError)
@@ -1272,6 +1282,7 @@ ${[
         SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
       )
       service.saveReview(root, 1, {
+        subjectHash: service.readChapter(root, 1).contentHash ?? '',
         scores,
         issues: [],
         proofs: [
@@ -1280,6 +1291,19 @@ ${[
           { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
         ],
       })
+      service.recordGateReport(
+        root,
+        1,
+        'P4',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P8' },
+      )
       mkdirSync(join(root, 'summary'), { recursive: true })
       mkdirSync(join(root, 'handoff'), { recursive: true })
       writeFileSync(
@@ -1299,13 +1323,13 @@ ${[
         'utf8',
       )
       writeFileSync(join(root, 'handoff/ch001.yaml'), 'nextChapter: 2\n', 'utf8')
+      const current = service.readChapter(root, 1)
       mkdirSync(join(root, 'reviews'), { recursive: true })
       writeFileSync(
         join(root, 'reviews/ch001.final.yaml'),
-        'schema: inkcube/final@1\nchapter: 1\n',
+        `schema: inkcube/final@1\nchapter: 1\nsubjectHash: ${current.contentHash ?? ''}\n`,
         'utf8',
       )
-      const current = service.readChapter(root, 1)
       service.saveCheck(root, 1, {
         schema: 'inkcube/check@1',
         subjectHash: current.contentHash ?? '',
@@ -1317,6 +1341,21 @@ ${[
         verdict: 'pass',
       })
       service.applyLedgerDelta(root, 1, [], current.contentHash ?? undefined)
+      for (const gateStage of ['P7', 'P8'] as const) {
+        service.recordGateReport(
+          root,
+          1,
+          gateStage,
+          {
+            pass: true,
+            blocking: [],
+            advisory: [],
+            evaluatedAt: new Date().toISOString(),
+            rulepackVersion: '1.0.0',
+          },
+          { pipelineStage: 'P8' },
+        )
+      }
       service.markStage(root, 1, 'P8')
       const chapterPath = join(root, 'chapters/chapter-001.md')
       writeFileSync(chapterPath, `${text}\n\n外部改动`, 'utf8')

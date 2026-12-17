@@ -648,13 +648,13 @@ loop:
 | P4 | P5 | PG-07 未通过（`score < minScore` 或 A 组 < 60）或存在评审 blocker；0.1.40 起评审 `severity=blocking` 会逐项转成 PG-07 blocking finding |
 | P4 | P6 | PG-01 / PG-07 / PG-09 全部通过（**不得**带未通过的门控进入 P6） |
 | P5 | P3 | 修订后判定需要重写整章；必填 `reason` |
-| P5 | P4 | 修订后重新评审（轮次 +1） |
-| P5 | P6 | 修订后直接进入一致性校验；必须通过 `review.subjectHash` 快照守卫 |
+| P5 | P4 | 修订后重新评审（轮次 +1）；0.1.67 起 P5 修订后的推荐/默认路径，正文变化后必须先重新评审 P4 |
+| P5 | P6 | 仅当 `review.subjectHash` 与当前正文一致、评审分数/阻断达标且 P4/P5 门控（含 PG-08 回归门控与严格风格）均已通过时合法；缺失 `subjectHash` 或旧快照一律拒绝，P5 修订后应先重新评审 P4（0.1.67 引擎强制） |
 | P6 | P5 | 校验发现 blocker（定向修订） |
-| P6 | P7 | 校验通过（PG-06 / PG-10 / PG-15 全绿，含完整 scope） |
+| P6 | P7 | 校验通过（PG-06 / PG-10 / PG-15 全绿，含完整 scope），且 P4/P5 评审门控仍对应当前正文；`check.subjectHash` 必须匹配当前正文、`verdict=pass`、无失败语义项与 blocking 命中 |
 | P6 | P3 | 校验判定为**结构性**问题（需重写而非修订）；必填 `reason` 写 journal |
-| P7 | P8 | 状态同步事务提交成功（PG-12 通过） |
-| P8 | P9 | 终审通过（PG-12 / PG-13 全绿） |
+| P7 | P8 | 状态同步事务提交成功（PG-12 通过）；`ledger/chNNN.delta.yaml` 绑定当前正文且 P7 门控通过，同时复核 P4/P5 与 P6 前置 |
+| P8 | P9 | 终审通过（PG-12 / PG-13 全绿）；`reviews/chNNN.final.yaml` 绑定当前正文且 P8 门控通过，同时复核 P4/P5、P6、P7 前置 |
 | P9 | `done` | 归档事务 committed |
 | 任意 | 前一阶段 | `rollback(to)` + 必填 `reason`；`P5→P4`、`P6→P5` 属常规回路，不额外要求 reason |
 | 任意 | `idle` | `abort()`：丢弃未提交产物（清理 `.staging`），journal 记 `aborted`，**不得**删除已归档章 |
@@ -683,6 +683,8 @@ loop:
 ### 8.4 轮次与幂等
 
 - 人工 P5 修订**不设硬轮次上限**；自动修订由 `autoReviseRounds`（0–5）控制尝试次数，超限停止自动重试并保留草稿。PG-08 保留分数回归、新增 blocker 与修订锚点检查。
+- **阶段推进统一守卫（0.1.67）**：`WorkspaceService.assertReviewFreshAndPassing()` 统一要求 P4 评审存在、`subjectHash` 非空且与 `verifyChapterHash()` 得出的当前正文 hash 完全一致、`review.pass` 为真、最新 P4 门控通过；若存在与当前正文绑定的修订基线，还要求最新 P5 回归门控未失败（按 `gate_result` 插入顺序判断，人工复审合并进 P4 门控后可覆盖旧的 P5 失败）。`assertP7Passed()` 校验 delta 文件绑定当前正文且 P7 门控通过；`assertP8Finalized()` 校验 final 文件绑定当前正文且 P8 门控通过。`transitionStage()` 在任意前进迁移到 P6/P7/P8/P9 时强制走同一守卫链；`submitStage(P6+)`、`check/semanticCheck`、`syncLedger`、`finalize` 与 `archiveChapter` 复用同一逻辑，缺失 `subjectHash` 的旧评审不再能绕过快照守卫，错误文案明确提示“重新评审 P4 / 完成 P6 校验 / 完成 P7 同步 / 完成 P8 定稿”。
+- **账本 delta 解析期校验（0.1.67）**：新增共享模块 `packages/engine/src/ledger-delta.ts`（`parseLedgerDeltaPayload` / `validateLedgerDeltaOperations` / `normalizeLedgerItemState`），在模型返回解析阶段即校验七类 op 的必填字段、枚举与对象形状；`timeline.add` 必须有非空 `storyTime`（兼容 `story_time` 别名）与 `summary`，`item.upsert.state` 统一归一化 holding/destroyed/transferred/missing 及常见别名，未知 op 拒绝。夜航自动生成与人工 `syncLedger` 都通过 `parseWithRepair()` 调用该解析器，缺字段时携带明确错误做一次结构修复；二次仍失败直接拒绝，不写账本、不落 delta、不推进阶段。账本整理员 system 契约同步列出七类 op 必填字段与 `timeline.add` 输出示例。
 - **修订基线（0.1.40）**：P5 每次落盘修订正文时写入 `state/revision-baseline-NNN.json`，保存修订前评分、blocker 码与带锚点的旧问题；任何普通正文保存都会使基线失效。人工 P5 后点“P4 复审”时自动补跑 P5 门控，P8/P9 定稿复用同一基线；因此 `saveDraft` 清空 `pipeline_state.score` 后仍能判定“倒退 > 5 分”。新增 blocker 按码集合差判定，只有完全不碰旧 blocker 锚点时才判“改别处应付”。自动修订在阻断码连续两轮相同且分数未提升时停止空转。
 - **P4 评审 blocker（0.1.40）**：评审 `issues` 中 `severity=blocking` 的项会转成 PG-07 blocking finding，保留规则码、消息与锚点；P4 复审、P8 定稿与 P9 归档都会重跑，不能带未解决 blocker 归档。仅 `R-P`/`R-L` 机检误报可经 `machineOverrides` 复核。
 - **章卡稳定（0.1.40）**：自动修订优先复用已有 `plans/chNNN.chapter.yaml`，不再每轮重生成 P2；否则节拍、钩子与字数目标持续漂移，PG-05/PG-08 无法收敛，也会重复消耗 P2 调用。
@@ -702,7 +704,7 @@ loop:
 ### 8.5 正文 hash 完整性
 
 - `WorkspaceService.verifyChapterHash()` 在 P4 评审、P5 修订、P6 检查、P7 账本同步、P8 定稿前重新计算磁盘正文 SHA256，并与 `chapter.content_hash` 比较；不一致直接抛 `INK_SCHEMA_DIGEST_MISMATCH`。
-- `assertP6Passed()` 比较实际正文 hash，不信任可能过期的 DB 投影；P9 归档仍会再次校验磁盘与索引。
+- `assertReviewFreshAndPassing()` 拒绝缺少 `subjectHash` 的评审，并校验当前正文 hash、评审通过与 P4/P5 门控；`assertP6Passed()` 比较实际正文 hash，不信任可能过期的 DB 投影；`assertP7Passed()` 校验 delta 文件与 P7 门控；`assertP8Finalized()` 校验 final 文件与 P8 门控；P9 归档仍会再次校验磁盘与索引。
 - 正文变化时 `saveDraft` / `restoreRevision` 同步删除 `gate_result` 与 `machine_score`，并失效 summary / handoff / final；摘要/交接写入时绑定真实正文 hash。
 - `idem_key` 的 caller 绑定 `projectId + stage + chapterNo + subjectHash`；同一 key 被不同章节/阶段复用时，冲突更新同步刷新 `caller`，避免把后续重放误判为 stale。
 

@@ -547,6 +547,90 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P7 账本 delta 缺 timeline 字段会触发结构修复并继续归档', async () => {
+    const { service, root, project } = setup()
+    try {
+      let ledgerCalls = 0
+      let repairPrompt = ''
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose !== 'ledger') return base.complete(request)
+          ledgerCalls += 1
+          if (ledgerCalls === 1) {
+            return {
+              text: JSON.stringify({ delta: [{ op: 'timeline.add', location: '第七码头' }] }),
+              costCents: 7,
+            }
+          }
+          repairPrompt = request.prompt
+          return base.complete(request)
+        },
+      }
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        {
+          project,
+          chapterNo: 1,
+          attempt: 1,
+          model,
+          semanticCheck: true,
+          syncLedger: true,
+        },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      expect(outcome.costCents).toBe(49)
+      expect(ledgerCalls).toBe(2)
+      expect(repairPrompt).toContain('timeline.add')
+      expect(repairPrompt).toContain('storyTime')
+      expect(repairPrompt).toContain('summary')
+      const timeline = service.ledgerOverview(root).timeline
+      expect(timeline).toHaveLength(1)
+      expect(timeline[0]).toMatchObject({ storyTime: '雾港夜', summary: '沈砚拿到账本' })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P7 账本 delta 修复后仍缺字段时拒绝且不写账本', async () => {
+    const { service, root, project } = setup()
+    try {
+      let ledgerCalls = 0
+      const base = fakeModel()
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose !== 'ledger') return base.complete(request)
+          ledgerCalls += 1
+          return {
+            text: JSON.stringify({ delta: [{ op: 'timeline.add', location: '码头' }] }),
+            costCents: 7,
+          }
+        },
+      }
+      await expect(
+        new NightChapterPipeline(service).run(
+          root,
+          {
+            project,
+            chapterNo: 1,
+            attempt: 1,
+            model,
+            semanticCheck: true,
+            syncLedger: true,
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toThrow(/timeline\.add 缺 storyTime\/summary/u)
+      expect(ledgerCalls).toBe(2)
+      expect(service.ledgerOverview(root).timeline).toHaveLength(0)
+      expect(service.pipelineStatus(root, 1).stage).not.toBe('P7')
+      expect(existsSync(join(root, 'ledger/ch001.delta.yaml'))).toBe(false)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('全流程解析器拒绝非法语义项与账本 delta', async () => {
     const { service, root, project } = setup()
     try {

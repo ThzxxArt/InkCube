@@ -1028,7 +1028,7 @@ test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
   await expect(page.locator('.pipeline-board')).toContainText('阶段 P4')
   await page.getByRole('button', { name: '提交 P4 门控' }).click()
   await expect(page.locator('.pipeline-board')).toContainText('P4 门控通过')
-  await page.getByRole('button', { name: '转到 P6' }).click()
+  await page.getByRole('button', { name: '运行 P6 机检' }).click()
   await expect(page.locator('.pipeline-board')).toContainText('阶段 P6')
 })
 
@@ -1520,6 +1520,26 @@ test('稿件台阶段按钮：修订 / P6 / P7 / P8', async ({ page }) => {
   await expect(page.locator('.suggestion-hunk').first()).toBeVisible()
   await page.getByRole('button', { name: /接受所选/ }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P5 已接受')
+  await expect(page.locator('.stage-toolbar')).toContainText('请先重新评审 P4')
+  await expect(page.getByRole('button', { name: '一致性 P6' })).toBeDisabled()
+
+  // 指挥台同步显示 P5 回归提示，且不再提供可绕过的“转到 P6/P7/...”按钮。
+  await page.evaluate(() => {
+    location.hash = '#/p/demo-wugang/command'
+  })
+  await page.waitForSelector('.pipeline-board')
+  const board = page.locator('.pipeline-board')
+  await expect(board).toContainText('P5 修订后正文已变化')
+  await expect(board.getByRole('button', { name: '运行 P4 评审' })).toBeVisible()
+  await expect(board.getByRole('button', { name: /转到 P[6-9]|转到 done/u })).toHaveCount(0)
+  await page.evaluate(() => {
+    location.hash = '#/p/demo-wugang/manuscript/4'
+  })
+  await page.waitForSelector('.stage-toolbar')
+
+  await page.getByRole('button', { name: '评审 P4' }).click()
+  await expect(page.locator('.stage-toolbar')).toContainText('P4 评审')
+  await expect(page.getByRole('button', { name: '一致性 P6' })).toBeEnabled()
   await page.getByRole('button', { name: '一致性 P6' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P6 通过')
   await page.getByRole('button', { name: '语义 P6' }).click()
@@ -1554,6 +1574,8 @@ test('稿件台去 AI 味精修：逐条勾选并应用，只改所选条目', a
   await modal.getByRole('button', { name: /应用所选（1 处）/ }).click()
   await expect(modal).toBeHidden()
   await expect(page.locator('.stage-toolbar')).toContainText('去 AI 味精修已应用 1 处修改')
+  await expect(page.locator('.stage-toolbar')).toContainText('请先重新评审 P4')
+  await expect(page.getByRole('button', { name: '一致性 P6' })).toBeDisabled()
   await expect(page.locator('.ink-editor-content')).toContainText('雾把整座码头吞掉了')
   await expect(page.locator('.ink-editor-content')).toContainText(
     '沈砚想要找到账本，却听见身后有人喊他。',

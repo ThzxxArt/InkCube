@@ -2288,11 +2288,21 @@ kbd {
 
 .stage-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
   padding: 8px 12px;
   font-size: 12px;
+}
+
+.stage-guidance {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-warn) 38%, var(--ink-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-warn) 8%, transparent);
+  color: var(--ink-warn);
+  font-size: 11px;
 }
 
 .data-table {

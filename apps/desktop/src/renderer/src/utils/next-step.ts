@@ -79,8 +79,9 @@ export function buildNextStep(input: NextStepInput): NextStepSuggestion {
       }
     case 'P5':
       return {
-        title: '处理修订建议',
-        description: '逐段接受或拒绝；人工修订不设硬上限，自动修订轮数按设置执行。',
+        title: '处理修订建议并重新评审 P4',
+        description:
+          '逐段接受或拒绝修订；正文变化后必须先重新评审 P4，通过后再进入 P6 一致性校验与 P7 账本同步。',
         actionLabel: '打开修订',
         to: manuscript(chapter),
       }

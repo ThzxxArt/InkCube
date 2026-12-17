@@ -146,8 +146,21 @@ function passP6(service: WorkspaceService, root: string): void {
     })),
     verdict: 'pass',
   })
-  // P8/P9 还会重跑 P7；给测试夹具一个与正文绑定的空 delta。
+  // P8/P9 还会重跑 P7；给测试夹具一个与正文绑定的空 delta 和 P7 门控通过记录。
   service.applyLedgerDelta(root, 1, [], chapter.contentHash ?? undefined)
+  service.recordGateReport(
+    root,
+    1,
+    'P7',
+    {
+      pass: true,
+      blocking: [],
+      advisory: [],
+      evaluatedAt: new Date().toISOString(),
+      rulepackVersion: '1.0.0',
+    },
+    { pipelineStage: 'P6' },
+  )
 }
 
 function setup() {
@@ -183,8 +196,10 @@ function setup() {
   const scores = Object.fromEntries(
     SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
   )
+  const initialChapter = service.readChapter(root, 1)
   service.saveReview(root, 1, {
     scores,
+    subjectHash: initialChapter.contentHash ?? '',
     issues: [{ code: 'R-P-01', severity: 'advisory', message: '钩子不足' }],
     proofs: [
       { kind: 'opening', quote: QUOTE },
@@ -192,6 +207,19 @@ function setup() {
       { kind: 'ending', quote: '账本最后一页写着他自己的名字，竟然是他自己。' },
     ],
   })
+  service.recordGateReport(
+    root,
+    1,
+    'P4',
+    {
+      pass: true,
+      blocking: [],
+      advisory: [],
+      evaluatedAt: new Date().toISOString(),
+      rulepackVersion: '1.0.0',
+    },
+    { pipelineStage: 'P3' },
+  )
   return { service, root, project }
 }
 
@@ -227,14 +255,20 @@ describe('P5/P6/P7/P8 chapter stages', () => {
   it('P5 修订按 review issues 更新正文并推进状态', async () => {
     const { service, root, project } = setup()
     try {
-      const report = await new ChapterStageService(service).revise(root, project, 1, fakeModel())
+      const stages = new ChapterStageService(service)
+      const report = await stages.revise(root, project, 1, fakeModel())
       expect(report.costCents).toBe(5)
       expect(report.issues).toBe(1)
       expect(report.text).toContain('# 第1章 雾')
       expect(service.readChapter(root, 1).text).toBe(report.text)
       expect(service.readChapter(root, 1).status).toBe('P5')
       expect(service.pipelineStatus(root, 1).stage).toBe('P5')
-      service.markStage(root, 1, 'P4')
+      // 旧 P4 评审绑定修订前正文，P5 后既不自动重评审，也不能跳级进入 P6/P7。
+      expect(() => stages.check(root, 1)).toThrow(/重新评审 P4/u)
+      expect(() => service.transitionStage(root, 1, 'P6')).toThrow(/重新评审 P4/u)
+      const reviewed = await stages.review(root, project, 1, fakeModel({ review: reviewPayload }))
+      expect(reviewed.report.pass).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P4')
       expect(() => new ChapterStageService(service).check(root, 1)).not.toThrow()
       expect(service.readChapter(root, 1).status).toBe('P6')
     } finally {
@@ -699,6 +733,19 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         issues: [],
         proofs: reviewPayload.proofs,
       })
+      service.recordGateReport(
+        root,
+        2,
+        'P4',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P4' },
+      )
       service.markStage(root, 2, 'P4')
       let prompt = ''
       const result = await new ChapterStageService(service).semanticCheck(root, project, 2, {
@@ -789,6 +836,230 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       expect(failed.issues).toBe(1)
       expect(failed.report.pass).toBe(false)
       expect(failed.report.blocking.some((finding) => finding.code === 'SEM-01')).toBe(true)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P7 人工同步缺 timeline 字段会触发一次修复并写入账本', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.markStage(root, 1, 'P6')
+      passP6(service, root)
+      let calls = 0
+      let repairPrompt = ''
+      const result = await new ChapterStageService(service).syncLedger(
+        root,
+        project,
+        service.projectSettings(root),
+        1,
+        {
+          async complete(request) {
+            calls += 1
+            if (calls === 1) {
+              return {
+                text: JSON.stringify({ delta: [{ op: 'timeline.add', location: '码头' }] }),
+                costCents: 5,
+              }
+            }
+            repairPrompt = request.prompt
+            return { text: JSON.stringify(delta), costCents: 5 }
+          },
+        },
+      )
+      expect(calls).toBe(2)
+      expect(result.costCents).toBe(10)
+      expect(result.timeline).toBe(1)
+      expect(repairPrompt).toContain('timeline.add')
+      expect(repairPrompt).toContain('storyTime')
+      expect(service.readChapter(root, 1).status).toBe('P7')
+      expect(service.ledgerOverview(root).timeline[0]).toMatchObject({
+        storyTime: '雾港夜',
+        summary: '沈砚拿到账本',
+      })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P7 人工同步修复后仍缺字段时不写账本', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.markStage(root, 1, 'P6')
+      passP6(service, root)
+      let calls = 0
+      await expect(
+        new ChapterStageService(service).syncLedger(
+          root,
+          project,
+          service.projectSettings(root),
+          1,
+          {
+            async complete() {
+              calls += 1
+              return {
+                text: JSON.stringify({ delta: [{ op: 'timeline.add', summary: '只有摘要' }] }),
+                costCents: 5,
+              }
+            },
+          },
+        ),
+      ).rejects.toThrow(/timeline\.add 缺 storyTime/u)
+      expect(calls).toBe(2)
+      expect(service.ledgerOverview(root).timeline).toHaveLength(0)
+      expect(service.readChapter(root, 1).status).not.toBe('P7')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P4 评审缺快照绑定、手工越过 P6 校验均被阶段守卫拒绝', () => {
+    const { service, root } = setup()
+    try {
+      service.markStage(root, 1, 'P4')
+      service.saveReview(root, 1, {
+        scores: reviewPayload.scores,
+        issues: [],
+        proofs: reviewPayload.proofs,
+      })
+      expect(() => service.transitionStage(root, 1, 'P6')).toThrow(/缺少正文快照绑定/u)
+      expect(() => new ChapterStageService(service).check(root, 1)).toThrow(/缺少正文快照绑定/u)
+
+      service.saveReview(root, 1, {
+        ...reviewPayload,
+        subjectHash: service.readChapter(root, 1).contentHash,
+      })
+      expect(service.transitionStage(root, 1, 'P6').stage).toBe('P6')
+      expect(() => service.transitionStage(root, 1, 'P7')).toThrow(/P6 检查|P6 一致性/u)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P7/P8/P9 阶段迁移必须校验当前正文绑定的 delta、定稿产物与门控', () => {
+    const { service, root } = setup()
+    try {
+      const hash = service.readChapter(root, 1).contentHash ?? ''
+      service.markStage(root, 1, 'P4')
+      expect(service.transitionStage(root, 1, 'P6').stage).toBe('P6')
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        subjectHash: hash,
+        machine: { total: 0, hits: [] },
+        semantic: ['SEM-01', 'SEM-02', 'SEM-03', 'SEM-04', 'SEM-05'].map((id) => ({
+          id,
+          pass: true,
+        })),
+        verdict: 'pass',
+      })
+      expect(service.transitionStage(root, 1, 'P7').stage).toBe('P7')
+
+      service.applyLedgerDelta(root, 1, [], 'sha256:stale')
+      expect(() => service.transitionStage(root, 1, 'P8')).toThrow(
+        /P7 账本 delta 与当前正文不一致/u,
+      )
+      service.applyLedgerDelta(root, 1, [], hash)
+      expect(() => service.transitionStage(root, 1, 'P8')).toThrow(/P7 账本同步尚未通过/u)
+      service.recordGateReport(
+        root,
+        1,
+        'P7',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P7' },
+      )
+      expect(service.transitionStage(root, 1, 'P8').stage).toBe('P8')
+
+      expect(() => service.transitionStage(root, 1, 'P9')).toThrow(/P8 定稿/u)
+      service.saveFinal(root, 1, {
+        schema: 'inkcube/final@1',
+        chapter: 1,
+        subjectHash: 'sha256:stale',
+      })
+      expect(() => service.transitionStage(root, 1, 'P9')).toThrow(/P8 定稿产物与当前正文不一致/u)
+      service.saveFinal(root, 1, { schema: 'inkcube/final@1', chapter: 1, subjectHash: hash })
+      expect(() => service.transitionStage(root, 1, 'P9')).toThrow(/P8 定稿门控尚未通过/u)
+      service.recordGateReport(
+        root,
+        1,
+        'P8',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P8' },
+      )
+      expect(service.transitionStage(root, 1, 'P9').stage).toBe('P9')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('存在修订基线时，比 P4 通过记录更新的 P5 回归失败会阻止进入 P6', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      await stages.revise(root, project, 1, fakeModel())
+      const reviewed = await stages.review(root, project, 1, fakeModel({ review: reviewPayload }))
+      expect(reviewed.report.pass).toBe(true)
+      service.recordGateReport(
+        root,
+        1,
+        'P5',
+        {
+          pass: false,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P5' },
+      )
+      expect(() => stages.check(root, 1)).toThrow(/P5 修订回归门控未通过/u)
+      expect(() => service.transitionStage(root, 1, 'P6')).toThrow(/P5 修订回归门控未通过/u)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P5 修订回归门控失败后即使复审也不能推进 P6/P7', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      await stages.revise(root, project, 1, fakeModel({ revise: `${DRAFT}\n\n新增的修订段。` }))
+      const lowerScores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, Math.max(1, dimension.max - 2)]),
+      )
+      const reviewed = await stages.review(
+        root,
+        project,
+        1,
+        fakeModel({ review: { ...reviewPayload, scores: lowerScores } }),
+      )
+      expect(reviewed.report.pass).toBe(false)
+      expect(reviewed.report.blocking.some((finding) => finding.gate === 'PG-08')).toBe(true)
+      expect(service.pipelineStatus(root, 1).stage).toBe('P5')
+      expect(service.reviewDetail(root, 1)?.stale).toBe(false)
+      expect(() => stages.check(root, 1)).toThrow(/P4 门控|回归门控/u)
+      expect(() => service.transitionStage(root, 1, 'P6')).toThrow(/P4 门控|回归门控/u)
+      let calls = 0
+      await expect(
+        stages.syncLedger(root, project, service.projectSettings(root), 1, {
+          async complete() {
+            calls += 1
+            return { text: '{"delta":[]}', costCents: 0 }
+          },
+        }),
+      ).rejects.toThrow(InkError)
+      expect(calls).toBe(0)
     } finally {
       service.closeAll()
     }
@@ -1189,6 +1460,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     const { service, root, project } = setup()
     try {
       service.saveReview(root, 1, {
+        subjectHash: service.readChapter(root, 1).contentHash ?? '',
         scores: Object.fromEntries(
           SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
         ),
@@ -1293,6 +1565,19 @@ describe('P5/P6/P7/P8 chapter stages', () => {
         ...reviewPayload,
         subjectHash: service.readChapter(root, 2).contentHash,
       })
+      service.recordGateReport(
+        root,
+        2,
+        'P4',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P6' },
+      )
       const report = new ChapterStageService(service).check(root, 2)
       expect(report.pass).toBe(false)
       expect(report.blocking.some((finding) => finding.code === 'R-C-07')).toBe(true)

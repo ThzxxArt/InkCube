@@ -459,6 +459,10 @@ test('稿件台：P5 修订、历史版本、快照与 P6–P8 阶段动作', as
   await suggestion.locator('.suggestion-hunk .n-checkbox').click()
   await accept.click()
   await expect(page.locator('.n-message').last()).toContainText('修订建议已写入草稿')
+  await expect(page.locator('.stage-toolbar')).toContainText('P5 修订后正文已变化')
+  await expect(page.getByRole('button', { name: '一致性 P6' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '同步账本 P7' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '定稿 P8' })).toBeDisabled()
 
   await page.getByRole('button', { name: '查看版本' }).click()
   const revision = page.locator('.revision-modal')
@@ -472,6 +476,9 @@ test('稿件台：P5 修订、历史版本、快照与 P6–P8 阶段动作', as
   await snapshot.getByRole('button', { name: '保存快照' }).click()
   await expect(page.locator('.n-message').last()).toContainText('快照已保存')
 
+  await page.getByRole('button', { name: '评审 P4' }).click()
+  await expect(page.locator('.stage-toolbar')).toContainText('P4 评审')
+  await expect(page.getByRole('button', { name: '一致性 P6' })).toBeEnabled()
   await page.getByRole('button', { name: '一致性 P6' }).click()
   await expect(page.locator('.stage-toolbar')).toContainText('P6 通过')
   await page.getByRole('button', { name: '语义 P6' }).click()

@@ -78,6 +78,11 @@ const liveStatusLabel = computed(() => {
   return attempt && attempt > 1 ? `${label} · 第 ${attempt} 次尝试` : label
 })
 const targets = computed(() => nextStages(stage.value).filter((target) => target !== 'idle'))
+// 主线前进（P6/P7/P8/P9）必须通过真正的阶段动作完成（P4 评审 / P6 机检 /
+// P7 账本同步 / P8 定稿），不再提供可绕过门控的通用“转到 Px”按钮。
+const visibleTargets = computed(() =>
+  targets.value.filter((target) => !['P6', 'P7', 'P8', 'P9', 'done'].includes(target)),
+)
 const needsReason = computed(
   () =>
     stage.value === 'done' ||
@@ -453,7 +458,7 @@ useDataRefresh(
         >开始 P0</n-button
       >
       <n-button
-        v-if="stage === 'P3' || stage === 'P4'"
+        v-if="stage === 'P3' || stage === 'P4' || stage === 'P5'"
         size="small"
         secondary
         :loading="busy"
@@ -462,7 +467,7 @@ useDataRefresh(
         >运行 P4 评审</n-button
       >
       <n-button
-        v-if="stage === 'P6'"
+        v-if="stage === 'P4' || stage === 'P6'"
         size="small"
         secondary
         :loading="busy"
@@ -505,7 +510,7 @@ useDataRefresh(
         >归档并结束</n-button
       >
       <n-button
-        v-for="target in targets.filter((item) => item !== 'done')"
+        v-for="target in visibleTargets"
         :key="target"
         size="small"
         secondary
@@ -533,6 +538,9 @@ useDataRefresh(
       size="small"
       placeholder="跨阶段回退 / 已归档重开原因（必填，写入迁移记录）"
     />
+    <p v-if="stage === 'P5'" class="panel-note stage-guidance">
+      P5 修订后正文已变化：请先运行 P4 评审重新评审，通过后再运行 P6 机检与 P7 账本同步。
+    </p>
     <p class="panel-note">{{ note || metaLabel }}</p>
     <p v-if="report" class="panel-note">
       {{ report.pass ? '门控全绿' : `阻断 ${report.blocking.length} 项` }} · 建议

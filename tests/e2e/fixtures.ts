@@ -932,18 +932,21 @@ export const test = base.extend({
             costCents: 5,
             issues: 1,
           }),
-          review: async () => ({
-            total: 128,
-            issues: 1,
-            costCents: 5,
-            report: {
-              pass: true,
-              blocking: [],
-              advisory: [],
-              evaluatedAt: now,
-              rulepackVersion: '1.0.0',
-            },
-          }),
+          review: async () => {
+            pipelineStage = 'P4'
+            return {
+              total: 128,
+              issues: 1,
+              costCents: 5,
+              report: {
+                pass: true,
+                blocking: [],
+                advisory: [],
+                evaluatedAt: now,
+                rulepackVersion: '1.0.0',
+              },
+            }
+          },
           worldPlan: async () => ({
             rules: 3,
             costCents: 5,
@@ -955,24 +958,27 @@ export const test = base.extend({
               rulepackVersion: '1.0.0',
             },
           }),
-          semanticCheck: async () => ({
-            issues: 0,
-            costCents: 5,
-            semantic: [
-              { id: 'SEM-01', pass: true, note: '' },
-              { id: 'SEM-02', pass: true, note: '' },
-              { id: 'SEM-03', pass: true, note: '' },
-              { id: 'SEM-04', pass: true, note: '' },
-              { id: 'SEM-05', pass: true, note: '' },
-            ],
-            report: {
-              pass: true,
-              blocking: [],
-              advisory: [],
-              evaluatedAt: now,
-              rulepackVersion: '1.0.0',
-            },
-          }),
+          semanticCheck: async () => {
+            pipelineStage = 'P6'
+            return {
+              issues: 0,
+              costCents: 5,
+              semantic: [
+                { id: 'SEM-01', pass: true, note: '' },
+                { id: 'SEM-02', pass: true, note: '' },
+                { id: 'SEM-03', pass: true, note: '' },
+                { id: 'SEM-04', pass: true, note: '' },
+                { id: 'SEM-05', pass: true, note: '' },
+              ],
+              report: {
+                pass: true,
+                blocking: [],
+                advisory: [],
+                evaluatedAt: now,
+                rulepackVersion: '1.0.0',
+              },
+            }
+          },
           suggest: async (projectId: string, no: number) => ({
             text: chapter(projectId, no).text.replace(
               '雾把码头吃掉了，连灯都只剩一团黄。',
@@ -1042,13 +1048,17 @@ export const test = base.extend({
             let textValue = chapter(projectId, no).text
             for (const edit of edits) textValue = textValue.replace(edit.before, edit.after)
             chapterTexts.set(`${projectId}:${no}`, textValue)
+            if (edits.length > 0) pipelineStage = 'P5'
             return { applied: edits.length, rejected: [], text: textValue }
           },
-          applyRevision: async (projectId: string, no: number, textValue: string) => ({
-            ...chapter(projectId, no),
-            text: textValue,
-            status: 'P5',
-          }),
+          applyRevision: async (projectId: string, no: number, textValue: string) => {
+            pipelineStage = 'P5'
+            return {
+              ...chapter(projectId, no),
+              text: textValue,
+              status: 'P5',
+            }
+          },
           revisions: async (projectId: string, no: number) => [
             {
               id: 'rev-2',
@@ -1152,46 +1162,55 @@ export const test = base.extend({
             path: `/tmp/inkcube-demo/snapshots/ch00${no}-${name}.md`,
             createdAt: now,
           }),
-          check: async () => ({
-            pass: true,
-            blocking: [],
-            advisory: [],
-            evaluatedAt: now,
-            rulepackVersion: '1.0.0',
-          }),
-          syncLedger: async () => ({
-            entities: 1,
-            items: 1,
-            foreshadows: 1,
-            timeline: 1,
-            factions: 1,
-            powers: 1,
-            addresses: 1,
-            deltaPath: '/tmp/inkcube-demo/ledger/ch004.delta.yaml',
-            costCents: 5,
-            report: {
+          check: async () => {
+            pipelineStage = 'P6'
+            return {
               pass: true,
               blocking: [],
               advisory: [],
               evaluatedAt: now,
               rulepackVersion: '1.0.0',
-            },
-          }),
-          finalize: async () => ({
-            receipt: {
-              txid: 'tx-demo',
-              idempotent: false,
-              committedAt: now,
-            },
-            costCents: 5,
-            report: {
-              pass: true,
-              blocking: [],
-              advisory: [],
-              evaluatedAt: now,
-              rulepackVersion: '1.0.0',
-            },
-          }),
+            }
+          },
+          syncLedger: async () => {
+            pipelineStage = 'P7'
+            return {
+              entities: 1,
+              items: 1,
+              foreshadows: 1,
+              timeline: 1,
+              factions: 1,
+              powers: 1,
+              addresses: 1,
+              deltaPath: '/tmp/inkcube-demo/ledger/ch004.delta.yaml',
+              costCents: 5,
+              report: {
+                pass: true,
+                blocking: [],
+                advisory: [],
+                evaluatedAt: now,
+                rulepackVersion: '1.0.0',
+              },
+            }
+          },
+          finalize: async () => {
+            pipelineStage = 'done'
+            return {
+              receipt: {
+                txid: 'tx-demo',
+                idempotent: false,
+                committedAt: now,
+              },
+              costCents: 5,
+              report: {
+                pass: true,
+                blocking: [],
+                advisory: [],
+                evaluatedAt: now,
+                rulepackVersion: '1.0.0',
+              },
+            }
+          },
         },
         quality: {
           list: async (projectId: string) => {
