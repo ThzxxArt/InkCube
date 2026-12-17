@@ -136,6 +136,29 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
       expect(codes(text, context).has(code), code).toBe(true)
   })
 
+  it('R-P-12 统一按绝对计划回收章判断 planted/advanced 逾期', () => {
+    const overdue = (
+      state: string,
+      plantedChapter: number,
+      plannedPayoff: number | undefined,
+      chapterNo: number,
+    ) =>
+      codes(`${title}正文。`, {
+        chapterNo,
+        ledger: { foreshadows: [{ code: 'FS-1', state, plantedChapter, plannedPayoff }] },
+      }).has('R-P-12')
+    expect(overdue('planted', 1, 30, 100)).toBe(true)
+    expect(overdue('advanced', 3, 12, 15)).toBe(true)
+    expect(overdue('planted', 3, 12, 15)).toBe(true)
+    expect(overdue('planted', 1, 8, 8)).toBe(false)
+    expect(overdue('advanced', 1, 8, 7)).toBe(false)
+    expect(overdue('paid', 1, 8, 99)).toBe(false)
+    expect(overdue('abandoned', 1, 8, 99)).toBe(false)
+    // 未设置 plannedPayoff 时按埋设章 + 30 章默认窗口，而不是相对 chapter - planted。
+    expect(overdue('planted', 5, undefined, 35)).toBe(false)
+    expect(overdue('advanced', 5, undefined, 36)).toBe(true)
+  })
+
   it('R-C-02 只把已故角色的主动作视为状态冲突', () => {
     const context: DetectionContext = {
       ledger: { entities: [{ name: '老周', status: 'dead' }] },

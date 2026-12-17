@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.69] - 2026-12-17
+
+### Added
+
+- **伏笔到期/逾期统一 helper**：新增 `packages/domain/src/foreshadow.ts`（`DEFAULT_FORESHADOW_PAYOFF_WINDOW`、`foreshadowDueChapter`、`isActiveForeshadowState`、`isForeshadowDueOnChapter`、`isForeshadowOverdue`、`collectForeshadowFocus`、`missingForeshadowSummaryCodes`）；`plannedPayoff` 统一为绝对计划回收章（缺省按埋设章 + 30 章窗口），`planted/advanced` 未回收且到期章小于当前章即逾期；机检 `R-P-12`、指挥台、App 活跃线索、连续性审计、审稿报告与提示词共用同一口径。
+- **显式伏笔焦点上下文**：`role-context.ts` 对 `outliner`、`drafter`、`reviewer`、`continuity`、`archivist`（ledger 与 summary 两种模式）注入 required 的 `foreshadow_focus` 上下文块，明确列出“本章到期 / 已逾期未回收 / 本章已回收”三个清单及每类角色的动作要求；各角色 system 提示词（P2 章卡、P3/P5 执笔、P4 评审、P6 连续性、P7 账本、P8 摘要）同步更新。
+- **P8 摘要/交接伏笔硬约束**：`ChapterStageService.finalize` 与 `NightChapterPipeline` 在摘要卡解析期调用 `missingForeshadowSummaryCodes`，到期/逾期/本章已回收伏笔的 FS 编号必须出现在 `summary.伏笔动作` 或 handoff 中；缺失触发 `parseWithRepair` 一次定向修复，二次仍缺失直接拒绝且不落盘；`PG-13` 在 P8/P9 再次校验并阻断。`WorkspaceService.ledgerSnapshot()` 增加 `paidChapter` 供摘要焦点识别“本章已回收”。
+- **新增真实模型伏笔焦点探针**：`scripts/check-foreshadow-focus.ts` 与 `pnpm check:foreshadow`，第 1 章归档后种下 1 条逾期伏笔（FS-001）与 1 条本章到期伏笔（FS-002），第 2 章真实生成后校验摘要/交接必须按编号点名；同时新增 `tests/domain/foreshadow.spec.ts` 与 P8 解析修复/门控回归。
+
+### Changed
+
+- **R-P-12 口径修正**：`detectPlot` 使用 `isForeshadowOverdue`，修复旧实现只检查 `planted`、忽略 `advanced`、把绝对 `plannedPayoff` 当相对窗口且边界差一章的问题；规则标题/guidance 与文档同步，严重度仍为 advisory。
+- **界面/报告逾期口径**：`CommandView`、`App.vue` 活跃线索、`ContinuityAuditView` 与 `qualityReport` 统一按“下一待写章（已归档 + 1）”计算逾期，包含 `planted/advanced` 与缺省 30 章窗口；默认窗口与边界不再与机检不一致。
+- **提示词契约**：`summarySystemContract`、`ledgerSystemContract`、`roleSystemPrompt` 要求模型在 P7 只依据正文明确变化输出 `foreshadow.upsert`、不得凭逾期/计划把状态改为 paid，并在 P8 摘要/交接口径名具体 FS 编号。
+- **文档口径**：需求书 FR-WB-06/FR-SRH-04、设计书 §7.4、架构书 §8.4、规则书 §2.2 N-36/§14.2/PG-13/附录 C、`docs/README.md`、README、CHANGELOG 与 `docs/provider-compatibility.md` 同步 0.1.69 口径；规则包 `1.1.1`、67 码 / 26 blocking / 41 advisory、15 门控、15 维 150 分不变。
+
+### Fixed
+
+- **逾期伏笔模型“看得到数据但没被明确告知”**：过去模型仅拿到原始账本，需要自己比较 `plannedPayoff` 与章号；现在 P2–P8 显式注入 `foreshadow_focus`，列出本章到期/已逾期/本章已回收伏笔与阶段动作要求。
+- **逾期伏笔一直无人回收/无阶段兜底**：P8 摘要卡与 handoff 现在必须点名到期/逾期/本章已回收的 FS 编号，缺失先触发一次带明确错误的定向修复，二次仍缺失阻断 P8/P9，不再静默放行。
+- **口径漂移**：统一 `plannedPayoff` 绝对章号与默认 30 章窗口、`planted/advanced` 活跃状态与“到期章 < 当前章”判断，修复指挥台显示逾期但 P4/P6 `R-P-12` 不提示、以及界面边界差一章的问题。
+
+### Tests
+
+- Vitest **1034 个 / 109 个文件**全部通过；覆盖率语句 **95.52%** / 分支 **89.26%** / 函数 **97.55%** / 行 **96.79%**（per-file ≥85%）。
+- 新增/更新回归：`tests/domain/foreshadow.spec.ts`（5 项：绝对到期/默认窗口/活跃状态/焦点三清单/P8 点名与循环 handoff 边界）、`tests/rules/detectors.spec.ts`（R-P-12 advanced/边界/默认窗口）、`tests/engine/role-context.spec.ts`（foreshadow_focus 各角色注入与动作要求）、`tests/gates/gates.spec.ts`（PG-13 具体要求 FS 编号）、`tests/engine/chapter-stages.spec.ts` / `tests/engine/nightrun-pipeline.spec.ts`（P8 摘要缺失一次修复成功、二次缺失不落盘）。
+- Chromium E2E **108 通过**；Electron **9 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵、专项探针、新增伏笔焦点探针与真实 Electron opt-in 结果见 `docs/release/v0.1.69.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；`R-P-12` 仍为 advisory，不改变门控阻断集合。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- `foreshadow_focus` 为上下文新增块，`UpdateReleaseInfo` 等既有契约不变；旧项目缺少 `plannedPayoff` 的伏笔现在按埋设章 + 30 章默认窗口计算，属于口径统一。
+
 ## [0.1.68] - 2026-12-17
 
 ### Added

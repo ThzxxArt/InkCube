@@ -9,7 +9,7 @@ import {
   type LlmThinkingSettings,
   type ProjectSummary,
 } from '@inkcube/contract'
-import { computeScore, resolveWordTarget } from '@inkcube/domain'
+import { computeScore, missingForeshadowSummaryCodes, resolveWordTarget } from '@inkcube/domain'
 import { auditHumanTexture, measureStyleMetrics } from '@inkcube/rules'
 import {
   applyHumanPolishEdits,
@@ -726,6 +726,7 @@ export class ChapterStageService {
         preflight,
       )
     }
+    const summaryLedger = this.workspace.ledgerSnapshot(root)
     const request = buildRoleRequest(
       'archivist',
       this.roleInput(root, project, chapterNo, { currentText: chapter.text }),
@@ -740,10 +741,31 @@ export class ChapterStageService {
       contextMeta: request.contextMeta,
       budget: { textChars: chapter.text.length },
     }
+    const parseSummaryWithFocus = (
+      text: string,
+    ): {
+      summary: Record<string, unknown>
+      handoff: Record<string, unknown>
+    } => {
+      const parsed = parseSummary(text)
+      const missing = missingForeshadowSummaryCodes(
+        parsed.summary,
+        parsed.handoff,
+        summaryLedger.foreshadows,
+        chapterNo,
+      )
+      if (missing.length > 0) {
+        throw new InkError(
+          'INK_SCHEMA_FIELD_MISSING',
+          `摘要卡/交接未记录到期或逾期伏笔：${missing.join('、')}；请在 summary.伏笔动作 或 handoff.openThreads/notes 写出 FS 编号与动作`,
+        )
+      }
+      return parsed
+    }
     const parsedSummary = await this.completeStructured(
       model,
       summaryStageRequest,
-      parseSummary,
+      parseSummaryWithFocus,
       'P8 摘要卡',
     )
     const parsed = parsedSummary.value

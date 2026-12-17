@@ -5,7 +5,14 @@ import type {
   StyleProfile,
 } from '@inkcube/contract'
 import { RULEPACK_VERSION } from '@inkcube/contract'
-import { inspectWordCount, resolveWordTarget, SCORE_DIMENSIONS } from '@inkcube/domain'
+import {
+  collectForeshadowFocus,
+  DEFAULT_FORESHADOW_PAYOFF_WINDOW,
+  foreshadowDueChapter,
+  inspectWordCount,
+  resolveWordTarget,
+  SCORE_DIMENSIONS,
+} from '@inkcube/domain'
 import {
   auditHumanTexture,
   DIMENSION_GUIDANCE,
@@ -640,6 +647,7 @@ export function systemPromptFor(
         '- 场景切换只在真实转场时使用单独一行「……」；同一场景内不得用分隔符切碎叙事，单场景章节不需要任何分隔符。',
         '- 对话换人必须另起自然段；不要把两人或多人对白塞进同一段；只有同一人连续说话时才可留在同一段。',
         '- 开篇前 300 字必须让读者知道主角本章想要什么（明确目标/欲望句），不能只写动作链。',
+        '- 若用户消息 foreshadow_focus 列出本章到期/已逾期/已回收伏笔，正文必须实际回收、推进或明确交代；只复述计划不算处理，不得在未发生回收时写已回收。',
         '- 落笔前先核对日期、时间、人数、编号与金额：绝对日期与「今天/明天/昨天」只能选一种参照，章内所有引用必须能互相对账；无法自洽的细节不要写。',
         '- 章末最后一段必须落实章卡 hook；不得总结收尾。',
         '- 叙述层不要用“不是……而是……”“他明白/他知道/这意味着”替读者解释；让动作、物件和对话自己说话。',
@@ -686,6 +694,7 @@ export function systemPromptFor(
         '- R-P-08 只有在全章确实找不到主角目标/欲望句时才标 blocking；能从开篇动作明确推断目标时不要硬判。',
         '- R-P/R-L 是启发式叙事/语言机检；若你核对正文后确认是误报，必须写入 machineOverrides 并给出正文引文，不要再用同一 code 输出 blocking issue。',
         '- machineOverrides 只能覆盖 R-P-*/R-L-*；R-F（格式）、R-C（连续性）、R-X（合规）与 R-W（评分）不可覆盖。',
+        '- 若用户消息 foreshadow_focus 列出本章到期/已逾期/已回收伏笔，必须逐条核对正文是否真的推进或回收；未处理可按 N-36 记录并引用证据，但不得把未到期伏笔或已回收伏笔误判为逾期。',
         '',
         '## 风格评审要求（R-S-01..08）',
         '- 风格是否偏离由你结合上面的风格包定性说明判断；参考指标只是辅助数据，不能单独作为结论。',
@@ -730,6 +739,7 @@ export function systemPromptFor(
         '- 只有能在当前章正文中找到逐字原句时才允许判 fail；找不到可引用句子时必须判 pass，不得凭推测。',
         '- 同一章内先后到达不同地点不算地点冲突；必须有同一时刻的证据。',
         '- 人物状态、物品状态、势力关系、称谓、数值和世界硬规则都要与账本逐项对账。',
+        '- 若用户消息 foreshadow_focus 列出本章到期/已逾期/已回收伏笔，对照正文与账本核对是否矛盾；只对正文中可引用的事实判定。',
         '',
         '## 5 项语义检查（PG-06 固定）',
         formatSemanticChecks(),
@@ -771,6 +781,7 @@ export function systemPromptFor(
         '- hook 是 8–24 字、可直接放在章末的短句，不得写成剧情摘要。',
         '- wordTarget 使用用户消息 task 块给出的项目字数区间，不得自行放大。',
         '- 章卡必须承接前章 handoff、未闭合线索和账本活跃伏笔；不得重复近 5 章桥段。',
+        '- 若用户消息 foreshadow_focus 列出本章到期/已逾期且未回收的伏笔，章卡必须在本章 beats 或 hook 中安排回收、实质推进或明确保留说明。',
       ].join('\n')
     }
     case 'worldsmith':
@@ -871,6 +882,7 @@ function ledgerSystemContract(rules: string): string {
     '- 只抽取本章正文明确发生的变化；没有变化时输出 {"delta":[]}。',
     '- 每个状态变化必须有正文 evidence；不得根据摘要或推测补写。',
     '- 已有伏笔状态只能保持或前进，不得回退；正文未明确推进的伏笔不要输出。',
+    '- 用户消息 foreshadow_focus 列出了本章到期/已逾期/已回收伏笔；只有正文明确写出回收/推进/放弃时才输出对应 foreshadow.upsert 并在 evidence 引用正文。逾期或到达计划回收章本身不算回收，禁止凭计划把状态改为 paid。',
     '- 不得编造正文未出现的人物、地点、物品、能力、势力或称谓。',
     '- 人物/地点的别名、锁定字段、状态变化必须优先记录；这是跨章连续性的账本来源。',
     '',
@@ -904,6 +916,7 @@ function summarySystemContract(rules: string): string {
     '- handoff 必须与 summary 同级；openThreads 写具体线索，不写空泛主题。',
     '- notes 必须写清角色知识边界：谁已经知道什么、谁还不能知道什么、下一章必须承接的动作与地点。',
     '- 摘要卡必须能被下一章独立读懂；不得只写“继续调查”这类无信息量句子。',
+    '- 用户消息 foreshadow_focus 列出本章到期/已逾期/已回收伏笔时，summary.伏笔动作 必须逐条写出对应 FS 编号与本章动作；仍未回收的必须同时写入 handoff.openThreads（或 notes）。未在正文发生的回收不得写 paid。',
     '',
     '## 输出契约',
     '只输出 JSON，不要解释，不要 Markdown 代码围栏：',
@@ -1112,6 +1125,9 @@ export function contextBlocksFor(
     })
   }
 
+  const focusBlock = foreshadowFocusBlock(role, input, mode, options)
+  if (focusBlock) add(focusBlock)
+
   if (
     input.ledger &&
     (isDrafter ||
@@ -1236,6 +1252,77 @@ function taskBrief(role: PromptRole, input: RoleContextInput, mode?: ArchivistMo
       return mode === 'ledger'
         ? `从${book}${chapter}正文抽取七类账本 delta；${targetLine}。只记录正文明确发生的变化，并给出 evidence。`
         : `为${book}${chapter}生成 10 字段摘要卡与 handoff；${targetLine}。必须让下一章独立读懂本章状态。`
+  }
+}
+
+function foreshadowFocusBlock(
+  role: PromptRole,
+  input: RoleContextInput,
+  mode?: ArchivistMode,
+  options: RoleRequestOptions = {},
+): ContextBlock | null {
+  if (
+    !input.ledger ||
+    !['outliner', 'drafter', 'reviewer', 'continuity', 'archivist'].includes(role)
+  ) {
+    return null
+  }
+  const focus = collectForeshadowFocus(input.ledger.foreshadows ?? [], input.chapterNo)
+  const describe = (item: {
+    code?: string
+    title?: string
+    state: string
+    plantedChapter: number
+    plannedPayoff?: number | null
+  }): string => {
+    const due = foreshadowDueChapter(item)
+    const dueLabel =
+      item.plannedPayoff === undefined || item.plannedPayoff === null
+        ? `计划回收第 ${due} 章（未设置 plannedPayoff，按埋设章 + ${DEFAULT_FORESHADOW_PAYOFF_WINDOW} 章默认窗口）`
+        : `计划回收第 ${due} 章`
+    return `- [${item.code ?? 'FS-???'}] ${item.title ?? '未命名'}：state=${item.state}，埋设第 ${item.plantedChapter} 章，${dueLabel}`
+  }
+  const lines = (items: Array<Parameters<typeof describe>[0]>): string =>
+    items.length > 0 ? items.map(describe).join('\n') : '- 无'
+  let action = ''
+  if (role === 'outliner') {
+    action =
+      '- 章卡必须在本章 beats 或 hook 中为本章到期/已逾期且未回收的伏笔安排回收、实质推进或明确保留说明，不得忽略这些 FS 编号。'
+  } else if (role === 'drafter') {
+    action =
+      options.revise === true || (options.attempt ?? 1) > 1
+        ? '- 本次为 P5 修订：不得凭空新增未发生事件；但必须保留正文已有的伏笔回收或推进。若到期/逾期伏笔在正文中没有承接，只能在解决 blocker 的范围内补充最小必要衔接。'
+        : '- 正文必须落实本章到期伏笔的回收或明确交代；已逾期未回收伏笔必须在本章或下一章安排回收、实质推进或明确放弃线索，不能无交代遗忘。'
+  } else if (role === 'reviewer') {
+    action =
+      '- 评审时逐条核对上述到期/逾期/已回收伏笔是否在正文中真实推进或回收；若完全未承接，按 N-36 记录问题并引用相关正文证据（不得凭空判定已回收）。'
+  } else if (role === 'continuity') {
+    action =
+      '- 语义检查以正文逐字证据为准；核对伏笔相关事实是否与账本矛盾，不因“觉得应该回收”而判定正文未写的事件。'
+  } else if (role === 'archivist' && mode === 'ledger') {
+    action =
+      '- 账本抽取：只有正文明确写出回收/推进/明确放弃时才输出对应 foreshadow.upsert 并在 evidence 引用正文；逾期或计划回收章本身不算回收，禁止凭计划/推测把状态改为 paid。'
+  } else if (role === 'archivist') {
+    action =
+      '- 摘要卡/交接：必须在 summary.伏笔动作 写出本章到期、已逾期未回收与本章已回收伏笔的 FS 编号与动作；仍未回收的必须同时写入 handoff.openThreads（或 notes）。未在正文回收的不得写 paid。'
+  }
+  return {
+    id: 'foreshadow_focus',
+    kind: 'ledger',
+    priority: 31,
+    required: true,
+    source: 'inkcube.db#ledger_foreshadow+domain/foreshadow',
+    content: [
+      `第 ${input.chapterNo} 章伏笔焦点（确定性计算：plannedPayoff 为绝对计划回收章，未设置时按埋设章 + ${DEFAULT_FORESHADOW_PAYOFF_WINDOW} 章窗口；只统计 planted/advanced 未回收项）：`,
+      `### 本章到期（${focus.dueThisChapter.length}）`,
+      lines(focus.dueThisChapter),
+      `### 已逾期未回收（${focus.overdue.length}）`,
+      lines(focus.overdue),
+      `### 本章已回收（${focus.recoveredThisChapter.length}）`,
+      lines(focus.recoveredThisChapter),
+      '### 本阶段动作要求',
+      action,
+    ].join('\n'),
   }
 }
 

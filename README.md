@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-1023%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
-[![Coverage](https://img.shields.io/badge/coverage-95.47%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.68-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-1034%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Coverage](https://img.shields.io/badge/coverage-95.52%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
+[![Version](https://img.shields.io/badge/version-0.1.69-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.68**：修复更新中心 GitHub Release 描述不渲染的问题——当 GitHub Releases API 限流/不可达时，`electron-updater` 会从 `releases.atom` 取得 GitHub 渲染后的 HTML 正文；新增无 DOM 依赖的白名单 HTML 安全渲染器与 Markdown/HTML 双模式识别，标题、引用、列表/任务项、表格、代码块、行内格式与安全链接均可带样式展示，`script`/危险标签、事件属性、`javascript:`/`data:` 链接与远程图片被过滤且不加载，设置页摘要同步提取纯文本；发布元数据兼容 `body_html` 与 `electron-updater` HTML `releaseNotes`。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
+> **正式发行版 · v0.1.69**：补齐伏笔闭环——统一伏笔到期/逾期口径（`plannedPayoff` 绝对计划回收章，缺省按埋设章 + 30 章窗口，`planted/advanced` 未回收且到期章小于当前章即逾期），修复此前仅检查 `planted` 与相对窗口造成的界面/机检不一致；P2–P8 模型上下文新增 `foreshadow_focus` 显式清单（本章到期 / 已逾期未回收 / 本章已回收）与分角色动作要求，P7 仍只依据正文明确变化更新状态；P8 摘要卡“伏笔动作”或 handoff 必须按 FS 编号点名到期/逾期/本章已回收伏笔，缺失先触发一次定向修复、二次仍缺失按 PG-13 阻断。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
 
 ---
 
@@ -281,6 +281,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 配置层 | 桌面实际使用 `settings.json` / `llm.json` / `model-capabilities.json`；`inkcube.yml` + `patch` + `profiles` 的内核加载器仍在，桌面启动尚未接入 |
 | 应用更新 | 应用内更新中心（非原生弹框）：检查 GitHub Release、双模式安全渲染带样式的完整 Release 描述（兼容 Markdown 与 GitHub Atom/`electron-updater` 返回 HTML 的标题/引用/表格/列表/代码/安全链接；脚本与危险属性过滤、图片不加载外链）、发布资产清单、下载进度与速度、立即重启/退出时安装与忙碌保护；Windows NSIS / Linux AppImage 支持自动更新；macOS、deb、源码包与失败场景展示平台说明并可一键打开发布页；启动自动检查可关闭 |
 | 阶段守卫与账本校验 | P5 修订后先重新评审 P4；P6–P9 手动迁移/提交/检查/同步/定稿/归档统一校验当前正文绑定的 review（含非空 `subjectHash`、P4/P5 门控）、check、P7 delta 与 final 产物；P7 账本 delta 解析期校验七类 op 必填字段/枚举，缺字段一次定向修复、失败不写账本 |
+| 伏笔闭环 | 统一绝对计划回收章/默认 30 章窗口/`planted+advanced` 逾期口径；P2–P8 `foreshadow_focus` 显式注入到期、逾期与本章已回收清单；P7 仅按正文明确变化更新；P8 摘要/交接按 FS 编号点名并校验，缺失一次修复、二次 PG-13 阻断 |
 
 插件清单（`plugin.yaml`）必须声明 `apiVersion`、`id`、`name`、`version`、`kind`、`engines`、`entry`；`permissions` / `config` / `trust` 可缺省并按空值归一化。清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
 
@@ -416,8 +417,8 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **1023 个测试 / 108 个文件**，全部通过 |
-| 覆盖率 | 语句 **95.47%** / 分支 **89.13%** / 函数 **97.47%** / 行 **96.75%** |
+| Vitest | **1034 个测试 / 109 个文件**，全部通过 |
+| 覆盖率 | 语句 **95.52%** / 分支 **89.26%** / 函数 **97.55%** / 行 **96.79%** |
 | Chromium E2E | **108 个**（72 交互 + 14 验收 + 5 更新中心 + 17 视觉基线） |
 | Electron | **9 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链 + 真实更新中心读取本地 Release feed/Markdown 渲染/无原生弹框 + 本地 feed HTML Release Notes 安全渲染；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.68 实测单章 opt-in 通过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
@@ -433,6 +434,7 @@ OPENCODE_API_KEY=... pnpm check:qa
 OPENCODE_API_KEY=... pnpm check:cache
 OPENCODE_API_KEY=... pnpm check:human
 OPENCODE_API_KEY=... pnpm check:polish
+OPENCODE_API_KEY=... pnpm check:foreshadow
 OPENCODE_API_KEY=... INKCUBE_STYLE_THINKING=on INKCUBE_STYLE_EFFORT=max pnpm check:style
 DEEPSEEK_TEST_PROVIDER=opencode \
 DEEPSEEK_TEST_BASE_URL=https://opencode.ai/inference/go/openai/v1 \
@@ -449,12 +451,12 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.68 更新中心 Release Notes HTML 兼容与安全渲染修复（2026-12-17）：**
+**v0.1.69 伏笔到期/逾期闭环与显式焦点上下文（2026-12-17）：**
 
-- **真实根因**：GitHub Releases API 被限流/不可达后回退 `electron-updater`，其从 `releases.atom` 取的 `<content type="html">` 是 GitHub 渲染后的 HTML；旧 `renderReleaseNotes()` 只按 Markdown 解析，把整段 HTML 转义为无格式纯文本。
-- **HTML 安全渲染**：新增 `release-notes-html.ts` 白名单解析器（无 DOM 依赖），支持标题/引用/列表与任务项/表格对齐/代码块/行内格式/安全链接/图片说明；脚本、样式、iframe、svg 等连同内容丢弃，事件与未知属性忽略，实体解码后统一转义，危险协议拒绝，远端图片不加载外链。`renderReleaseNotes()` 自动识别 Markdown/HTML，设置页摘要同步提取 HTML 纯文本。
-- **元数据兜底**：`parseReleasePayload()` 兼容 `body_html`；`notesFromUpdateInfo()` 保留 `electron-updater` 的 HTML `releaseNotes`，并在 fullChangelog 数组场景以 `<h3>` 拼接版本标题。
-- **测试基线**：Vitest **1023 / 108**，覆盖率语句 95.47% / 分支 89.13% / 函数 97.47% / 行 96.75%；Chromium E2E **108 通过**；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（真实单章 opt-in 通过）；真实模型矩阵与回归结果见发布说明。
+- **统一伏笔口径**：新增 `packages/domain/src/foreshadow.ts`；`plannedPayoff` 为绝对计划回收章，缺省按埋设章 + 30 章窗口，`planted/advanced` 未回收且到期章 < 当前章为逾期；机检 `R-P-12`、指挥台、活跃线索、连续性审计、审稿报告共用同一 helper，修复 advanced 漏检、相对窗口误算与界面边界差一章。
+- **显式焦点注入**：P2/P3/P4/P5/P6/P7/P8 相关角色（outliner / drafter / reviewer / continuity / archivist）获得 required `foreshadow_focus` 上下文块，明确列出“本章到期 / 已逾期未回收 / 本章已回收”清单与阶段动作要求；P7 仍只依据正文明确回收/推进/放弃输出 `foreshadow.upsert`，不得凭逾期或计划改写 paid。
+- **P8 摘要/交接硬约束**：到期、逾期、本章已回收伏笔的 FS 编号必须出现在 `summary.伏笔动作` 或 handoff；解析期缺失先触发 `parseWithRepair` 一次定向修复，二次仍缺直接拒绝不落盘；PG-13 在 P8/P9 再校验并阻断。
+- **测试基线**：Vitest **1034 / 109**，覆盖率语句 95.52% / 分支 89.26% / 函数 97.55% / 行 96.79%；Chromium E2E **108 通过**；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（真实单章 opt-in 通过）；真实模型矩阵、新增 `check:foreshadow` 探针与回归结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -491,7 +493,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.68** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口、阶段推进统一守卫、应用内更新中心（Markdown/HTML 安全渲染）与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.69** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口、阶段推进统一守卫、应用内更新中心（Markdown/HTML 安全渲染）、伏笔到期/逾期闭环与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

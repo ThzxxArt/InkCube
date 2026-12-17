@@ -9,6 +9,7 @@ import type {
   WorldEntity,
   WorldLedgerOverview,
 } from '@inkcube/contract'
+import { collectForeshadowFocus, isActiveForeshadowState } from '@inkcube/domain'
 import { useProjectStore } from '@/stores/project'
 
 const props = defineProps<{ view: PluginUiContribution }>()
@@ -33,18 +34,14 @@ const hitCount = computed(() => rows.value.reduce((sum, row) => sum + row.hits.l
 const lockedEntities = computed(() => entities.value.filter((entity) => entity.locked?.trim()))
 const activeForeshadows = computed(
   () =>
-    (ledger.value?.foreshadows ?? []).filter(
-      (item) => item.state === 'planted' || item.state === 'advanced',
-    ).length,
+    (ledger.value?.foreshadows ?? []).filter((item) => isActiveForeshadowState(item.state)).length,
 )
 const overdueForeshadows = computed(
   () =>
-    (ledger.value?.foreshadows ?? []).filter(
-      (item) =>
-        (item.state === 'planted' || item.state === 'advanced') &&
-        item.plannedPayoff !== null &&
-        item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
-    ).length,
+    collectForeshadowFocus(
+      ledger.value?.foreshadows ?? [],
+      Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1),
+    ).overdue.length,
 )
 
 async function load(): Promise<void> {

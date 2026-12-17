@@ -20,6 +20,12 @@ import type {
   PipelineStatus,
   PluginUiContribution,
 } from '@inkcube/contract'
+import {
+  collectForeshadowFocus,
+  foreshadowDueChapter,
+  isActiveForeshadowState,
+  isForeshadowOverdue,
+} from '@inkcube/domain'
 import CommandPalette from './components/CommandPalette.vue'
 import GateStrip from './components/GateStrip.vue'
 import NextStepCard from './components/NextStepCard.vue'
@@ -178,28 +184,30 @@ const navItems = computed(() => [
 const isPluginViewRoute = computed(
   () => Boolean(projectId.value) && route.path.startsWith(`/p/${projectId.value}/plugin`),
 )
-const activeForeshadows = computed(() =>
-  foreshadows.value
-    .filter((item) => item.state === 'planted' || item.state === 'advanced')
-    .sort((left, right) => {
-      const leftOverdue =
-        left.plannedPayoff !== null &&
-        left.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
-      const rightOverdue =
-        right.plannedPayoff !== null &&
-        right.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
-      if (leftOverdue !== rightOverdue) return leftOverdue ? -1 : 1
-      return (left.plannedPayoff ?? 999) - (right.plannedPayoff ?? 999)
-    })
-    .slice(0, 5),
+const foreshadowCheckChapter = computed(() =>
+  Math.max(1, (projectStore.activeProject?.archivedChapters ?? 0) + 1),
 )
+const activeForeshadows = computed(() => {
+  const overdueCodes = new Set(
+    collectForeshadowFocus(foreshadows.value, foreshadowCheckChapter.value).overdue.map(
+      (item) => item.code,
+    ),
+  )
+  return foreshadows.value
+    .filter((item) => isActiveForeshadowState(item.state))
+    .sort((left, right) => {
+      const leftOverdue = overdueCodes.has(left.code)
+      const rightOverdue = overdueCodes.has(right.code)
+      if (leftOverdue !== rightOverdue) return leftOverdue ? -1 : 1
+      return (
+        foreshadowDueChapter(left) - foreshadowDueChapter(right) ||
+        left.code.localeCompare(right.code)
+      )
+    })
+    .slice(0, 5)
+})
 const overdueCount = computed(
-  () =>
-    activeForeshadows.value.filter(
-      (item) =>
-        item.plannedPayoff !== null &&
-        item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0),
-    ).length,
+  () => collectForeshadowFocus(foreshadows.value, foreshadowCheckChapter.value).overdue.length,
 )
 const onManuscriptRoute = computed(() => /\/manuscript\//u.test(route.path))
 // 稿件台自带右侧批注/实体栏；进入稿件台时收起全局全景，避免 1440/1280
@@ -684,12 +692,7 @@ function onKeydown(event: KeyboardEvent): void {
               >
                 <span
                   class="clue-dot"
-                  :class="
-                    item.plannedPayoff !== null &&
-                    item.plannedPayoff < (projectStore.activeProject?.archivedChapters ?? 0)
-                      ? 'danger'
-                      : 'warn'
-                  "
+                  :class="isForeshadowOverdue(item, foreshadowCheckChapter) ? 'danger' : 'warn'"
                 />
                 {{ item.code }} · {{ item.title }}
               </li>

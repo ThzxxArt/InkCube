@@ -955,6 +955,58 @@ describe('15 门控 × 4 夹具', () => {
     expect(blocking[0]?.message).toContain('8525')
   })
 
+  it('PG-13 在 P8/P9 要求到期或逾期伏笔出现在摘要/交接中', () => {
+    const context = baseContext('P8')
+    context.chapterNo = 8
+    context.summaryCard = { ...(context.summaryCard ?? {}), 伏笔动作: 'FS-004 advance' }
+    context.handoff = { next: '离开码头', openThreads: ['继续追查 FS-004'] }
+    context.ledger = {
+      ...(context.ledger ?? {}),
+      foreshadows: [
+        {
+          code: 'FS-004',
+          title: '账本名字',
+          state: 'planted',
+          plantedChapter: 1,
+          plannedPayoff: 8,
+        },
+        {
+          code: 'FS-009',
+          title: '旧船票',
+          state: 'advanced',
+          plantedChapter: 2,
+          plannedPayoff: 5,
+        },
+        {
+          code: 'FS-010',
+          title: '未到期',
+          state: 'planted',
+          plantedChapter: 1,
+          plannedPayoff: 12,
+        },
+        {
+          code: 'FS-008',
+          title: '本章已回收',
+          state: 'paid',
+          plantedChapter: 1,
+          plannedPayoff: 8,
+          paidChapter: 8,
+        },
+      ],
+    }
+    const pass = evaluateGate('PG-13', context).filter((item) => item.severity === 'blocking')
+    expect(pass.map((item) => item.message).join('\n')).toContain('FS-009')
+    expect(pass.map((item) => item.message).join('\n')).toContain('FS-008')
+    expect(pass.map((item) => item.message).join('\n')).not.toContain('FS-004')
+    expect(pass.map((item) => item.message).join('\n')).not.toContain('FS-010')
+
+    context.summaryCard = { ...(context.summaryCard ?? {}), 伏笔动作: 'FS-004 推进；FS-008 回收' }
+    context.handoff = { next: '离开码头', openThreads: ['FS-009 继续追查'] }
+    expect(
+      evaluateGate('PG-13', context).filter((item) => item.severity === 'blocking'),
+    ).toHaveLength(0)
+  })
+
   it('P1 校验世界规则产物，不要求章卡节拍', () => {
     const context = baseContext('P1')
     context.plan = undefined

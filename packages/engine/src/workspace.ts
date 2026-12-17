@@ -61,12 +61,14 @@ import type {
 } from '@inkcube/contract'
 import {
   assertLegalTransition,
+  collectForeshadowFocus,
   countChars,
   computeScore,
   createAnchor,
   diffParagraphs,
   diffText,
   extractChapterTitle,
+  foreshadowDueChapter,
   isLegalTransition,
   resolveWordTarget,
   SCORE_DIMENSIONS,
@@ -2417,7 +2419,7 @@ export class WorkspaceService {
     const foreshadows = (
       db
         .prepare(
-          `SELECT code, title, state, planted_chapter, planned_payoff
+          `SELECT code, title, state, planted_chapter, planned_payoff, paid_chapter
            FROM ledger_foreshadow WHERE project_id = ? ORDER BY code`,
         )
         .all(handle.id) as Array<{
@@ -2426,6 +2428,7 @@ export class WorkspaceService {
         state: string
         planted_chapter: number
         planned_payoff: number | null
+        paid_chapter: number | null
       }>
     ).map((row) => ({
       code: row.code,
@@ -2433,6 +2436,7 @@ export class WorkspaceService {
       state: row.state,
       plantedChapter: row.planted_chapter,
       plannedPayoff: row.planned_payoff ?? undefined,
+      ...(row.paid_chapter !== null ? { paidChapter: row.paid_chapter } : {}),
     }))
     const timeline = (
       db
@@ -4158,24 +4162,21 @@ export class WorkspaceService {
         pushIssue(row.chapterNo, issue.code, issue.severity, issue.message)
       }
     }
+    const currentChapter = Math.max(1, project.archivedChapters + 1)
+    const overdue = collectForeshadowFocus(this.foreshadows(root), currentChapter).overdue.map(
+      (item) => ({
+        id: item.code,
+        title: item.title,
+        dueChapter: foreshadowDueChapter(item),
+        currentChapter,
+      }),
+    )
     return buildQualityReport({
       project,
       rows,
       details,
       issues,
-      overdue: this.foreshadows(root)
-        .filter(
-          (item) =>
-            (item.state === 'planted' || item.state === 'advanced') &&
-            item.plannedPayoff !== null &&
-            item.plannedPayoff < Math.max(1, project.archivedChapters),
-        )
-        .map((item) => ({
-          id: item.code,
-          title: item.title,
-          dueChapter: item.plannedPayoff ?? 0,
-          currentChapter: project.archivedChapters,
-        })),
+      overdue,
       minScore: this.projectSettings(root).minScore,
     })
   }

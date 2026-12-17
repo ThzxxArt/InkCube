@@ -531,5 +531,96 @@ describe('角色上下文装配', () => {
     expect(reviewer).not.toContain('revision_instructions')
     expect(drafter).not.toContain('current_text')
     expect(drafter).toContain('previous_text_ch002')
+    expect(reviewer).toContain('foreshadow_focus')
+    expect(drafter).toContain('foreshadow_focus')
+  })
+
+  it('foreshadow_focus 显式注入本章到期/已逾期/已回收清单并区分角色动作', () => {
+    const focusLedger: NonNullable<RoleContextInput['ledger']> = {
+      ...ledger,
+      foreshadows: [
+        {
+          code: 'FS-DUE',
+          title: '本章到期',
+          state: 'planted',
+          plantedChapter: 1,
+          plannedPayoff: 8,
+        },
+        {
+          code: 'FS-OVER',
+          title: '已逾期',
+          state: 'advanced',
+          plantedChapter: 2,
+          plannedPayoff: 5,
+        },
+        {
+          code: 'FS-PAID',
+          title: '本章回收',
+          state: 'paid',
+          plantedChapter: 1,
+          plannedPayoff: 8,
+          paidChapter: 8,
+        },
+        {
+          code: 'FS-FUTURE',
+          title: '未来',
+          state: 'planted',
+          plantedChapter: 2,
+          plannedPayoff: 12,
+        },
+      ],
+    }
+    const focusInput = roleInput({ chapterNo: 8, ledger: focusLedger })
+    const drafter = buildRoleRequest('drafter', focusInput, { reservedOut: 4000 })
+    expect(drafter.prompt).toContain('### foreshadow_focus')
+    expect(drafter.prompt).toContain('### 本章到期（1）')
+    expect(drafter.prompt).toContain('[FS-DUE] 本章到期')
+    expect(drafter.prompt).toContain('### 已逾期未回收（1）')
+    expect(drafter.prompt).toContain('[FS-OVER] 已逾期')
+    expect(drafter.prompt).toContain('### 本章已回收（1）')
+    expect(drafter.prompt).toContain('[FS-PAID] 本章回收')
+    expect(drafter.prompt).toContain('已逾期未回收伏笔必须在本章或下一章安排回收')
+    expect(drafter.system).toContain('foreshadow_focus')
+
+    const outliner = contextBlocksFor('outliner', focusInput).find(
+      (block) => block.id === 'foreshadow_focus',
+    )
+    expect(outliner?.required).toBe(true)
+    expect(outliner?.kind).toBe('ledger')
+    expect(outliner?.content).toContain('章卡必须在本章 beats 或 hook 中')
+
+    const reviewer = buildRoleRequest('reviewer', focusInput, { reservedOut: 4000 })
+    expect(reviewer.prompt).toContain('逐条核对上述到期/逾期/已回收伏笔')
+    expect(reviewer.system).toContain('foreshadow_focus')
+
+    const continuity = buildRoleRequest('continuity', focusInput, { reservedOut: 4000 })
+    expect(continuity.prompt).toContain('语义检查以正文逐字证据为准')
+
+    const ledgerArchive = buildRoleRequest('archivist', focusInput, {
+      archivistMode: 'ledger',
+      reservedOut: 4000,
+    })
+    expect(ledgerArchive.prompt).toContain('只有正文明确写出回收/推进/明确放弃时才输出')
+    expect(ledgerArchive.system).toContain('foreshadow_focus')
+
+    const summaryArchive = buildRoleRequest('archivist', focusInput, {
+      archivistMode: 'summary',
+      reservedOut: 4000,
+    })
+    expect(summaryArchive.prompt).toContain('必须在 summary.伏笔动作 写出')
+    expect(summaryArchive.system).toContain('foreshadow_focus')
+
+    const revision = buildRoleRequest('drafter', focusInput, {
+      attempt: 2,
+      reservedOut: 4000,
+    })
+    expect(revision.prompt).toContain('本次为 P5 修订：不得凭空新增未发生事件')
+    // 人类精修与总编不接收伏笔焦点块，避免在表达层改写剧情事实。
+    expect(contextBlocksFor('humanizer', focusInput).map((block) => block.id)).not.toContain(
+      'foreshadow_focus',
+    )
+    expect(contextBlocksFor('showrunner', focusInput).map((block) => block.id)).not.toContain(
+      'foreshadow_focus',
+    )
   })
 })

@@ -353,7 +353,7 @@ digest: 'sha256:...'
 
 #### PG-13 交付契约完备
 
-- **管什么**：P2：章卡**必须**含 `title/beats/hook/word_target`；`pov/goal/obstacle` 允许后续补全，但 `beats` 必须 5–8 个且三字段非空；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
+- **管什么**：P2：章卡**必须**含 `title/beats/hook/word_target`；`pov/goal/obstacle` 允许后续补全，但 `beats` 必须 5–8 个且三字段非空；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；其中“伏笔动作”或 handoff **必须**按 FS 编号点名本章到期、已逾期未回收与本章已回收伏笔（缺失在解析期触发一次定向修复，二次仍缺失按 PG-13 阻断）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
 - **判定**：`machine`（字段存在 + 非空 + 枚举合法）。
 - **不通过示例**：摘要卡缺 `情绪曲线` 字段。
 - **错误码**：`INK_SCHEMA_FIELD_MISSING`。
@@ -642,7 +642,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | R-P-09 | 重复桥段（与近 5 章相似度 > 0.85） | advisory | 章节 embedding / SimHash | Y |
 | R-P-10 | 节奏平坦（情绪曲线方差 < 0.15） | advisory | 情绪词典逐段打分 | Y |
 | R-P-11 | 视角人物缺席（章卡 `pov` 出场 < 30%） | blocking | 出场统计 | Y |
-| R-P-12 | 伏笔逾期（`planted` 超 `payoffWindow` 章未回收） | advisory | 账本统计 | Y |
+| R-P-12 | 伏笔逾期（`planted/advanced` 未回收且绝对计划回收章 < 当前章；`plannedPayoff` 缺省按埋设章 + 30 章窗口） | advisory | 账本统计 | Y |
 
 ### 6.4 R-C 连续性组（12 条）
 
@@ -754,7 +754,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | N-33 | 开篇 POV 占比 | advisory | 前 300 字主要落在章卡 POV 视角（建议 ≥80%） | 执笔 / 评审 / 章卡 |
 | N-34 | 角色卡只记已知 | blocking | 角色卡/账本不得预填未来弧光、身份、关系、能力 | 归档 / 连续性 / 世界观 / 总编 |
 | N-35 | 正文是唯一真相，数据随写随建 | blocking | 数据只能从已写正文抽取，不得从大纲反向预创建 | 归档 / 连续性 / 世界观 / 总编 |
-| N-36 | 伏笔状态机与回收 | blocking | planted→advanced→paid/abandoned，不得回退；逾期必须提示 | 归档 / 连续性 / 章卡 / 评审 |
+| N-36 | 伏笔状态机与回收 | blocking | planted→advanced→paid/abandoned，不得回退；逾期必须在 P8 摘要/交接按 FS 编号点名 | 归档 / 连续性 / 章卡 / 评审 |
 | N-37 | 反 AI 腔：具体压过统计平均 | blocking | 禁止每句完整对称、每段总结升华、比喻通胀、全员同嘴、只有情绪没有身体、用“他明白/这意味着/不是…而是…”替读者下结论；禁止弱化副词泛滥、通篇 3–8 字短句/每段一句的电报体、三连排比/递进堆叠与“殊不知/多年以后/他不知道的是”假悬念预告；判断标准是遮住人名后是否还能放进任何同题材小说；不得为显得人味编造原文没有的道具/经历/数据 | 执笔 / 评审 / 章卡 / 总编 |
 | N-38 | 生活毛边与不完美 | advisory | 允许小动作、失败选择、没说完的话、未解误会与日常杂物；但“不完美”不是错别字、病句、逻辑漏洞、断章或随机注水；毛边不得靠凭空添加原文没有的道具/经历/数据制造 | 执笔 / 评审 / 章卡 |
 
@@ -1240,7 +1240,10 @@ context_meta:
 
 ### 14.2 伏笔回收窗口
 
-- 默认 `payoffWindow = 30` 章；超期 → `R-P-12`（advisory），并在指挥台"活跃线索"置顶。
+- 默认 `payoffWindow = 30` 章：`plannedPayoff`（绝对计划回收章）未设置时按 `埋设章 + 30` 计算；`planted` 与 `advanced` 未回收且到期章 < 当前章 → `R-P-12`（advisory），并在指挥台“活跃线索”置顶。
+- 指挥台统计、右侧活跃线索、连续性审计、审稿报告与机检 `R-P-12` 共用同一到期/逾期口径；逾期优先排序并跳转设定集处理。
+- P2–P8 相关模型角色通过 `foreshadow_focus` 上下文块看到“本章到期 / 已逾期未回收 / 本章已回收”清单；P7 仅允许依据正文明确回收/推进/放弃输出 `foreshadow.upsert`，逾期本身不算回收。
+- P8 摘要卡“伏笔动作”或 handoff 必须点名本章到期、已逾期未回收与本章已回收伏笔的 FS 编号；解析期缺失先触发一次结构修复，PG-13 二次缺失阻断 P8/P9。
 - `abandoned` 需理由（≥ 10 字）并计入质量报表（弃坑率）。
 
 ---
@@ -1451,6 +1454,10 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.65 文档同步**：§5.7 定点精修补入确定性事实守卫（唯一数字/编号与账本人物/别称/物品/章卡 POV/hook 专名不得被删、标题章号不参与别处豁免、不得新增数字、不得与相邻原文重复、不得引入 Markdown/HTML/零宽字符与标题），并扩展参考体检摘要字段（弱化副词计数、上帝视角、三连排比、连续短句、段长 CV、单句成段占比）；仍不改变 67 条机检码、26 blocking / 41 advisory、15 门控与 15 维 150 分，`rulepackVersion` 维持 `1.1.1`。
 >
 > **0.1.67 文档同步**：§2.1 明确 P5 修订后先重新评审 P4，P5→P6 仅在 `review.subjectHash` 绑定当前正文且 P4/P5 门控通过时合法；§2.1 快照约束与 PG-12 补齐 P6–P9 手动迁移与提交统一守卫（禁止缺失 `subjectHash` 绕过，P7 delta / P8 final 均校验当前正文与门控）；§14.1 补入 P7 账本 delta 解析期七类 op 必填字段/枚举与 `timeline.add` 必须含 `storyTime`/`summary` 的契约及一次定向修复要求。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与任何判定阈值，`rulepackVersion` 维持 `1.1.1`。
+>
+> **0.1.68 文档同步**：更新中心 Release Notes 支持 Markdown / GitHub Atom HTML 双模式与白名单纯净化口径；不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与 `rulepackVersion` `1.1.1`。
+>
+> **0.1.69 文档同步**：§2.2 N-36 与 §14.2 统一伏笔到期/逾期口径（绝对 `plannedPayoff`、缺省埋设章 + 30 章窗口、`planted/advanced` 均计入）；`foreshadow_focus` 显式注入 P2–P8 角色上下文；PG-13 增加 P8/P9 摘要卡/交接必须按 FS 编号点名到期/逾期/本章已回收伏笔的要求（解析期一次定向修复）；R-P-12 标题/检查口径同步。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分与 `rulepackVersion` `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

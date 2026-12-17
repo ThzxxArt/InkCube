@@ -13,6 +13,7 @@ import {
   countParagraphs,
   createAnchor,
   inspectWordCount,
+  missingForeshadowSummaryCodes,
   validWordTarget,
 } from '@inkcube/domain'
 import {
@@ -649,6 +650,22 @@ function gate13(context: GateContext): GateFinding[] {
     }
     if (!context.handoff || Object.keys(context.handoff).length === 0) {
       findings.push(finding('PG-13', 'INK_SCHEMA_FIELD_MISSING', 'blocking', 'handoff 为空'))
+    }
+    const missingForeshadows = missingForeshadowSummaryCodes(
+      context.summaryCard,
+      context.handoff,
+      context.ledger?.foreshadows,
+      context.chapterNo,
+    )
+    for (const code of missingForeshadows) {
+      findings.push(
+        finding(
+          'PG-13',
+          'INK_SCHEMA_FIELD_MISSING',
+          'blocking',
+          `摘要卡/交接未记录到期或逾期伏笔：${code}；请在伏笔动作或 handoff 中写出 FS 编号与动作`,
+        ),
+      )
     }
   }
   return findings

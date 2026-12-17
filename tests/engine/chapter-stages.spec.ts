@@ -1761,6 +1761,78 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P8 摘要/交接缺到期或逾期伏笔编号时触发一次修复并继续归档', async () => {
+    const { service, root, project } = setup()
+    let calls = 0
+    const base = fakeModel()
+    const model: StageModel = {
+      async complete(request) {
+        if (request.purpose !== 'summary') return base.complete(request)
+        calls += 1
+        if (calls === 1) return { text: JSON.stringify(summaryPayload), costCents: 5 }
+        return {
+          text: JSON.stringify({
+            summary: { ...summaryPayload.summary, 伏笔动作: 'FS-009 本章实质推进' },
+            handoff: summaryPayload.handoff,
+          }),
+          costCents: 5,
+        }
+      },
+    }
+    try {
+      service.saveForeshadow(root, {
+        code: 'FS-009',
+        title: '到期伏笔',
+        state: 'planted',
+        plantedChapter: 1,
+        plannedPayoff: 1,
+      })
+      passP6(service, root)
+      service.markStage(root, 1, 'P7')
+      const result = await new ChapterStageService(service).finalize(root, project, 1, model)
+      expect(calls).toBe(2)
+      expect(result.costCents).toBe(10)
+      expect(result.report.pass).toBe(true)
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(String(service.readSummary(root, 1)?.summary?.伏笔动作)).toContain('FS-009')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 摘要/交接修复后仍缺到期伏笔编号时拒绝且不落盘', async () => {
+    const { service, root, project } = setup()
+    let calls = 0
+    const base = fakeModel()
+    const model: StageModel = {
+      async complete(request) {
+        if (request.purpose !== 'summary') return base.complete(request)
+        calls += 1
+        return { text: JSON.stringify(summaryPayload), costCents: 5 }
+      },
+    }
+    try {
+      service.saveForeshadow(root, {
+        code: 'FS-009',
+        title: '到期伏笔',
+        state: 'planted',
+        plantedChapter: 1,
+        plannedPayoff: 1,
+      })
+      passP6(service, root)
+      service.markStage(root, 1, 'P7')
+      await expect(
+        new ChapterStageService(service).finalize(root, project, 1, model),
+      ).rejects.toThrow(/未记录到期或逾期伏笔：FS-009/u)
+      expect(calls).toBe(2)
+      expect(existsSync(join(root, 'summary/ch001.card.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'reviews/ch001.final.yaml'))).toBe(false)
+      expect(service.readChapter(root, 1).status).not.toBe('done')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P8 摘要缺字段时先做一次结构修复，修复成功后落盘', async () => {
     const { service, root, project } = setup()
     const base = fakeModel({ summary: summaryPayload })

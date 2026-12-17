@@ -1,5 +1,5 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
-import { countChars } from '@inkcube/domain'
+import { countChars, isForeshadowOverdue } from '@inkcube/domain'
 import { auditHumanTexture } from './human-texture.js'
 import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
 
@@ -19,6 +19,7 @@ export interface LedgerSnapshot {
     state: string
     plantedChapter: number
     plannedPayoff?: number
+    paidChapter?: number
     title?: string
   }>
   timeline?: Array<{
@@ -503,8 +504,7 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
   if (pov && !text.includes(pov)) out.push(finding('R-P-11', '视角人物缺席'))
   const chapter = context.chapterNo ?? 0
   for (const foreshadow of context.ledger?.foreshadows ?? []) {
-    const window = foreshadow.plannedPayoff ?? 30
-    if (foreshadow.state === 'planted' && chapter - foreshadow.plantedChapter > window) {
+    if (isForeshadowOverdue(foreshadow, chapter)) {
       out.push(finding('R-P-12', `伏笔逾期：${foreshadow.code}`))
     }
   }

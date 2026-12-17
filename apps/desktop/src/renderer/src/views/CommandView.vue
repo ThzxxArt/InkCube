@@ -17,7 +17,7 @@ import type {
   QualityRow,
   RuntimeOperation,
 } from '@inkcube/contract'
-import { resolveWordTarget } from '@inkcube/domain'
+import { collectForeshadowFocus, isActiveForeshadowState, resolveWordTarget } from '@inkcube/domain'
 import GateStrip from '@/components/GateStrip.vue'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
@@ -107,17 +107,15 @@ const generationReport = ref<ChapterGenerateReport | null>(null)
 const generationActivity = ref<ModelActivity | null>(null)
 let unsubscribeGeneration: (() => void) | null = null
 
-const pendingForeshadows = computed(() =>
-  foreshadows.value.filter((item) => item.state === 'planted' || item.state === 'advanced'),
-)
 const archived = computed(() => store.activeProject?.archivedChapters ?? 0)
+const pendingForeshadows = computed(() =>
+  foreshadows.value.filter((item) => isActiveForeshadowState(item.state)),
+)
 const totalChapters = computed(() => Math.max(1, store.activeProject?.totalChapters ?? 1))
 const nextChapter = computed(() => nextChapterNo(archived.value, totalChapters.value))
 const bookComplete = computed(() => archived.value >= totalChapters.value)
-const overdueForeshadows = computed(() =>
-  pendingForeshadows.value.filter(
-    (item) => item.plannedPayoff !== null && item.plannedPayoff < archived.value,
-  ),
+const overdueForeshadows = computed(
+  () => collectForeshadowFocus(pendingForeshadows.value, Math.max(1, archived.value + 1)).overdue,
 )
 const chapterRows = computed(() =>
   [...qualityRows.value].sort((left, right) => left.chapterNo - right.chapterNo),

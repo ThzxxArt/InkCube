@@ -19,6 +19,7 @@ import {
   countParagraphs,
   inspectWordCount,
   isPassingScore,
+  missingForeshadowSummaryCodes,
   resolveWordTarget,
   validWordTarget,
 } from '@inkcube/domain'
@@ -1165,6 +1166,7 @@ export class NightChapterPipeline {
     progress(`第 ${chapterNo} 章：摘要卡与交接`)
     mark('P8', 'running', '摘要卡与交接')
     const summaryNarrative = collectNarrativeContext(this.workspace, root, chapterNo)
+    const summaryLedger = this.workspace.ledgerSnapshot(root)
     const summaryRequest = buildRoleRequest(
       'archivist',
       {
@@ -1174,7 +1176,7 @@ export class NightChapterPipeline {
         plan,
         worldPlan: this.workspace.readWorldPlan(root, chapterNo),
         blueprint: this.safeBlueprint(root),
-        ledger: this.workspace.ledgerSnapshot(root),
+        ledger: summaryLedger,
         ...summaryNarrative,
         currentText: draft,
         styleTargets: this.workspace.styleTargets(project.stylePack),
@@ -1197,9 +1199,25 @@ export class NightChapterPipeline {
       contextMeta: summaryRequest.contextMeta,
     }
     const summaryResponse = await model.complete(summaryCompletion)
+    const parseSummaryWithFocus = (text: string): ReturnType<typeof parseSummary> => {
+      const parsed = parseSummary(text)
+      const missing = missingForeshadowSummaryCodes(
+        parsed.summary,
+        parsed.handoff,
+        summaryLedger.foreshadows,
+        chapterNo,
+      )
+      if (missing.length > 0) {
+        throw new InkError(
+          'INK_SCHEMA_FIELD_MISSING',
+          `摘要卡/交接未记录到期或逾期伏笔：${missing.join('、')}；请在 summary.伏笔动作 或 handoff.openThreads/notes 写出 FS 编号与动作`,
+        )
+      }
+      return parsed
+    }
     const parsedSummary = await parseWithRepair(
       { text: summaryResponse.text, costCents: summaryResponse.costCents },
-      parseSummary,
+      parseSummaryWithFocus,
       async (error, previous) =>
         model.complete({
           ...summaryCompletion,

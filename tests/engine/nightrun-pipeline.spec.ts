@@ -202,6 +202,47 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('P8 摘要缺少到期伏笔编号时触发一次修复并继续归档', async () => {
+    const { service, root, project } = setup()
+    const base = fakeModel()
+    let summaryCalls = 0
+    const model: NightModel = {
+      async complete(request) {
+        if (request.purpose !== 'summary') return base.complete(request)
+        summaryCalls += 1
+        if (summaryCalls === 1) return base.complete(request)
+        return {
+          text: JSON.stringify({
+            summary: { ...summary.summary, 伏笔动作: 'FS-009 本章回收' },
+            handoff: summary.handoff,
+          }),
+          costCents: 7,
+          tokensIn: 100,
+          tokensOut: 50,
+        }
+      },
+    }
+    try {
+      service.saveForeshadow(root, {
+        code: 'FS-009',
+        title: '到期伏笔',
+        state: 'planted',
+        plantedChapter: 1,
+        plannedPayoff: 1,
+      })
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model },
+        service.projectSettings(root),
+      )
+      expect(summaryCalls).toBe(2)
+      expect(outcome.archived).toBe(true)
+      expect(String(service.readSummary(root, 1)?.summary?.伏笔动作)).toContain('FS-009')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('P4 首次 JSON 缺字段时执行一次结构修复，修复成功后继续归档', async () => {
     const { service, root, project } = setup()
     const base = fakeModel()

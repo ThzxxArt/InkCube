@@ -258,7 +258,7 @@ export const RULE_CODES: readonly RuleCodeDefinition[] = [
   {
     code: 'R-P-12',
     group: 'P',
-    title: '伏笔逾期（planted 超 payoffWindow 章未回收）',
+    title: '伏笔逾期（未回收且超过计划回收章/默认 30 章窗口）',
     severity: 'advisory',
     exempt: true,
   },

@@ -177,8 +177,9 @@ export const RULE_GUIDANCE: Record<string, RuleGuidance> = {
     check: '统计章卡 POV 人物在正文中的出场句数与戏份占比。',
   },
   'R-P-12': {
-    requirement: '已埋下的伏笔应按 plannedPayoff 窗口推进；逾期未回收要在本章或下章处理。',
-    check: '账本伏笔状态与章节窗口统计。',
+    requirement:
+      '已埋下/推进中的伏笔应按绝对计划回收章（plannedPayoff，缺省为埋设章 + 30 章）回收；已逾期未回收的必须在本章或下一章安排回收、实质推进或明确放弃，不能无交代遗忘。',
+    check: '账本伏笔状态与章节窗口统计（planted/advanced 且到期章 < 当前章）。',
   },
   'R-C-01': {
     requirement: '人物姓名、别称必须与账本一致；使用新别称前先在账本登记。',
@@ -801,7 +802,7 @@ export const NARRATIVE_RULES: readonly NarrativeRule[] = [
     title: '伏笔状态机与回收',
     severity: 'blocking',
     requirement:
-      '伏笔状态只能 planted→advanced→paid 或 abandoned（需理由），不得回退；逾期未回收的伏笔必须在摘要/交接中提示。',
+      '伏笔状态只能 planted→advanced→paid 或 abandoned（需理由），不得回退；逾期未回收的伏笔必须在摘要/交接中按 FS 编号点名提示。',
     check: '连续性/归档对照账本状态与章节窗口；回退或逾期未提示即 blocking。',
     consumers: ['archivist', 'continuity', 'outliner', 'reviewer'],
   },
