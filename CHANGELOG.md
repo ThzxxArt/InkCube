@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.68] - 2026-12-17
+
+### Added
+
+- **Release Notes HTML 安全渲染器**：新增 `apps/desktop/src/renderer/src/utils/release-notes-html.ts`（`renderReleaseHtmlNotes` / `looksLikeHtmlReleaseNotes` / `releaseHtmlExcerpt` / `escapeReleaseHtml`），使用无 DOM 依赖的字符串解析器将 GitHub Atom 与 `electron-updater` 回退返回的 HTML 正文归一化为受控 HTML：支持标题、段落、引用、有序/无序/嵌套/任务列表、表格与对齐、代码块（语言栏）、行内代码、粗体/斜体/删除线、链接、图片说明、复选框与分隔线；`script/style/iframe/object/embed/noscript/template/svg/math/textarea/title/head/meta/link/base` 等危险标签连同内容丢弃，事件/未知属性忽略，命名与数字实体安全解码后统一转义，链接只允许 `http(s)`/`mailto`/相对路径，图片仅渲染为文字提示且不发起远端请求。
+- **双模式 Release Notes 渲染**：`renderReleaseNotes()` 自动识别 GitHub 渲染 HTML（含前置注释）与 Markdown；Markdown 继续走原有受控解析，HTML 交给白名单解析器。`releaseNotesExcerpt()` 从 HTML 提取纯文本摘要；更新中心标签改为“Markdown / HTML · 安全渲染”，空态说明同步调整。
+- **更新元数据 HTML 兜底**：`parseReleasePayload()` 在缺少 `body` 时兼容 `body_html`；`releaseFromUpdateInfo()` / `notesFromUpdateInfo()` 保留 `electron-updater` 的 HTML `releaseNotes`，`fullChangelog` 数组场景以 `<h3>` 拼接版本标题，不把 HTML 误拼到 Markdown 标题后。
+
+### Changed
+
+- **相关文档口径**：需求书 FR-SET-08、设计书 §7.9/§9、架构书 §15、`docs/README.md`、README、CHANGELOG、`docs/provider-compatibility.md` 与发布说明同步 0.1.68 的 Markdown/HTML 双模式与白名单纯净化口径；规则包与门控阈值不变。
+
+### Fixed
+
+- **GitHub API 限流/不可达时发布说明无格式**：此前 `api.github.com` 被限流后回退到 `electron-updater`，其从 `releases.atom` 取的 `<content type="html">` 是 GitHub 渲染后的 HTML（`<h1>`、`<blockquote>`、`<table>`、`<code>` 等），旧渲染器按 Markdown 处理会把整段 HTML 转义成无格式纯文本；现在同类 HTML 也能渲染标题、引用、表格、列表、代码块与安全链接。
+- **设置页摘要把 HTML 标签原样显示**：`releaseNotesExcerpt()` 新增 HTML 纯文本提取，设置页“应用更新”卡片不再出现 `<h1>` 等原始标签。
+- **HTML 发布说明 XSS/外链风险**：`script`、事件属性、`javascript:`/`data:` 链接、远程图片与危险嵌入标签全部被丢弃或忽略；实体编码的 HTML 也会再次转义，不执行远端脚本。
+
+### Tests
+
+- Vitest **1023 个 / 108 个文件**全部通过；覆盖率语句 **95.47%** / 分支 **89.13%** / 函数 **97.47%** / 行 **96.75%**（per-file ≥85%）。
+- 新增/更新回归：`tests/renderer/release-notes.spec.ts`（HTML 标题/引用/列表/任务项/表格对齐/代码块/链接/图片/实体、XSS 与危险协议过滤、HTML 摘要、Markdown 兼容）；`tests/desktop/updater.spec.ts`（HTML `releaseNotes` 单字符串/数组保留、`body_html` 兜底与 Markdown 优先）；`tests/e2e/update.spec.ts`（HTML 发布说明完整渲染、XSS 不执行、外链不加载、链接拦截与设置摘要）；`tests/electron/update.spec.ts`（真实 Electron 本地 feed 返回 GitHub HTML 发布说明）。
+- Chromium E2E **108 通过**（72 交互 + 14 验收 + 5 更新中心 + 17 视觉基线）；Electron **9 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵、专项探针与真实 Electron opt-in 结果见 `docs/release/v0.1.68.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- `UpdateReleaseInfo.notes` 仍为纯字符串，调用方无需迁移；旧 Markdown 发布说明与自定义 JSON feed 兼容；HTML 仅作为新增输入格式经白名单渲染。
+
 ## [0.1.67] - 2026-12-17
 
 ### Added

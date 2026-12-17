@@ -94,6 +94,13 @@ function mapAsset(raw: unknown): UpdateReleaseAsset | undefined {
   }
 }
 
+function looksLikeHtmlNotes(note: string): boolean {
+  const trimmed = note.trimStart().replace(/^(?:<!--[\s\S]*?-->\s*)+/u, '')
+  return /^<(?:h[1-6]|p|blockquote|ul|ol|table|div|pre|section|article|header|footer|hr)\b/iu.test(
+    trimmed,
+  )
+}
+
 function notesFromUpdateInfo(value: unknown): string {
   if (typeof value === 'string') return value.trim().slice(0, MAX_RELEASE_NOTES_CHARS)
   if (!Array.isArray(value)) return ''
@@ -107,7 +114,15 @@ function notesFromUpdateInfo(value: unknown): string {
     const note = optionalString(item['note'], MAX_RELEASE_NOTES_CHARS)
     if (!note) continue
     const version = optionalString(item['version'], 80)
-    parts.push(version ? `### ${version}\n\n${note}` : note)
+    if (!version) {
+      parts.push(note)
+      continue
+    }
+    // GitHub Atom / electron-updater 的 releaseNotes 可能是 HTML；按原格式拼接，
+    // 避免把 `<h1>` 等标签塞到 Markdown 标题后面导致双模式渲染误判。
+    parts.push(
+      looksLikeHtmlNotes(note) ? `<h3>${version}</h3>\n${note}` : `### ${version}\n\n${note}`,
+    )
   }
   return parts.filter(Boolean).join('\n\n').slice(0, MAX_RELEASE_NOTES_CHARS)
 }
@@ -120,7 +135,10 @@ export function parseReleasePayload(payload: unknown): UpdateReleaseInfo | null 
   const version = tag.replace(/^v/iu, '')
   if (!version) return null
   const name = optionalString(payload['name'], 200) ?? `InkCube ${tag}`
-  const notes = optionalString(payload['body'], MAX_RELEASE_NOTES_CHARS) ?? ''
+  const notes =
+    optionalString(payload['body'], MAX_RELEASE_NOTES_CHARS) ??
+    optionalString(payload['body_html'], MAX_RELEASE_NOTES_CHARS) ??
+    ''
   const rawAssets = Array.isArray(payload['assets']) ? payload['assets'] : []
   const assets = rawAssets
     .slice(0, MAX_RELEASE_ASSETS)

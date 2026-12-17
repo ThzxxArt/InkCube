@@ -248,7 +248,7 @@ async function install(mode: UpdateInstallMode): Promise<void> {
               <p class="eyebrow">Release Notes</p>
               <h4>版本说明</h4>
             </div>
-            <span class="ink-muted">Markdown · 安全渲染</span>
+            <span class="ink-muted">Markdown / HTML · 安全渲染</span>
           </div>
           <div
             v-if="notesHtml"
@@ -259,7 +259,7 @@ async function install(mode: UpdateInstallMode): Promise<void> {
           />
           <div v-else class="update-notes-empty">
             <strong>暂无发布说明</strong>
-            <span>此 Release 未附带 Markdown 描述，可打开发布页查看完整发布信息。</span>
+            <span>此 Release 未附带可渲染的发布说明，可打开发布页查看完整发布信息。</span>
           </div>
         </article>
 

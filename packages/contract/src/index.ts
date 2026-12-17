@@ -1312,7 +1312,7 @@ export interface UpdateReleaseAsset {
   kind: UpdateAssetKind
 }
 
-/** 应用更新中心展示的 GitHub Release 元数据（正文为 Markdown）。 */
+/** 应用更新中心展示的 GitHub Release 元数据（正文为 Markdown 或 GitHub 渲染 HTML）。 */
 export interface UpdateReleaseInfo {
   version: string
   tag: string

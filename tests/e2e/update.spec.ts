@@ -256,6 +256,82 @@ test('更新中心：不支持自动更新的平台显示说明与手动下载�
     .toContainEqual(expect.objectContaining({ method: 'app.openReleasePage' }))
 })
 
+test('更新中心：兼容 GitHub Atom / electron-updater 返回的 HTML 发布说明', async ({ page }) => {
+  const htmlRelease = {
+    version: '0.1.68',
+    tag: 'v0.1.68',
+    name: 'InkCube v0.1.68 · HTML 发布说明兼容',
+    publishedAt: '2026-12-17T12:00:00Z',
+    url: 'https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.68',
+    notes: [
+      '<h1>InkCube v0.1.68 · <code>Release Notes</code> 修复</h1>',
+      '<blockquote><p><strong>修复发行版</strong> ｜ 来自 GitHub Atom 的 HTML 正文</p></blockquote>',
+      '<h2>更新内容</h2>',
+      '<p>普通段落 <strong>加粗</strong> 与 <code>inline</code>。</p>',
+      '<ul><li>第一项</li><li>第二项<ul><li>子项</li></ul></li>',
+      '<li class="task-list-item"><input type="checkbox" checked disabled> 已完成</li></ul>',
+      '<table><thead><tr><th align="left">来源</th><th align="right">状态</th></tr></thead>',
+      '<tbody><tr><td align="left">releases.atom</td><td align="right"><strong>已渲染</strong></td></tr></tbody></table>',
+      '<pre lang="ts"><code>const notes = &quot;html&quot;</code></pre>',
+      '<p><a href="https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.68?x=1&amp;y=2">发布说明</a></p>',
+      '<img src="https://evil.example/x.png" onerror="alert(1)" alt="远端图">',
+      '<script>window.__htmlNotesXss = 1</script>',
+    ].join(''),
+    assets: [
+      { name: 'inkcube-0.1.68-x64.exe', sizeBytes: 86 * 1024 * 1024, kind: 'windows' },
+      { name: 'latest.yml', sizeBytes: 1024, kind: 'metadata' },
+    ],
+  }
+  await page.goto('/#/settings')
+  await page.waitForSelector('.app-update-panel')
+  await page.evaluate((payload) => {
+    const state = window as unknown as {
+      __setUpdateMock?: (patch: Record<string, unknown>) => void
+    }
+    state.__setUpdateMock?.({
+      result: {
+        status: 'available',
+        currentVersion: '0.1.50',
+        version: '0.1.68',
+        canAutoUpdate: true,
+        checkedAt: '2026-12-17T12:00:00Z',
+        release: payload,
+      },
+    })
+  }, htmlRelease)
+
+  await page.locator('.app-update-panel').getByRole('button', { name: '检查更新' }).click()
+  const modal = page.locator('.update-center-modal')
+  await expect(modal).toBeVisible()
+  await expect(page.locator('.app-update-panel .app-update-release-card')).not.toContainText('<h1>')
+  const notes = modal.locator('.release-notes')
+  await expect(notes.locator('h1')).toContainText('InkCube v0.1.68 · Release Notes 修复')
+  await expect(notes.locator('h2')).toHaveText('更新内容')
+  await expect(notes.locator('blockquote')).toContainText('来自 GitHub Atom 的 HTML 正文')
+  await expect(notes.locator('ul.release-list:not(.release-list-nested)')).toHaveCount(1)
+  await expect(notes.locator('ul.release-list-nested')).toContainText('子项')
+  await expect(notes.locator('.release-task.is-done')).toHaveCount(1)
+  await expect(notes.locator('table')).toContainText('releases.atom')
+  await expect(notes.locator('table')).toContainText('已渲染')
+  await expect(notes.locator('pre.release-code')).toContainText('const notes = "html"')
+  await expect(notes).toContainText('图片：远端图')
+  await expect(modal.locator('img[src="https://evil.example/x.png"]')).toHaveCount(0)
+  await expect(notes).not.toContainText('<h1>')
+  expect(
+    await page.evaluate(() => (window as unknown as { __htmlNotesXss?: number }).__htmlNotesXss),
+  ).toBeUndefined()
+
+  await notes.locator('a[data-release-link]').click()
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __calls?: Array<{ method: string }> }).__calls ?? [],
+      ),
+    )
+    .toContainEqual(expect.objectContaining({ method: 'app.openReleasePage' }))
+  expect(page.url()).toContain('/#/settings')
+})
+
 test('更新中心：主进程推送事件可全局打开弹框', async ({ page }) => {
   await page.goto('/#/')
   await page.waitForSelector('.app-shell')

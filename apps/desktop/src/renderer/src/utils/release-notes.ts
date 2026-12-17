@@ -1,11 +1,19 @@
 /**
- * Release Notes 安全 Markdown 渲染器。
+ * Release Notes 安全渲染器（Markdown + GitHub HTML 双模式）。
  *
- * 更新中心的 Release 正文来自 GitHub/api 或测试 feed，属于远端不可信文本。
- * 这里不做完整 CommonMark，只支持发布说明常用的标题、段落、列表、引用、
- * 表格、代码块、分隔线与行内格式；所有原始 HTML 一律转义，链接只允许安全
- * 协议，图片不加载远端资源（避免泄露与混合内容）。
+ * 更新中心的 Release 正文来自 GitHub API（Markdown）、测试 feed，或
+ * electron-updater 在 API 不可用时回退的 releases.atom HTML。Markdown 走
+ * 本文件的受控解析；HTML 交给 release-notes-html.ts 的白名单解析器。
+ * 两种输入都不会执行原始 HTML、脚本或加载远端图片。
  */
+import {
+  escapeReleaseHtml,
+  looksLikeHtmlReleaseNotes,
+  releaseHtmlExcerpt,
+  renderReleaseHtmlNotes,
+} from './release-notes-html.js'
+
+export { escapeReleaseHtml }
 
 const MAX_NOTES_CHARS = 200_000
 const STASH_START = '\uE000'
@@ -14,15 +22,6 @@ const PLACEHOLDER_PATTERN = new RegExp(`${STASH_START}(\\d+)${STASH_END}`, 'gu')
 
 function stripStashMarkers(value: string): string {
   return value.split(STASH_START).join('').split(STASH_END).join('')
-}
-
-export function escapeReleaseHtml(value: string): string {
-  return value
-    .replace(/&/gu, '&amp;')
-    .replace(/</gu, '&lt;')
-    .replace(/>/gu, '&gt;')
-    .replace(/"/gu, '&quot;')
-    .replace(/'/gu, '&#39;')
 }
 
 function safeHref(raw: string): string | undefined {
@@ -334,17 +333,23 @@ function renderBlocks(lines: string[], depth = 0): string {
   return blocks.join('')
 }
 
-/** 将 Release Markdown 渲染为受控 HTML（所有用户/远端文本均已转义）。 */
-export function renderReleaseNotes(markdown: string): string {
-  const normalized = stripStashMarkers(markdown ?? '').replace(/\r\n?/gu, '\n')
+/** 将 Release Markdown 或 GitHub HTML 渲染为受控 HTML（远端文本均已过滤/转义）。 */
+export function renderReleaseNotes(notes: string): string {
+  const normalized = stripStashMarkers(notes ?? '').replace(/\r\n?/gu, '\n')
   if (!normalized.trim()) return ''
+  if (looksLikeHtmlReleaseNotes(normalized)) {
+    return renderReleaseHtmlNotes(normalized.slice(0, MAX_NOTES_CHARS))
+  }
   const lines = normalized.slice(0, MAX_NOTES_CHARS).split('\n')
   return renderBlocks(lines)
 }
 
-/** 设置页卡片摘要：从 Markdown 去掉标记，保留可读文本。 */
-export function releaseNotesExcerpt(markdown: string, maxChars = 140): string {
-  const normalized = (markdown ?? '').replace(/\r\n?/gu, '\n')
+/** 设置页卡片摘要：从 Markdown 或 HTML 发布说明提取可读文本。 */
+export function releaseNotesExcerpt(notes: string, maxChars = 140): string {
+  const normalized = (notes ?? '').replace(/\r\n?/gu, '\n')
+  if (looksLikeHtmlReleaseNotes(normalized)) {
+    return releaseHtmlExcerpt(normalized.slice(0, MAX_NOTES_CHARS), maxChars)
+  }
   const plain = normalized
     .replace(/```[\s\S]*?```/gu, ' ')
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')

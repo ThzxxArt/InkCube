@@ -126,6 +126,117 @@ describe('Release Notes 安全渲染', () => {
     ).toHaveLength(21)
     expect(releaseNotesExcerpt('', 30)).toBe('')
   })
+
+  it('渲染 GitHub Atom/electron-updater 返回的 HTML 发布说明', () => {
+    const html = renderReleaseNotes(
+      [
+        '<h1>InkCube v0.1.68 · <code>Update</code></h1>',
+        '<blockquote><p><strong>修复发行版</strong> ｜ 规则包 <code>1.1.1</code></p></blockquote>',
+        '<p>普通段落 <strong>加粗</strong>、<em>斜体</em>、<del>删除</del> 与 <code>inline &lt;tag&gt;</code>。</p>',
+        '<ul>',
+        '<li>第一项</li>',
+        '<li>第二项<ul><li>子项 <a href="https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.68?x=1&amp;y=2">发布页</a></li></ul></li>',
+        '<li class="task-list-item"><input type="checkbox" disabled checked> 已完成</li>',
+        '<li><input type="checkbox"> 待办</li>',
+        '</ul>',
+        '<ol start="3"><li>有序三</li><li>有序四</li></ol>',
+        '<table><thead><tr><th align="left">场景</th><th align="center">结果</th><th align="right">数量</th></tr></thead>',
+        '<tbody><tr><td align="left">流式</td><td align="center"><strong>通过</strong></td><td align="right">12</td></tr></tbody></table>',
+        '<pre lang="ts"><code>const version = &quot;0.1.68&quot;\nif (a &lt; b) ok()</code></pre>',
+        '<p><img src="https://evil.example/x.png" alt="截图"></p>',
+        '<hr>',
+      ].join(''),
+    )
+    expect(html).toContain(
+      '<h1 class="release-heading release-h1">InkCube v0.1.68 · <code class="release-inline-code">Update</code></h1>',
+    )
+    expect(html).toContain('<blockquote class="release-quote"><p class="release-paragraph">')
+    expect(html).toContain('<strong>修复发行版</strong>')
+    expect(html).toContain('<strong>加粗</strong>')
+    expect(html).toContain('<em>斜体</em>')
+    expect(html).toContain('<del>删除</del>')
+    expect(html).toContain('<code class="release-inline-code">inline &lt;tag&gt;</code>')
+    expect(html).toContain('<ul class="release-list">')
+    expect(html).toContain('<ul class="release-list release-list-nested">')
+    expect(html).toContain(
+      'href="https://github.com/ThzxxArt/InkCube/releases/tag/v0.1.68?x=1&amp;y=2"',
+    )
+    expect(html).toContain('data-release-link="1"')
+    expect(html).toContain('class="release-task is-done"')
+    expect(html).toContain('class="release-task "')
+    expect(html).toContain('<ol class="release-list" start="3">')
+    expect(html).toContain('<div class="release-table-wrap"><table class="release-table">')
+    expect(html).toContain('<th class="release-align-left">')
+    expect(html).toContain('<th class="release-align-center">')
+    expect(html).toContain('<th class="release-align-right">')
+    expect(html).toContain('<td class="release-align-center"><strong>通过</strong></td>')
+    expect(html).toContain('<div class="release-code-block">')
+    expect(html).toContain('<span>ts</span>')
+    expect(html).toContain('const version = &quot;0.1.68&quot;')
+    expect(html).toContain('if (a &lt; b) ok()')
+    expect(html).toContain('<span class="release-note-image"')
+    expect(html).toContain('图片：截图')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('<hr class="release-rule">')
+  })
+
+  it('HTML 发布说明只保留白名单标签，过滤脚本/事件/危险协议并解码实体', () => {
+    const html = renderReleaseNotes(
+      [
+        '<!-- <p>注释不显示</p> -->',
+        '<h2>安全</h2>',
+        '<script>alert(1)</script>',
+        '<style>body{display:none}</style>',
+        '<p onclick="x()">正文 <a href="javascript:alert(1)" onclick="x()">坏链</a> ',
+        '<a href="data:text/html,boom">数据链</a> ',
+        '<a href="https://example.com/ok" onmouseover="x()">好链</a> ',
+        '&lt;b&gt;实体&amp;文本&#39;!</p>',
+        '<img src="https://evil.example/x.png" onerror="alert(1)" alt="远端图">',
+        '<svg><script>alert(2)</script></svg>',
+        '<iframe src="https://evil.example"></iframe>',
+        '<p>1 &lt; 2 &amp;&amp; 3 &gt; 2</p>',
+        '<p>未闭合 <strong>加粗</p>',
+      ].join(''),
+    )
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('<style')
+    expect(html).not.toContain('<svg')
+    expect(html).not.toContain('<iframe')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('onclick')
+    expect(html).not.toContain('onmouseover')
+    expect(html).not.toContain('onerror')
+    expect(html).not.toContain('javascript:')
+    expect(html).not.toContain('data:text/html')
+    expect(html).not.toContain('alert(1)')
+    expect(html).not.toContain('注释不显示')
+    expect(html).toContain('<h2 class="release-heading release-h2">安全</h2>')
+    expect(html).toContain('坏链')
+    expect(html).toContain('数据链')
+    expect(html).toContain(
+      '<a class="release-note-link" href="https://example.com/ok" data-release-link="1" rel="noreferrer noopener">好链</a>',
+    )
+    expect(html).toContain('&lt;b&gt;实体&amp;文本&#39;!')
+    expect(html).toContain('图片：远端图')
+    expect(html).toContain('<p class="release-paragraph">1 &lt; 2 &amp;&amp; 3 &gt; 2</p>')
+    expect(html).toContain('<p class="release-paragraph">未闭合 <strong>加粗</strong></p>')
+  })
+
+  it('HTML 发布说明摘要去除标签并解码实体、截断', () => {
+    const html =
+      '<h1>InkCube v0.1.68 · 修复</h1><p>普通 <strong>加粗</strong> 与 <code>代码</code> 和 <img alt="截图"></p><script>secret</script>'
+    expect(releaseNotesExcerpt(html, 100)).toBe(
+      'InkCube v0.1.68 · 修复 普通 加粗 与 代码 和 图片：截图',
+    )
+    expect(releaseNotesExcerpt(html, 12)).toHaveLength(13)
+    expect(releaseNotesExcerpt('<h1>只有标题</h1>', 4)).toBe('只有标题')
+    expect(releaseNotesExcerpt('<p>&nbsp;</p><script>x</script>', 10)).toBe('')
+    expect(renderReleaseNotes('<!-- c -->\n<h2>HTML</h2><p>正文</p>')).toContain(
+      '<h2 class="release-heading release-h2">HTML</h2>',
+    )
+    expect(renderReleaseNotes('<p>仅段落</p>')).toContain('<p class="release-paragraph">仅段落</p>')
+    expect(renderReleaseNotes('<p>   </p>')).toBe('')
+  })
 })
 
 describe('更新展示格式化', () => {

@@ -177,6 +177,34 @@ describe('update release metadata', () => {
     expect(releaseFromUpdateInfo(null)).toBeNull()
   })
 
+  it('保留 electron-updater HTML releaseNotes，并兼容 body_html 兜底', () => {
+    const atomHtml = '<h1>InkCube v0.1.68</h1><p>修复 <code>Release Notes</code> 渲染</p>'
+    expect(releaseFromUpdateInfo({ version: '0.1.68', releaseNotes: atomHtml })?.notes).toBe(
+      atomHtml,
+    )
+    const fromArray = releaseFromUpdateInfo({
+      version: '0.1.68',
+      releaseNotes: [
+        { version: '0.1.68', note: '<h2>修复</h2><p>支持 HTML</p>' },
+        { version: '0.1.67', note: '### 流程守卫\n\n- <code>timeline.add</code>' },
+      ],
+    })
+    expect(fromArray?.notes).toContain('<h3>0.1.68</h3>\n<h2>修复</h2>')
+    expect(fromArray?.notes).toContain('### 0.1.67')
+    const fromHtmlField = parseReleasePayload({
+      tag_name: 'v0.1.68',
+      name: 'InkCube v0.1.68',
+      body_html: '<h1>InkCube v0.1.68</h1><p>HTML 正文</p>',
+    })
+    expect(fromHtmlField?.notes).toContain('<h1>InkCube v0.1.68</h1>')
+    const prefersMarkdown = parseReleasePayload({
+      tag_name: 'v0.1.68',
+      body: '# Markdown 正文',
+      body_html: '<h1>HTML 正文</h1>',
+    })
+    expect(prefersMarkdown?.notes).toBe('# Markdown 正文')
+  })
+
   it('release feed 只允许 HTTPS 或本机 HTTP，且不带凭据', () => {
     expect(isAllowedUpdateFeedUrl(RELEASE_API_URL)).toBe(true)
     expect(isAllowedUpdateFeedUrl('https://mirror.example/release.json')).toBe(true)

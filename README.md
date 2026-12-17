@@ -5,9 +5,9 @@
 <div align="center">
 
 [![CI](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml/badge.svg)](https://github.com/ThzxxArt/InkCube/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-1019%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/tests-1023%20passed-4FAE7A?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Coverage](https://img.shields.io/badge/coverage-95.47%25%20stmts-C8A15A?style=for-the-badge&logo=vitest&logoColor=white)](./vitest.config.ts)
-[![Version](https://img.shields.io/badge/version-0.1.67-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.68-C8A15A?style=for-the-badge&logo=semver&logoColor=white)](./CHANGELOG.md)
 
 [![License](https://img.shields.io/badge/license-MIT-4FAE7A?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Electron](https://img.shields.io/badge/electron-45.5-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 
 </div>
 
-> **正式发行版 · v0.1.67**：修复流程与账本抽取的真实问题——P7 账本 delta 在解析期校验七类 op 必填字段（`timeline.add` 必须含非空 `storyTime` / `summary`，兼容 `story_time` 别名），缺字段触发一次定向修复，二次仍非法不写账本；P5 修订/去 AI 味精修后必须先重新评审 P4，引擎在手动迁移、提交、P6/P7/P8/P9 与归档前统一校验当前正文绑定的评审快照、P4/P5 门控、P6 检查、P7 delta 与 P8 定稿产物，缺失 `subjectHash` 的旧评审不再能绕过；稿件台/指挥台明确提示“P5 修订后先重新评审 P4”，禁用不满足前置的阶段按钮并隐藏可绕过的通用“转到 P6/P7…”入口。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
+> **正式发行版 · v0.1.68**：修复更新中心 GitHub Release 描述不渲染的问题——当 GitHub Releases API 限流/不可达时，`electron-updater` 会从 `releases.atom` 取得 GitHub 渲染后的 HTML 正文；新增无 DOM 依赖的白名单 HTML 安全渲染器与 Markdown/HTML 双模式识别，标题、引用、列表/任务项、表格、代码块、行内格式与安全链接均可带样式展示，`script`/危险标签、事件属性、`javascript:`/`data:` 链接与远程图片被过滤且不加载，设置页摘要同步提取纯文本；发布元数据兼容 `body_html` 与 `electron-updater` HTML `releaseNotes`。不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与规则包 `1.1.1`。完整实测见发布说明。
 
 ---
 
@@ -279,7 +279,7 @@ InkCube 的内核只做插件加载与依赖路由，写作能力由插件提供
 | 多项目工作台 | 顶栏切换器（`Ctrl+Shift+P`）、书架置顶/最近打开、后台运行标识；项目级写锁允许 A 书运行时继续操作 B 书；每日预算按全部项目合计；运行任务快照在重载后恢复并提供中止入口 |
 | 轨迹模型调用检查器 | 完整 system/user 输入、模型参数、purpose、上下文装配、assistant 文本/推理、usage/token、成本、耗时、错误与 requestHash/responseHash；支持复制、事件流与原始 JSON |
 | 配置层 | 桌面实际使用 `settings.json` / `llm.json` / `model-capabilities.json`；`inkcube.yml` + `patch` + `profiles` 的内核加载器仍在，桌面启动尚未接入 |
-| 应用更新 | 应用内更新中心（非原生弹框）：检查 GitHub Release、安全渲染带样式的完整 Release 描述（Markdown 标题/引用/表格/列表/代码/链接）、发布资产清单、下载进度与速度、立即重启/退出时安装与忙碌保护；Windows NSIS / Linux AppImage 支持自动更新；macOS、deb、源码包与失败场景展示平台说明并可一键打开发布页；启动自动检查可关闭 |
+| 应用更新 | 应用内更新中心（非原生弹框）：检查 GitHub Release、双模式安全渲染带样式的完整 Release 描述（兼容 Markdown 与 GitHub Atom/`electron-updater` 返回 HTML 的标题/引用/表格/列表/代码/安全链接；脚本与危险属性过滤、图片不加载外链）、发布资产清单、下载进度与速度、立即重启/退出时安装与忙碌保护；Windows NSIS / Linux AppImage 支持自动更新；macOS、deb、源码包与失败场景展示平台说明并可一键打开发布页；启动自动检查可关闭 |
 | 阶段守卫与账本校验 | P5 修订后先重新评审 P4；P6–P9 手动迁移/提交/检查/同步/定稿/归档统一校验当前正文绑定的 review（含非空 `subjectHash`、P4/P5 门控）、check、P7 delta 与 final 产物；P7 账本 delta 解析期校验七类 op 必填字段/枚举，缺字段一次定向修复、失败不写账本 |
 
 插件清单（`plugin.yaml`）必须声明 `apiVersion`、`id`、`name`、`version`、`kind`、`engines`、`entry`；`permissions` / `config` / `trust` 可缺省并按空值归一化。清单与资源契约由 `pnpm check:contract` 在 CI 中校验，包校验与发布流程见 [docs/plugin-publishing.md](./docs/plugin-publishing.md)。
@@ -416,10 +416,10 @@ inkcube/
 
 | 类别 | 当前基线 |
 | --- | --- |
-| Vitest | **1019 个测试 / 108 个文件**，全部通过 |
+| Vitest | **1023 个测试 / 108 个文件**，全部通过 |
 | 覆盖率 | 语句 **95.47%** / 分支 **89.13%** / 函数 **97.47%** / 行 **96.75%** |
-| Chromium E2E | **107 个**（72 交互 + 14 验收 + 4 更新中心 + 17 视觉基线） |
-| Electron | **8 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链 + 真实更新中心读取本地 Release feed/Markdown 渲染/无原生弹框；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.67 实测单章 opt-in 通过） |
+| Chromium E2E | **108 个**（72 交互 + 14 验收 + 5 更新中心 + 17 视觉基线） |
+| Electron | **9 个**：启动冒烟 + 渲染失败兜底页 + 22 张 1280×900 页面基线 + 1024/1440/1920 布局断言 + IPC 主链路 + 本地兼容模型 P0–P9 生成归档 + 非流式 transport 回归 + 文风雷达页与 `prose.radar` 工具调用 + 修订罗盘页与 `revision.impact` 工具调用 + 去 AI 味精修生成/选择性应用/stale 校验 IPC 主链 + 真实更新中心读取本地 Release feed/Markdown 渲染/无原生弹框 + 本地 feed HTML Release Notes 安全渲染；另有 4 个真实模型 opt-in（单章 / 3 章夜航 / 3 章中断续跑 / 指挥台蓝图与续写闭环，无 key 跳过；v0.1.68 实测单章 opt-in 通过） |
 | 门控夹具 | 15 门控 × 4 夹具 = **60** |
 | 规则码 | **67 条**（59 条机检 + 8 条 P4 风格评审），blocking **26 条** |
 | CI | **15 个 job**：Quality / Test × 3 OS / Coverage / E2E / Electron / 打包与安装冒烟；tag 额外运行 Release job |
@@ -449,12 +449,12 @@ xvfb-run -a pnpm exec playwright test \
 # 可选：INKCUBE_QA_REVISE_ROUNDS=2 开启自动修订；默认 0 只测首轮
 ```
 
-**v0.1.67 流程守卫与账本抽取修复（2026-12-17）：**
+**v0.1.68 更新中心 Release Notes HTML 兼容与安全渲染修复（2026-12-17）：**
 
-- **P7 账本 delta 解析期校验**：新增共享 `ledger-delta.ts`，解析阶段即校验七类 op 必填字段/枚举与 `timeline.add` 的 `storyTime`/`summary`（兼容 `story_time`）；夜航与人工 P7 同步均通过 `parseWithRepair()` 做一次带明确错误的定向修复，二次仍非法直接拒绝且不写账本、不推进阶段。
-- **统一阶段推进守卫**：`transitionStage` 进入 P6/P7/P8/P9 以及 `submitStage(P6+)`、`check/semanticCheck`、`syncLedger`、`finalize`、`archiveChapter` 强制校验当前正文绑定的 P4 评审/P4+P5 门控、P6 检查、P7 delta 与 P7 门控、P8 final 与 P8 门控；缺失 `subjectHash` 的旧评审不再被跳过，P5 修订后必须先重新评审 P4。
-- **稿件台与指挥台阶段引导**：P5 修订/去 AI 味精修后立即刷新阶段、高亮“评审 P4”、禁用不满足前置的 P6/P7/P8 按钮并显示行动提示；指挥台隐藏可绕过的“转到 P6/P7/…”按钮，改为按阶段显示真实阶段动作；下一步卡明确先重新评审 P4。
-- **测试基线**：Vitest **1019 / 108**，覆盖率语句 95.47% / 分支 89.13% / 函数 97.47% / 行 96.75%；Chromium E2E **107 通过**；Electron **8 通过 + 4 个真实模型 opt-in 跳过**（真实单章 opt-in 通过）；真实模型矩阵与回归结果见发布说明。
+- **真实根因**：GitHub Releases API 被限流/不可达后回退 `electron-updater`，其从 `releases.atom` 取的 `<content type="html">` 是 GitHub 渲染后的 HTML；旧 `renderReleaseNotes()` 只按 Markdown 解析，把整段 HTML 转义为无格式纯文本。
+- **HTML 安全渲染**：新增 `release-notes-html.ts` 白名单解析器（无 DOM 依赖），支持标题/引用/列表与任务项/表格对齐/代码块/行内格式/安全链接/图片说明；脚本、样式、iframe、svg 等连同内容丢弃，事件与未知属性忽略，实体解码后统一转义，危险协议拒绝，远端图片不加载外链。`renderReleaseNotes()` 自动识别 Markdown/HTML，设置页摘要同步提取 HTML 纯文本。
+- **元数据兜底**：`parseReleasePayload()` 兼容 `body_html`；`notesFromUpdateInfo()` 保留 `electron-updater` 的 HTML `releaseNotes`，并在 fullChangelog 数组场景以 `<h3>` 拼接版本标题。
+- **测试基线**：Vitest **1023 / 108**，覆盖率语句 95.47% / 分支 89.13% / 函数 97.47% / 行 96.75%；Chromium E2E **108 通过**；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（真实单章 opt-in 通过）；真实模型矩阵与回归结果见发布说明。
 
 > 历史版本说明见 [CHANGELOG](./CHANGELOG.md) 与 [发布说明](./docs/release/)；本节只保留当前版本摘要。
 >
@@ -491,7 +491,7 @@ xvfb-run -a pnpm exec playwright test \
 | **M3 多智能体** | 8 角色、子代理、夜航、预算 | 夜航连跑 10 章，阻断率 < 25% |
 | **M4 生态** | 插件市场、官方插件、文档与示例 | 第三方插件 ≥ 3 个可用 |
 
-当前版本 **0.1.67** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口、阶段推进统一守卫、应用内更新中心与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
+当前版本 **0.1.68** 已覆盖 M0–M2 的主要链路，并补齐 M3 的 headless P0–P9 生成入口、阶段推进统一守卫、应用内更新中心（Markdown/HTML 安全渲染）与定点去 AI 味精修；真实 DeepSeek / OpenCode Go 项目完成端到端、300–9000 字 QA 矩阵、开书素材注入、P4 风格评审、人味/定点精修探针与 P0–P9 归档验证；M3/M4 持续演进中。
 
 ---
 

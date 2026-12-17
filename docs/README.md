@@ -1,6 +1,6 @@
 # InkCube 文档导航
 
-> 文档基线：**v1.1.1** ｜ 最近修订：**2026-12-17** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.67 实现对齐
+> 文档基线：**v1.1.1** ｜ 最近修订：**2026-12-17** ｜ 状态：规范基线 + 9 条已批准偏离 + 2 条已关闭，与 0.1.68 实现对齐
 
 ## 先读哪一本
 
@@ -48,7 +48,7 @@
 | UI 插槽 | 16 个（规则书 §12.4 为唯一权威） |
 | 智能体 | 8 角色（执笔/评审/连续性/归档/章卡/世界观/总编/人物）+ humanizer 定点精修提示角色（复用 drafter 模型配置，不新增 YAML/工具权限） |
 | 去 AI 味精修 | humanizer 提示角色 + 最多 12 条逐字 search/replace 修改对；稿件台逐条确认 / CLI `polish`；数字/专名/格式/相邻重复确定性守卫；只改表达层、不改门控与规则包 `1.1.1` |
-| 应用更新 | 应用内更新中心（非原生弹框）+ Release Notes 安全 Markdown 渲染 + 发布资产信息 + 下载进度/安装时机；Windows NSIS / Linux AppImage 自动更新，macOS / deb / 源码手动下载 |
+| 应用更新 | 应用内更新中心（非原生弹框）+ Release Notes 双模式安全渲染（Markdown / GitHub Atom HTML 白名单）：标题/引用/表格/列表/任务项/代码块/行内格式/安全链接，脚本与危险属性过滤、图片不加载外链；发布资产信息 + 下载进度/安装时机；Windows NSIS / Linux AppImage 自动更新，macOS / deb / 源码手动下载 |
 | Headless 入口 | `inkcube init` / `generate`；与桌面同一 P0–P9 / 门控 / 账本；支持 DeepSeek / OpenAI / Anthropic / OpenCode、流式、非流式、思考与 effort |
 | 需求规模 | 100 FR（M 89 / S 11）、42 NFR、7 DR、15 AC、16 条工程 ADR |
 
