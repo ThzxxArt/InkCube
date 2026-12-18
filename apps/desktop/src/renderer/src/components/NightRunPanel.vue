@@ -15,9 +15,12 @@ import {
 import {
   DEFAULT_NIGHT_RUN_BUDGET_CENTS,
   DEFAULT_NIGHT_RUN_CHAPTERS,
+  type CheckpointSample,
+  type CheckpointStatus,
   type ModelActivity,
   type NightRunReport,
 } from '@inkcube/contract'
+import CheckpointSampleModal from '@/components/CheckpointSampleModal.vue'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import { useProjectStore } from '@/stores/project'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -76,10 +79,33 @@ const activityStages = computed(() =>
 )
 let unsubscribeActivity: (() => void) | null = null
 const report = ref<NightRunReport | null>(null)
+const lastRunRequested = ref(0)
+const checkpoint = ref<CheckpointStatus | null>(null)
+const checkpointSample = ref<CheckpointSample | null>(null)
+const checkpointBusy = ref(false)
+const showCheckpoint = ref(false)
+const continueAfterGate = ref(false)
 const keyConfigured = ref(false)
 const keyTail = ref<string | null>(null)
 const keyInput = ref('')
 const savingKey = ref(false)
+const checkpointPending = computed(() => checkpoint.value?.pending === true)
+const pausedByCheckpoint = computed(
+  () => report.value?.paused === true && report.value.pauseReason === 'checkpoint',
+)
+const remainingAfterPause = computed(() => {
+  if (!pausedByCheckpoint.value) return 0
+  return Math.max(
+    0,
+    lastRunRequested.value - (report.value?.completed ?? 0) - (report.value?.skipped ?? 0),
+  )
+})
+const checkpointChapterNo = computed(
+  () => checkpoint.value?.chapterNo ?? report.value?.records.at(-1)?.chapterNo ?? null,
+)
+const checkpointConfirmLabel = computed(() =>
+  continueAfterGate.value ? '通过并继续夜航' : '通过并继续',
+)
 
 const onErrorOptions = [
   { label: '挂起，保留断点', value: 'pause' },
@@ -91,6 +117,65 @@ async function refreshKey(): Promise<void> {
   const status = await window.ink.llm.status()
   keyConfigured.value = status.configured
   keyTail.value = status.keyTail
+}
+
+async function refreshCheckpoint(): Promise<void> {
+  if (!window.ink || !props.projectId) return
+  try {
+    checkpoint.value = await window.ink.checkpoint.status(props.projectId)
+  } catch {
+    // G-C 状态读取失败不阻塞夜航控制台；后端仍会在模型调用前强制校验。
+  }
+}
+
+async function openCheckpointSample(continueAfter: boolean): Promise<void> {
+  if (!window.ink || !props.projectId || checkpointBusy.value) return
+  const chapterNo = checkpointChapterNo.value
+  if (!chapterNo) {
+    message.warning('当前没有可抽查的归档章')
+    return
+  }
+  const targetProject = props.projectId
+  checkpointBusy.value = true
+  try {
+    const sample = await window.ink.checkpoint.sample(targetProject, chapterNo)
+    if (props.projectId !== targetProject) return
+    checkpointSample.value = sample
+    continueAfterGate.value = continueAfter
+    showCheckpoint.value = true
+  } catch (error) {
+    if (props.projectId === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (props.projectId === targetProject) checkpointBusy.value = false
+  }
+}
+
+async function passCheckpoint(note?: string): Promise<void> {
+  if (!window.ink || !props.projectId || checkpointBusy.value) return
+  const targetProject = props.projectId
+  const shouldContinue =
+    continueAfterGate.value && pausedByCheckpoint.value && remainingAfterPause.value > 0
+  const resumeChapters = remainingAfterPause.value
+  checkpointBusy.value = true
+  try {
+    checkpoint.value = await window.ink.checkpoint.pass(targetProject, note?.trim() || undefined)
+    if (props.projectId !== targetProject) return
+    showCheckpoint.value = false
+    continueAfterGate.value = false
+    message.success('G-C 归档抽查已通过')
+    await projectStore.refresh()
+    if (shouldContinue && resumeChapters > 0) {
+      await start(resumeChapters, true)
+    }
+  } catch (error) {
+    if (props.projectId === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (props.projectId === targetProject) checkpointBusy.value = false
+  }
 }
 
 async function saveKey(): Promise<void> {
@@ -109,8 +194,10 @@ async function saveKey(): Promise<void> {
   }
 }
 
-async function start(): Promise<void> {
-  if (!window.ink || !props.projectId || running.value || operationBusy.value) return
+async function start(overrideChapters?: number, fromGate = false): Promise<void> {
+  if (!window.ink || !props.projectId || running.value || (!fromGate && operationBusy.value)) {
+    return
+  }
   if (anyNightRun.value) {
     message.warning(
       `夜航正在《${runningProject.value?.title ?? '其他项目'}》运行；同一时间只允许一个夜航任务`,
@@ -121,11 +208,20 @@ async function start(): Promise<void> {
     message.warning('请先在设置中配置模型 API Key')
     return
   }
+  if (checkpointPending.value && overrideChapters === undefined) {
+    message.warning('G-C 归档抽查待确认，请先查看抽查并通过 G-C')
+    return
+  }
+  const requestedChapters = Math.max(
+    1,
+    Math.round(overrideChapters ?? chapters.value ?? DEFAULT_NIGHT_RUN_CHAPTERS),
+  )
   running.value = true
   runProjectId.value = props.projectId
   reportProjectId.value = props.projectId
   ui.nightRunRunning = true
   ui.nightRunProjectId = props.projectId
+  lastRunRequested.value = requestedChapters
   report.value = null
   activity.value = null
   progress.value = '准备夜航…'
@@ -134,7 +230,7 @@ async function start(): Promise<void> {
   })
   try {
     report.value = await window.ink.nightRun.start(props.projectId, {
-      chapters: Math.max(1, Math.round(chapters.value ?? DEFAULT_NIGHT_RUN_CHAPTERS)),
+      chapters: requestedChapters,
       budgetCents: Math.max(
         1,
         Math.round((budgetYuan.value ?? DEFAULT_NIGHT_RUN_BUDGET_CENTS / 100) * 100),
@@ -144,17 +240,30 @@ async function start(): Promise<void> {
       maxReviseRounds: settingsStore.appSettings.autoReviseRounds,
       onError: onError.value,
     })
-    progress.value = report.value.error
-      ? `夜航异常：${report.value.error}`
-      : report.value.paused
-        ? '预算或质量触发挂起，保留断点'
-        : '夜航完成'
-    await projectStore.refresh()
+    await Promise.all([refreshCheckpoint(), projectStore.refresh()])
+    const reason = report.value.pauseReason
+    progress.value =
+      reason === 'checkpoint'
+        ? `夜航因 G-C 归档抽查挂起：第 ${checkpointChapterNo.value ?? '?'} 章已归档，等待人工确认`
+        : reason === 'cancelled'
+          ? '夜航已中止，断点已保留'
+          : reason === 'budget'
+            ? `夜航因预算耗尽挂起${report.value.error ? `：${report.value.error}` : ''}`
+            : reason === 'quality'
+              ? `夜航因质量/门控阻断挂起${report.value.error ? `：${report.value.error}` : ''}`
+              : report.value.error
+                ? `夜航异常：${report.value.error}`
+                : report.value.paused
+                  ? '夜航挂起，保留断点'
+                  : '夜航完成'
   } catch (error) {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
       /abort|中止/u.test(error instanceof Error ? error.message : String(error))
     progress.value = aborted ? '夜航已中止，断点已保留' : ''
+    if (/G-C|归档抽查/u.test(error instanceof Error ? error.message : String(error))) {
+      await refreshCheckpoint()
+    }
     message[aborted ? 'info' : 'error'](
       aborted ? '夜航已中止' : error instanceof Error ? error.message : String(error),
     )
@@ -210,6 +319,7 @@ watch(
   async (value) => {
     if (!value) return
     void refreshKey()
+    void refreshCheckpoint()
     if (!settingsStore.loaded) await settingsStore.load()
     const configured = settingsStore.appSettings.nightBudgetCents
     budgetYuan.value =
@@ -313,6 +423,51 @@ watch(
       </div>
     </n-alert>
 
+    <n-alert
+      v-if="(checkpointPending || (pausedByCheckpoint && remainingAfterPause > 0)) && !runningHere"
+      :type="checkpointPending ? 'warning' : 'info'"
+      :bordered="false"
+      class="nightrun-alert nightrun-gate-alert"
+    >
+      <template v-if="checkpointPending">
+        G-C 归档抽查待确认：第
+        {{ checkpointChapterNo ?? '?' }} 章已归档；人工通过前夜航不会继续调用模型。
+        <template v-if="pausedByCheckpoint && remainingAfterPause > 0">
+          通过抽查后可从下一章继续剩余 {{ remainingAfterPause }} 章。
+        </template>
+      </template>
+      <template v-else>
+        G-C 归档抽查已通过，可继续剩余 {{ remainingAfterPause }} 章夜航。
+      </template>
+      <div class="page-actions wrap" style="margin-top: 8px">
+        <n-button
+          v-if="checkpointPending"
+          size="small"
+          secondary
+          :loading="checkpointBusy"
+          :disabled="operationBusy && !pausedByCheckpoint"
+          @click="openCheckpointSample(false)"
+          >查看抽查</n-button
+        >
+        <n-button
+          v-if="checkpointPending && pausedByCheckpoint && remainingAfterPause > 0"
+          size="small"
+          type="warning"
+          :loading="checkpointBusy"
+          @click="openCheckpointSample(true)"
+          >通过 G-C 并继续夜航</n-button
+        >
+        <n-button
+          v-if="!checkpointPending && pausedByCheckpoint && remainingAfterPause > 0"
+          size="small"
+          type="primary"
+          :disabled="operationBusy"
+          @click="start(remainingAfterPause, true)"
+          >继续夜航（剩余 {{ remainingAfterPause }} 章）</n-button
+        >
+      </div>
+    </n-alert>
+
     <ModelActivityPanel
       v-if="runningHere && (activity || progress)"
       :activity="activity"
@@ -327,8 +482,10 @@ watch(
       <n-button
         type="primary"
         :loading="runningHere"
-        :disabled="runningHere || operationBusy || (anyNightRun && !runningHere)"
-        @click="start"
+        :disabled="
+          runningHere || operationBusy || checkpointPending || (anyNightRun && !runningHere)
+        "
+        @click="start()"
       >
         {{ runningHere ? '夜航运行中' : '开始夜航' }}
       </n-button>
@@ -354,7 +511,9 @@ watch(
         </div>
         <div class="stat-card">
           <span class="stat-label">状态</span>
-          <strong>{{ report.paused ? '已挂起' : '已结束' }}</strong>
+          <strong>{{
+            report.pauseReason === 'checkpoint' ? 'G-C 待确认' : report.paused ? '已挂起' : '已结束'
+          }}</strong>
         </div>
       </div>
       <table class="data-table">
@@ -417,4 +576,11 @@ watch(
       <p class="panel-note">未达标章标黄待人工；夜航不跳过门控，门控未过不会归档。</p>
     </template>
   </n-modal>
+  <checkpoint-sample-modal
+    v-model:show="showCheckpoint"
+    :sample="checkpointSample"
+    :loading="checkpointBusy"
+    :confirm-label="checkpointConfirmLabel"
+    @pass="passCheckpoint"
+  />
 </template>

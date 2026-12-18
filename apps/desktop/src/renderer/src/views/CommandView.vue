@@ -18,6 +18,7 @@ import type {
   RuntimeOperation,
 } from '@inkcube/contract'
 import { collectForeshadowFocus, isActiveForeshadowState, resolveWordTarget } from '@inkcube/domain'
+import CheckpointSampleModal from '@/components/CheckpointSampleModal.vue'
 import GateStrip from '@/components/GateStrip.vue'
 import ModelActivityPanel from '@/components/ModelActivity.vue'
 import NightRunPanel from '@/components/NightRunPanel.vue'
@@ -82,7 +83,6 @@ const qualityRows = ref<QualityRow[]>([])
 const blueprintGate = ref<BlueprintGateStatus | null>(null)
 const checkpoint = ref<CheckpointStatus | null>(null)
 const checkpointSample = ref<CheckpointSample | null>(null)
-const checkpointNote = ref('')
 const checkpointBusy = ref(false)
 const showCheckpoint = ref(false)
 const costSummary = ref<CostSummary | null>(null)
@@ -605,12 +605,6 @@ async function saveBlueprint(): Promise<void> {
   }
 }
 
-function formatSample(value: unknown): string {
-  if (Array.isArray(value)) return value.map(String).join('、')
-  if (value && typeof value === 'object') return JSON.stringify(value)
-  return String(value ?? '')
-}
-
 function stopReasonLabel(reason: ChapterGenerateStopReason | null): string {
   switch (reason) {
     case 'archived':
@@ -643,7 +637,6 @@ async function openCheckpointSample(): Promise<void> {
     const sample = await window.ink.checkpoint.sample(targetProject, chapterNo)
     if (projectId.value !== targetProject) return
     checkpointSample.value = sample
-    checkpointNote.value = ''
     showCheckpoint.value = true
   } catch (error) {
     if (projectId.value === targetProject) {
@@ -654,19 +647,15 @@ async function openCheckpointSample(): Promise<void> {
   }
 }
 
-async function passCheckpoint(): Promise<void> {
+async function passCheckpoint(note?: string): Promise<void> {
   if (!window.ink || !projectId.value || checkpointBusy.value || operationBusy.value) return
   const targetProject = projectId.value
   checkpointBusy.value = true
   try {
-    const status = await window.ink.checkpoint.pass(
-      targetProject,
-      checkpointNote.value.trim() || undefined,
-    )
+    const status = await window.ink.checkpoint.pass(targetProject, note?.trim() || undefined)
     if (projectId.value !== targetProject) return
     checkpoint.value = status
     showCheckpoint.value = false
-    checkpointNote.value = ''
     message.success('G-C 归档抽查已通过')
     await loadData()
   } catch (error) {
@@ -1000,7 +989,7 @@ watch(
           type="warning"
           :loading="checkpointBusy"
           :disabled="operationBusy"
-          @click="passCheckpoint"
+          @click="passCheckpoint()"
           >通过 G-C</n-button
         >
       </div>
@@ -1410,66 +1399,13 @@ watch(
       </div>
     </n-modal>
 
-    <n-modal
+    <checkpoint-sample-modal
       v-model:show="showCheckpoint"
-      preset="card"
-      title="G-C 归档抽查"
-      class="checkpoint-modal"
-      :bordered="false"
-      :mask-closable="false"
-    >
-      <template v-if="checkpointSample">
-        <div class="checkpoint-summary">
-          <span>第 {{ checkpointSample.chapterNo }} 章 · {{ checkpointSample.title }}</span>
-          <n-tag size="small" :bordered="false" type="info">{{ checkpointSample.status }}</n-tag>
-          <n-tag
-            v-if="checkpointSample.score !== null"
-            size="small"
-            :bordered="false"
-            type="success"
-            >{{ checkpointSample.score }} 分</n-tag
-          >
-          <span>{{ checkpointSample.wordCount }} 字</span>
-        </div>
-        <p class="ink-muted">
-          账本：实体 {{ checkpointSample.entities }} · 伏笔 {{ checkpointSample.foreshadows }} ·
-          时间线 {{ checkpointSample.timeline }} · 物品 {{ checkpointSample.items }}
-        </p>
-        <p v-if="checkpointSample.gate" class="ink-muted">
-          最近门控：{{
-            checkpointSample.gate.pass ? '通过' : `阻断 ${checkpointSample.gate.blocking} 项`
-          }}
-          · 建议 {{ checkpointSample.gate.advisory }} 项
-        </p>
-        <div v-if="checkpointSample.summary" class="checkpoint-card">
-          <p v-for="(value, key) in checkpointSample.summary" :key="key">
-            <strong>{{ key }}</strong>
-            <span>{{ formatSample(value) }}</span>
-          </p>
-        </div>
-        <p v-else class="panel-note">该章没有摘要卡，可抽查正文与账本后再通过。</p>
-        <p v-if="checkpointSample.handoff" class="panel-note">
-          交接：{{ formatSample(checkpointSample.handoff) }}
-        </p>
-        <n-input
-          v-model:value="checkpointNote"
-          type="textarea"
-          :autosize="{ minRows: 2, maxRows: 4 }"
-          placeholder="抽查备注（可选，写入 checkpoint 记录）"
-        />
-      </template>
-      <p v-else class="panel-note">正在读取抽查内容…</p>
-      <div class="page-actions wrap">
-        <n-button @click="showCheckpoint = false">取消</n-button>
-        <n-button
-          type="primary"
-          :loading="checkpointBusy"
-          :disabled="operationBusy"
-          @click="passCheckpoint"
-          >通过并继续</n-button
-        >
-      </div>
-    </n-modal>
+      :sample="checkpointSample"
+      :loading="checkpointBusy"
+      :disabled="operationBusy"
+      @pass="passCheckpoint"
+    />
 
     <n-modal
       v-model:show="showBlueprint"

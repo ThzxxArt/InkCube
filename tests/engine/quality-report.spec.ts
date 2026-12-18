@@ -65,6 +65,26 @@ describe('quality report', () => {
     expect(markdown).toContain('全部已评分章节达到 120 分')
   })
 
+  it('仅有逾期伏笔时结论必须提示逾期，不能宣称全部通过', () => {
+    const markdown = buildQualityReport({
+      project,
+      rows: [
+        {
+          chapterNo: 1,
+          title: '雾',
+          status: 'done',
+          wordCount: 2000,
+          score: 130,
+          blockingCount: 0,
+        },
+      ],
+      details: { 1: null },
+      overdue: [{ id: 'FS-001', title: '船票', dueChapter: 1, currentChapter: 2 }],
+    })
+    expect(markdown).toContain('仍有 1 条逾期伏笔待回收、推进或明确放弃。')
+    expect(markdown).not.toContain('且无未解决 issue。')
+  })
+
   it('workspace 读取 review YAML 中的 issue 生成报告', () => {
     const base = tempProject()
     const root = join(base, 'book')

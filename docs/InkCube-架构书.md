@@ -700,6 +700,8 @@ loop:
 - **版本元数据与请求默认值（0.1.50）**：`AppInfo` 由主进程返回 `RULEPACK_VERSION` 与 store 的 `SCHEMA_VERSION`，侧栏、设置页与诊断包不再写死规则包/schema 版本；请求默认超时、目录超时、重试次数与退避统一由 `@inkcube/contract` 常量提供，桌面设置、CLI、Provider 与文档共享同一组值。
 - 归档幂等：`archive_digest(projectId, chapterNo, contentHash)` 唯一索引；重复归档返回同一 `txid` 与 `idempotent: true`。同正文重评/补评时，幂等分支仍更新 `chapter.title` / `chapter.score`，不新增 revision，也不换 `txid`。
 - 夜航单章在模型调用前检查 G-C 归档抽查与 G-B 蓝图确认；未确认时直接抛 `INK_GATE_BLOCKED`，不产生模型成本。
+- **夜航人工闸门与挂起原因（0.1.70）**：`NightRunReport`/`HeadlessGenerateReport` 增加可选 `pauseReason`（`checkpoint` / `blueprint` / `quality` / `budget` / `cancelled` / `external` / `error`）；`NightRunService` 对 `INK_GATE_BLOCKED`（G-C/G-B）、`INK_COST_BUDGET_EXCEEDED`、`INK_RUN_CANCELLED` 与 `AbortError` 一律立即挂起，即使 `onError=skip` 也不得跳过剩余章节空转。夜航遇 G-C 归档后挂起并保留已完成章；控制台复用 `CheckpointSampleModal` 显示待确认章节与剩余章数，人工通过 G-C 后可由 `nextChapterNo()` 从下一未完成章继续剩余请求章数。IPC `NightRunReport` 仅新增可选字段，无数据库迁移。
+- **归档抽查交接展示与细节修复（0.1.70）**：`CheckpointSampleModal` 统一指挥台、单章流水线与夜航控制台的 G-C 抽查弹框；摘要卡字段化展示（数组列表、嵌套对象 2 空格缩进 JSON），交接卡提供字段化内容与格式化 JSON（可滚动/复制）。`missingForeshadowSummaryCodes` 对 FS 编号做独立 token 边界匹配并兼容数组/对象形态的“伏笔动作”；P7 `foreshadow.upsert` 编号统一大写；审稿报告结论纳入逾期伏笔提示。
 - 任务书 digest：`sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`；提交时校验，不匹配 → `INK_BRIEF_STALE`。
 
 ### 8.5 正文 hash 完整性

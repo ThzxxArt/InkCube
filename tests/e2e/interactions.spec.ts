@@ -1021,8 +1021,22 @@ test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
   await expect(foreshadowCard).toContainText('1 条逾期')
   await expect(page.locator('.checkpoint-banner')).toContainText('G-C 归档抽查')
   await page.getByRole('button', { name: '抽查详情' }).click()
-  await expect(page.locator('.checkpoint-modal')).toContainText('主线推进')
-  await expect(page.locator('.checkpoint-modal')).toContainText('实体 4')
+  const checkpointModal = page.locator('.checkpoint-modal')
+  await expect(checkpointModal).toContainText('主线推进')
+  await expect(checkpointModal).toContainText('实体 4')
+  await expect(checkpointModal).toContainText('摘要卡')
+  await expect(checkpointModal).toContainText('交接卡')
+  const handoffJson = checkpointModal.getByTestId('handoff-json')
+  const handoffText = await handoffJson.textContent()
+  expect(handoffText).toContain('\n  "nextChapter": 4,')
+  expect(handoffText).toContain('\n  "openThreads": [\n    "账本名字",\n    {')
+  expect(handoffText).toContain('\n  "meta": {\n    "pov": "沈砚",')
+  const riskBlock = checkpointModal
+    .locator('.checkpoint-row', { hasText: '风险' })
+    .locator('.json-block')
+  await expect(riskBlock).toContainText('"等级": "低"')
+  expect(await riskBlock.textContent()).toContain('\n  "说明": "门控通过"')
+  await expect(checkpointModal.locator('.checkpoint-handoff')).toContainText('船票去向')
   await page.getByRole('button', { name: '通过并继续' }).click()
   await expect(page.locator('.checkpoint-banner')).toBeHidden()
   await expect(page.locator('.pipeline-board')).toContainText('阶段 P4')
@@ -1030,6 +1044,47 @@ test('指挥台人工推进 P4 门控并迁移到 P6', async ({ page }) => {
   await expect(page.locator('.pipeline-board')).toContainText('P4 门控通过')
   await page.getByRole('button', { name: '运行 P6 机检' }).click()
   await expect(page.locator('.pipeline-board')).toContainText('阶段 P6')
+})
+
+test('夜航遇 G-C 归档抽查挂起，通过后可继续剩余章节', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/command?nightrun=1')
+  await page.waitForSelector('.nightrun-modal')
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __setNightRunPauseAtCheckpoint?: (value: boolean) => void
+    }
+    state.__setNightRunPauseAtCheckpoint?.(true)
+  })
+  const modal = page.locator('.nightrun-modal')
+  await modal.getByRole('button', { name: '开始夜航' }).click()
+  const gateAlert = modal.locator('.nightrun-gate-alert')
+  await expect(gateAlert).toContainText('G-C 归档抽查待确认')
+  await expect(gateAlert).toContainText('剩余 4 章')
+  await expect(modal.locator('.nightrun-stats')).toContainText('G-C 待确认')
+  await expect(modal.getByRole('button', { name: '开始夜航' })).toBeDisabled()
+
+  await gateAlert.getByRole('button', { name: '通过 G-C 并继续夜航' }).click()
+  const gateModal = page.locator('.checkpoint-modal')
+  await expect(gateModal).toBeVisible()
+  await expect(gateModal.getByTestId('handoff-json')).toContainText('"nextChapter": 5')
+  await expect(gateModal.getByRole('button', { name: '通过并继续夜航' })).toBeVisible()
+  await gateModal.getByRole('button', { name: '通过并继续夜航' }).click()
+  await expect(gateModal).toBeHidden()
+
+  await expect(modal.locator('.nightrun-stats')).toContainText('完成')
+  await expect(modal.locator('.nightrun-gate-alert')).toBeVisible()
+  await expect(modal.locator('.nightrun-gate-alert')).toContainText('G-C 归档抽查待确认')
+  const starts = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __calls?: Array<{ method: string; args: unknown[] }>
+        }
+      ).__calls
+        ?.filter((entry) => entry.method === 'nightRun.start')
+        .map((entry) => (entry.args[0] as { chapters: number }).chapters) ?? [],
+  )
+  expect(starts).toEqual([5, 4])
 })
 
 test('设定集伏笔状态机与账本纠错可保存', async ({ page }) => {

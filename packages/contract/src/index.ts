@@ -878,6 +878,9 @@ export interface NightRunChapterRecord {
   attempts?: number
 }
 
+export type NightRunPauseReason =
+  'checkpoint' | 'blueprint' | 'quality' | 'budget' | 'cancelled' | 'external' | 'error'
+
 export interface NightRunReport {
   chapters: number
   completed: number
@@ -885,6 +888,8 @@ export interface NightRunReport {
   paused: boolean
   costCents: number
   records: NightRunChapterRecord[]
+  /** 挂起原因；区分 G-C/G-B 人工闸门、质量、预算、中止与外部暂停。 */
+  pauseReason?: NightRunPauseReason
   error?: string
 }
 

@@ -1313,7 +1313,7 @@ function foreshadowFocusBlock(
     required: true,
     source: 'inkcube.db#ledger_foreshadow+domain/foreshadow',
     content: [
-      `第 ${input.chapterNo} 章伏笔焦点（确定性计算：plannedPayoff 为绝对计划回收章，未设置时按埋设章 + ${DEFAULT_FORESHADOW_PAYOFF_WINDOW} 章窗口；只统计 planted/advanced 未回收项）：`,
+      `第 ${input.chapterNo} 章伏笔焦点（确定性计算：plannedPayoff 为绝对计划回收章，未设置时按埋设章 + ${DEFAULT_FORESHADOW_PAYOFF_WINDOW} 章窗口；到期/逾期只统计 planted/advanced 未回收项，另列出本章已回收 paid 项）：`,
       `### 本章到期（${focus.dueThisChapter.length}）`,
       lines(focus.dueThisChapter),
       `### 已逾期未回收（${focus.overdue.length}）`,

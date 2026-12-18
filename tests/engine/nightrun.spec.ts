@@ -197,12 +197,16 @@ describe('night run', () => {
     }
   })
 
-  it('外部暂停条件在章节完成后生效', async () => {
+  it('外部暂停条件在章节完成后生效并记录原因', async () => {
     const { night, close } = setup()
     try {
       let completed = 0
       const report = await night.run(
-        { ...options, shouldPause: () => completed >= 1 },
+        {
+          ...options,
+          shouldPause: () => completed >= 1,
+          externalPauseReason: () => (completed >= 1 ? 'checkpoint' : undefined),
+        },
         async () => {
           completed += 1
           return { score: 130, words: 100, rejected: 0, costCents: 5 }
@@ -210,7 +214,102 @@ describe('night run', () => {
       )
       expect(report.completed).toBe(1)
       expect(report.paused).toBe(true)
+      expect(report.pauseReason).toBe('checkpoint')
       expect(report.records).toHaveLength(1)
+
+      let secondCompleted = 0
+      const generic = await night.run(
+        { ...options, shouldPause: () => secondCompleted >= 1 },
+        async () => {
+          secondCompleted += 1
+          return { score: 130, words: 100, rejected: 0, costCents: 5 }
+        },
+      )
+      expect(generic.paused).toBe(true)
+      expect(generic.pauseReason).toBe('external')
+    } finally {
+      close()
+    }
+  })
+
+  it('人工闸门 / 预算耗尽 / 中止即使 onError=skip 也立即挂起', async () => {
+    const { night, close } = setup()
+    try {
+      const runFailing = async (error: unknown) => {
+        const calls: number[] = []
+        const report = await night.run({ ...options, chapters: 3, onError: 'skip' }, async (no) => {
+          calls.push(no)
+          throw error
+        })
+        return { report, calls }
+      }
+      const gate = await runFailing(
+        new InkError('INK_GATE_BLOCKED', 'G-C 待确认：第 10 章归档抽查未通过'),
+      )
+      expect(gate.calls).toEqual([1])
+      expect(gate.report).toMatchObject({
+        paused: true,
+        skipped: 0,
+        pauseReason: 'checkpoint',
+        error: 'G-C 待确认：第 10 章归档抽查未通过',
+      })
+      expect(gate.report.records.map((record) => record.status)).toEqual(['paused'])
+
+      const blueprint = await runFailing(
+        new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图'),
+      )
+      expect(blueprint.calls).toEqual([1])
+      expect(blueprint.report).toMatchObject({ paused: true, pauseReason: 'blueprint' })
+
+      const budget = await runFailing(new InkError('INK_COST_BUDGET_EXCEEDED', '今日预算用尽'))
+      expect(budget.calls).toEqual([1])
+      expect(budget.report).toMatchObject({
+        paused: true,
+        pauseReason: 'budget',
+        error: '今日预算用尽',
+      })
+
+      const aborted = await runFailing(new DOMException('The operation was aborted.', 'AbortError'))
+      expect(aborted.calls).toEqual([1])
+      expect(aborted.report).toMatchObject({
+        paused: true,
+        skipped: 0,
+        pauseReason: 'cancelled',
+      })
+      expect(aborted.report.error).toContain('已中止')
+      expect(aborted.report.records[0]?.status).toBe('paused')
+
+      const cancelled = await runFailing(new InkError('INK_RUN_CANCELLED', '已请求中止'))
+      expect(cancelled.calls).toEqual([1])
+      expect(cancelled.report).toMatchObject({ paused: true, pauseReason: 'cancelled' })
+
+      // 普通章节异常仍遵循 skip 策略，不被误判为全局停止。
+      const generic = await runFailing(new Error('单章解析失败'))
+      expect(generic.calls).toEqual([1, 2, 3])
+      expect(generic.report).toMatchObject({ paused: false, skipped: 3 })
+    } finally {
+      close()
+    }
+  })
+
+  it('质量未达标 / 预算预占失败标记对应挂起原因', async () => {
+    const { night, close } = setup(10)
+    try {
+      const quality = await night.run(options, async () => ({
+        score: 100,
+        words: 100,
+        rejected: 1,
+        costCents: 1,
+      }))
+      expect(quality).toMatchObject({ paused: true, pauseReason: 'quality' })
+
+      let calls = 0
+      const budget = await night.run({ ...options, chapters: 2, budgetCents: 10 }, async () => {
+        calls += 1
+        return { score: 130, words: 100, rejected: 0, costCents: 10 }
+      })
+      expect(calls).toBe(1)
+      expect(budget).toMatchObject({ paused: true, pauseReason: 'budget' })
     } finally {
       close()
     }

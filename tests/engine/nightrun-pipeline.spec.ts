@@ -410,6 +410,99 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('夜航遇 G-C 人工闸门挂起，通过后从下一章续跑', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveCheckpointSettings(root, { enabled: true, every: 1 })
+      const cost = service.costService(
+        root,
+        { projectCents: 3000, chapterCents: 3000, dayCents: 3000 },
+        false,
+      )
+      const night = new NightRunService(cost)
+      const pipeline = new NightChapterPipeline(service)
+      const first = await night.run(
+        {
+          chapters: 2,
+          startChapter: 1,
+          budgetCents: 500,
+          minScore: 90,
+          autoRevise: false,
+          onError: 'pause',
+          shouldPause: () => service.checkpointStatus(root).pending,
+          externalPauseReason: () =>
+            service.checkpointStatus(root).pending ? 'checkpoint' : undefined,
+        },
+        async (chapterNo, attempt) =>
+          pipeline.run(
+            root,
+            { project, chapterNo, attempt, model: fakeModel() },
+            service.projectSettings(root),
+          ),
+      )
+      expect(first.completed).toBe(1)
+      expect(first.paused).toBe(true)
+      expect(first.pauseReason).toBe('checkpoint')
+      expect(first.records.map((record) => record.chapterNo)).toEqual([1])
+      expect(service.readChapter(root, 1).status).toBe('done')
+      expect(service.readChapter(root, 2).status).not.toBe('done')
+      expect(service.checkpointStatus(root)).toMatchObject({ pending: true, chapterNo: 1 })
+      expect(service.nextChapterNo(root)).toBe(2)
+
+      // 闸门未通过前，下一章流水线必须在模型调用前拒绝。
+      let calls = 0
+      const guarded = fakeModel()
+      await expect(
+        pipeline.run(
+          root,
+          {
+            project,
+            chapterNo: 2,
+            attempt: 1,
+            model: {
+              async complete(request) {
+                calls += 1
+                return guarded.complete(request)
+              },
+            },
+          },
+          service.projectSettings(root),
+        ),
+      ).rejects.toMatchObject({ code: 'INK_GATE_BLOCKED' })
+      expect(calls).toBe(0)
+
+      service.passCheckpoint(root, '已人工抽查第 1 章摘要与交接')
+      const resumed = await night.run(
+        {
+          chapters: 1,
+          startChapter: service.nextChapterNo(root),
+          budgetCents: 500,
+          minScore: 90,
+          autoRevise: false,
+          onError: 'pause',
+          shouldPause: () => service.checkpointStatus(root).pending,
+          externalPauseReason: () =>
+            service.checkpointStatus(root).pending ? 'checkpoint' : undefined,
+        },
+        async (chapterNo, attempt) =>
+          pipeline.run(
+            root,
+            { project, chapterNo, attempt, model: fakeModel() },
+            service.projectSettings(root),
+          ),
+      )
+      expect(resumed.completed).toBe(1)
+      expect(resumed.records.map((record) => record.chapterNo)).toEqual([2])
+      expect(resumed.paused).toBe(true)
+      expect(resumed.pauseReason).toBe('checkpoint')
+      expect(service.readChapter(root, 2).status).toBe('done')
+      expect(service.checkpointStatus(root)).toMatchObject({ pending: true, chapterNo: 2 })
+      expect(service.nextChapterNo(root)).toBe(3)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('章节中断后 nextChapterNo 回到未完成章，重跑不重复前一章', async () => {
     const { service, root, project } = setup()
     try {

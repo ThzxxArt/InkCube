@@ -701,29 +701,130 @@ kbd {
   font-size: 13px;
 }
 
-.checkpoint-card {
+.checkpoint-modal-body {
+  display: grid;
+  gap: 8px;
+  max-height: 66vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.checkpoint-section {
   display: grid;
   gap: 4px;
-  max-height: 34vh;
+  margin-top: 4px;
+}
+
+.checkpoint-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.checkpoint-section-head .ink-muted {
+  font-size: 10px;
+}
+
+.checkpoint-card {
+  display: grid;
+  gap: 6px;
+  max-height: 32vh;
   overflow: auto;
-  margin: 8px 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid var(--ink-line);
   border-radius: 8px;
   background: var(--ink-bg-2);
 }
 
-.checkpoint-card p {
+.checkpoint-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 8px;
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink-line) 60%, transparent);
+  font-size: 12px;
+  line-height: 1.65;
 }
 
-.checkpoint-card strong {
+.checkpoint-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.checkpoint-row strong {
   color: var(--ink-accent);
+  overflow-wrap: anywhere;
+}
+
+.checkpoint-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.checkpoint-value .json-block {
+  white-space: pre;
+}
+
+.checkpoint-list {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 2px;
+}
+
+.checkpoint-list li {
+  margin: 0;
+}
+
+.checkpoint-list .json-block {
+  margin: 2px 0;
+}
+
+.checkpoint-handoff {
+  max-height: 30vh;
+}
+
+.checkpoint-json-panel {
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-bg-2);
+  overflow: hidden;
+}
+
+.checkpoint-json-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ink-line);
+  font-family: var(--ink-font-mono);
+  font-size: 10px;
+}
+
+.json-block {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--ink-line) 75%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink-bg) 72%, var(--ink-bg-2));
+  color: var(--ink-text);
+  font-family: var(--ink-font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.checkpoint-json {
+  max-height: 220px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .pipeline-meta .ink-muted {

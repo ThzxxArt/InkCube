@@ -15,6 +15,7 @@ import type {
   HumanPolishRejected,
   LlmThinkingSettings,
   NightRunChapterRecord,
+  NightRunPauseReason,
   PipelineStage,
   Platform,
   StylePackId,
@@ -116,6 +117,7 @@ export interface HeadlessGenerateReport {
   completed: number
   skipped: number
   paused: boolean
+  pauseReason?: NightRunPauseReason
   costCents: number
   projectCostCents: number
   tokensIn: number
@@ -334,6 +336,8 @@ export async function generateHeadless(
         maxReviseRounds,
         onError: 'pause',
         shouldPause: () => workspace.checkpointStatus(root).pending,
+        externalPauseReason: () =>
+          workspace.checkpointStatus(root).pending ? 'checkpoint' : undefined,
         costForChapter: (chapterNo) => workspace.chapterCostCents(root, chapterNo),
       },
       async (chapterNo, attempt) => {
@@ -373,6 +377,7 @@ export async function generateHeadless(
       completed: report.completed,
       skipped: report.skipped,
       paused: report.paused,
+      ...(report.pauseReason ? { pauseReason: report.pauseReason } : {}),
       costCents: report.costCents,
       projectCostCents: totalCost.projectCents,
       tokensIn: totalCost.tokensIn,

@@ -97,7 +97,7 @@ export function buildQualityReport(input: QualityReportInput): string {
   }
   const below = scored.filter((row) => (row.score ?? 0) < minScore)
   lines.push('', '## 结论', '')
-  if (below.length === 0 && issues.length === 0) {
+  if (below.length === 0 && issues.length === 0 && overdue.length === 0) {
     lines.push(`全部已评分章节达到 ${minScore} 分，且无未解决 issue。`)
   } else {
     if (below.length > 0) {
@@ -107,6 +107,9 @@ export function buildQualityReport(input: QualityReportInput): string {
     }
     if (issues.length > 0) {
       lines.push(`仍有 ${issues.length} 条 issue 待处理，建议按阻断级别优先修复。`)
+    }
+    if (overdue.length > 0) {
+      lines.push(`仍有 ${overdue.length} 条逾期伏笔待回收、推进或明确放弃。`)
     }
   }
   lines.push('')

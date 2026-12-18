@@ -56,7 +56,9 @@ export function collectForeshadowFocus<T extends ForeshadowSchedule>(
   chapterNo: number,
 ): ForeshadowFocusBuckets<T> {
   const normalizedChapter =
-    typeof chapterNo === 'number' && Number.isFinite(chapterNo) ? Math.round(chapterNo) : 1
+    typeof chapterNo === 'number' && Number.isFinite(chapterNo)
+      ? Math.max(1, Math.round(chapterNo))
+      : 1
   const dueThisChapter: T[] = []
   const overdue: T[] = []
   const recoveredThisChapter: T[] = []
@@ -84,6 +86,20 @@ export function collectForeshadowFocus<T extends ForeshadowSchedule>(
   return { dueThisChapter, overdue, recoveredThisChapter }
 }
 
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(textOf).join('\n')
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return ''
+    }
+  }
+  return String(value)
+}
+
 function handoffText(handoff: unknown): string {
   if (typeof handoff === 'string') return handoff
   try {
@@ -93,9 +109,31 @@ function handoffText(handoff: unknown): string {
   }
 }
 
+function isCodeBoundary(char: string | undefined): boolean {
+  return !char || !/[A-Z0-9_-]/u.test(char)
+}
+
+/**
+ * 精确判断 FS 编号是否作为独立 token 出现在文本中。
+ * 旧实现用 includes()，会把 `FS-10` 当成已提及 `FS-1`，导致 P8 漏校验。
+ */
+function containsCode(text: string, code: string): boolean {
+  let from = 0
+  while (from <= text.length - code.length) {
+    const index = text.indexOf(code, from)
+    if (index < 0) return false
+    const before = index > 0 ? text[index - 1] : undefined
+    const after = index + code.length < text.length ? text[index + code.length] : undefined
+    if (isCodeBoundary(before) && isCodeBoundary(after)) return true
+    from = index + 1
+  }
+  return false
+}
+
 /**
  * P8 摘要卡/交接必须点名的伏笔编号：本章到期/已逾期仍未回收，或本章 P7 已回收。
- * 命中检查同时接受 `summary.伏笔动作` 与 handoff（openThreads/notes）中的 FS 编号。
+ * 命中检查同时接受 `summary.伏笔动作` 与 handoff（openThreads/notes）中的 FS 编号；
+ * 编号按独立 token 匹配，且容忍模型把“伏笔动作”输出为数组/对象。
  */
 export function missingForeshadowSummaryCodes(
   summary: Record<string, unknown> | null | undefined,
@@ -104,7 +142,7 @@ export function missingForeshadowSummaryCodes(
   chapterNo: number,
 ): string[] {
   const focus = collectForeshadowFocus(items, chapterNo)
-  const action = typeof summary?.['伏笔动作'] === 'string' ? (summary['伏笔动作'] as string) : ''
+  const action = textOf(summary?.['伏笔动作'])
   const combined = `${action}\n${handoffText(handoff)}`.toUpperCase()
   const codes = [
     ...new Set(
@@ -117,5 +155,5 @@ export function missingForeshadowSummaryCodes(
         .filter((code) => code.length > 0),
     ),
   ].sort()
-  return codes.filter((code) => !combined.includes(code))
+  return codes.filter((code) => !containsCode(combined, code))
 }

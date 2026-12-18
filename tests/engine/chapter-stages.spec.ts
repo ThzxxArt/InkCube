@@ -1860,4 +1860,38 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       service.closeAll()
     }
   })
+
+  it('P7 账本 delta 的伏笔编号统一大写并写入 paidChapter', () => {
+    const { service, root } = setup()
+    try {
+      service.applyLedgerDelta(root, 1, [
+        {
+          op: 'foreshadow.upsert',
+          code: 'fs-009',
+          title: '账本名字',
+          state: 'advanced',
+          plannedPayoff: 2,
+        },
+      ])
+      expect(service.foreshadows(root)).toContainEqual(
+        expect.objectContaining({ code: 'FS-009', state: 'advanced' }),
+      )
+      // 后续章节用混合大小写编号回收：命中同一行并写 paidChapter。
+      service.applyLedgerDelta(root, 2, [
+        { op: 'foreshadow.upsert', code: 'Fs-009', title: '账本名字', state: 'paid' },
+      ])
+      expect(service.ledgerSnapshot(root).foreshadows).toContainEqual(
+        expect.objectContaining({ code: 'FS-009', state: 'paid', paidChapter: 2 }),
+      )
+      // 回退请求被忽略，不新增重复记录。
+      service.applyLedgerDelta(root, 3, [
+        { op: 'foreshadow.upsert', code: 'FS-009', title: '账本名字', state: 'planted' },
+      ])
+      const rows = service.foreshadows(root).filter((item) => item.code === 'FS-009')
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ state: 'paid', paidChapter: 2 })
+    } finally {
+      service.closeAll()
+    }
+  })
 })

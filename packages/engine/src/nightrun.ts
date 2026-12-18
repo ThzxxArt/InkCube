@@ -1,4 +1,4 @@
-import { InkError } from '@inkcube/contract'
+import { InkError, type NightRunPauseReason } from '@inkcube/contract'
 import type { CostService } from './cost.js'
 
 export interface NightRunOptions {
@@ -12,6 +12,8 @@ export interface NightRunOptions {
   maxReviseRounds?: number
   onError: 'pause' | 'skip'
   shouldPause?: () => boolean
+  /** 外部暂停触发时报告的原因（例如 checkpoint）。 */
+  externalPauseReason?: () => NightRunPauseReason | undefined
   /** 返回该章当前累计实际成本（分）；异常章用它结算已花掉的真金白银。 */
   costForChapter?: (chapterNo: number) => number
 }
@@ -54,6 +56,8 @@ export interface NightRunReport {
   paused: boolean
   costCents: number
   records: NightRunChapterRecord[]
+  /** 挂起原因；区分 G-C/G-B 人工闸门、质量、预算、中止与外部暂停。 */
+  pauseReason?: NightRunPauseReason
   /** 最近一次异常（网络、鉴权、预算等），用于日报与 UI 可行动提示。 */
   error?: string
 }
@@ -86,6 +90,30 @@ function safeChapterCost(
   }
 }
 
+function isCancellationError(error: unknown): boolean {
+  if (error instanceof InkError && error.code === 'INK_RUN_CANCELLED') return true
+  if (error instanceof DOMException && error.name === 'AbortError') return true
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError') return true
+  return (error as { code?: unknown }).code === 'ABORT_ERR'
+}
+
+/**
+ * 人工闸门 / 预算耗尽 / 用户中止属于整轮硬停止条件：
+ * 即使异常策略是 skip，也不能把它们当普通章节异常继续空转下一章。
+ */
+function globalPauseReason(error: unknown): NightRunPauseReason | null {
+  if (isCancellationError(error)) return 'cancelled'
+  if (!(error instanceof InkError)) return null
+  if (error.code === 'INK_COST_BUDGET_EXCEEDED') return 'budget'
+  if (error.code === 'INK_GATE_BLOCKED') {
+    if (/G-C/u.test(error.message)) return 'checkpoint'
+    if (/G-B/u.test(error.message)) return 'blueprint'
+    return 'error'
+  }
+  return null
+}
+
 export class NightRunService {
   constructor(private readonly cost: CostService) {}
 
@@ -111,6 +139,7 @@ export class NightRunService {
       } catch (error) {
         if (error instanceof InkError) {
           report.paused = true
+          report.pauseReason = 'budget'
           report.error = error.message
           break
         }
@@ -173,6 +202,7 @@ export class NightRunService {
             report.error = `第 ${chapterNo} 章未通过质量/门控：${result.score} 分（${scoreLabel}），阻断 ${result.rejected} 项${result.blockingCodes?.length ? `：${result.blockingCodes.join('、')}` : ''}`
             report.records.push({ ...record, status: 'paused' })
             report.paused = true
+            report.pauseReason = 'quality'
             break
           }
           report.skipped += 1
@@ -183,6 +213,7 @@ export class NightRunService {
         report.records.push({ ...record, status: 'done' })
         if (options.shouldPause?.()) {
           report.paused = true
+          report.pauseReason = options.externalPauseReason?.() ?? 'external'
           break
         }
       } catch (error) {
@@ -191,9 +222,16 @@ export class NightRunService {
         const actualCost = measured === undefined ? 0 : Math.max(0, measured - baselineCost)
         this.cost.settle(reservation, actualCost, { agentId: 'nightrun' })
         report.costCents += actualCost
-        report.error = error instanceof Error ? error.message : String(error)
-        if (options.onError === 'pause') {
+        const forcedPause = globalPauseReason(error)
+        const cancelled = forcedPause === 'cancelled'
+        report.error = cancelled
+          ? '夜航已中止；当前章未完成，断点已保留'
+          : error instanceof Error
+            ? error.message
+            : String(error)
+        if (forcedPause || options.onError === 'pause') {
           report.paused = true
+          report.pauseReason = forcedPause ?? 'error'
           report.records.push({
             chapterNo,
             score: 0,

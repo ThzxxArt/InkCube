@@ -4884,7 +4884,9 @@ export class WorkspaceService {
             break
           }
           case 'foreshadow.upsert': {
-            const code = String(operation.code ?? '').trim()
+            const code = String(operation.code ?? '')
+              .trim()
+              .toUpperCase()
             const title = String(operation.title ?? '').trim()
             if (!code || !title) {
               throw new InkError('INK_DELTA_LEDGER_INCONSISTENT', 'foreshadow.upsert 缺 code/title')

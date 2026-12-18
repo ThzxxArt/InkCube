@@ -353,7 +353,7 @@ digest: 'sha256:...'
 
 #### PG-13 交付契约完备
 
-- **管什么**：P2：章卡**必须**含 `title/beats/hook/word_target`；`pov/goal/obstacle` 允许后续补全，但 `beats` 必须 5–8 个且三字段非空；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；其中“伏笔动作”或 handoff **必须**按 FS 编号点名本章到期、已逾期未回收与本章已回收伏笔（缺失在解析期触发一次定向修复，二次仍缺失按 PG-13 阻断）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
+- **管什么**：P2：章卡**必须**含 `title/beats/hook/word_target`；`pov/goal/obstacle` 允许后续补全，但 `beats` 必须 5–8 个且三字段非空；P8：终审包含 `score`、`gate_result` 全量、`issues` 处理状态、`foreshadow` 更新，并**生成并定稿** `summary_card`（10 字段）与 `handoff`（下章接口）；其中“伏笔动作”或 handoff **必须**按 FS 编号点名本章到期、已逾期未回收与本章已回收伏笔（按独立 token 匹配，`FS-1` 不得被 `FS-10` 冒充；缺失在解析期触发一次定向修复，二次仍缺失按 PG-13 阻断）；P9：仅校验两者已**原样落盘**（内容一致性以 P8 的 `subjectHash` 为准）。
 - **判定**：`machine`（字段存在 + 非空 + 枚举合法）。
 - **不通过示例**：摘要卡缺 `情绪曲线` 字段。
 - **错误码**：`INK_SCHEMA_FIELD_MISSING`。
@@ -1243,7 +1243,8 @@ context_meta:
 - 默认 `payoffWindow = 30` 章：`plannedPayoff`（绝对计划回收章）未设置时按 `埋设章 + 30` 计算；`planted` 与 `advanced` 未回收且到期章 < 当前章 → `R-P-12`（advisory），并在指挥台“活跃线索”置顶。
 - 指挥台统计、右侧活跃线索、连续性审计、审稿报告与机检 `R-P-12` 共用同一到期/逾期口径；逾期优先排序并跳转设定集处理。
 - P2–P8 相关模型角色通过 `foreshadow_focus` 上下文块看到“本章到期 / 已逾期未回收 / 本章已回收”清单；P7 仅允许依据正文明确回收/推进/放弃输出 `foreshadow.upsert`，逾期本身不算回收。
-- P8 摘要卡“伏笔动作”或 handoff 必须点名本章到期、已逾期未回收与本章已回收伏笔的 FS 编号；解析期缺失先触发一次结构修复，PG-13 二次缺失阻断 P8/P9。
+- P8 摘要卡“伏笔动作”或 handoff 必须点名本章到期、已逾期未回收与本章已回收伏笔的 FS 编号；编号按独立 token 匹配（`FS-1` 不等同 `FS-10`）并兼容字段为数组/对象；解析期缺失先触发一次结构修复，PG-13 二次缺失阻断 P8/P9。
+- P7 账本 delta 的 `foreshadow.upsert` 编号统一大写归一，避免大小写差异产生重复伏笔行。
 - `abandoned` 需理由（≥ 10 字）并计入质量报表（弃坑率）。
 
 ---
@@ -1458,6 +1459,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.68 文档同步**：更新中心 Release Notes 支持 Markdown / GitHub Atom HTML 双模式与白名单纯净化口径；不改变 67 条机检码、26 blocking / 41 advisory、15 门控、15 维 150 分与 `rulepackVersion` `1.1.1`。
 >
 > **0.1.69 文档同步**：§2.2 N-36 与 §14.2 统一伏笔到期/逾期口径（绝对 `plannedPayoff`、缺省埋设章 + 30 章窗口、`planted/advanced` 均计入）；`foreshadow_focus` 显式注入 P2–P8 角色上下文；PG-13 增加 P8/P9 摘要卡/交接必须按 FS 编号点名到期/逾期/本章已回收伏笔的要求（解析期一次定向修复）；R-P-12 标题/检查口径同步。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分与 `rulepackVersion` `1.1.1`。
+>
+> **0.1.70 文档同步**：§14.1 补入 `foreshadow.upsert` 编号统一大写归一；§14.2 与 PG-13 明确 P8 摘要/交接伏笔编号按独立 token 匹配（`FS-1` 不得被 `FS-10` 冒充）并兼容数组/对象形态“伏笔动作”；夜航 G-C 人工闸门挂起原因与通过后续跑口径见设计书 §6.3/架构书 §8.4。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

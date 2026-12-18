@@ -179,4 +179,38 @@ describe('伏笔到期/逾期统一口径', () => {
     expect(missingForeshadowSummaryCodes({ 伏笔动作: 'FS-DUE' }, {}, undefined, 8)).toEqual([])
     expect(missingForeshadowSummaryCodes({ 伏笔动作: '' }, {}, rows, 1)).toEqual([])
   })
+
+  it('FS 编号按独立 token 匹配，数组/对象形态的伏笔动作也能识别', () => {
+    const items = [
+      { code: 'FS-1', state: 'planted', plantedChapter: 1, plannedPayoff: 8 },
+      { code: 'FS-2', state: 'planted', plantedChapter: 1, plannedPayoff: 8 },
+    ]
+    // FS-10 / FS-20 不能冒充 FS-1 / FS-2 已被点名。
+    expect(
+      missingForeshadowSummaryCodes({ 伏笔动作: 'FS-10 已回收，FS-20 推进' }, {}, items, 8),
+    ).toEqual(['FS-1', 'FS-2'])
+    // 标点、空格与中文包围的独立编号可以命中。
+    expect(
+      missingForeshadowSummaryCodes(
+        { 伏笔动作: '（fs-1）已回收' },
+        { openThreads: ['继续追查：FS-2'] },
+        items,
+        8,
+      ),
+    ).toEqual([])
+    expect(
+      missingForeshadowSummaryCodes(
+        { 伏笔动作: ['FS-1 已回收', { 说明: 'FS-2 未回收' }] },
+        {},
+        items,
+        8,
+      ),
+    ).toEqual([])
+    expect(
+      collectForeshadowFocus(
+        [{ code: 'FS-X', state: 'planted', plantedChapter: 1, plannedPayoff: 1 }],
+        -5,
+      ).dueThisChapter.map((item) => item.code),
+    ).toEqual(['FS-X'])
+  })
 })

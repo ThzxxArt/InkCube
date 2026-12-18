@@ -15,6 +15,9 @@ export const test = base.extend({
         (window as unknown as { __INKCUBE_RULEPACK_VERSION?: string }).__INKCUBE_RULEPACK_VERSION ??
         '—'
       const now = '2026-12-03T09:00:00+08:00'
+      let checkpointChapterNo = 3
+      let nightRunPauseAtCheckpoint = false
+      let nightRunResumeMode = false
       const project = {
         id: 'demo-wugang',
         title: '雾港档案',
@@ -128,6 +131,16 @@ export const test = base.extend({
         window as unknown as { __setCheckpointPending?: (value: boolean) => void }
       ).__setCheckpointPending = (value: boolean) => {
         checkpointPending = value
+      }
+      ;(
+        window as unknown as { __setNightRunPauseAtCheckpoint?: (value: boolean) => void }
+      ).__setNightRunPauseAtCheckpoint = (value: boolean) => {
+        nightRunPauseAtCheckpoint = value
+      }
+      ;(
+        window as unknown as { __setCheckpointChapter?: (value: number) => void }
+      ).__setCheckpointChapter = (value: number) => {
+        checkpointChapterNo = value
       }
       ;(
         window as unknown as { __setBlueprintExists?: (value: boolean) => void }
@@ -1858,16 +1871,72 @@ export const test = base.extend({
           },
         },
         nightRun: {
-          start: async () => ({
-            chapters: 1,
-            completed: 1,
-            skipped: 0,
-            paused: false,
-            costCents: 7,
-            records: [
-              { chapterNo: 4, score: 128, words: 3000, rejected: 0, costCents: 7, status: 'done' },
-            ],
-          }),
+          start: async (_projectId: string, request: { chapters: number }) => {
+            record('nightRun.start', request)
+            if (nightRunPauseAtCheckpoint) {
+              nightRunPauseAtCheckpoint = false
+              nightRunResumeMode = true
+              checkpointPending = true
+              checkpointChapterNo = 4
+              return {
+                chapters: request.chapters,
+                completed: 1,
+                skipped: 0,
+                paused: true,
+                pauseReason: 'checkpoint',
+                costCents: 7,
+                records: [
+                  {
+                    chapterNo: 4,
+                    score: 128,
+                    words: 3000,
+                    rejected: 0,
+                    costCents: 7,
+                    status: 'done',
+                  },
+                ],
+              }
+            }
+            if (nightRunResumeMode) {
+              nightRunResumeMode = false
+              checkpointPending = true
+              checkpointChapterNo = 4 + Math.max(1, request.chapters)
+              const completed = Math.max(1, request.chapters)
+              return {
+                chapters: request.chapters,
+                completed,
+                skipped: 0,
+                paused: true,
+                pauseReason: 'checkpoint',
+                costCents: 7 * completed,
+                records: Array.from({ length: completed }, (_, index) => ({
+                  chapterNo: 5 + index,
+                  score: 128,
+                  words: 3000,
+                  rejected: 0,
+                  costCents: 7,
+                  status: 'done' as const,
+                })),
+              }
+            }
+            return {
+              chapters: 1,
+              completed: 1,
+              skipped: 0,
+              paused: false,
+              costCents: 7,
+              records: [
+                {
+                  chapterNo: 4,
+                  score: 128,
+                  words: 3000,
+                  rejected: 0,
+                  costCents: 7,
+                  status: 'done' as const,
+                },
+              ],
+            }
+          },
           onProgress: () => () => undefined,
         },
         checkpoint: {
@@ -1875,7 +1944,7 @@ export const test = base.extend({
             enabled: true,
             every: 10,
             pending: checkpointPending,
-            chapterNo: 3,
+            chapterNo: checkpointChapterNo,
             archivedChapters: 3,
             createdAt: now,
           }),
@@ -1893,23 +1962,30 @@ export const test = base.extend({
               enabled: true,
               every: 10,
               pending: false,
-              chapterNo: 3,
+              chapterNo: checkpointChapterNo,
               archivedChapters: 3,
               createdAt: now,
               passedAt: now,
             }
           },
           sample: async () => ({
-            chapterNo: 3,
-            title: '第3章 雾',
+            chapterNo: checkpointChapterNo,
+            title: `第${checkpointChapterNo}章 雾`,
             status: 'done',
             score: 128,
             wordCount: 3000,
             summary: {
               主线推进: '沈砚拿到账本',
               钩子: '最后一页写着自己的名字',
+              cast: ['沈砚', '阿棠'],
+              风险: { 等级: '低', 说明: '门控通过' },
             },
-            handoff: { nextChapter: 4, openThreads: ['账本名字'] },
+            handoff: {
+              nextChapter: checkpointChapterNo + 1,
+              openThreads: ['账本名字', { 线索: '船票去向', 优先级: '高' }],
+              notes: '继续追查',
+              meta: { pov: '沈砚', strict: false },
+            },
             entities: 4,
             foreshadows: 2,
             timeline: 3,

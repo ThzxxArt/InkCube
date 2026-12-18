@@ -2,6 +2,44 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.70] - 2026-12-18
+
+### Added
+
+- **G-C 归档抽查共享弹框**：新增 `apps/desktop/src/renderer/src/components/CheckpointSampleModal.vue` 与 `json-display.ts`（`formatJson` / `formatInlineValue` / `isStructuredValue`），指挥台、单章流水线与夜航控制台共用；摘要卡字段化逐行展示（原始数组渲染为列表、嵌套对象用 2 空格缩进 JSON），交接卡同时展示字段化内容与“交接 JSON（格式化）”代码块（等宽字体、可滚动、一键复制），彻底移除两处重复弹框与单行 `JSON.stringify` 原文展示。
+- **夜航挂起原因契约**：`NightRunReport` / `HeadlessGenerateReport` 新增可选 `pauseReason`（`checkpoint` / `blueprint` / `quality` / `budget` / `cancelled` / `external` / `error`）；桌面与 headless 夜航注入 G-C 原因回调。
+- **夜航 G-C 人工闸门续跑**：`NightRunPanel` 打开时刷新 G-C 状态，待确认时禁用开始并给出明确提示；因 G-C 挂起后显示“G-C 待确认”、待确认章节与剩余章数，提供“查看抽查 / 通过 G-C 并继续夜航”，通过后按本次请求剩余章数自动续跑；先查看抽查再手动通过时提供“继续夜航（剩余 N 章）”。
+- **真实模型夜航闸门探针**：新增 `scripts/check-nightrun-checkpoint.ts` 与 `pnpm check:nightrun-gate`，验证 G-C 触发挂起、未通过前零成本零轨迹阻断、人工通过后从第 2 章续跑归档并再次触发 G-C；兼容真实模型正文触发质量门控（记录为 `quality` 挂起）。
+- **回归测试**：新增 `tests/renderer/json-display.spec.ts`（4 项）、夜航 `pauseReason` 与 `onError=skip` 硬停止测试、夜航 G-C 挂起/续跑集成测试、P7 大写归一测试、审稿报告逾期结论测试、E2E 弹框格式化 JSON 与夜航 G-C 继续流程测试。
+
+### Changed
+
+- **夜航整轮硬停止条件**：`NightRunService` 对人工闸门 `INK_GATE_BLOCKED`（G-C/G-B）、预算耗尽 `INK_COST_BUDGET_EXCEEDED`、取消 `INK_RUN_CANCELLED` / `AbortError` 一律立即挂起并写 `pauseReason`，即使异常策略为 `skip` 也不再遍历剩余章节空转；普通章节异常仍遵循 `skip`。
+- **夜航控制台状态文案**：日报状态在 G-C 挂起时显示“G-C 待确认”，进度文案区分 G-C、质量/门控、预算耗尽、中止与普通异常。
+- **伏笔编号边界**：`missingForeshadowSummaryCodes()` 改为独立 token 边界匹配（`FS-1` 不再被 `FS-10`/`FS-11` 冒充），并兼容“伏笔动作”为数组/对象；`collectForeshadowFocus()` 将非正章号规范到 ≥1；`role-context.ts` 焦点说明同步为“到期/逾期只统计 planted/advanced 未回收项，另列出本章已回收 paid 项”。
+- **P7 编号归一**：`applyLedgerDelta` 的 `foreshadow.upsert` 将 `code` 统一 `trim().toUpperCase()`，大小写混合不再新建重复伏笔行。
+- **审稿报告结论**：`buildQualityReport()` 存在逾期伏笔时明确输出“仍有 N 条逾期伏笔待回收、推进或明确放弃”，不再误称全部通过。
+- **文档口径**：需求书 FR-AGT-08、设计书 §6.3/6.4/7.2/7.4、架构书 §8.4、规则书 §14.1/§14.2/PG-13/附录 C、`docs/README.md`、README、CHANGELOG 与 `docs/provider-compatibility.md` 同步 0.1.70；规则包 `1.1.1`、67 码 / 26 blocking / 41 advisory、15 门控、15 维 150 分不变。
+
+### Fixed
+
+- **归档交接弹框 JSON 丑陋**：handoff 与嵌套摘要不再显示单行原始 JSON / `[object Object]`，改为结构化字段与 2 空格缩进格式化代码块，并可复制 JSON。
+- **夜航人工闸门无法识别与续跑**：G-C 挂起不再被误报为“预算或质量触发挂起”；面板明确显示待确认章节与剩余章数，通过 G-C 后可直接继续剩余章数。
+- **`onError=skip` 下取消/预算/闸门空转**：取消、预算耗尽、G-C/G-B 阻断不再被记成 skipped 并继续请求剩余章节，均立即挂起并保留断点。
+- **P8 伏笔编号子串误判**：`FS-1` 不再被文本中的 `FS-10` 误判为已点名；模型输出数组/对象形态“伏笔动作”也能正确处理。
+- **账本重复伏笔与逾期结论遗漏**：P7 小写/混合大小写伏笔编号命中同一行；审稿报告不再在存在逾期伏笔时宣称全部通过。
+
+### Tests
+
+- Vitest **1044 个 / 110 个文件**全部通过；覆盖率语句 **95.48%** / 分支 **89.34%** / 函数 **97.55%** / 行 **96.76%**（per-file ≥85%）。
+- Chromium E2E **109 通过**（73 交互 + 14 验收 + 5 更新中心 + 17 视觉基线）；Electron **9 通过 + 4 个真实模型 opt-in 跳过**；真实模型矩阵、专项探针、新增 `check:nightrun-gate` 与真实 Electron opt-in 结果见 `docs/release/v0.1.70.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- `NightRunReport.pauseReason` 为新增可选字段；`CheckpointSampleModal` 仅影响渲染层；旧项目含小写伏笔编号在后续 P7 同步时归一到同一大写编号。
+
 ## [0.1.69] - 2026-12-17
 
 ### Added
