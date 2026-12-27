@@ -173,4 +173,24 @@ describe('text anchors', () => {
     expect(merged).toContain('第一段改')
     expect(merged).not.toContain('新增段')
   })
+
+  it('CRLF 大文本与尾随空格在段落 diff/部分接受中不丢失', () => {
+    const paragraphs = Array.from({ length: 20 }, (_, index) => `第${index}段${'雾'.repeat(400)}`)
+    const before = paragraphs.join('\r\n\r\n')
+    const after = paragraphs
+      .map((paragraph, index) => (index === 10 ? `${paragraph}改写` : paragraph))
+      .join('\r\n\r\n')
+    const ops = diffText(before, after)
+    expect(applyDiff(before, ops)).toBe(after)
+
+    const spacedBefore = '甲  \r\n\r\n乙'
+    const spacedAfter = '甲  \r\n\r\n乙改'
+    const spacedHunks = diffParagraphs(spacedBefore, spacedAfter)
+    expect(
+      applyParagraphHunks(
+        spacedHunks,
+        spacedHunks.map((hunk) => hunk.changed),
+      ),
+    ).toBe(spacedAfter)
+  })
 })

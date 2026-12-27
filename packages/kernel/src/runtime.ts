@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import { InkError } from '@inkcube/contract'
 import type { PermissionScope, PluginManifest, PluginRuntimeInfo } from '@inkcube/contract'
-import { assertPluginDefinitionMatchesManifest } from '@inkcube/sdk'
+import { assertPluginDefinitionMatchesManifest, toolArgsPass } from '@inkcube/sdk'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
@@ -146,7 +146,7 @@ export class PluginContextImpl implements PluginContext {
     }
     if (tool.validate) {
       try {
-        if (!tool.validate(args)) {
+        if (!toolArgsPass(tool, args)) {
           return {
             ok: false,
             error: {

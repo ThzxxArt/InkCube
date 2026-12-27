@@ -18,7 +18,12 @@ import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
 import { createSubmissionPackage } from '@inkcube/engine'
 import { splitManuscript, WorkspaceService } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
-import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
+import {
+  assertRulepackIntegrity,
+  configureRulepackRoot,
+  inspectRulepackIntegrity,
+  lintText,
+} from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
 import {
   defaultPrice,
@@ -420,6 +425,7 @@ async function main(): Promise<number> {
         )
       }
       const price = defaultPrice(model)
+      const reviewerDefaultPrice = defaultPrice(reviewerModel)
       const result = await generateHeadless(root, {
         provider,
         baseUrl:
@@ -458,6 +464,29 @@ async function main(): Promise<number> {
             values['price-cache'],
             '缓存价格',
             price.cacheHitPerMTok,
+            0,
+            1e6,
+          ),
+        },
+        reviewerPrice: {
+          inputPerMTok: numberOption(
+            values['price-in'],
+            '评审输入价格',
+            reviewerDefaultPrice.inputPerMTok,
+            0,
+            1e6,
+          ),
+          outputPerMTok: numberOption(
+            values['price-out'],
+            '评审输出价格',
+            reviewerDefaultPrice.outputPerMTok,
+            0,
+            1e6,
+          ),
+          cacheHitPerMTok: numberOption(
+            values['price-cache'],
+            '评审缓存价格',
+            reviewerDefaultPrice.cacheHitPerMTok,
             0,
             1e6,
           ),
@@ -652,6 +681,7 @@ async function main(): Promise<number> {
     case 'lint': {
       const file = args[0]
       if (!file) throw new Error('缺少文件路径')
+      configureRulepackRoot(join(defaultResourcesDir(), 'rulepacks'))
       const text = readFileSync(file, 'utf8')
       const findings = lintText(text)
       if (values.json) process.stdout.write(`${JSON.stringify(findings, null, 2)}\n`)

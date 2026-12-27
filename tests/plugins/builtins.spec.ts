@@ -79,6 +79,20 @@ describe('内置插件包', () => {
     })
   })
 
+  it('网文门控包按转义后长度截断附加词表，不生成会被宿主跳过的超长正则', () => {
+    const extraWords = Array.from({ length: 40 }, (_, index) =>
+      `${String.fromCharCode(0x4e00 + index)}`.repeat(19),
+    )
+    const { gate, config } = buildWebnovelGate({ extraWords })
+    const pattern = gate.rules?.[0]?.pattern ?? ''
+    expect(pattern.length).toBeLessThanOrEqual(400)
+    expect(config.extraWords.length).toBeGreaterThan(0)
+    expect(config.extraWords.length).toBeLessThan(extraWords.length)
+    expect(pattern).toContain(extraWords[0] ?? '')
+    const omitted = extraWords[config.extraWords.length]
+    if (omitted) expect(pattern).not.toContain(omitted)
+  })
+
   it('连续性审计使用清单预算', async () => {
     const agent = buildContinuityAgent({
       maxCallsPerChapter: 3,

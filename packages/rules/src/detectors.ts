@@ -71,7 +71,7 @@ export interface DetectionFinding {
   quote?: string
 }
 
-const AI_PHRASES = [
+export const AI_PHRASES = [
   '作为AI',
   '作为 AI',
   '作为人工智能',
@@ -82,7 +82,7 @@ const AI_PHRASES = [
   '让我们来看看',
   '接下来，我们将',
 ]
-const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
+export const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const CONFLICT_WORDS = [
   '但是',
   '却',
@@ -207,7 +207,7 @@ function sentences(text: string): string[] {
 function bodyOf(text: string): string {
   return text
     .split('\n')
-    .filter((line) => !line.startsWith('# '))
+    .filter((line) => !line.startsWith('# ') && !isSceneSeparator(line))
     .join('\n')
 }
 
@@ -261,7 +261,7 @@ function detectFormat(text: string, _context: DetectionContext): DetectionFindin
     out.push(finding('R-F-05', '省略号/破折号不合规'))
   }
   if (/^[ \t]+/m.test(text)) out.push(finding('R-F-06', '段首空格/制表符'))
-  if (/\n{3,}/u.test(text)) out.push(finding('R-F-07', '连续空行 > 2'))
+  if (/(?:\r?\n[ \t]*){3,}/u.test(text)) out.push(finding('R-F-07', '连续空行 > 2'))
   if (!/^# 第[0-9]+章\s+.+/u.test(firstLine)) {
     out.push(finding('R-F-08', '章节标题不合规'))
   }
@@ -340,51 +340,67 @@ function detectLanguage(text: string, context: DetectionContext): DetectionFindi
 }
 
 /**
- * 视角跳变只统计“段落起句人称”在两个以上场景/段落间的反复切换。
- * 正文里出现“我/他/她”本身不是问题：对话与转述都会自然包含。
+ * 视角跳变只统计“段落起句人称”在同一场景内的反复切换。
+ * 正文里出现“我/他/她”本身不是问题：第一人称叙事中大量段落以“他/她”
+ * 写其他人物，只有同场景里第一人称与多个第三人称主语（他、她）反复交替、
+ * 且两种人称接近均衡时，才视为无过渡的视角跳变。场景分隔符 `……` 会重置序列。
  */
 function povSwitches(text: string): boolean {
-  const sequence: Array<'first' | 'third'> = []
-  for (const paragraph of paragraphs(text)) {
-    const start = paragraph.trimStart()
-    if (start.startsWith('我')) sequence.push('first')
-    else if (start.startsWith('他') || start.startsWith('她')) sequence.push('third')
+  const scenePieces = text.split(/^[ \t]*……[ \t]*$/gmu)
+  for (const piece of scenePieces) {
+    const sequence: Array<'first' | 'third'> = []
+    const thirdSubjects = new Set<string>()
+    for (const paragraph of paragraphs(piece)) {
+      const start = paragraph.trimStart()
+      if (start.startsWith('我')) sequence.push('first')
+      else if (start.startsWith('他') || start.startsWith('她')) {
+        sequence.push('third')
+        thirdSubjects.add(start.slice(0, 1))
+      }
+    }
+    let switches = 0
+    for (let index = 1; index < sequence.length; index += 1) {
+      if (sequence[index] !== sequence[index - 1]) switches += 1
+    }
+    const first = sequence.filter((item) => item === 'first').length
+    const third = sequence.length - first
+    if (first === 0 || third === 0) continue
+    const dominant = Math.max(first, third) / sequence.length
+    if (sequence.length >= 4 && switches >= 3 && dominant <= 0.7 && thirdSubjects.size >= 2) {
+      return true
+    }
   }
-  let switches = 0
-  for (let index = 1; index < sequence.length; index += 1) {
-    if (sequence[index] !== sequence[index - 1]) switches += 1
-  }
-  const first = sequence.filter((item) => item === 'first').length
-  const third = sequence.length - first
-  if (first === 0 || third === 0) return false
-  // 第一人称章节里“他/她”开头的段落通常是在写其他人物，不是视角切换。
-  // 只有两种人称接近均衡、且反复交替时，才判定为视角跳变。
-  const dominant = Math.max(first, third) / sequence.length
-  return sequence.length >= 4 && switches >= 3 && dominant <= 0.7
+  return false
 }
 
 /**
  * 已销毁/已交出/已丢失物品被“没有/不见/已销毁/已转交”等否定/状态句提及时，
- * 不应判为复活。只检查名字附近 6 个字，避免把“钟芯没有出现，但另一件物品还在”误判。
+ * 不应判为复活。必须逐次出现、按所在分句局部判断，不能全文任一处否定就
+ * 豁免所有提及；毁坏分支也不使用裸“无/没/空”，避免“无奈/淹没/天空”误豁免。
  */
 function negatedItemMention(text: string, name: string, state: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (state === 'transferred') {
-    return new RegExp(
-      `(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在).{0,6}${escaped}|${escaped}.{0,6}(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在|给了别人|送人了)`,
-      'u',
-    ).test(text)
-  }
-  if (state === 'missing') {
-    return new RegExp(
-      `(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了).{0,6}${escaped}|${escaped}.{0,6}(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了)`,
-      'u',
-    ).test(text)
-  }
-  return new RegExp(
-    `(?:没有|没|无|不见|找不到|未发现|已毁|已销毁|已取走|不在|空).{0,6}${escaped}|${escaped}.{0,6}(?:不在|没有|已毁|已销毁|被毁|被销毁|被取走|没了|化成灰|只剩白灰)`,
-    'u',
-  ).test(text)
+  const clauses = text.split(/[。！？!?；;，,\n]/u)
+  const matchingClauses = clauses.filter((clause) => clause.includes(name))
+  if (matchingClauses.length === 0) return false
+  const patterns =
+    state === 'transferred'
+      ? [
+          `(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在).{0,6}${escaped}`,
+          `${escaped}.{0,6}(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在|给了别人|送人了)`,
+        ]
+      : state === 'missing'
+        ? [
+            `(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了).{0,6}${escaped}`,
+            `${escaped}.{0,6}(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了)`,
+          ]
+        : [
+            `(?:没有|没找到|没看见|没见到|不见|找不到|未发现|已毁|已销毁|已取走|不在|销毁|毁掉|毁坏|烧毁|粉碎|化为灰烬).{0,6}${escaped}`,
+            `${escaped}.{0,6}(?:不在|没有|没找到|没看见|已毁|已销毁|被毁|被销毁|被取走|没了|化成灰|只剩白灰|不见|找不到|销毁|烧毁)`,
+          ]
+  const regexes = patterns.map((pattern) => new RegExp(pattern, 'u'))
+  // 只要有一次出现不在否定/状态语境里，就是复活冲突；全部提及都被否定才算安全。
+  return matchingClauses.every((clause) => regexes.some((regex) => regex.test(clause)))
 }
 
 function sixShortParagraphs(text: string): boolean {
@@ -512,8 +528,32 @@ function detectPlot(text: string, context: DetectionContext): DetectionFinding[]
     if (similarity > 0.85) out.push(finding('R-P-09', '与近章高度重复'))
   }
   if (emotionVariance(text) < 0.15) out.push(finding('R-P-10', '情绪曲线平坦'))
-  const pov = context.plan?.pov
-  if (pov && !text.includes(pov)) out.push(finding('R-P-11', '视角人物缺席'))
+  const pov = context.plan?.pov?.trim()
+  if (pov && !isPovDescriptor(pov)) {
+    const povNames = [
+      pov,
+      ...(context.ledger?.entities
+        ?.filter((entity) => entity.name === pov)
+        .flatMap((entity) => entity.aliases ?? []) ?? []),
+    ].filter(Boolean)
+    const body = bodyOf(text)
+    if (!povNames.some((name) => body.includes(name))) {
+      out.push(finding('R-P-11', '视角人物缺席'))
+    } else {
+      // 出场句数占比 ≥30%：除 POV 姓名/别称外，第三人称代词也计入实际戏份，
+      // 否则“整章写他，但只点名一次”的章节会被误判缺席。
+      const list = body
+        .split(/[。！？!?]/u)
+        .map((sentence) => sentence.trim())
+        .filter(Boolean)
+      const appeared = list.filter(
+        (sentence) => povNames.some((name) => sentence.includes(name)) || /[他她]/u.test(sentence),
+      ).length
+      if (list.length === 0 || appeared / list.length < 0.3) {
+        out.push(finding('R-P-11', '视角人物戏份不足（<30%）'))
+      }
+    }
+  }
   const chapter = context.chapterNo ?? 0
   for (const foreshadow of context.ledger?.foreshadows ?? []) {
     if (isForeshadowOverdue(foreshadow, chapter)) {
@@ -536,12 +576,19 @@ function jaccard(a: string, b: string): number {
   return union === 0 ? 0 : intersection / union
 }
 
+function isPovDescriptor(value: string): boolean {
+  return /第一人称|第三人称|限制视角|全知|多视角|上帝视角|旁观视角/u.test(value)
+}
+
 function emotionVariance(text: string): number {
   const values = paragraphs(text).map((paragraph) => {
     const chars = countChars(paragraph)
-    return chars === 0
-      ? 0
-      : EMOTION_WORDS.reduce((sum, word) => sum + occurrences(paragraph, word), 0) / chars
+    if (chars === 0) return 0
+    const hits = EMOTION_WORDS.reduce((sum, word) => sum + occurrences(paragraph, word), 0)
+    if (hits === 0) return 0
+    // 逐段把情绪词密度折算到 0–1 的“情绪强度”（每 120 字一个情绪词记 1）；
+    // 旧实现直接用每字出现次数求方差，量级只有 1e-4，0.15 阈值几乎永不可达。
+    return Math.min(1, hits / Math.max(1, chars / 120))
   })
   if (values.length < 2) return 0
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length
@@ -635,6 +682,39 @@ function storyTimeRegressed(previous: string, current: string): boolean {
   return false
 }
 
+const EYE_STATE_PATTERN =
+  /(?:发亮|发光|闪着|失明|瞎|盲|看?不清|看不见|无神|有神|凹陷|空洞|浑浊|完好|睁不开|闭上|红肿|淤青|瘀青|流血|流脓|瞳孔|发红|发青|发白)/u
+
+const EYE_FEATURE_TERMS = [
+  '白翳',
+  '翳',
+  '白内障',
+  '失明',
+  '眼罩',
+  '义眼',
+  '浑浊',
+  '淤青',
+  '瘀青',
+  '红肿',
+  '血丝',
+  '胎记',
+  '异色',
+  '竖瞳',
+  '双瞳',
+  '盲',
+  '瞎',
+  '疤',
+  '伤',
+  '痣',
+  '黑',
+  '蓝',
+  '绿',
+  '灰',
+  '褐',
+  '金',
+  '红',
+]
+
 function lockedConflict(
   field: string,
   canonical: string,
@@ -645,10 +725,21 @@ function lockedConflict(
     const lockedSide = /左眼|右眼/u.exec(canonical)?.[0]
     if (!lockedSide) return false
     const opposite = lockedSide === '左眼' ? '右眼' : '左眼'
-    const statedSides = new Set([...paragraph.matchAll(/左眼|右眼/gu)].map((match) => match[0]))
-    // 同时写到左右眼（如“右眼完好，左眼有疤”）时不能拿第一个命中的“右眼”判漂移；
-    // 只有出现相反侧且全段没有锁定侧时才算矛盾。
-    return statedSides.has(opposite) && !statedSides.has(lockedSide)
+    const featureTerms = (value: string): string[] =>
+      EYE_FEATURE_TERMS.filter((term) => value.includes(term))
+    const canonicalFeatures = featureTerms(canonical)
+    if (canonicalFeatures.length === 0) return false
+    // 只有相反侧明确写出同类眼部特征（如锁定“左眼有白色翳”，正文写“右眼蒙着白翳”）
+    // 或外观状态（发亮/失明/红肿等）才算换侧漂移；单纯动作“右眼瞥了他一眼”不是矛盾。
+    const clauses = paragraph
+      .split(/[。！？!?；;\n]/u)
+      .map((clause) => clause.trim())
+      .filter((clause) => clause.includes(opposite))
+    return clauses.some((clause) => {
+      const stated = featureTerms(clause)
+      if (canonicalFeatures.some((feature) => stated.includes(feature))) return true
+      return EYE_STATE_PATTERN.test(clause)
+    })
   }
   if (field === 'age') {
     const canonicalAgeText = /(\d+|[一二三四五六七八九十百零两]+)\s*岁/u.exec(canonical)?.[1] ?? ''
@@ -802,13 +893,34 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     if (!power.name || !text.includes(power.name) || !power.level) continue
     const registered = parseLevelValue(power.level)
     if (!registered) continue
+    const escapedName = power.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
     const related = abilitySentences.filter((sentence) => sentence.includes(power.name))
+    const boundLevel = new RegExp(
+      `${escapedName}(?:已经|已|突破到|突破至|达到|升至|提升到|晋级到|修到|练到|运转到|到|至|的|第)+([0-9]+|[一二三四五六七八九十百零两]+)\\s*(阶|级)`,
+      'gu',
+    )
     for (const sentence of related) {
-      const levels = [...sentence.matchAll(/([0-9]+|[一二三四五六七八九十百零两]+)\s*(阶|级)/gu)]
-      const exceeded = levels.some((match) => {
+      let exceeded = false
+      for (const match of sentence.matchAll(boundLevel)) {
+        if (match[2] !== registered.unit) continue
         const level = parseNumberToken(match[1] ?? '')
-        return level !== null && level > registered.level
-      })
+        if (level !== null && level > registered.level) {
+          exceeded = true
+          break
+        }
+      }
+      if (!exceeded) {
+        // 兼容“二阶天雷诀”这类等级在能力名前的写法，但同样要求单位一致且直接修饰能力。
+        const before = new RegExp(
+          `([0-9]+|[一二三四五六七八九十百零两]+)\\s*(阶|级)(?:的)?${escapedName}`,
+          'u',
+        )
+        const prefix = before.exec(sentence)
+        if (prefix && prefix[2] === registered.unit) {
+          const level = parseNumberToken(prefix[1] ?? '')
+          exceeded = level !== null && level > registered.level
+        }
+      }
       if (exceeded) {
         out.push(finding('R-C-04', `能力越界：${power.name}`))
         break
@@ -856,17 +968,44 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
       out.push(finding('R-C-10', `世界硬规则违背：${taboo.rule}`))
   }
   const known = new Set(entities.flatMap((entity) => [entity.name, ...(entity.aliases ?? [])]))
-  const names = [
-    ...text.matchAll(
-      /(?:^|[\s，。！？；：“”"'「」])([\u4e00-\u9fa5]{2,3})(?=说道|问道|低声道|冷声道|沉声道|笑道|答道)/gu,
-    ),
-  ].map((match) => match[1] ?? '')
-  const unknown = names.find(
-    (name) =>
-      name &&
-      !known.has(name) &&
-      !['他们', '我们', '你们', '自己', '有人', '众人', '那人', '此人'].includes(name),
-  )
+  const knownNames = [...known].filter((name) => name && name.length >= 2)
+  const nonNamePattern =
+    /^[他她我你它这那]|(?:忽然|突然|缓缓|淡淡|轻声|低声|沉声|冷声|笑着|冷笑|随后|接着|然后|于是)/u
+  const nonNames = new Set([
+    '他们',
+    '我们',
+    '你们',
+    '自己',
+    '有人',
+    '众人',
+    '那人',
+    '此人',
+    '大家',
+    '对方',
+    '旁人',
+    '路人',
+    '女人',
+    '男人',
+    '老人',
+    '少年',
+    '姑娘',
+    '青年',
+    '孩子',
+  ])
+  const speechTag =
+    /(?:低声|沉声|冷声|轻声|高声|厉声|冷笑|笑着|微微笑着)?(?:说道|问道|答道|笑道|喊道|叫道|开口道|低声道|冷声道|沉声道|轻声道|厉声道)/gu
+  const unknown = [...text.matchAll(speechTag)]
+    .map((match) => {
+      const before = text
+        .slice(0, match.index ?? 0)
+        .replace(/[\s，。！？；：""''「」『』、,.!?;:()（）]+$/gu, '')
+      const candidate = /([\u4e00-\u9fa5]{2,4})$/u.exec(before)?.[1] ?? ''
+      if (!candidate) return ''
+      // 已知实体/别称作为后缀命中时优先视为已登记（如“小沈砚说道”）。
+      if (knownNames.some((name) => candidate.endsWith(name))) return ''
+      return candidate
+    })
+    .find((name) => name && !known.has(name) && !nonNames.has(name) && !nonNamePattern.test(name))
   if (unknown) out.push(finding('R-C-11', `引用未登记实体：${unknown}`, unknown))
   const numbers = [...text.matchAll(/([0-9一二三四五六七八九十百]+)\s*(米|人|岁|元|里|年)/gu)]
   const byUnit = new Map<string, Set<string>>()

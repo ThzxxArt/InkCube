@@ -231,10 +231,14 @@ export class TraceService {
         event.kind === 'tool'
       ) {
         const content = (event.payload as { content?: string } | undefined)?.content
-        if (content) messages.push({ role: event.kind, content })
+        // 空字符串消息也属于原请求的一部分；丢弃会让重建 hash 与 appendRequest 不一致。
+        if (typeof content === 'string') messages.push({ role: event.kind, content })
       }
     }
-    const requestEvent = scoped.filter((event) => event.kind === 'inject').at(-1)
+    const requestEvent =
+      requestIndex >= 0
+        ? events[requestIndex]
+        : scoped.filter((event) => event.kind === 'inject').at(-1)
     const meta = requestEvent?.payload as
       | {
           model?: string
@@ -381,7 +385,13 @@ export class TraceService {
   assertInvariant(runId: string): void {
     const request = this.rebuildRequest(runId)
     const events = this.eventsFor(runId)
-    const requestEvent = events.filter((event) => event.kind === 'inject').at(-1)
+    // 空输出重试成功等事件也走 inject，但只有 kind === 'request' 才是请求快照。
+    const requestEvent = events
+      .filter(
+        (event) =>
+          event.kind === 'inject' && (event.payload as { kind?: string })?.kind === 'request',
+      )
+      .at(-1)
     const storedHash = (requestEvent?.payload as { requestHash?: string } | undefined)?.requestHash
     if (!storedHash) {
       // 归档/门控等引擎事务 run 不包含模型请求，INV-TRACE 不适用。

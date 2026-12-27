@@ -49,33 +49,66 @@ function scanBalancedJson(text: string, start: number): string | null {
   return null
 }
 
-export function parseModelJson(text: string, label = '模型输出'): unknown {
-  const starts = [...new Set([text.indexOf('{'), text.indexOf('[')])]
-    .filter((value) => value >= 0)
-    .sort((left, right) => left - right)
-  if (starts.length === 0) {
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label}缺少 JSON 值`)
-  }
-  for (const start of starts) {
-    const balanced = scanBalancedJson(text, start)
-    const source = text.slice(start)
-    const ends = [source.lastIndexOf('}'), source.lastIndexOf(']')].filter((value) => value > 0)
-    const lastEnd = ends.length > 0 ? Math.max(...ends) : -1
-    const candidates = [
-      ...(balanced ? [balanced] : []),
-      lastEnd > 0 ? source.slice(0, lastEnd + 1) : source,
-      source,
-    ]
-    for (const candidate of candidates) {
-      for (const value of [candidate, repairJson(candidate)]) {
-        try {
-          return JSON.parse(value) as unknown
-        } catch {
-          // 尝试下一种修复方式。
-        }
+function parseJsonAt(
+  text: string,
+  start: number,
+): { ok: true; value: unknown; end: number } | { ok: false } {
+  const balanced = scanBalancedJson(text, start)
+  const source = text.slice(start)
+  const ends = [source.lastIndexOf('}'), source.lastIndexOf(']')].filter((value) => value > 0)
+  const lastEnd = ends.length > 0 ? Math.max(...ends) : -1
+  const candidates = [
+    ...(balanced ? [balanced] : []),
+    lastEnd > 0 ? source.slice(0, lastEnd + 1) : source,
+    source,
+  ]
+  for (const candidate of candidates) {
+    for (const value of [candidate, repairJson(candidate)]) {
+      try {
+        const parsed = JSON.parse(value) as unknown
+        return { ok: true, value: parsed, end: start + candidate.length }
+      } catch {
+        // 尝试下一种修复方式。
       }
     }
   }
+  return { ok: false }
+}
+
+export function parseModelJson(text: string, label = '模型输出'): unknown {
+  const positions: number[] = []
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '{' || char === '[') positions.push(index)
+  }
+  if (positions.length === 0) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label}缺少 JSON 值`)
+  }
+  let arrayFallback: unknown
+  let hasArrayFallback = false
+  const skipped = new Set<number>()
+  let attempts = 0
+  for (const start of positions) {
+    if (skipped.has(start)) continue
+    attempts += 1
+    if (attempts > 200) break
+    const parsed = parseJsonAt(text, start)
+    if (!parsed.ok) continue
+    if (parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+      return parsed.value
+    }
+    if (Array.isArray(parsed.value)) {
+      if (!hasArrayFallback) {
+        arrayFallback = parsed.value
+        hasArrayFallback = true
+      }
+      // 已解析的数组内部对象不再是独立候选；否则 `[{"a":1}]` 会被内部对象抢占。
+      for (const inner of positions) {
+        if (inner > start && inner < parsed.end) skipped.add(inner)
+      }
+    }
+  }
+  if (hasArrayFallback) return arrayFallback
   throw new InkError('INK_SCHEMA_PARSE_FAILED', `${label} JSON 解析失败`)
 }
 
@@ -140,17 +173,21 @@ export function repairJson(source: string): string {
       continue
     }
     if (char === ',') {
-      // 只在字符串外删除闭括号前的尾逗号；不能破坏字符串字面量内的 ",}" / ",]"。
+      // 只在字符串外删除闭括号前（或截断末尾）的尾逗号；不能破坏字符串字面量内的 ",}" / ",]"。
       let lookahead = index + 1
       while (lookahead < text.length && /\s/u.test(text[lookahead] ?? '')) lookahead += 1
       const next = text[lookahead]
-      if (next === '}' || next === ']') continue
+      if (lookahead >= text.length || next === '}' || next === ']') continue
     }
     if (char === '{' || char === '[') stack.push(char)
     else if (char === '}' || char === ']') stack.pop()
     output.push(char)
   }
-  if (inString) output.push('"')
+  if (inString) {
+    // 截断在转义符后时，末尾孤立反斜杠会把补上的引号转义掉，生成非法 JSON。
+    if (escaped && output.at(-1) === '\\') output.pop()
+    output.push('"')
+  }
   for (let index = stack.length - 1; index >= 0; index -= 1) {
     output.push(stack[index] === '{' ? '}' : ']')
   }

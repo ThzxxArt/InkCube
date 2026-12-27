@@ -29,7 +29,7 @@ const SCENE_SEPARATOR = /^(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)$/u
 function bodyOf(text: string): string {
   return text
     .split('\n')
-    .filter((line) => !line.startsWith('# '))
+    .filter((line) => !line.startsWith('# ') && !SCENE_SEPARATOR.test(line.trim()))
     .join('\n')
 }
 

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
+import { SCORE_DIMENSIONS } from '@inkcube/domain'
 import { WorkspaceService } from '@inkcube/engine'
 import type { InkDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
@@ -423,6 +424,111 @@ describe('workspace branch coverage', () => {
     }
   })
 
+  it('恢复历史版本清理陈旧修订基线', () => {
+    const { root, service } = setup()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, 'old')
+      const first = service.revisions(root, 1)[0]!
+      service.saveReview(root, 1, { scores: {}, issues: [] })
+      service.saveDraft(root, 1, 'new')
+      service.captureRevisionBaseline(root, 1, 'old', 'new')
+      expect(service.readRevisionBaseline(root, 1)).not.toBeNull()
+      service.restoreRevision(root, 1, first.id, '回到旧稿')
+      expect(service.readRevisionBaseline(root, 1)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('人工 P4 复审会清理旧 P5 失败门控记录', () => {
+    const { root, service } = setup()
+    try {
+      const project = service.create({ ...input(root), stylePack: 'none' })
+      const filler = Array.from({ length: 12 }, () => '雾更浓了，码头很安静。')
+      const fullText = [
+        '# 第1章 雾',
+        quote,
+        '沈砚想要找到账本，却听见身后有人喊他。',
+        '目标一 阻力 转折。目标二 阻力 转折。目标三 阻力 转折。目标四 阻力 转折。目标五 阻力 转折。',
+        ...filler,
+        '账本最后一页写着他自己的名字。',
+      ].join('\n\n')
+      service.saveDraft(root, 1, fullText)
+      service.saveChapterPlan(root, 1, {
+        title: '雾',
+        pov: '沈砚',
+        goal: '找到账本',
+        obstacle: '管事阻拦',
+        hook: '账本最后',
+        beats: Array.from({ length: 5 }, (_, index) => ({
+          goal: `目标${index + 1}`,
+          obstacle: '阻力',
+          turn: '转折',
+        })),
+        wordTarget: { min: 10, max: 2000 },
+      })
+      const chapter = service.readChapter(root, 1)
+      const scores = Object.fromEntries(
+        SCORE_DIMENSIONS.map((dimension) => [dimension.id, dimension.max]),
+      )
+      service.saveReview(root, 1, {
+        schema: 'inkcube/review@1',
+        chapter: 1,
+        subjectHash: chapter.contentHash ?? '',
+        scores,
+        modelScores: scores,
+        total: 150,
+        issues: [],
+        proofs: [
+          { kind: 'opening', quote },
+          { kind: 'turn', quote },
+          { kind: 'ending', quote },
+        ],
+        reviewedAt: new Date().toISOString(),
+      })
+      service.incrementRevisionRound(root, 1)
+      service.recordGateReport(
+        root,
+        1,
+        'P4',
+        {
+          pass: true,
+          blocking: [],
+          advisory: [],
+          evaluatedAt: new Date().toISOString(),
+          rulepackVersion: '1.0.0',
+        },
+        { pipelineStage: 'P5' },
+      )
+      const db = handleOf(service, root).db
+      db.prepare(
+        `INSERT INTO gate_result
+         (id, project_id, chapter_no, stage, rulepack_version, pass, blocking_json, advisory_json, evaluated_at)
+         VALUES ('p5-old', ?, 1, 'P5', '1.0.0', 0, ?, '[]', ?)`,
+      ).run(
+        project.id,
+        JSON.stringify([
+          { gate: 'PG-08', code: 'R-W-01', severity: 'blocking', message: '旧 P5 阻断' },
+        ]),
+        new Date().toISOString(),
+      )
+      const report = service.submitStage(root, 1, 'P4')
+      expect(report.pass).toBe(true)
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT count(*) AS count FROM gate_result WHERE project_id = ? AND chapter_no = 1 AND stage = 'P5'",
+            )
+            .get(project.id) as { count: number }
+        ).count,
+      ).toBe(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('轨迹边界：无请求校验、缺失 run、projectIdForRun 跳过坏项目', () => {
     const { base, root, service } = setup()
     try {
@@ -468,6 +574,7 @@ describe('workspace branch coverage', () => {
       service.saveDraft(root, 1, text('改'), 'agent:drafter', 'revise')
       const restored = service.restoreRevision(root, 1, first.id)
       expect(restored.text).toBe(text())
+      expect(service.readRevisionBaseline(root, 1)).toBeNull()
       service.saveReview(root, 1, {
         scores: { 'R-W-01': 12, 'R-W-08': 3 },
         modelScores: { 'R-W-01': 14, 'R-W-08': 8 },

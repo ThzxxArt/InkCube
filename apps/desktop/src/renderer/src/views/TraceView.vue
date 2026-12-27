@@ -369,19 +369,33 @@ async function exportReport(): Promise<void> {
   }
 }
 
+let verifyToken = 0
 async function verify(): Promise<void> {
   if (!window.ink || !projectId.value || !traceStore.selectedRun || busy.value) return
+  const targetProject = projectId.value
+  const targetRun = traceStore.selectedRun
+  const token = ++verifyToken
   busy.value = 'verify'
   try {
-    invariant.value = await window.ink.trace.verify(projectId.value, traceStore.selectedRun)
-    const allPass = invariant.value.trace && invariant.value.sequence && invariant.value.transaction
+    const result = await window.ink.trace.verify(targetProject, targetRun)
+    if (
+      token !== verifyToken ||
+      projectId.value !== targetProject ||
+      traceStore.selectedRun !== targetRun
+    ) {
+      return
+    }
+    invariant.value = result
+    const allPass = result.trace && result.sequence && result.transaction
     message[allPass ? 'success' : 'warning'](
-      allPass ? 'INV-TRACE / INV-SEQ / INV-TX 通过' : (invariant.value.error ?? '不变量校验失败'),
+      allPass ? 'INV-TRACE / INV-SEQ / INV-TX 通过' : (result.error ?? '不变量校验失败'),
     )
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === verifyToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = ''
+    if (token === verifyToken) busy.value = ''
   }
 }
 
@@ -400,23 +414,25 @@ async function exportDiagnostic(): Promise<void> {
 
 let liveTimer: ReturnType<typeof setInterval> | undefined
 let lastSeq = 0
+let pollInFlight = false
+let pollToken = 0
 
 async function pollEvents(): Promise<void> {
   const activeProject = projectId.value
-  if (!window.ink || !activeProject) return
+  if (!window.ink || !activeProject || pollInFlight) return
+  pollInFlight = true
+  const token = pollToken
   try {
     const result = await window.ink.events.subscribe(activeProject, lastSeq)
-    if (projectId.value !== activeProject) return
+    if (token !== pollToken || projectId.value !== activeProject) return
     if (result.events.length === 0) return
     lastSeq = Math.max(lastSeq, ...result.events.map((event) => event.seq))
-    const selectedRun = traceStore.selectedRun
+    // traceStore.load 已在内部保留当前 selectedRun（若仍存在），不能再强制切回轮询开始时的旧 run。
     await traceStore.load(activeProject)
-    if (projectId.value !== activeProject) return
-    if (selectedRun && traceStore.runs.some((run) => run.id === selectedRun)) {
-      await traceStore.select(activeProject, selectedRun)
-    }
   } catch {
     // 轨迹轮询失败不打断页面；用户仍可手动刷新。
+  } finally {
+    pollInFlight = false
   }
 }
 
@@ -442,6 +458,8 @@ onMounted(() => {
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  verifyToken += 1
+  pollToken += 1
   selectedEvent.value = null
   eventFilter.value = 'all'
   detailTab.value = 'request'
@@ -462,6 +480,8 @@ watch(projectId, async (next, previous) => {
 watch(
   () => traceStore.selectedRun,
   () => {
+    verifyToken += 1
+    if (busy.value === 'verify') busy.value = ''
     selectedEvent.value = null
     // 不变量校验结果绑定具体 run；切 run 后旧结果不能继续显示。
     invariant.value = null

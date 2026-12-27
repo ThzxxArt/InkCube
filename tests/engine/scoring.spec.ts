@@ -62,6 +62,19 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
     expect(result.hits.some((hit) => hit.evidence === '场景 < 2')).toBe(false)
   })
 
+  it('R-W-10 平均句长不把章节标题字符计入分子', () => {
+    const body =
+      '一二三四五六七八九十，一二三四五六七八九十。\n\n一二三四五六七八九十，一二三四五六七八九十。'
+    const short = scoreMachine(`# 第1章 短\n\n${body}`, {
+      styleTargets: { 'R-S-01': [20, 24] },
+    })
+    const long = scoreMachine(`# 第1章 ${'很长的标题'.repeat(8)}\n\n${body}`, {
+      styleTargets: { 'R-S-01': [20, 24] },
+    })
+    expect(long.dimensions['R-W-10']).toBe(short.dimensions['R-W-10'])
+    expect(long.hits.some((hit) => hit.evidence === 's1 不满足')).toBe(false)
+  })
+
   it('R-W-14 按 ±5% 容差扣 0.5，真正越界才扣 2', () => {
     const short = '字'.repeat(100)
     const tolerance = scoreMachine(short, { wordsMin: 101, wordsMax: 1000 })

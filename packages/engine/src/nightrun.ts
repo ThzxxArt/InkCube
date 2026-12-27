@@ -5,6 +5,8 @@ export interface NightRunOptions {
   chapters: number
   /** 夜航从哪一章开始；缺省为 1 */
   startChapter?: number
+  /** 项目章节上限；跳过中间已归档章时也不能越过它继续生成后续章。 */
+  maxChapter?: number
   budgetCents: number
   minScore: number
   autoRevise: boolean
@@ -133,9 +135,29 @@ export class NightRunService {
     }
 
     let nextChapterNo = options.startChapter ?? 1
+    const maxChapter = options.maxChapter ?? Number.POSITIVE_INFINITY
     let processed = 0
     let scanned = 0
+    const pauseForExternal = (): boolean => {
+      if (!options.shouldPause?.()) return false
+      report.paused = true
+      report.pauseReason = options.externalPauseReason?.() ?? 'external'
+      return true
+    }
+    const pauseForBudget = (): boolean => {
+      if (
+        report.costCents > options.budgetCents ||
+        (report.costCents >= options.budgetCents && processed < options.chapters)
+      ) {
+        report.paused = true
+        report.pauseReason = 'budget'
+        report.error = `预算不足：本轮已用 ${report.costCents} 分 / 上限 ${options.budgetCents} 分`
+        return true
+      }
+      return false
+    }
     while (processed < options.chapters) {
+      if (nextChapterNo > maxChapter) break
       scanned += 1
       if (scanned > 10_000) break
       const chapterNo = nextChapterNo
@@ -217,29 +239,13 @@ export class NightRunService {
           }
           report.skipped += 1
           report.records.push({ ...record, status: 'skipped' })
-          if (options.shouldPause?.()) {
-            report.paused = true
-            report.pauseReason = options.externalPauseReason?.() ?? 'external'
-            break
-          }
+          if (pauseForExternal() || pauseForBudget()) break
           continue
         }
         report.completed += 1
         report.records.push({ ...record, status: 'done' })
-        if (options.shouldPause?.()) {
-          report.paused = true
-          report.pauseReason = options.externalPauseReason?.() ?? 'external'
-          break
-        }
-        if (
-          report.costCents > options.budgetCents ||
-          (report.costCents >= options.budgetCents && processed < options.chapters)
-        ) {
-          report.paused = true
-          report.pauseReason = 'budget'
-          report.error = `预算不足：本轮已用 ${report.costCents} 分 / 上限 ${options.budgetCents} 分`
-          break
-        }
+        if (pauseForExternal()) break
+        if (pauseForBudget()) break
       } catch (error) {
         // 异常章的模型调用已经真实发生；用整章累计成本差值结算，不能固定记 0。
         const measured = safeChapterCost(options.costForChapter, chapterNo)
@@ -275,6 +281,7 @@ export class NightRunService {
           costCents: actualCost,
           status: 'skipped',
         })
+        if (pauseForExternal() || pauseForBudget()) break
       }
     }
     return report

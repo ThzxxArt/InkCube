@@ -45,6 +45,18 @@ describe('import path allowlist', () => {
     expect(() => allowlist.assertAllowed(outside)).toThrow(InkError)
   })
 
+  it.skipIf(process.platform === 'win32')(
+    '已选目录树中的符号链接不能把“链接+新子路径”带到树外',
+    () => {
+      const tree = tempProject()
+      const outside = tempProject()
+      symlinkSync(outside, join(tree, 'link'))
+      const allowlist = new ImportPathAllowlist()
+      allowlist.allowTree(tree)
+      expect(() => allowlist.assertAllowed(join(tree, 'link', 'newfile'))).toThrow(InkError)
+    },
+  )
+
   it('测试根目录内的路径允许预览，根外仍然拒绝', () => {
     const root = tempProject()
     const inside = join(root, 'inside.txt')

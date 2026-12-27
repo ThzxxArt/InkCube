@@ -119,8 +119,9 @@ export async function exportEpub(
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`,
   )
+  const bookId = project.id || randomUUID()
   zip.file('OEBPS/nav.xhtml', epubNav(project, chapters))
-  zip.file('OEBPS/toc.ncx', epubNcx(project, chapters))
+  zip.file('OEBPS/toc.ncx', epubNcx(project, chapters, bookId))
   const manifest: string[] = []
   const spine: string[] = []
   for (const chapter of chapters) {
@@ -134,7 +135,7 @@ export async function exportEpub(
     `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="book-id">urn:uuid:${escapeXml(project.id || randomUUID())}</dc:identifier>
+    <dc:identifier id="book-id">urn:uuid:${escapeXml(bookId)}</dc:identifier>
     <dc:title>${escapeXml(project.title)}</dc:title>
     <dc:language>zh-CN</dc:language>
     <meta property="dcterms:modified">${new Date().toISOString()}</meta>
@@ -191,18 +192,38 @@ ${chapters.map((chapter) => `<li><a href="ch${String(chapter.no).padStart(3, '0'
 function epubNcx(
   project: Pick<ProjectSummary, 'title'>,
   chapters: readonly ChapterExport[],
+  bookId: string,
 ): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-<head><meta name="dtb:uid" content="urn:uuid:${escapeXml(project.title)}"/></head>
+<head><meta name="dtb:uid" content="urn:uuid:${escapeXml(bookId)}"/></head>
 <docTitle><text>${escapeXml(project.title)}</text></docTitle>
 <navMap>
 ${chapters.map((chapter, index) => `<navPoint id="nav-${index + 1}" playOrder="${index + 1}"><navLabel><text>${escapeXml(formatChapterHeading(chapter.no, chapter.title))}</text></navLabel><content src="ch${String(chapter.no).padStart(3, '0')}.xhtml"/></navPoint>`).join('\n')}
 </navMap></ncx>`
 }
 
+/** 移除 XML 1.0 非法控制字符与未配对代理项；否则生成的 XHTML/OPF/NCX 无法通过阅读器解析。 */
+function sanitizeXml(value: string): string {
+  let output = ''
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    if (
+      code === 0x9 ||
+      code === 0xa ||
+      code === 0xd ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
+    ) {
+      output += char
+    }
+  }
+  return output
+}
+
 function escapeXml(value: string): string {
-  return value
+  return sanitizeXml(value)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')

@@ -2,6 +2,7 @@ import { DEFAULT_MIN_SCORE, RULEPACK_VERSION } from '@inkcube/contract'
 import type { GateFinding, GateReport, GateSeverity, RuleCodeGroup } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, countChars, countParagraphs } from '@inkcube/domain'
 import type { RuleConsumer } from './guidance.js'
+import { AI_PHRASES, SUMMARY_PHRASES } from './detectors.js'
 import { activeRulepack, filterRulepackMutex, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface RuleCodeDefinition {
@@ -549,8 +550,6 @@ export interface LintFinding {
   quote?: string
 }
 
-const AI_PHRASES = ['作为AI', '作为 AI', '以下是', '希望对你有所帮助']
-const SUMMARY_PHRASES = ['综上所述', '总而言之', '总的来说']
 const HALF_WIDTH_PUNCT = /[\u4e00-\u9fff][,.?!:;][\u4e00-\u9fff]/u
 const ZERO_WIDTH = /[\u200B-\u200F\uFEFF]/u
 const HTML_TAG = /<[a-zA-Z/][^>]*>|&[a-z]+;/u
@@ -609,7 +608,7 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
     findings.push(finding('R-F-05', '省略号或破折号不合规'))
   }
   if (/^[ \t]+/mu.test(text)) findings.push(finding('R-F-06', '段首出现空格或制表符'))
-  if (/\n{3,}/u.test(text)) findings.push(finding('R-F-07', '连续空行超过 2 行'))
+  if (/(?:\r?\n[ \t]*){3,}/u.test(text)) findings.push(finding('R-F-07', '连续空行超过 2 行'))
   if (!CHAPTER_TITLE.test(firstLine)) {
     findings.push(finding('R-F-08', '章节标题应为「# 第N章 标题」'))
   }

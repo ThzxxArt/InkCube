@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import semver from 'semver'
 import { z } from 'zod'
@@ -194,15 +194,14 @@ export function parsePluginManifest(
       ? manifest.entry.ui
       : resolve(baseDir, manifest.entry.ui)
     : undefined
-  // 第三方插件入口必须位于插件目录内；绝对路径与 ../ 不允许。
+  // 第三方插件入口必须位于插件目录内（按真实路径解析符号链接）；绝对路径、../ 与逃逸符号链接不允许。
   if (options.baseDir !== undefined && options.enforceEntryContainment === true) {
     for (const [label, target] of [
       ['entry.host', entryPath],
       ['entry.ui', uiEntryPath],
     ] as const) {
       if (!target) continue
-      const rel = relative(resolve(baseDir), resolve(target))
-      if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      if (!isPathInside(baseDir, target) || pathHasSymlinkSegment(baseDir, target)) {
         throw new InkError(
           'INK_PLUGIN_INCOMPATIBLE',
           `${label} 必须位于插件目录内：${manifest.entry.host}`,
@@ -218,6 +217,13 @@ export function loadPluginManifest(
   manifestPath: string,
   options: ManifestParseOptions = {},
 ): ParsedManifest {
+  try {
+    if (lstatSync(manifestPath).isSymbolicLink()) {
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件清单不允许是符号链接：${manifestPath}`)
+    }
+  } catch (error) {
+    if (error instanceof InkError) throw error
+  }
   let bytes: Buffer
   try {
     bytes = readFileSync(manifestPath)
@@ -386,8 +392,42 @@ export function verifyPackageChecksum(manifest: PluginManifest, pluginDir: strin
   }
 }
 
+/** 对已存在祖先做 realpath 后拼回剩余段，用于判断尚未创建的路径是否落在目录内。 */
+function canonicalPath(pathInput: string): string {
+  const resolved = resolve(pathInput)
+  let current = resolved
+  const tail: string[] = []
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current) return resolved
+    tail.unshift(basename(current))
+    current = parent
+  }
+  const real = realpathSync.native(current)
+  return tail.length > 0 ? resolve(real, ...tail) : real
+}
+
+function pathHasSymlinkSegment(baseDir: string, target: string): boolean {
+  const base = resolve(baseDir)
+  const rel = relative(base, resolve(target))
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
+  let cursor = base
+  for (const segment of rel.split(sep)) {
+    cursor = join(cursor, segment)
+    if (!existsSync(cursor)) continue
+    try {
+      if (lstatSync(cursor).isSymbolicLink()) return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 /** 目录真实路径必须仍在插件根目录内，防止符号链接把入口带到包外。 */
 export function isPathInside(baseDir: string, target: string): boolean {
-  const rel = relative(resolve(baseDir), resolve(target))
+  const base = canonicalPath(baseDir)
+  const candidate = canonicalPath(target)
+  const rel = relative(base, candidate)
   return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }

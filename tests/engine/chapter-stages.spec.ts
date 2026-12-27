@@ -1591,6 +1591,37 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     const { service, root, project } = setup()
     try {
       const stages = new ChapterStageService(service)
+      service.markStage(root, 1, 'P0')
+      const worldOnlyRules = await stages.worldPlan(
+        root,
+        project,
+        1,
+        fakeModel({
+          world: {
+            rules: [{ title: '雾中视觉', detail: '半径五米' }],
+            locations: [null, { name: '', detail: '' }, { name: '码头', detail: '' }],
+            constraints: '不是数组',
+            forbidden: [null, '御剑'],
+          },
+        }),
+      )
+      expect(worldOnlyRules.rules).toBe(1)
+      expect(worldOnlyRules.report.pass).toBe(true)
+      await expect(
+        stages.worldPlan(
+          root,
+          project,
+          1,
+          fakeModel({ world: { rules: [{ title: '只有标题' }] } }),
+        ),
+      ).rejects.toThrow(InkError)
+      const noLocations = await stages.worldPlan(
+        root,
+        project,
+        1,
+        fakeModel({ world: { rules: [{ title: 'a', detail: 'b' }], locations: 'x' } }),
+      )
+      expect(noLocations.rules).toBe(1)
       await expect(
         stages.worldPlan(root, project, 1, fakeModel({ world: '没有 JSON' })),
       ).rejects.toThrow(InkError)
@@ -1614,6 +1645,7 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       await expect(
         stages.worldPlan(root, project, 1, fakeModel({ world: { rules: [null] } })),
       ).rejects.toThrow(InkError)
+      service.markStage(root, 1, 'P4')
 
       await expect(
         stages.semanticCheck(root, project, 2, fakeModel({ semantic: semanticPayload })),
@@ -1660,6 +1692,24 @@ describe('P5/P6/P7/P8 chapter stages', () => {
           }),
         ),
       ).rejects.toThrow(InkError)
+      await expect(
+        stages.semanticCheck(root, project, 1, fakeModel({ semantic: { semantic: [1] as never } })),
+      ).rejects.toThrow(InkError)
+      // 合法语义输出里引文定位不到正文时保留结论并标注，不阻断保存。
+      const located = await stages.semanticCheck(
+        root,
+        project,
+        1,
+        fakeModel({
+          semantic: {
+            semantic: semanticPayload.semantic.map((item, index) =>
+              index === 0 ? { ...item, quote: '正文中不存在的引文', note: '' } : item,
+            ),
+          },
+        }),
+      )
+      expect(located.semantic[0]?.quote).toBeUndefined()
+      expect(located.semantic[0]?.note).toContain('引文未能在正文定位')
       await expect(
         stages.syncLedger(
           root,
@@ -1890,6 +1940,92 @@ describe('P5/P6/P7/P8 chapter stages', () => {
       const rows = service.foreshadows(root).filter((item) => item.code === 'FS-009')
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ state: 'paid', paidChapter: 2 })
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P5 修订输出被截断时拒绝保存半章，正常 length 结束但完整文本可继续', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      await expect(
+        stages.suggest(root, project, 1, {
+          async complete() {
+            return { text: '# 第1章 雾\n\n半截', costCents: 1, finishReason: 'length' }
+          },
+        }),
+      ).rejects.toThrow(/截断/)
+      const complete = await stages.suggest(root, project, 1, {
+        async complete() {
+          return {
+            text: `${DRAFT}\n\n${'补足完整正文。'.repeat(80)}`,
+            costCents: 1,
+            finishReason: 'length',
+          }
+        },
+      })
+      expect(complete.text).toContain('第1章 雾')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P8 定稿拒绝空 handoff，评审保留 machineOverrides', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const reviewed = await stages.review(
+        root,
+        project,
+        1,
+        fakeModel({
+          review: {
+            ...reviewPayload,
+            machineOverrides: [{ code: 'R-W-14', reason: '实际字数达标', quote: QUOTE }],
+          },
+        }),
+      )
+      expect(reviewed.report.pass).toBe(true)
+      passP6(service, root)
+      service.markStage(root, 1, 'P7')
+      await expect(
+        stages.finalize(
+          root,
+          project,
+          1,
+          fakeModel({ summary: { summary: summaryPayload.summary, handoff: {} } }),
+        ),
+      ).rejects.toThrow(/handoff 不能为空/)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('已归档章与非法阶段的模型入口在调用模型前被拒绝', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      passP6(service, root)
+      service.markStage(root, 1, 'P7')
+      await stages.finalize(root, project, 1, fakeModel({ summary: summaryPayload }))
+      expect(service.readChapter(root, 1).status).toBe('done')
+      let calls = 0
+      const model: StageModel = {
+        async complete() {
+          calls += 1
+          return { text: '{}', costCents: 1 }
+        },
+      }
+      expect(() => stages.check(root, 1)).toThrow(/已归档/)
+      await expect(stages.review(root, project, 1, model)).rejects.toThrow(/已归档/)
+      await expect(stages.worldPlan(root, project, 1, model)).rejects.toThrow(/已归档/)
+      await expect(stages.semanticCheck(root, project, 1, model)).rejects.toThrow(/已归档/)
+      await expect(stages.suggest(root, project, 1, model)).rejects.toThrow(/已归档/)
+      expect(calls).toBe(0)
+
+      service.saveDraft(root, 2, '# 第2章 雾\n\n正文。')
+      expect(() => stages.check(root, 2)).toThrow(/不能执行 P6/)
     } finally {
       service.closeAll()
     }

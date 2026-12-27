@@ -158,6 +158,25 @@ export function defineTool(tool: ToolDefinition): ToolDefinition {
   return tool
 }
 
+/**
+ * 统一执行工具参数校验：validate 必须是同步返回严格 true；
+ * async/Promise、truthy 非布尔值与抛错都视为校验失败。
+ */
+export function toolArgsPass(tool: Pick<ToolDefinition, 'validate'>, args: unknown): boolean {
+  if (!tool.validate) return true
+  const result: unknown = tool.validate(args)
+  if (
+    result &&
+    (typeof result === 'object' || typeof result === 'function') &&
+    typeof (result as { then?: unknown }).then === 'function'
+  ) {
+    // 异步 validate 不支持；吞掉其可能的 rejection，避免未处理 Promise 拒绝。
+    void Promise.resolve(result).catch(() => undefined)
+    return false
+  }
+  return result === true
+}
+
 export function defineAgent(agent: AgentDefinitionLike): AgentDefinitionLike {
   validateAgentDefinition(agent)
   return agent

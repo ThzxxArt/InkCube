@@ -370,6 +370,85 @@ describe('night run', () => {
     }
   })
 
+  it('跳过中间已归档章不会越过 maxChapter 生成后续章', async () => {
+    const { night, close } = setup()
+    try {
+      const seen: number[] = []
+      const report = await night.run(
+        {
+          ...options,
+          chapters: 2,
+          startChapter: 2,
+          maxChapter: 3,
+          isChapterDone: (chapterNo) => chapterNo === 3,
+        },
+        async (chapterNo) => {
+          seen.push(chapterNo)
+          return { score: 130, words: 100, rejected: 0, costCents: 1 }
+        },
+      )
+      expect(seen).toEqual([2])
+      expect(report.completed).toBe(1)
+    } finally {
+      close()
+    }
+  })
+
+  it('异常跳过/质量跳过分支同样检查外部暂停与预算', async () => {
+    const { night, close } = setup()
+    try {
+      let calls = 0
+      const paused = await night.run(
+        {
+          ...options,
+          chapters: 2,
+          onError: 'skip',
+          shouldPause: () => calls === 1,
+        },
+        async () => {
+          calls += 1
+          throw new Error('boom')
+        },
+      )
+      expect(calls).toBe(1)
+      expect(paused).toMatchObject({ paused: true, pauseReason: 'external' })
+
+      let budgetSpent = 0
+      const budget = await night.run(
+        {
+          ...options,
+          chapters: 1,
+          budgetCents: 5,
+          onError: 'skip',
+          costForChapter: () => budgetSpent,
+        },
+        async () => {
+          budgetSpent = 9
+          throw new Error('boom')
+        },
+      )
+      expect(budget).toMatchObject({ paused: true, pauseReason: 'budget' })
+
+      let qualitySpent = 0
+      const quality = await night.run(
+        {
+          ...options,
+          chapters: 1,
+          budgetCents: 5,
+          onError: 'skip',
+          costForChapter: () => qualitySpent,
+        },
+        async () => {
+          qualitySpent = 9
+          return { score: 100, words: 100, rejected: 1, costCents: 0 }
+        },
+      )
+      expect(quality).toMatchObject({ paused: true, pauseReason: 'budget' })
+    } finally {
+      close()
+    }
+  })
+
   it('非 InkError 的预算异常直接抛出', async () => {
     const broken = {
       reserve() {

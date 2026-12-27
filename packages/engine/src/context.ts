@@ -273,7 +273,7 @@ export function wrapUntrustedText(content: string): string {
   const escaped = content
     .replaceAll(UNTRUSTED_HEADER, '【不可信外部素材 · 已转义标记】')
     .replaceAll(UNTRUSTED_FOOTER, '【不可信外部素材结束 · 已转义标记】')
-    .replace(/^### /gmu, '\\### ')
+    .replace(/^([ \t]*)(#{1,6})(?=[ \t]|$)/gmu, '$1\\$2')
   return `${UNTRUSTED_HEADER}\n${escaped}\n${UNTRUSTED_FOOTER}`
 }
 

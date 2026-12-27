@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.72] - 2026-12-27
+
+### Added
+
+- **全面审查回归**：新增/扩充 `tests/kernel/{permissions,secrets,manifest,sandbox-context}.spec.ts`、`tests/providers/{sse,compatible}.spec.ts`、`tests/tools/registry.spec.ts`、`tests/agent/agent.spec.ts`、`tests/export/docx-epub.spec.ts`、`tests/domain/anchor.spec.ts`、`tests/rules/{detectors,lint,rulepack-runtime,style-metrics}.spec.ts`、`tests/engine/{materials,trace,model-json,human-polish,context,scoring,diagnostic,blueprint,bundle,archive,nightrun,nightrun-pipeline,workspace-branches,chapter-stages}.spec.ts`、`tests/plugins/builtins.spec.ts`、`tests/desktop/{navigation,import-paths}.spec.ts` 与 `tests/system/cli.spec.ts`，覆盖本轮修复的安全、流水线、规则、Provider、导出与渲染层边界。
+
+### Changed
+
+- **安全与内核边界收紧**：`permissions.ts` 写保护拒绝 `!` 否定/extglob、首段通配/花括号拆段，`PathGuard.resolve` 对真实路径再次封锁 `chapters`/`ledger`；`manifest.ts` 入口 containment 按真实路径校验并拒绝符号链接入口/`plugin.yaml`；`secrets.ts` 持久化前验证主文件可解密、`.bak` 仅健康时滚动、`set/delete` 失败回滚并与内存一致；沙箱超时/卸载 `SIGKILL` 强杀、runner 强制退出；`tools`/`agent`/kernel runtime/沙箱工具参数校验统一严格 `=== true`（SDK 新增 `toolArgsPass`）；`PermissionBroker` 失败路径取消响应体；桌面 `navigation.ts` 精确比较 `file:` URL 协议/host/路径，`import-paths.ts` 对不存在目标逐段 realpath 防符号链接逃逸；主进程备份目录允许列表与重启授权、下载流式上限/总超时、回放失败 usage 记账/输入成本预算/取消接线/`maxChapter`、`limitForModel` 应用 `modelOverrides`、`llmSave` 回滚 `.bak`、导入正则防 ReDoS；CLI `lint` 初始化规则包并传递 reviewer 独立价格；`ink-gatepack-webnovel` 附加词按转义长度截断并重新 `plugin:seal`。
+- **流水线与事务一致性加固**：`materials.ts` 全量替换先校验后原子 staging 换位、DOCX 边流式解压边限长（32M 字符 / 128M 字节）；`archive.ts` 备份原子 staging、rollback 仅用完整备份、untouched recover 同步回退 chapter/pipeline/gate/machine、拒绝 `files` 覆盖正文；`workspace.ts` `restoreRevision` 清理基线与修订轮次、`transitionStage` 事务清理门控/机检、P4 复审清理旧 P5 门控；`chapter-stages.ts` 模型调用前拒绝已归档/非法阶段；`blueprint.ts` P2 全成功后才落盘；`nightrun.ts` `maxChapter` 上限与跳过分支 `shouldPause`/预算检查、`nightrun-pipeline.ts` 陈旧 delta 按当前 `subjectHash` 重写；`trace.ts` 请求事件按 `kind=request` 定位并保留空内容重建；`model-json.ts` 多起点对象优先、尾逗号与孤立反斜杠解析；`context.ts` 不可信标题转义支持缩进/Tab；`human-polish.ts` 受保护专名边界相交校验；`scoring.ts` R-W-10 分子排除标题；`diagnostic.ts` 插件 `lastError`/`permissions` 全路径脱敏；`bundle.ts` zip 条目/总量上限、`github-market.ts` 流式字节上限。
+- **规则、领域、Provider 与导出口径修正**：`R-C-11` 排除旁白“他低声说道”并支持四字姓名；`R-C-07` 分句局部否定并去掉裸 `无/没/空`；`R-C-03` 仅属性/状态断言判相反眼漂移；`R-C-04` 等级单位/邻近绑定；`R-F-07` CRLF 连续空行；`R-L-11` 场景分隔重置且需多个第三人称主语；`R-P-10` 情绪强度归一化方差；`R-P-11` 跳过视角描述词与句占比校验；`style-metrics`/`human-texture` 排除场景分隔符；`rulepack-runtime` 扩展 `exemptions`/`mutex` 校验与合并；`anchor.ts` 段落 diff 保留 CRLF/尾随空格并支持部分接受；共享 `AI_PHRASES`/`SUMMARY_PHRASES`；Provider SSE 支持混合 CRLF/LF/CR 与跨 chunk 正确分帧，OpenAI Responses 累积多个 `output_text.done`/`reasoning done`；EPUB 过滤 XML 非法控制字符并统一 OPF/NCX `bookId`。
+- **渲染层加载守卫与异步令牌**：`ManuscriptView` 增加 `ready` 与上下文编辑/保存守卫；`SettingsView` + `ModelSettingsPanel` 加载完成前禁保存、表单即时预览同步全局 store，设置 store 增加独立持久化基线避免标题栏主题切换把未保存预览落盘；`NightRunPanel` 跨项目旧报告/抽查响应令牌与 `reportProjectId` 隔离；`PipelineBoard` 动作上下文快照/token、切换重置、执行中禁改章；`App.vue`/`CommandPalette`/`ProjectSwitcher` 增加 IME、可编辑元素与模态框快捷键保护；`ShelfView` 导入快照与失败重试复用已创建项目；`TraceView` verify/poll 令牌不覆盖用户已选 run；`CommandView` `dataReady` 加载守卫；`QualityView` 切项目重置投稿表单/令牌；`PluginsView` 列表/日志令牌；`ProseRadarView` 读章失效旧分析。
+- **文档口径**：架构书 §8/§12.2、设计书 §7.4、规则书附录 C 同步 0.1.72 变更说明；需求书契约计数不变。`docs/README.md`、README、CHANGELOG 与 `docs/provider-compatibility.md` 同步 0.1.72；规则包 `1.1.1`、67 码 / 26 blocking / 41 advisory、15 门控、15 维 150 分不变。
+
+### Fixed
+
+- **边界绕过与提权风险**：真实路径符号链接不再绕过写保护/插件入口限制；否定/extglob/首段通配 glob 不再绕过章节与账本写保护；`file://` 不同 host 同名路径不再被当成应用内部页面；导入目录树中的符号链接不能再把新子路径带到树外；沙箱超时/卸载不再残留子进程；密钥写入失败不再留下内存/磁盘不一致或覆盖健康备份；工具参数 `1`/`"true"` 不再被当作 `true`。
+- **流水线与事务状态错误**：素材替换失败不再留下混合目录，DOCX 压缩炸弹在解压阶段失败；归档回滚不再使用不完整备份，untouched 恢复完整回退状态；修订恢复与阶段回退不再残留旧基线/轮次/门控/机检；蓝图不再在 P2 部分失败时落盘；夜航跳过分支不再绕过硬停止/预算且陈旧 delta 不能通过 P7；已归档/非法阶段不再先花模型成本再报错。
+- **规则误报/漏报与解析错误**：修正 `R-C-03/04/07/11`、`R-F-07`、`R-L-11`、`R-P-10/11` 与规则包 `exemptions`/`mutex` 合并；锚点 diff 保真 CRLF/尾随空格；混合换行 SSE 与 Responses 多 done 累积正确；EPUB 不再输出非法 XML 控制字符。
+- **渲染层竞态与加载错误**：设置/模型设置在加载完成前不能保存且不污染持久化基线；夜航/流水线/轨迹/质量台/插件视图/书架导入/文风雷达旧响应不再覆盖当前项目或章节；快捷键在输入法组合/可编辑元素/模态框中不再误触发；稿件台编辑/保存在未就绪时不再落盘。
+
+### Tests
+
+- Vitest **1133 个 / 111 个文件**全部通过；覆盖率语句 **95.3%** / 分支 **89.62%** / 函数 **97.25%** / 行 **96.59%**（per-file ≥85%）。
+- Chromium E2E **110 通过**（73 交互 + 15 验收 + 5 更新中心 + 17 视觉基线，2.1 分钟）；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（1.7 分钟）；真实模型矩阵、专项探针与真实 Electron opt-in 结果见 `docs/release/v0.1.72.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- 新增/调整均为内部边界与界面修正，公开 IPC/契约字段不变；`ink-gatepack-webnovel` 摘要因附加词表截断重新 seal，升级时随内置插件包一起分发。
+
 ## [0.1.71] - 2026-12-27
 
 ### Added

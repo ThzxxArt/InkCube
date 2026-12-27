@@ -489,6 +489,70 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     expect(codes(`${title}未成年人遭受暴力描写。`).has('R-X-06')).toBe(true)
   })
 
+  it('R-C-11 不把“他低声说道”误判未登记人名，并支持四字姓名', () => {
+    const context: DetectionContext = { ledger: { entities: [{ name: '沈砚' }] } }
+    expect(codes(`${title}沈砚推开门。\n\n他低声说道：“走。”`, context).has('R-C-11')).toBe(false)
+    expect(codes(`${title}沈砚低声道：“走。”`, context).has('R-C-11')).toBe(false)
+    expect(codes(`${title}欧阳娜娜说道：“走。”`, context).has('R-C-11')).toBe(true)
+  })
+
+  it('R-C-07 只按每次出现所在分句判断否定/状态，不因全文任一处否定豁免', () => {
+    const context: DetectionContext = {
+      ledger: { items: [{ name: '断剑', state: 'destroyed' }] },
+    }
+    expect(codes(`${title}断剑早已销毁。可是此刻他又握着断剑。`, context).has('R-C-07')).toBe(true)
+    expect(codes(`${title}他无奈地握紧断剑。`, context).has('R-C-07')).toBe(true)
+    expect(codes(`${title}盒子里没有断剑。`, context).has('R-C-07')).toBe(false)
+  })
+
+  it('R-C-03 单纯提及对侧眼睛动作不判漂移，属性断言才判', () => {
+    const context: DetectionContext = {
+      ledger: {
+        entities: [{ name: '独眼婶', status: 'active', locked: { eye: '左眼有白色翳' } }],
+      },
+    }
+    expect(codes(`${title}独眼婶的右眼瞥了他一眼。`, context).has('R-C-03')).toBe(false)
+    expect(codes(`${title}独眼婶的右眼蒙着白翳。`, context).has('R-C-03')).toBe(true)
+  })
+
+  it('R-C-04 不把其他单位/他人等级误算为能力越界', () => {
+    const context: DetectionContext = {
+      ledger: { powers: [{ owner: '他', name: '火球术', level: '一阶' }] },
+    }
+    expect(codes(`${title}他施展火球术击退二级妖兽。`, context).has('R-C-04')).toBe(false)
+    expect(codes(`${title}他施展火球术击退二阶妖兽。`, context).has('R-C-04')).toBe(false)
+    expect(codes(`${title}火球术突破到二阶。`, context).has('R-C-04')).toBe(true)
+  })
+
+  it('R-L-11 第一人称与同一位第三人称主语交替不误判，跨场景重置', () => {
+    const onlyHim = `${title}我推开门。\n\n他坐在桌边。\n\n我走过去。\n\n他抬起头。`
+    expect(codes(onlyHim).has('R-L-11')).toBe(false)
+    const separated = `${title}我走进码头。\n\n他抬起头。\n\n……\n\n我后退一步。\n\n她笑了。`
+    expect(codes(separated).has('R-L-11')).toBe(false)
+  })
+
+  it('R-P-11 校验 POV 戏份占比并跳过视角描述词', () => {
+    const descriptor = codes(`${title}雾很浓。码头很安静。`, {
+      plan: { pov: '第三人称限制视角' },
+    })
+    expect(descriptor.has('R-P-11')).toBe(false)
+    const lowShare = `${title}沈砚来了。\n\n雾很浓。\n\n码头很安静。\n\n灯火昏黄。\n\n风声很大。\n\n潮水退了。`
+    expect(codes(lowShare, { plan: { pov: '沈砚' } }).has('R-P-11')).toBe(true)
+    const highShare = `${title}沈砚推开门。\n\n他走进码头。\n\n她抬头看雾。\n\n沈砚停下脚步。`
+    expect(codes(highShare, { plan: { pov: '沈砚' } }).has('R-P-11')).toBe(false)
+  })
+
+  it('R-P-10 有情绪起伏的段落不误报平坦，全无情绪仍命中', () => {
+    const varied = `${title}他慢慢把桌上的东西全推到地上，终于怒不可遏。\n\n她笑了。\n\n他坐下来。`
+    expect(codes(varied).has('R-P-10')).toBe(false)
+    expect(codes(`${title}甲。乙。丙。`).has('R-P-10')).toBe(true)
+  })
+
+  it('R-F-07 识别 CRLF 连续空行，单空行不误报', () => {
+    expect(codes(`${title}甲\r\n\r\n\r\n乙`).has('R-F-07')).toBe(true)
+    expect(codes(`${title}甲\r\n\r\n乙`).has('R-F-07')).toBe(false)
+  })
+
   it('干净文本不产生 blocking', () => {
     const text =
       '# 第1章 雾\n\n雾把码头吃掉了，连灯都只剩一团黄。\n\n……\n\n沈砚往前走，他必须找到账本，却听见身后有人喊他。'

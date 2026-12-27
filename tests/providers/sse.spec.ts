@@ -49,6 +49,27 @@ describe('SSE consumer', () => {
     ])
   })
 
+  it('混合 CRLF/LF/CR 且跨 chunk 拆分时仍正确分帧', async () => {
+    const events: Array<{ event: string | null; data: string }> = []
+    const encoder = new TextEncoder()
+    const chunks = ['data: {"a":1}\r\n\r', 'data: {"b":2}\r\n\r\n', 'event: c\r\ndata: 3\n\r\n']
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+          controller.close()
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )
+    await consumeSse(response, (event) => events.push(event))
+    expect(events).toEqual([
+      { event: null, data: '{"a":1}' },
+      { event: null, data: '{"b":2}' },
+      { event: 'c', data: '3' },
+    ])
+  })
+
   it('消费者抛错时取消响应体，避免半开连接', async () => {
     let cancelled = false
     const encoder = new TextEncoder()

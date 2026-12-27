@@ -84,13 +84,28 @@ export class EncryptedFileKeychain implements KeychainAdapter {
   }
 
   set(ref: string, value: string): void {
+    const hadValue = this.values.has(ref)
+    const previous = this.values.get(ref)
     this.values.set(ref, value)
-    this.persist()
+    try {
+      this.persist()
+    } catch (error) {
+      if (hadValue && previous !== undefined) this.values.set(ref, previous)
+      else this.values.delete(ref)
+      throw error
+    }
   }
 
   delete(ref: string): void {
+    const hadValue = this.values.has(ref)
+    const previous = this.values.get(ref)
     this.values.delete(ref)
-    this.persist()
+    try {
+      this.persist()
+    } catch (error) {
+      if (hadValue && previous !== undefined) this.values.set(ref, previous)
+      throw error
+    }
   }
 
   list(): string[] {
@@ -107,8 +122,15 @@ export class EncryptedFileKeychain implements KeychainAdapter {
     try {
       if (existsSync(this.path)) {
         try {
-          // 只有当前主文件可解析时才滚动到 .bak，避免用损坏文件覆盖健康备份。
-          JSON.parse(readFileSync(this.path, 'utf8'))
+          // 只有当前主文件可解析且能正常解密时才滚动到 .bak，避免用损坏文件覆盖健康备份。
+          const previous = JSON.parse(readFileSync(this.path, 'utf8')) as unknown
+          if (!previous || typeof previous !== 'object' || Array.isArray(previous)) {
+            throw new Error('密钥文件结构非法')
+          }
+          for (const encrypted of Object.values(previous as Record<string, unknown>)) {
+            if (typeof encrypted !== 'string') throw new Error('密钥文件条目非法')
+            this.cipher.decrypt(encrypted)
+          }
           copyFileSync(this.path, `${this.path}.bak`)
         } catch {
           // 保留上一份健康备份。

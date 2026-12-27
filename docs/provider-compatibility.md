@@ -1,6 +1,6 @@
 # Provider 真实接口实测矩阵
 
-> 实测日期：2026-12-05（OpenCode Go / DeepSeek 补充实测：2026-12-10；开书素材与风格回归：2026-12-12；v0.1.62 回归：2026-12-15；v0.1.63 回归：2026-12-15；v0.1.64 回归：2026-12-16；v0.1.65 回归：2026-12-16；v0.1.66 回归：2026-12-16；v0.1.67 回归：2026-12-17；v0.1.68 回归：2026-12-17；v0.1.69 回归：2026-12-17；v0.1.70 回归：2026-12-18；v0.1.71 回归：2026-12-27）
+> 实测日期：2026-12-05（OpenCode Go / DeepSeek 补充实测：2026-12-10；开书素材与风格回归：2026-12-12；v0.1.62 回归：2026-12-15；v0.1.63 回归：2026-12-15；v0.1.64 回归：2026-12-16；v0.1.65 回归：2026-12-16；v0.1.66 回归：2026-12-16；v0.1.67 回归：2026-12-17；v0.1.68 回归：2026-12-17；v0.1.69 回归：2026-12-17；v0.1.70 回归：2026-12-18；v0.1.71 回归：2026-12-27；v0.1.72 回归：2026-12-27）
 > 测试网关：`https://apihub.agnes-ai.com/v1`
 > 测试模型：`agnes-3.0-flash`、`agnes-2.5-flash`
 > 密钥仅用于本次实测，不写入仓库、日志或截图。
@@ -1612,3 +1612,57 @@ v0.1.71 对渲染层、规则/领域/Provider、引擎流水线与持久化、�
   - 夜航连续 3 章：3/3 归档，得分 125.5 / 123 / 125，成本 36 分，`skipped=0, paused=false`，质量台 3 章 done。
   - 夜航中断续跑：第 3 章中断后 `completed=2, paused=true`（第 3 章成本 1 分，总成本 28 分）；重启后从第 3 章续跑并归档（128.5 分 / 954 字 / 11 分），最终三章 125 / 127.5 / 128.5 全部 done，成本 39 分。
 - 规则包、67 码、15 门控、15 维 150 分与 `1.1.1` 全程未变；无数据库迁移。
+
+## 41. v0.1.72 全面代码审查：安全边界、事务一致性与加载守卫（2026-12-27）
+
+v0.1.72 继续对内核/插件安全、桌面主进程/CLI、引擎流水线与持久化、规则/领域/Provider、渲染层异步竞态做全量只读审查并修复发现的问题，同时复跑真实付费模型 Provider 矩阵、专项探针、QA 矩阵、夜航 G-C 闸门探针与真实 Electron opt-in。使用 OpenCode Go（`https://opencode.ai/inference/go/openai/v1`）与 `deepseek-v4.1-flash`（1,000,000 上下文 / 128,000 最大输出）；密钥仅作为进程环境变量传入，不写入仓库、文档、日志或截图。
+
+### 41.1 代码修复与回归
+
+- **安全边界**：`PathGuard.resolve` 对真实路径再次封锁 `chapters`/`ledger`；`fs.write` 拒绝 `!` 否定/extglob、首段通配/花括号拆段；清单入口 containment 按真实路径校验并拒绝符号链接入口/`plugin.yaml`；keychain 持久化前验证主文件可解密、仅健康时滚动 `.bak`、`set`/`delete` 失败回滚并与内存一致；沙箱超时/卸载 `SIGKILL` 强杀、runner 强制退出；tools/agent/kernel/沙箱参数校验统一严格 `=== true`（SDK 新增 `toolArgsPass`）；桌面内部导航与 `file:` 兜底页精确比较协议/host/路径，导入路径对不存在目标逐段 realpath 防符号链接逃逸；备份目录允许列表与重启授权、下载流式上限/总超时、回放失败 usage 记账/输入成本预算/取消接线/`maxChapter`、`limitForModel` 应用 `modelOverrides`、`llmSave` 回滚 `.bak`、导入正则防 ReDoS；`PermissionBroker` 失败读取路径取消响应体。
+- **流水线与持久化**：素材全量替换先校验后原子 staging 换位，DOCX 流式解压限长；归档备份原子 staging、rollback 仅使用完整备份、untouched 恢复同步回退 chapter/pipeline/gate/machine、拒绝 `files` 覆盖正文；`restoreRevision` 清理基线与修订轮次、`transitionStage` 事务清理门控/机检、P4 复审清理旧 P5 门控；蓝图 P2 全成功后才落盘；夜航 `maxChapter` 上限、跳过分支 `shouldPause`/预算检查与陈旧 delta 按当前 `subjectHash` 重写；`ChapterStageService` 模型调用前拒绝已归档/非法阶段；bundle zip 清单/条目/总量上限、GitHub 市场流式字节上限；`trace` 请求事件按 `kind=request` 定位并保留空内容重建；`scoring` R-W-10 分子排除标题；`diagnostic` 对插件 `lastError`/`permissions` 全路径脱敏；`context` 不可信标题转义支持缩进/Tab；`human-polish` 专名边界相交校验；`model-json` 多起点对象优先、尾逗号与孤立反斜杠解析。
+- **规则/领域/Provider/导出/插件**：`R-C-11` 说话人识别（排除旁白“他低声说道”、支持四字姓名）；`R-C-07` 分句局部否定并去掉裸 `无/没/空`；`R-C-03` 仅属性/状态断言判相反眼漂移；`R-C-04` 等级单位/邻近绑定；`R-F-07` CRLF 连续空行；`R-L-11` 场景分隔重置且需多个第三人称主语；`R-P-10` 情绪强度归一化方差；`R-P-11` 跳过视角描述词与句占比校验；`style-metrics`/`human-texture` 排除场景分隔符；`rulepack-runtime` 校验并合并 `exemptions`/`mutex`；锚点段落 diff 保留 CRLF/尾随空格并支持部分接受；共享 `AI_PHRASES`/`SUMMARY_PHRASES`；SSE 混合 CRLF/LF/CR 与跨 chunk 正确分帧；OpenAI Responses 累积多个 `output_text.done`/`reasoning done`；EPUB 过滤 XML 非法控制字符并统一 OPF/NCX `bookId`；CLI `lint` 初始化规则包并传递 reviewer 独立价格；`ink-gatepack-webnovel` 附加词按转义长度截断并重新 `plugin:seal`。
+- **渲染层**：`ManuscriptView` 增加 `ready` 与上下文编辑/保存守卫；`SettingsView` + `ModelSettingsPanel` 加载完成前禁保存、表单预览同步全局 store，设置 store 增加独立持久化基线避免部分更新落盘未保存预览；`NightRunPanel` 跨项目旧报告/抽查响应令牌与 `reportProjectId` 隔离；`PipelineBoard` 动作上下文快照/token、切换重置、执行中禁改章；`App.vue`/`CommandPalette`/`ProjectSwitcher` 增加 IME/可编辑/模态框快捷键保护；`ShelfView` 导入快照与失败重试复用项目；`TraceView` verify/poll 令牌不覆盖用户选 run；`CommandView` `dataReady` 守卫；`QualityView` 切项目重置投稿表单/令牌；`PluginsView` 列表/日志令牌；`ProseRadarView` 读章失效旧分析。
+
+### 41.2 Provider 矩阵与专项探针
+
+- Provider 矩阵：OpenAI Chat / OpenAI Responses / Anthropic Messages × 流式/非流式 × 思考 off/low/high/max + 128K 输出探测，**27/27 通过**。
+- P4 风格评审 `stream/on/max`：跑偏稿 **29.5 分 / deviates / 3 条定位 R-S**；严格模式 **33.5 分 / 4 条 R-S-01~04（PG-14 blocking）/ gatePass=false**；贴合稿 **120 分 / aligned / 0 条 R-S / gatePass=true**；`promptHasGuidance=true`、`promptHasReferenceMetrics=true`。
+- 缓存探针 3 轮 **88.5%**（drafter 92.7% / reviewer 85.6%），两侧 `systemIdentical=true`，`ok=true`。
+- 开书 `stream/on/max`（无素材）：**82 秒**，3 张章卡（各 5 拍）/ 6 卷 / 25 个实体，`missingFacts=[]`，成本 2 分；带 2 份作者素材（`world-setting.md` / `outline.md`）：**55 秒**，3 张章卡（各 5 拍）/ 6 卷 / 26 个实体，素材 2 份 / 1133 字 / 1048 tokens，`missingFacts=[]`（核对「沈雾舟 / 顾潮生 / 鲸油」），成本 2 分。
+- 定点去 AI 味精修探针 `pnpm check:polish` **5/5 通过**（均 `applied=true`、`factsMissing=[]`、`failures=[]`）：`stream/on/low` 9 修改/套话 21→2；`non-stream/on/high` 6/套话 21→7（空泛大词 8.3→6.2）；`stream/on/max` 10/套话 21→1；`stream/off` 8/套话 21→2；`non-stream/off` 6/套话 21→6（空泛大词 8.3→6.6）；其中 `non-stream/on/high` 与 `non-stream/off` 各有 1 条空修改对被告知拒绝，翻译腔 4→0、上帝视角 3→0、弱化副词 10.4→0.0/千字。
+- 人味探针 `pnpm check:human` 4 场景全部 `severe=false`、`failures=[]`、**4 归档**：冷硬悬疑 1500–1800/流式/on/low 1737 字 / 136.5 分；都市现实 1500–1800/非流式/on/high 1803 字 / 133 分；甜宠言情 900–1200/流式/on/max 1054 字 / 128.5 分；冷硬悬疑 900–1200/非流式/off 1237 字 / 116 分；四份均无翻译腔/AI 套话/空泛大词/弱化副词/上帝视角信号。
+- 伏笔焦点探针 `pnpm check:foreshadow`：`stream/on/low` 第 1 章 1246 字 / 117.5 分（25 分）、第 2 章 932 字 / 115 分（22 分）均归档，约 8.0 分钟，`mentionedOverdue=true`、`mentionedDue=true`，FS-002 按正文标 paid（paidChapter=2）、FS-001 保持 advanced；`non-stream/on/high` 首次运行第 2 章正文触发真实质量门控（R-C-07×3、SEM-02，碎纸机位置前后矛盾）未归档、未伪造归档，重跑第 1 章 1163 字 / 129.5 分（15 分）、第 2 章 921 字 / 110.5 分（14 分）均归档，约 5.4 分钟，两条伏笔均标 advanced、`mentionedOverdue=true`、`mentionedDue=true`，`failures=[]`。
+- 夜航 G-C 闸门探针 `pnpm check:nightrun-gate`：`stream/on/low` 通过（约 2.9 分钟）：第 1 章 126.5 分 / 12 分归档后 `pauseReason=checkpoint`，未通过 G-C 再启动零成本零轨迹阻断，通过后续跑第 2 章 125.5 分 / 12 分归档并再次挂起，摘要 11 字段 / 交接 4 字段，`failures=[]`；`non-stream/off` 通过（约 1.6 分钟）：第 1 章 121 分 / 8 分归档后挂起、未通过 G-C 阻断，通过后续跑第 2 章 122.5 分 / 11 分但正文触发真实内容门控（R-C-07、R-C-05、N-02、R-P-05），按 `pauseReason=quality` 挂起、未伪造归档，`failures=[]`。
+
+### 41.3 15 场景 QA 矩阵
+
+| 场景 | 字数 / 分数 | 结果 |
+| --- | --- | --- |
+| `micro-300-off-nonstream` | 421 / 119.5 | 归档 |
+| `tiny-600-off-nonstream` | 807 / 104 | GATED：INK_SCORE_BELOW_THRESHOLD、R-P-05 |
+| `tiny-600-low-stream` | 647 / 121.5 | 归档 |
+| `short-900-low-stream` | 1204 / 124.5 | 归档 |
+| `short-900-high-nonstream` | 1112 / 120.5 | 归档 |
+| `medium-1500-off-nonstream` | 1623 / 127.5 | GATED：N-02×2、N-29、R-P-05 |
+| `medium-1500-high-stream` | 1847 / 132.5 | 归档 |
+| `standard-2200-low-stream` | 2590 / 131 | 归档 |
+| `standard-2200-max-stream` | 2425 / 132.5 | 归档 |
+| `long-3500-low-stream` | 3371 / 126 | 归档 |
+| `long-3500-high-nonstream` | 3523 / 122.5 | GATED：N-20 |
+| `extralong-4800-off-nonstream` | 5217 / 128 | 归档 |
+| `extralong-4800-high-stream` | 5226 / 139.5 | GATED：SEM-02 |
+| `huge-8000-off-nonstream` | 7704 / 116 | GATED：R-P-05 |
+| `continuity-900-low-stream-2ch` | 第 1 章 1219 / 127；第 2 章 896 / 130 | 两章归档 |
+
+**15/15 流水线正确：10 归档 / 5 个可行动门控阻断，0 个流水线故障或伪造归档。** `INKCUBE_QA_REVISE_ROUNDS=0`，只跑首轮；脚本账面成本约 **254 分（约 ¥2.54）**，15 场景累计耗时约 **41.3 分钟**；所有阻断均保留真实原因与产物，没有为凑归档数放行。
+
+### 41.4 测试与真实 Electron opt-in
+
+- 测试规模：Vitest **1133 / 111**，覆盖率语句 95.3% / 分支 89.62% / 函数 97.25% / 行 96.59%；Chromium E2E **110 通过**（2.1 分钟；73 交互 + 15 验收 + 5 更新中心 + 17 视觉基线）；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（1.7 分钟）。
+- 真实 Electron opt-in：`opencode/chat/stream/auto/low` **4/4 通过**（19.5 分钟）：
+  - 指挥台闭环：真实生成蓝图与章卡 → 接受 G-B → 从指挥台生成第 1 章并显示结果卡，通过。
+  - 单章回归：131 分 / 1050 字，P0–P9 全通过并归档，成本 8 分，无 blocking code，1 条 R-P-11 advisory（机检命中已由 P4 评审复核为误报）。
+  - 夜航连续 3 章：3/3 归档，得分 130.5 / 133.5 / 127，成本 34 分，`completed=3, skipped=0, paused=false`，质量台 3 章 done，62 条轨迹。
+  - 夜航中断续跑：第 3 章中断后 `completed=2, paused=true`（第 3 章已发生成本 1 分，总成本 22 分）；重启后从第 3 章续跑并归档（127.5 分 / 925 字 / 22 分），最终三章 113.5 / 130 / 127.5 全部 done，成本 44 分。
+- 规则包、67 码（26 blocking / 41 advisory）、15 门控、15 维 150 分与 `1.1.1` 全程未变；无数据库迁移；内置插件 12 个、智能体 YAML 8 个。

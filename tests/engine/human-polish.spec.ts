@@ -209,6 +209,15 @@ describe('去 AI 味精修纯函数', () => {
     ])
     expect(fabricatedNumber.edits).toEqual([])
     expect(fabricatedNumber.rejected[0]?.reason).toContain('新增了原文没有的数字/编号：1999')
+
+    // 修改边界切在专名中间也不能悄悄删掉专名。
+    const partialToken = validateHumanPolishEdits(
+      `${TITLE}沈砚把旧船票塞进口袋。`,
+      [{ before: '砚把旧', after: '把旧' }],
+      { protectedTokens: ['沈砚'] },
+    )
+    expect(partialToken.edits).toEqual([])
+    expect(partialToken.rejected[0]?.reason).toContain('事实/专名：沈砚')
   })
 
   it('超过 maxEdits 的条目与单条超长都被拒绝', () => {

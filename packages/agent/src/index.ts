@@ -1,4 +1,5 @@
 import type { AgentId } from '@inkcube/contract'
+import { toolArgsPass } from '@inkcube/sdk'
 import type { ToolContext, ToolDefinition, ToolResult } from '@inkcube/sdk'
 
 export interface AgentDefinition {
@@ -151,6 +152,15 @@ export class AgentRuntime {
         toolCallCount += toolCalls.length
         history.push({ role: 'assistant', content: text })
         for (const call of toolCalls) {
+          if (options.signal?.aborted) {
+            return {
+              text,
+              steps: step,
+              usedTokens,
+              toolCalls: toolCallCount,
+              stoppedBy: 'aborted',
+            }
+          }
           const tool = tools[call.name]
           let result: ToolResult
           if (!tool) {
@@ -164,7 +174,7 @@ export class AgentRuntime {
             }
           } else {
             try {
-              if (tool.validate && !tool.validate(call.args)) {
+              if (!toolArgsPass(tool, call.args)) {
                 throw new Error(`工具参数不符合 schema：${call.name}`)
               }
               result = await tool.handler(

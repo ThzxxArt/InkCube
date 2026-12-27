@@ -10,7 +10,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { Transform } from 'node:stream'
+import { Transform, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import JSZip from 'jszip'
 import { Open } from 'unzipper'
@@ -39,6 +39,53 @@ export interface ProjectBundleManifest {
 // exports 是导出产物，且整包默认输出在 exports/ 下，带进包会让旧包套新包、体积不断膨胀。
 // snapshots 是用户显式保存的快照，属于项目数据，随整包保留。
 const EXCLUDED = new Set(['backups', '.staging', 'exports', 'journal.jsonl', '.DS_Store'])
+const RESTORE_MAX_ENTRIES = 20_000
+const RESTORE_MAX_MANIFEST_BYTES = 1_000_000
+const RESTORE_MAX_ENTRY_BYTES = 128 * 1024 * 1024
+const RESTORE_MAX_TOTAL_BYTES = 512 * 1024 * 1024
+
+function readStreamBufferLimited(
+  stream: NodeJS.ReadableStream,
+  maxBytes: number,
+  message: string,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    let settled = false
+    const fail = (error: unknown): void => {
+      if (settled) return
+      settled = true
+      try {
+        ;(stream as Readable).destroy?.()
+      } catch {
+        // 忽略销毁失败，保留原始错误。
+      }
+      reject(error)
+    }
+    stream.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buffer.length
+      if (total > maxBytes) {
+        fail(new InkError('INK_PROJECT_INVALID_FIELD', message))
+        return
+      }
+      chunks.push(buffer)
+    })
+    stream.on('error', (error) => {
+      if (!settled) {
+        settled = true
+        reject(new InkError('INK_SCHEMA_PARSE_FAILED', '解压包内文件失败', error))
+      }
+    })
+    stream.on('end', () => {
+      if (settled) return
+      settled = true
+      resolve(Buffer.concat(chunks))
+    })
+  })
+}
 
 /**
  * 整项目打包：文件 + SQLite 一致性快照 + manifest。
@@ -153,11 +200,29 @@ export async function restoreProjectBundle(
   }
   // unzipper 只读中央目录，entry 数据按需流式解压；不再把整包读入内存。
   const directory = await Open.file(bundlePath)
+  if (directory.files.length > RESTORE_MAX_ENTRIES) {
+    throw new InkError(
+      'INK_PROJECT_INVALID_FIELD',
+      `包内文件数 ${directory.files.length} 超过 ${RESTORE_MAX_ENTRIES} 上限`,
+    )
+  }
   const manifestEntry = directory.files.find(
     (entry) => entry.type === 'File' && entry.path === 'manifest.json',
   )
   if (!manifestEntry) throw new InkError('INK_SCHEMA_FIELD_MISSING', '包缺少 manifest.json')
-  const manifestText = (await manifestEntry.buffer()).toString('utf8')
+  if (
+    typeof manifestEntry.uncompressedSize === 'number' &&
+    manifestEntry.uncompressedSize > RESTORE_MAX_MANIFEST_BYTES
+  ) {
+    throw new InkError('INK_PROJECT_INVALID_FIELD', '包清单 manifest.json 超过大小上限')
+  }
+  const manifestText = (
+    await readStreamBufferLimited(
+      manifestEntry.stream(),
+      RESTORE_MAX_MANIFEST_BYTES,
+      '包清单 manifest.json 超过大小上限',
+    )
+  ).toString('utf8')
   let manifest: ProjectBundleManifest
   try {
     manifest = JSON.parse(manifestText) as ProjectBundleManifest
@@ -177,10 +242,18 @@ export async function restoreProjectBundle(
   try {
     // 解压同时计算 hash/size；不在内存里保留整包或整文件。
     const extracted = new Map<string, { hash: string; size: number }>()
+    let totalExtractedBytes = 0
     for (const entry of directory.files) {
       if (entry.type === 'Directory' || entry.path === 'manifest.json') continue
       if (entry.path === '__MACOSX' || entry.path.startsWith('__MACOSX/')) continue
       if (basename(entry.path) === '.DS_Store') continue
+      if (
+        typeof entry.uncompressedSize === 'number' &&
+        (entry.uncompressedSize > RESTORE_MAX_ENTRY_BYTES ||
+          totalExtractedBytes + entry.uncompressedSize > RESTORE_MAX_TOTAL_BYTES)
+      ) {
+        throw new InkError('INK_PROJECT_INVALID_FIELD', `包内文件解压后体积超过上限：${entry.path}`)
+      }
       const safe = normalizeEntry(entry.path)
       const path = join(staging, safe)
       mkdirSync(dirname(path), { recursive: true })
@@ -190,6 +263,16 @@ export async function restoreProjectBundle(
         transform(chunk: Buffer, _encoding, callback) {
           hash.update(chunk)
           size += chunk.length
+          totalExtractedBytes += chunk.length
+          if (size > RESTORE_MAX_ENTRY_BYTES || totalExtractedBytes > RESTORE_MAX_TOTAL_BYTES) {
+            callback(
+              new InkError(
+                'INK_PROJECT_INVALID_FIELD',
+                `包内文件解压后体积超过上限：${entry.path}`,
+              ),
+            )
+            return
+          }
           callback(null, chunk)
         },
       })

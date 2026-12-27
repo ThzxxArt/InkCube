@@ -1154,6 +1154,9 @@ export class WorkspaceService {
       })
     })
     this.invalidateDerivedArtifacts(root, chapterNo)
+    // 恢复历史版本与 saveDraft/transition 回退一致：旧修订基线与修订轮次统计失效。
+    this.clearRevisionBaseline(root, chapterNo)
+    rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
     this.appendJournalNote(root, handle.id, 'revision.restore', reason || '恢复历史版本', {
       chapterNo,
       revisionId,
@@ -1838,15 +1841,15 @@ export class WorkspaceService {
            WHERE project_id = ? AND no = ?`,
         )
         .run(to, clearScore ? 1 : 0, handle.id, chapterNo)
+      if (clearScore) {
+        handle.database.db
+          .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+        handle.database.db
+          .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
+          .run(handle.id, chapterNo)
+      }
     })
-    if (clearScore) {
-      handle.database.db
-        .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
-        .run(handle.id, chapterNo)
-      handle.database.db
-        .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
-        .run(handle.id, chapterNo)
-    }
     this.appendJournalNote(root, handle.id, 'stage.transition', reason?.trim() ?? '', {
       chapterNo,
       from: current,
@@ -2182,6 +2185,15 @@ export class WorkspaceService {
           JSON.stringify(report.advisory),
           report.evaluatedAt,
         )
+      if (reviewAfterRevision) {
+        // 人工 P4 复审把 P5 回归合并进本次 P4 报告；旧 P5 失败行必须清掉，
+        // 否则 issues()/qualityReport 会永久保留已修复的旧阻断。
+        handle.database.db
+          .prepare(
+            "DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ? AND stage = 'P5'",
+          )
+          .run(project.id, chapterNo)
+      }
       handle.database.db
         .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
         .run(project.id, chapterNo)

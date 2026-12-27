@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
+import type { Readable } from 'node:stream'
 import JSZip from 'jszip'
 import { InkError, MATERIAL_LIMITS } from '@inkcube/contract'
 import type {
@@ -138,11 +139,69 @@ export async function extractDocxText(data: Uint8Array): Promise<string> {
   if (!document) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', 'DOCX 缺少 word/document.xml，可能不是 Word 文档')
   }
-  const xml = await document.async('string')
-  if (xml.length > 32_000_000) {
-    throw new InkError('INK_PROJECT_INVALID_FIELD', 'DOCX 正文解压后超过 3200 万字符，请先拆分')
+  // 边解压边按字符上限截断，不能先整体解压成字符串再检查（压缩炸弹会在检查前 OOM）。
+  let xml: string
+  try {
+    xml = await readZipEntryTextLimited(document.nodeStream(), 32_000_000, 128_000_000)
+  } catch (error) {
+    if (error instanceof InkError) throw error
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', 'DOCX 正文解压失败', error)
   }
   return docxXmlToText(xml)
+}
+
+function readZipEntryTextLimited(
+  stream: NodeJS.ReadableStream,
+  maxChars: number,
+  maxBytes: number,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const decoder = new TextDecoder('utf-8')
+    let xml = ''
+    let bytes = 0
+    let settled = false
+    const fail = (error: unknown): void => {
+      if (settled) return
+      settled = true
+      try {
+        ;(stream as Readable).destroy?.()
+      } catch {
+        // 忽略销毁失败，保留原始错误。
+      }
+      reject(error)
+    }
+    const tooLarge = (): InkError =>
+      new InkError('INK_PROJECT_INVALID_FIELD', 'DOCX 正文解压后超过 3200 万字符，请先拆分')
+    stream.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      bytes += buffer.length
+      if (bytes > maxBytes) {
+        fail(tooLarge())
+        return
+      }
+      xml += decoder.decode(buffer, { stream: true })
+      if (xml.length > maxChars) fail(tooLarge())
+    })
+    stream.on('error', (error) => {
+      if (!settled) {
+        settled = true
+        reject(new InkError('INK_SCHEMA_PARSE_FAILED', 'DOCX 正文解压失败', error))
+      }
+    })
+    stream.on('end', () => {
+      if (settled) return
+      settled = true
+      try {
+        xml += decoder.decode()
+      } catch (error) {
+        reject(new InkError('INK_SCHEMA_PARSE_FAILED', 'DOCX 正文解压失败', error))
+        return
+      }
+      if (xml.length > maxChars) reject(tooLarge())
+      else resolve(xml)
+    })
+  })
 }
 
 /**
@@ -208,11 +267,6 @@ export function saveMaterialDrafts(
   options: SaveMaterialOptions = {},
 ): ProjectMaterialImportResult {
   const directory = join(root, MATERIALS_DIR)
-  if (options.replace) {
-    // 全量替换只用于开书阶段：项目还没有正文依赖这些素材，先清空再写，
-    // 可以保证“删除素材后重试”不会残留旧文件。
-    rmSync(directory, { recursive: true, force: true })
-  }
   const manifest = options.replace ? emptyMaterialManifest() : readMaterialManifest(root)
   const byDigest = new Map(manifest.files.map((entry) => [entry.digest, entry]))
   // 追加素材也必须受项目累计文件数/总字数约束；只看本批会突破上限并让开书
@@ -240,39 +294,51 @@ export function saveMaterialDrafts(
       `素材合计 ${totalChars} 字，超过 ${MATERIAL_LIMITS.maxTotalChars} 字上限；请删减后再保存`,
     )
   }
-  mkdirSync(directory, { recursive: true })
+  // 全量替换先写入临时目录，全部写完后再与旧目录原子换位；校验或写入失败都不丢旧素材。
+  const targetDirectory = options.replace ? join(root, `.materials-${randomUUID()}.tmp`) : directory
+  mkdirSync(targetDirectory, { recursive: true })
   const saved: ProjectMaterial[] = []
-  let nextNo = nextMaterialNo(manifest.files)
-  for (const draft of drafts) {
-    const existing = byDigest.get(draft.digest)
-    if (existing) {
-      saved.push(toProjectMaterial(existing))
-      continue
+  try {
+    let nextNo = nextMaterialNo(manifest.files)
+    for (const draft of drafts) {
+      const existing = byDigest.get(draft.digest)
+      if (existing) {
+        saved.push(toProjectMaterial(existing))
+        continue
+      }
+      const id = `mat-${String(nextNo).padStart(3, '0')}`
+      nextNo += 1
+      const stem = safeStem(draft.name)
+      const file = `${id}-${stem}.txt`
+      const absolute = join(targetDirectory, file)
+      writeFileSync(absolute, `${draft.content}\n`, 'utf8')
+      const entry: MaterialManifestEntry = {
+        id,
+        name: draft.name,
+        kind: draft.kind,
+        format: draft.format,
+        chars: draft.chars,
+        tokens: draft.tokens,
+        digest: draft.digest,
+        importedAt: new Date().toISOString(),
+        preview: draft.preview,
+        file: `${MATERIALS_DIR}/${file}`,
+      }
+      manifest.files.push(entry)
+      byDigest.set(entry.digest, entry)
+      saved.push(toProjectMaterial(entry))
     }
-    const id = `mat-${String(nextNo).padStart(3, '0')}`
-    nextNo += 1
-    const stem = safeStem(draft.name)
-    const file = `${id}-${stem}.txt`
-    const absolute = join(directory, file)
-    writeFileSync(absolute, `${draft.content}\n`, 'utf8')
-    const entry: MaterialManifestEntry = {
-      id,
-      name: draft.name,
-      kind: draft.kind,
-      format: draft.format,
-      chars: draft.chars,
-      tokens: draft.tokens,
-      digest: draft.digest,
-      importedAt: new Date().toISOString(),
-      preview: draft.preview,
-      file: `${MATERIALS_DIR}/${file}`,
+    manifest.updatedAt = new Date().toISOString()
+    if (options.replace) {
+      writeManifestFile(targetDirectory, manifest)
+      swapMaterialDirectory(root, directory, targetDirectory)
+    } else {
+      writeMaterialManifest(root, manifest)
     }
-    manifest.files.push(entry)
-    byDigest.set(entry.digest, entry)
-    saved.push(toProjectMaterial(entry))
+  } catch (error) {
+    if (options.replace) rmSync(targetDirectory, { recursive: true, force: true })
+    throw error
   }
-  manifest.updatedAt = new Date().toISOString()
-  writeMaterialManifest(root, manifest)
   return {
     files: saved,
     totalChars: manifest.files.reduce((sum, entry) => sum + entry.chars, 0),
@@ -400,7 +466,10 @@ function safeMaterialPath(root: string, file: string): string {
 }
 
 function writeMaterialManifest(root: string, manifest: MaterialManifest): void {
-  const directory = join(root, MATERIALS_DIR)
+  writeManifestFile(join(root, MATERIALS_DIR), manifest)
+}
+
+function writeManifestFile(directory: string, manifest: MaterialManifest): void {
   mkdirSync(directory, { recursive: true })
   const path = join(directory, MATERIAL_MANIFEST)
   const temporary = join(directory, `.${MATERIAL_MANIFEST}.${randomUUID()}.tmp`)
@@ -416,6 +485,25 @@ function writeMaterialManifest(root: string, manifest: MaterialManifest): void {
   } finally {
     if (existsSync(temporary)) rmSync(temporary, { force: true })
   }
+}
+
+function swapMaterialDirectory(root: string, directory: string, staging: string): void {
+  const backup = join(root, `.materials-old-${randomUUID()}.tmp`)
+  const hadOld = existsSync(directory)
+  try {
+    if (hadOld) renameSync(directory, backup)
+    renameSync(staging, directory)
+  } catch (error) {
+    if (hadOld && existsSync(backup) && !existsSync(directory)) {
+      try {
+        renameSync(backup, directory)
+      } catch {
+        // 回滚失败也继续抛出原始错误，避免掩盖根因。
+      }
+    }
+    throw error
+  }
+  if (hadOld) rmSync(backup, { recursive: true, force: true })
 }
 
 function toProjectMaterial(entry: MaterialManifestEntry): ProjectMaterial {

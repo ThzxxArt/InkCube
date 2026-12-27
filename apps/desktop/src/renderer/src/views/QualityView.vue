@@ -164,18 +164,23 @@ async function selectChapter(chapterNo: number): Promise<void> {
 
 async function exportReport(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  const targetProject = projectId.value
+  const title = projectStore.activeProject?.title ?? 'inkcube'
   try {
-    const markdown = await window.ink.quality.report(projectId.value)
+    const markdown = await window.ink.quality.report(targetProject)
+    if (projectId.value !== targetProject) return
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `${projectStore.activeProject?.title ?? 'inkcube'}-审稿报告.md`
+    anchor.download = `${title}-审稿报告.md`
     anchor.click()
     URL.revokeObjectURL(url)
     message.success('审稿报告已生成')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -209,36 +214,58 @@ async function revealSubmission(): Promise<void> {
   if (submissionPath.value) await window.ink?.fs.reveal(submissionPath.value)
 }
 
+let submissionToken = 0
+
+function resetSubmissionForm(): void {
+  Object.assign(submission, {
+    synopsis: '',
+    tags: '悬疑,雾港,长篇',
+    updatePlan: '每周更新 3 章',
+    copyright: '作者保留全部版权',
+    notes: '本书使用 AI 辅助，最终由作者审核。',
+    aiAssisted: true,
+    hooksVerified: false,
+    coverCompliant: false,
+    hookScore: 0,
+  })
+}
+
 async function createSubmission(): Promise<void> {
   if (!window.ink || !projectId.value || submissionBusy.value) return
+  const targetProject = projectId.value
+  const token = ++submissionToken
+  const payload = {
+    synopsis: submission.synopsis,
+    tags: submission.tags
+      .split(/[,，、]/u)
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    updatePlan: submission.updatePlan,
+    copyright: submission.copyright,
+    aiAssisted: submission.aiAssisted,
+    notes: submission.notes,
+    hookScore: submission.hookScore,
+    hooksVerified: submission.hooksVerified,
+    coverCompliant: submission.coverCompliant,
+  }
   submissionBusy.value = true
   try {
-    const result = await window.ink.export.project(projectId.value, {
+    const result = await window.ink.export.project(targetProject, {
       format: 'submission',
-      submission: {
-        synopsis: submission.synopsis,
-        tags: submission.tags
-          .split(/[,，、]/u)
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-        updatePlan: submission.updatePlan,
-        copyright: submission.copyright,
-        aiAssisted: submission.aiAssisted,
-        notes: submission.notes,
-        hookScore: submission.hookScore,
-        hooksVerified: submission.hooksVerified,
-        coverCompliant: submission.coverCompliant,
-      },
+      submission: payload,
     })
+    if (token !== submissionToken || projectId.value !== targetProject) return
     submissionPath.value = result.path
     submissionReport.value = result.submissionReport ?? null
     message[submissionReport.value?.passed ? 'success' : 'warning'](
       submissionReport.value?.passed ? '投稿包已生成并通过自查' : '投稿包已生成，仍有自查项待修复',
     )
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === submissionToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    submissionBusy.value = false
+    if (token === submissionToken) submissionBusy.value = false
   }
 }
 
@@ -248,6 +275,12 @@ onMounted(() => {
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  submissionToken += 1
+  submissionBusy.value = false
+  showSubmission.value = false
+  submissionPath.value = ''
+  submissionReport.value = null
+  resetSubmissionForm()
   statusFilter.value = 'all'
   sortBy.value = 'chapter'
   sortDirection.value = 'asc'

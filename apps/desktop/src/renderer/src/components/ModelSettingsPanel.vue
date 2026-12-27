@@ -39,6 +39,7 @@ const emit = defineEmits<{
 }>()
 
 const activeTab = ref<'connection' | 'roles' | 'request' | 'catalog'>('connection')
+const loaded = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const probing = ref(false)
@@ -622,19 +623,27 @@ function applyStatus(status: LlmStatus): void {
   emit('summary', { provider: status.provider, drafter: status.models.drafter })
 }
 
-async function load(): Promise<void> {
-  if (!window.ink) return
+async function load(): Promise<boolean> {
+  if (!window.ink) return true
+  loaded.value = false
   try {
     applyStatus(await window.ink.llm.status())
     capabilities.value = await window.ink.llm.capabilities()
     fillLimitsFromCapabilities()
+    loaded.value = true
+    return true
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
+    return false
   }
 }
 
 async function save(): Promise<boolean> {
   if (!window.ink || saving.value) return false
+  if (!loaded.value) {
+    message.warning('模型配置尚未加载完成，暂时不能保存')
+    return false
+  }
   saving.value = true
   try {
     const settings = buildSettings()

@@ -219,6 +219,32 @@ describe('trace service (INV-TRACE / INV-SEQ)', () => {
     }
   })
 
+  it('空输出重试 inject 与空内容消息不破坏请求重建不变量', () => {
+    const { trace, close } = setup()
+    try {
+      const run = trace.startRun({ agentId: 'drafter', model: 'flash' })
+      trace.appendRequest(run.id, {
+        messages: [
+          { role: 'system', content: '' },
+          { role: 'user', content: '写第 1 章' },
+        ],
+        model: 'flash',
+      })
+      trace.append(run.id, 'inject', {
+        kind: 'empty_output_retry_success',
+        attempt: 2,
+        maxOutputTokens: 1000,
+      })
+      expect(() => trace.assertInvariant(run.id)).not.toThrow()
+      expect(trace.rebuildRequest(run.id).messages).toEqual([
+        { role: 'system', content: '' },
+        { role: 'user', content: '写第 1 章' },
+      ])
+    } finally {
+      close()
+    }
+  })
+
   it('assertInvariant 捕获缺失请求快照与 hash 不一致', () => {
     const { trace, close } = setup()
     try {

@@ -82,19 +82,24 @@ export async function createDiagnosticBundle(input: DiagnosticInput): Promise<Bu
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
 }
 
+function pathVariants(path: string): string[] {
+  // JSON Lines / JSON 字符串里的 Windows 路径会变成双反斜杠，两个变体都要抹。
+  return [...new Set([path, JSON.stringify(path).slice(1, -1)])]
+}
+
+function redactPaths(value: string, paths: readonly string[]): string {
+  let output = value
+  for (const path of paths) {
+    for (const variant of pathVariants(path)) {
+      output = output.split(variant).join('[path]')
+    }
+  }
+  return output
+}
+
 function redactLogs(logs: string[], paths: string[]): string[] {
   const normalizedPaths = paths.filter((path) => path.trim()).sort((a, b) => b.length - a.length)
-  return logs.map((line) => {
-    let output = line
-    for (const path of normalizedPaths) {
-      // 日志是 JSON Lines；Windows 路径在字符串里会变成双反斜杠，两个变体都要抹。
-      const escaped = JSON.stringify(path).slice(1, -1)
-      for (const variant of new Set([path, escaped])) {
-        output = output.split(variant).join('[path]')
-      }
-    }
-    return redactSecrets(output)
-  })
+  return logs.map((line) => redactSecrets(redactPaths(line, normalizedPaths)))
 }
 
 function redactSecrets(value: string): string {
@@ -105,6 +110,9 @@ function redactSecrets(value: string): string {
 }
 
 export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
+  const secretPaths = [...(input.paths ?? []), ...(input.projectRoot ? [input.projectRoot] : [])]
+    .filter((path) => path.trim())
+    .sort((a, b) => b.length - a.length)
   const report: DiagnosticReport = {
     schema: 'inkcube/diagnostic@1',
     generatedAt: new Date().toISOString(),
@@ -125,12 +133,9 @@ export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
       const copy = { ...plugin }
       delete copy.path
       if (copy.lastError) {
-        copy.lastError = redactValue(copy.lastError, input.projectRoot) as string
+        copy.lastError = redactValue(copy.lastError, secretPaths) as string
       }
-      copy.permissions = redactValue(plugin.permissions, input.projectRoot) as Record<
-        string,
-        unknown
-      >
+      copy.permissions = redactValue(plugin.permissions, secretPaths) as Record<string, unknown>
       return copy
     }),
     project: null,
@@ -206,17 +211,16 @@ export function collectDiagnostic(input: DiagnosticInput): DiagnosticReport {
   return report
 }
 
-function redactValue(value: unknown, secretPath?: string): unknown {
+function redactValue(value: unknown, secretPaths: readonly string[] = []): unknown {
   if (typeof value === 'string') {
-    const sanitized = secretPath ? value.split(secretPath).join('[project]') : value
-    return redactSecrets(sanitized)
+    return redactSecrets(redactPaths(value, secretPaths))
   }
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, secretPath))
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secretPaths))
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [
         key,
-        redactValue(item, secretPath),
+        redactValue(item, secretPaths),
       ]),
     )
   }

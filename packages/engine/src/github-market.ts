@@ -12,6 +12,7 @@ export const GITHUB_RELEASE_METADATA_ASSET = 'inkplugin.json'
 export const GITHUB_MARKET_METADATA_SCHEMA = 'inkcube/plugin-release@1'
 
 const MAX_METADATA_BYTES = 64 * 1024
+const MAX_SEARCH_BYTES = 1024 * 1024
 const DEFAULT_SEARCH_TIMEOUT_MS = 8_000
 const DEFAULT_METADATA_TIMEOUT_MS = 6_000
 const DEFAULT_PER_PAGE = 30
@@ -109,19 +110,57 @@ function asRepository(value: unknown): GitHubSearchRepository | undefined {
   }
 }
 
+async function readResponseTextLimited(
+  response: Response,
+  maxBytes: number,
+  label: string,
+): Promise<string> {
+  const tooLarge = (): InkError =>
+    new InkError('INK_PLUGIN_INCOMPATIBLE', `${label}超过 ${Math.round(maxBytes / 1024)}KB 上限`)
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined)
+    throw tooLarge()
+  }
+  if (!response.body) {
+    const text = await response.text()
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooLarge()
+    return text
+  }
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw tooLarge()
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 async function fetchWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
   timeoutMs: number,
   label: string,
+  maxBytes: number,
 ): Promise<{ response: Response; text: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetchImpl(url, { ...init, signal: controller.signal })
-    // 响应体读取也必须在超时生命周期内，避免响应头返回后卡住 body 永久挂起。
-    const text = await response.text()
+    // 响应体读取也必须在超时生命周期内，且按字节上限流式读取，避免恶意大响应打爆内存。
+    const text = await readResponseTextLimited(response, maxBytes, label)
     return { response, text }
   } catch (error) {
     if (controller.signal.aborted) {
@@ -193,12 +232,10 @@ async function loadRepositoryEntry(
     },
     options.metadataTimeoutMs,
     `GitHub Release 元数据请求（${repo.fullName}）`,
+    MAX_METADATA_BYTES,
   )
   if (!response.ok) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `GitHub Release 元数据返回 ${response.status}`)
-  }
-  if (Buffer.byteLength(text, 'utf8') > MAX_METADATA_BYTES) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', 'GitHub Release 元数据超过 64KB 上限')
   }
   let raw: unknown
   try {
@@ -314,6 +351,7 @@ export async function fetchGitHubTopicMarket(
       },
       timeoutMs,
       'GitHub 插件搜索',
+      MAX_SEARCH_BYTES,
     )
     response = result.response
     searchText = result.text

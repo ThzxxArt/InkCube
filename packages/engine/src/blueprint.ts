@@ -201,12 +201,6 @@ export class BlueprintPipeline {
     costCents += parsedBlueprint.costCents
     const generated = parsedBlueprint.value
     const blueprint = previous ? mergeBlueprint(previous, generated) : generated
-    const blueprintPath = this.workspace.saveBlueprint(root, {
-      schema: 'inkcube/blueprint@1',
-      generatedAt: new Date().toISOString(),
-      projectId: project.id,
-      ...blueprint,
-    })
 
     // 一次性生成几十张章卡时，模型容易在长 JSON 中间写坏一个括号，导致整批作废。
     // 按批生成：每批 6 张；解析失败或数量不足时只补缺失章，最后再逐章兜底。
@@ -354,6 +348,13 @@ export class BlueprintPipeline {
       }
       for (const no of expectedNos) plans.push(found.get(no)!)
     }
+    // P2 全部章卡成功后才落盘蓝图与章卡，任何失败都保持旧蓝图/旧章卡不变。
+    const blueprintPath = this.workspace.saveBlueprint(root, {
+      schema: 'inkcube/blueprint@1',
+      generatedAt: new Date().toISOString(),
+      projectId: project.id,
+      ...blueprint,
+    })
     for (const plan of plans) {
       const { no, ...chapterPlan } = plan
       this.workspace.saveChapterPlan(root, no, chapterPlan)

@@ -190,22 +190,54 @@ function diffTextByParagraph(before: string, after: string): DiffOperation[] {
     if (last && last.type === type) last.value += value
     else operations.push({ type, value })
   }
-  for (const [index, hunk] of diffParagraphs(before, after).entries()) {
-    if (index > 0) push('equal', '\n\n')
+  for (const hunk of diffParagraphs(before, after)) {
     if (!hunk.changed) {
-      push('equal', hunk.after.join('\n\n'))
+      push('equal', hunk.afterTokens ? tokensText(hunk.afterTokens) : hunk.after.join('\n\n'))
       continue
     }
-    push('delete', hunk.before.join('\n\n'))
-    push('insert', hunk.after.join('\n\n'))
+    push('delete', hunk.beforeTokens ? tokensText(hunk.beforeTokens) : hunk.before.join('\n\n'))
+    push('insert', hunk.afterTokens ? tokensText(hunk.afterTokens) : hunk.after.join('\n\n'))
   }
   return operations
+}
+
+export interface ParagraphDiffToken {
+  /** 原始段落文本（保留尾随空格/CRLF 等排版）。 */
+  raw: string
+  /** 用于比较的归一化段落文本。 */
+  key: string
+  /** 原文中紧跟在段落后面的分隔符（最后一段可为空或尾部空行）。 */
+  separator: string
 }
 
 export interface ParagraphDiffHunk {
   before: string[]
   after: string[]
   changed: boolean
+  /** 原始段落 token（含空白/换行），用于无损应用修订；展示仍用 before/after。 */
+  beforeTokens?: ParagraphDiffToken[]
+  afterTokens?: ParagraphDiffToken[]
+}
+
+function normalizeParagraphKey(raw: string): string {
+  return raw.replace(/\r\n?/gu, '\n').trim()
+}
+
+function tokenizeParagraphs(text: string): ParagraphDiffToken[] {
+  const tokens: ParagraphDiffToken[] = []
+  const regex = /\n\s*\n/g
+  let cursor = 0
+  let match: RegExpExecArray | null
+  const push = (raw: string, separator: string): void => {
+    const key = normalizeParagraphKey(raw)
+    if (key) tokens.push({ raw, key, separator })
+  }
+  while ((match = regex.exec(text)) !== null) {
+    push(text.slice(cursor, match.index), match[0])
+    cursor = match.index + match[0].length
+  }
+  push(text.slice(cursor), '')
+  return tokens
 }
 
 export function splitParagraphTexts(text: string): string[] {
@@ -221,8 +253,10 @@ export function splitParagraphTexts(text: string): string[] {
  * changed=false 的段落两侧相同，不参与选择。
  */
 export function diffParagraphs(before: string, after: string): ParagraphDiffHunk[] {
-  const a = splitParagraphTexts(before)
-  const b = splitParagraphTexts(after)
+  const beforeTokens = tokenizeParagraphs(before)
+  const afterTokens = tokenizeParagraphs(after)
+  const a = beforeTokens.map((token) => token.key)
+  const b = afterTokens.map((token) => token.key)
   const table: number[][] = Array.from({ length: a.length + 1 }, () =>
     Array.from({ length: b.length + 1 }, () => 0),
   )
@@ -232,28 +266,32 @@ export function diffParagraphs(before: string, after: string): ParagraphDiffHunk
         a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
     }
   }
-  const operations: Array<{ type: 'equal' | 'delete' | 'insert'; value: string }> = []
+  const operations: Array<{
+    type: 'equal' | 'delete' | 'insert'
+    beforeIndex?: number
+    afterIndex?: number
+  }> = []
   let i = 0
   let j = 0
   while (i < a.length && j < b.length) {
     if (a[i] === b[j]) {
-      operations.push({ type: 'equal', value: a[i]! })
+      operations.push({ type: 'equal', beforeIndex: i, afterIndex: j })
       i += 1
       j += 1
     } else if (table[i + 1]![j]! >= table[i]![j + 1]!) {
-      operations.push({ type: 'delete', value: a[i]! })
+      operations.push({ type: 'delete', beforeIndex: i })
       i += 1
     } else {
-      operations.push({ type: 'insert', value: b[j]! })
+      operations.push({ type: 'insert', afterIndex: j })
       j += 1
     }
   }
   while (i < a.length) {
-    operations.push({ type: 'delete', value: a[i]! })
+    operations.push({ type: 'delete', beforeIndex: i })
     i += 1
   }
   while (j < b.length) {
-    operations.push({ type: 'insert', value: b[j]! })
+    operations.push({ type: 'insert', afterIndex: j })
     j += 1
   }
 
@@ -262,30 +300,80 @@ export function diffParagraphs(before: string, after: string): ParagraphDiffHunk
   while (index < operations.length) {
     const operation = operations[index]!
     if (operation.type === 'equal') {
-      hunks.push({ before: [operation.value], after: [operation.value], changed: false })
+      const left = beforeTokens[operation.beforeIndex!]!
+      const right = afterTokens[operation.afterIndex!]!
+      hunks.push({
+        before: [left.key],
+        after: [right.key],
+        changed: false,
+        beforeTokens: [left],
+        afterTokens: [right],
+      })
       index += 1
       continue
     }
     const beforeParagraphs: string[] = []
     const afterParagraphs: string[] = []
+    const beforeRaw: ParagraphDiffToken[] = []
+    const afterRaw: ParagraphDiffToken[] = []
     while (index < operations.length && operations[index]!.type !== 'equal') {
       const current = operations[index]!
-      if (current.type === 'delete') beforeParagraphs.push(current.value)
-      else afterParagraphs.push(current.value)
+      if (current.type === 'delete') {
+        const token = beforeTokens[current.beforeIndex!]!
+        beforeParagraphs.push(token.key)
+        beforeRaw.push(token)
+      } else {
+        const token = afterTokens[current.afterIndex!]!
+        afterParagraphs.push(token.key)
+        afterRaw.push(token)
+      }
       index += 1
     }
-    hunks.push({ before: beforeParagraphs, after: afterParagraphs, changed: true })
+    hunks.push({
+      before: beforeParagraphs,
+      after: afterParagraphs,
+      changed: true,
+      beforeTokens: beforeRaw,
+      afterTokens: afterRaw,
+    })
   }
   return hunks
+}
+
+function tokensText(tokens: readonly ParagraphDiffToken[]): string {
+  return tokens.map((token) => `${token.raw}${token.separator}`).join('')
 }
 
 export function applyParagraphHunks(
   hunks: readonly ParagraphDiffHunk[],
   accepted: readonly boolean[],
 ): string {
-  return hunks
-    .flatMap((hunk, index) =>
-      hunk.changed && accepted[index] === false ? hunk.before : hunk.after,
+  if (hunks.length === 0) return ''
+  const allSeparators = hunks.flatMap((hunk) => [
+    ...(hunk.beforeTokens ?? []).map((token) => token.separator),
+    ...(hunk.afterTokens ?? []).map((token) => token.separator),
+  ])
+  const fallbackSeparator = allSeparators.some((separator) => separator.includes('\r\n'))
+    ? '\r\n\r\n'
+    : '\n\n'
+  const selected: ParagraphDiffToken[] = []
+  for (const [index, hunk] of hunks.entries()) {
+    const useBefore = hunk.changed && accepted[index] === false
+    const tokens = useBefore ? hunk.beforeTokens : hunk.afterTokens
+    if (tokens) {
+      selected.push(...tokens)
+      continue
+    }
+    const paragraphs = useBefore ? hunk.before : hunk.after
+    for (const paragraph of paragraphs) {
+      selected.push({ raw: paragraph, key: paragraph, separator: '' })
+    }
+  }
+  return selected
+    .map((token, index) =>
+      index === selected.length - 1
+        ? token.raw
+        : `${token.raw}${token.separator || fallbackSeparator}`,
     )
-    .join('\n\n')
+    .join('')
 }

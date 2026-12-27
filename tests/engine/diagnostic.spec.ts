@@ -134,6 +134,35 @@ describe('diagnostic bundle', () => {
     expect(windowsLogs).not.toContain('C:\\\\Users\\\\demo')
   })
 
+  it('插件 lastError 与 permissions 中的绝对路径同样按 paths 脱敏', async () => {
+    const base = tempProject()
+    const root = join(base, 'book')
+    mkdirSync(root, { recursive: true })
+    const userData = join(base, 'userData')
+    const buffer = await createDiagnosticBundle({
+      app,
+      paths: [userData],
+      projectRoot: root,
+      plugins: [
+        {
+          id: 'leaky',
+          name: 'Leaky',
+          version: '0.1.0',
+          kinds: ['tool'],
+          enabled: true,
+          status: 'failed',
+          lastError: `load failed at ${join(userData, 'plugins/leaky/src/index.ts')}`,
+          permissions: { fs: { read: [join(userData, 'plugins/leaky/assets')] } },
+        },
+      ],
+    })
+    const report = await reportFrom(buffer)
+    const json = JSON.stringify(report)
+    expect(json).not.toContain(userData)
+    expect(json).toContain('[path]')
+    expect(json).toContain('plugins/leaky/src/index.ts')
+  })
+
   it('没有项目目录或数据库时仍生成基础诊断', async () => {
     const base = tempProject()
     const report = await (async () => {

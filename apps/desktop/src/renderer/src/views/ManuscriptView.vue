@@ -323,7 +323,14 @@ const hook = computed(() => plan.value?.hook ?? '')
 // 人工阶段启动前会先落盘；任务一旦运行，项目写锁会让编辑器只读。
 // 编辑器只读由 operationBusy 统一控制。
 const canEdit = computed(
-  () => !isDone.value && !generating.value && !pipelineRunning.value && !projectOperationBusy.value,
+  () =>
+    ready.value &&
+    loadedProjectId === projectId.value &&
+    loadedChapterNo === chapterNo.value &&
+    !isDone.value &&
+    !generating.value &&
+    !pipelineRunning.value &&
+    !projectOperationBusy.value,
 )
 const dirty = computed(() => text.value !== (chapterStore.current?.text ?? ''))
 const targetInspection = computed(() => inspectWordCount(chars.value, wordTarget.value))
@@ -525,6 +532,9 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   if (!Number.isInteger(saveChapterNo) || saveChapterNo < 1) return
   const targetProject = projectId.value
   const targetChapter = saveChapterNo
+  if (!ready.value || loadedProjectId !== targetProject || loadedChapterNo !== targetChapter) {
+    return
+  }
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
   autosave = undefined
@@ -1730,7 +1740,7 @@ onBeforeUnmount(() => {
         <template v-if="!isDone">
           <n-button
             type="primary"
-            :disabled="operationBusy"
+            :disabled="operationBusy || !ready"
             :loading="generating"
             :title="generationHint"
             @click="generate"

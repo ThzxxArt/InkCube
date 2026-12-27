@@ -77,6 +77,8 @@ export interface HeadlessModelOptions {
   context: number
   maxOutput: number
   price: HeadlessPrice
+  /** reviewer 模型价格；缺省沿用 price，避免便宜执笔/昂贵评审时低估成本。 */
+  reviewerPrice?: HeadlessPrice
   timeoutMs?: number
   maxRetries?: number
   retryDelayMs?: number
@@ -361,6 +363,7 @@ export async function generateHeadless(
       {
         chapters: chaptersToRun,
         startChapter,
+        maxChapter: project.totalChapters,
         budgetCents: runBudget,
         minScore,
         autoRevise: maxReviseRounds > 0,
@@ -615,6 +618,8 @@ function createHeadlessModel(
   return {
     async complete(request: NightModelRequest): Promise<NightModelResponse> {
       const model = request.modelRole === 'reviewer' ? options.reviewerModel : options.model
+      const price =
+        model === options.reviewerModel ? (options.reviewerPrice ?? options.price) : options.price
       const agentId = agentForPurpose(request.purpose, request.modelRole)
       const agent = workspace.agentProfile(agentId)
       const thinking = request.thinking ?? options.thinking
@@ -677,7 +682,7 @@ function createHeadlessModel(
             lastError = error
             const failed = usageFromError(error)
             if (failed) {
-              const cost = costForUsage(failed, options.price)
+              const cost = costForUsage(failed, price)
               failedUsage.tokensIn += cost.tokensIn
               failedUsage.tokensOut += cost.tokensOut
               failedUsage.cacheHitTokens += cost.cacheHitTokens
@@ -711,7 +716,7 @@ function createHeadlessModel(
             attemptStream = retry.stream
             continue
           }
-          const finalCost = costForUsage(response.usage, options.price)
+          const finalCost = costForUsage(response.usage, price)
           const total = {
             tokensIn: finalCost.tokensIn + failedUsage.tokensIn,
             tokensOut: finalCost.tokensOut + failedUsage.tokensOut,

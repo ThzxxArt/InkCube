@@ -25,11 +25,14 @@ const projectStore = useProjectStore()
 const projectId = computed(() => projectStore.activeProject?.id)
 const appInfo = ref<AppInfo | null>(null)
 const saving = ref(false)
+const loading = ref(true)
+const loaded = ref(false)
+const loadError = ref('')
 const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
 const maintenance = ref<DataMaintenanceResult | null>(null)
 const maintaining = ref(false)
-const modelPanel = ref<{ load: () => Promise<void>; save: () => Promise<boolean> } | null>(null)
+const modelPanel = ref<{ load: () => Promise<boolean>; save: () => Promise<boolean> } | null>(null)
 const modelSummary = ref({ provider: 'deepseek', drafter: 'deepseek-flash' })
 const projectMeta = ref<ProjectMeta | null>(null)
 const hasProjectMeta = computed(() => {
@@ -125,23 +128,26 @@ const logLevelOptions = [
   { label: 'error', value: 'error' },
 ]
 let projectLoadToken = 0
-async function loadProject(): Promise<void> {
+async function loadProject(): Promise<boolean> {
   const id = projectId.value
-  if (!window.ink || !id) return
+  if (!window.ink || !id) return true
   const token = ++projectLoadToken
   try {
     const [detail, checkpoint] = await Promise.all([
       window.ink.project.detail(id),
       window.ink.checkpoint.settings(id),
     ])
-    if (token !== projectLoadToken || projectId.value !== id) return
+    if (token !== projectLoadToken || projectId.value !== id) return true
     applyProjectDetail(detail)
     checkpointEnabled.value = checkpoint.enabled
     checkpointEvery.value = checkpoint.every
+    return true
   } catch (error) {
     if (token === projectLoadToken && projectId.value === id) {
       message.error(error instanceof Error ? error.message : String(error))
+      return false
     }
+    return true
   }
 }
 
@@ -157,15 +163,25 @@ function applyProjectDetail(detail: ProjectDetail): void {
 let lastStoreSettings: AppSettings = { ...settingsStore.appSettings }
 let syncingStore = false
 
-async function loadSettings(): Promise<void> {
-  await settingsStore.load()
-  Object.assign(appSettings.value, settingsStore.appSettings)
-  lastStoreSettings = { ...settingsStore.appSettings }
-  ui.applySettings(settingsStore.appSettings)
+async function loadSettings(): Promise<boolean> {
+  try {
+    await settingsStore.load()
+    Object.assign(appSettings.value, settingsStore.appSettings)
+    lastStoreSettings = { ...settingsStore.appSettings }
+    ui.applySettings(settingsStore.appSettings)
+    return true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+    return false
+  }
 }
 
 async function save(): Promise<void> {
   if (!window.ink || saving.value) return
+  if (!loaded.value) {
+    message.warning(loadError.value || '设置仍在加载，请稍候再保存')
+    return
+  }
   const targetProject = projectId.value
   // 快照当前表单：保存期间切项目/继续编辑时，旧项目写入的仍是用户当时看到的值。
   const targetProjectSettings = { ...projectSettings.value }
@@ -264,8 +280,28 @@ async function diagnostic(): Promise<void> {
 }
 
 onMounted(async () => {
-  appInfo.value = (await window.ink?.app.info()) ?? null
-  await Promise.all([modelPanel.value?.load(), loadProject(), loadSettings()])
+  loading.value = true
+  loadError.value = ''
+  try {
+    appInfo.value = (await window.ink?.app.info()) ?? null
+    const [modelOk, projectOk, settingsOk] = await Promise.all([
+      modelPanel.value ? modelPanel.value.load() : Promise.resolve(true),
+      loadProject(),
+      loadSettings(),
+    ])
+    if (modelOk && projectOk && settingsOk) {
+      loaded.value = true
+    } else {
+      loaded.value = false
+      loadError.value = '部分设置加载失败；请检查模型配置或项目状态后重试'
+    }
+  } catch (error) {
+    loaded.value = false
+    loadError.value = error instanceof Error ? error.message : String(error)
+    message.error(loadError.value)
+  } finally {
+    loading.value = false
+  }
 })
 
 function onModelSummary(summary: { provider: string; drafter: string }): void {
@@ -281,7 +317,8 @@ watch(
   (value) => {
     ui.applySettings(value)
     if (syncingStore) return
-    // 设置页的即时预览同步到全局 store，稿件台等页面立即读取到 autoSave 等开关。
+    // 设置页的即时预览同步到全局 store，稿件台等页面立即读取到 autoSave 等开关；
+    // store 内部保留独立持久化基线，标题栏主题切换不会把未保存预览一起落盘。
     syncingStore = true
     Object.assign(settingsStore.appSettings, value)
     lastStoreSettings = { ...settingsStore.appSettings }
@@ -294,7 +331,7 @@ watch(
   () => settingsStore.appSettings,
   (next) => {
     if (syncingStore) return
-    // 标题栏主题切换等外部更新只覆盖真正变化的字段，不冲掉设置页其他未保存编辑。
+    // 标题栏主题切换/保存成功等外部更新只覆盖真正变化的字段，不冲掉设置页其他未保存编辑。
     const patch: Partial<AppSettings> = {}
     for (const key of Object.keys(next) as Array<keyof AppSettings>) {
       if (next[key] !== lastStoreSettings[key]) {
@@ -320,9 +357,17 @@ watch(
         <p class="ink-muted">模型、密钥、预算、外观、插件源、数据与诊断。</p>
       </div>
       <div class="page-actions">
-        <n-button type="primary" :loading="saving" @click="save">保存全部设置</n-button>
+        <n-button
+          type="primary"
+          :loading="saving || loading"
+          :disabled="!loaded || loading"
+          :title="!loaded ? loadError || '设置正在加载，请稍候' : ''"
+          @click="save"
+          >保存全部设置</n-button
+        >
       </div>
     </header>
+    <p v-if="loadError" class="panel-note settings-load-error">{{ loadError }}</p>
 
     <div class="settings-shell">
       <aside class="settings-nav panel">

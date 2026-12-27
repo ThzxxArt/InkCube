@@ -138,6 +138,96 @@ describe('rulepack runtime', () => {
     })
   })
 
+  it('扩展包 exemptions/mutex 合并生效并校验未知码/自互斥', () => {
+    const root = fixture()
+    writeFileSync(
+      join(root, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'exemptions:',
+        '  allow: [R-X-01]',
+        'mutex:',
+        '  - [R-L-02, R-L-03]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(root, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'exemptions:',
+        '  allow: [R-F-03, R-X-01]',
+        'mutex:',
+        '  - [R-L-01, R-C-02]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const runtime = loadRulepackRuntime(root, 'fanqie')!
+    expect(runtime.exemptions).toEqual(['R-X-01', 'R-F-03'])
+    expect(runtime.mutex).toEqual([
+      ['R-L-02', 'R-L-03'],
+      ['R-L-01', 'R-C-02'],
+    ])
+    expect(
+      filterRulepackMutex(
+        [
+          { code: 'R-L-01', severity: 'blocking' as const },
+          { code: 'R-C-02', severity: 'advisory' as const },
+        ],
+        runtime,
+      ).map((item) => item.code),
+    ).toEqual(['R-L-01'])
+
+    const badExemption = fixture()
+    writeFileSync(
+      join(badExemption, 'zh-base.rulepack.yaml'),
+      ['schema: inkcube/rulepack@1', 'id: test-base', 'version: 1.0.0', ''].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(badExemption, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'exemptions:',
+        '  allow: [R-F-13]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badExemption, 'fanqie')).toThrow(/扩展包 exemptions\.allow/)
+
+    const badMutex = fixture()
+    writeFileSync(
+      join(badMutex, 'zh-base.rulepack.yaml'),
+      ['schema: inkcube/rulepack@1', 'id: test-base', 'version: 1.0.0', ''].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(badMutex, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'mutex:',
+        '  - [R-X-01, R-X-01]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badMutex, 'fanqie')).toThrow(/扩展包 mutex/)
+  })
+
   it('合法 exemptions 与 mutex 可加载，filterRulepackMutex 按严重度/顺序去重', () => {
     const root = fixture()
     writeFileSync(

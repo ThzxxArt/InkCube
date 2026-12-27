@@ -38,4 +38,33 @@ describe('tool registry branches', () => {
     expect(text.value).toEqual({ count: 2 })
     await expect(registry.invoke('chapter.write', {}, context)).rejects.toThrow(InkError)
   })
+
+  it('工具 validate 必须是同步严格 true，异步/false/非布尔都不执行 handler', async () => {
+    const registry = new ToolRegistry()
+    let ran = 0
+    const make = (name: string, validate: ToolDefinition['validate']): ToolDefinition => ({
+      name,
+      title: name,
+      description: name,
+      scopes: [],
+      validate,
+      async handler() {
+        ran += 1
+        return { ok: true, value: 'ran' }
+      },
+    })
+    registry.register(make('async-false', (async () => false) as unknown as () => boolean))
+    registry.register(make('truthy-string', (() => 'false') as unknown as () => boolean))
+    registry.register(make('truthy-object', (() => ({})) as unknown as () => boolean))
+    registry.register(make('returns-false', () => false))
+    registry.register(make('returns-true', () => true))
+    for (const name of ['async-false', 'truthy-string', 'truthy-object', 'returns-false']) {
+      const result = await registry.invoke(name, {}, context)
+      expect(result.ok, name).toBe(false)
+      expect(result.error?.code).toBe('INK_SCHEMA_FIELD_MISSING')
+    }
+    expect(ran).toBe(0)
+    expect((await registry.invoke('returns-true', {}, context)).ok).toBe(true)
+    expect(ran).toBe(1)
+  })
 })

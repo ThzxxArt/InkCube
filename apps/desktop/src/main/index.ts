@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   appendFileSync,
   copyFileSync,
@@ -159,6 +160,8 @@ import {
   parseMarketIndex,
   inspectMaterialFile,
   isRetryableEmptyOutput,
+  isUnsafePluginPattern,
+  estimateTokens,
   planEmptyOutputRetry,
   cacheRoleForPurpose,
   promptCacheKey,
@@ -217,7 +220,7 @@ import {
 } from './llm-config'
 import { loadAppSettings, saveAppSettings } from './settings'
 import { ImportPathAllowlist } from './import-paths'
-import { isInternalAppUrl, isSafeExternalUrl } from './navigation'
+import { isInternalAppUrl, isRendererFallbackUrl, isSafeExternalUrl } from './navigation'
 import { GlobalCostPool, estimateCallCostCents } from './global-cost-pool'
 import { assertReplayBudget } from './trace-replay-budget'
 import {
@@ -1914,8 +1917,12 @@ function rendererFailureHtml(reason: string): string {
 </body></html>`
 }
 
+function rendererFailurePath(): string {
+  return join(app.getPath('userData'), 'renderer-failure.html')
+}
+
 function rendererFailureFile(reason: string): string {
-  const file = join(app.getPath('userData'), 'renderer-failure.html')
+  const file = rendererFailurePath()
   // 本地 file:// 页面作为 executeJavaScript 不可用时的第二兜底。
   writeFileSync(file, rendererFailureHtml(reason), 'utf8')
   return file
@@ -1978,6 +1985,8 @@ function createWindow(): void {
 
   let rendererRetries = 0
   let fallbackShown = false
+  const fallbackFileUrl = pathToFileURL(rendererFailurePath()).href
+  const isFallbackNavigation = (url: string): boolean => isRendererFallbackUrl(url, fallbackFileUrl)
   const showFallback = (reason: string): void => {
     if (fallbackShown || window.isDestroyed()) return
     fallbackShown = true
@@ -2039,7 +2048,7 @@ function createWindow(): void {
   window.webContents.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
     if (!isMainFrame) return
     appLog('error', 'renderer.load.failed', { code, description, url: validatedURL })
-    if (validatedURL.includes('renderer-failure.html')) return
+    if (isFallbackNavigation(validatedURL)) return
     retryRenderer(`加载失败 ${code} ${description}`)
   })
   window.webContents.on('render-process-gone', (_event, details) => {
@@ -2051,7 +2060,7 @@ function createWindow(): void {
   })
   window.webContents.on('did-finish-load', () => {
     const url = window.webContents.getURL()
-    if (url.startsWith('data:text/html') || url.includes('renderer-failure.html')) return
+    if (url.startsWith('data:text/html') || isFallbackNavigation(url)) return
     setTimeout(() => {
       if (window.isDestroyed() || fallbackShown) return
       void window.webContents
@@ -2108,9 +2117,9 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   const blockExternalNavigation = (event: Electron.Event, url: string): void => {
-    // 兜底页是本应用写入 userData 的本地文件；只放行这一份，
-    // 不用一次性标志，避免原页面失败导航的竞态把标志消耗掉。
-    if (fallbackShown && url.includes('renderer-failure.html')) return
+    // 兜底页是本应用写入 userData 的本地文件；只精确放行这一份，不用一次性标志，
+    // 避免原页面失败导航的竞态把标志消耗掉，也避免远端 URL 用同名路径绕过拦截。
+    if (fallbackShown && isFallbackNavigation(url)) return
     if (isInternalAppUrl(url, window.webContents.getURL(), devServerUrl)) return
     // 不做自动 openExternal：导航可能由恶意页面/拖拽触发，避免无用户手势的外链。
     event.preventDefault()
@@ -2669,10 +2678,42 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)
-  let response: Response
+  let buffer: Buffer
   try {
-    response = await fetch(entry.downloadUrl, { signal: controller.signal })
+    const response = await fetch(entry.downloadUrl, { signal: controller.signal })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${response.status}`)
+    }
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (Number.isFinite(declared) && declared > MAX_PLUGIN_ARCHIVE_BYTES) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
+    }
+    if (!response.body) {
+      buffer = Buffer.from(await response.arrayBuffer())
+    } else {
+      const reader = response.body.getReader()
+      const chunks: Buffer[] = []
+      let total = 0
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          total += value.byteLength
+          if (total > MAX_PLUGIN_ARCHIVE_BYTES) {
+            await reader.cancel().catch(() => undefined)
+            throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
+          }
+          chunks.push(Buffer.from(value))
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      buffer = Buffer.concat(chunks)
+    }
   } catch (error) {
+    if (error instanceof InkError) throw error
     throw new InkError(
       'INK_PLUGIN_INCOMPATIBLE',
       controller.signal.aborted ? `插件下载超时：${id}` : `插件下载失败：${id}`,
@@ -2681,14 +2722,6 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   } finally {
     clearTimeout(timer)
   }
-  if (!response.ok) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${response.status}`)
-  }
-  const declared = Number(response.headers.get('content-length') ?? 0)
-  if (declared > MAX_PLUGIN_ARCHIVE_BYTES) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
-  }
-  const buffer = Buffer.from(await response.arrayBuffer())
   if (buffer.byteLength > MAX_PLUGIN_ARCHIVE_BYTES) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
   }
@@ -2932,9 +2965,14 @@ function limitForModel(modelId: string, role: 'drafter' | 'reviewer'): LlmModelL
   const settings = loadLlmSettings(llmSettingsPath())
   const override = settings.models[role] === modelId ? settings.limits?.[role] : null
   if (override) return override
-  const model = rawModelCapabilitySnapshot().models.find((item) => item.id === modelId)
-  return model
-    ? { context: model.context, maxOutput: model.maxOutput }
+  if (settings.models[role] === modelId && settings.limits?.[role]) return settings.limits[role]
+  // 统一走与设置页/回放一致的 withConfiguredSettings，让 modelOverrides 的
+  // context/maxOutput 对章节生成与夜航同样生效。
+  const capability = withConfiguredSettings(rawModelCapabilitySnapshot(), settings).models.find(
+    (item) => item.id === modelId,
+  )
+  return capability
+    ? { context: capability.context, maxOutput: capability.maxOutput }
     : { context: 1_000_000, maxOutput: 384_000 }
 }
 
@@ -3941,6 +3979,12 @@ function previewImport(
   }
   let pattern: RegExp | undefined
   if (chapterRegex?.trim()) {
+    if (chapterRegex.length > 500 || isUnsafePluginPattern(chapterRegex)) {
+      throw new InkError(
+        'INK_PROJECT_INVALID_FIELD',
+        '章节标题正则过于复杂或存在嵌套量词回溯风险，请简化后重试',
+      )
+    }
     try {
       pattern = new RegExp(chapterRegex, 'u')
     } catch (error) {
@@ -3991,13 +4035,25 @@ async function replayTraceRun(
   atSeq?: number,
   modelOverride?: string,
 ): Promise<string> {
+  const operationKey = `replay:${projectId}`
   beginProjectOperation(projectId, 'stage', {
-    key: `replay:${projectId}`,
+    key: operationKey,
     label: '轨迹回放',
   })
+  const operationController = new AbortController()
+  activeOperationControllers.set(operationKey, operationController)
   try {
-    return await executeReplayTraceRun(projectId, runId, atSeq, modelOverride)
+    return await executeReplayTraceRun(
+      projectId,
+      runId,
+      atSeq,
+      modelOverride,
+      operationController.signal,
+    )
   } finally {
+    if (activeOperationControllers.get(operationKey) === operationController) {
+      activeOperationControllers.delete(operationKey)
+    }
     endProjectOperation(projectId, 'stage')
   }
 }
@@ -4007,6 +4063,7 @@ async function executeReplayTraceRun(
   runId: string,
   atSeq?: number,
   modelOverride?: string,
+  operationSignal?: AbortSignal,
 ): Promise<string> {
   const apiKey = requireLlmApiKey()
   const root = rootFor(projectId)
@@ -4032,12 +4089,25 @@ async function executeReplayTraceRun(
     chapterBudgetCents: appSettings.chapterBudgetCents,
     budgetAction: appSettings.budgetAction,
   })
+  const estimatedInputTokens = replay.messages.reduce(
+    (sum, message) => sum + estimateTokens(message.content),
+    0,
+  )
+  const inputCostCents = Math.ceil(
+    ((estimatedInputTokens * Math.max(price.inputPerMTok, 0)) / 1_000_000) * 100,
+  )
+  if (inputCostCents >= replayBudget.limitCents) {
+    throw new InkError(
+      'INK_COST_BUDGET_EXCEEDED',
+      `回放输入约 ${estimatedInputTokens} tokens，输入成本 ${inputCostCents} 分已超过本次预算上限 ${replayBudget.limitCents} 分`,
+      { estimatedInputTokens, inputCostCents, limitCents: replayBudget.limitCents },
+    )
+  }
+  // 先扣除输入成本，再把剩余预算换算成输出 token 上限，避免大 prompt 绕过预算。
+  const outputBudgetCents = Math.max(0.0001, replayBudget.limitCents - inputCostCents)
   const affordableTokens = Math.max(
     1,
-    Math.floor(
-      (replayBudget.limitCents * 1_000_000) /
-        (100 * Math.max(price.inputPerMTok, price.outputPerMTok, 0.01)),
-    ),
+    Math.floor((outputBudgetCents * 1_000_000) / (100 * Math.max(price.outputPerMTok, 0.01))),
   )
   const maxTokens = Math.min(
     replay.maxOutputTokens ?? modelLimit.maxOutput,
@@ -4062,6 +4132,9 @@ async function executeReplayTraceRun(
   })
   const controller = new AbortController()
   activeAbortControllers.set(run.id, controller)
+  const onOperationAbort = (): void => controller.abort()
+  if (operationSignal?.aborted) controller.abort()
+  else operationSignal?.addEventListener('abort', onOperationAbort, { once: true })
   let releaseGlobalReservation: (() => void) | undefined
   try {
     const inputChars = replay.messages.reduce((sum, message) => sum + message.content.length, 0)
@@ -4131,16 +4204,50 @@ async function executeReplayTraceRun(
       cacheHitTokens: cached,
       costCents,
     })
+    broadcastDataChanged('ink:model:cost', [projectId, replay.run.chapterNo ?? 0], null)
+    if (costCents > replayBudget.limitCents) {
+      throw new InkError(
+        'INK_COST_BUDGET_EXCEEDED',
+        `回放实际成本 ${costCents} 分超过本次预算上限 ${replayBudget.limitCents} 分`,
+        { costCents, limitCents: replayBudget.limitCents },
+      )
+    }
     return run.id
   } catch (error) {
     const aborted = controller.signal.aborted
+    const failedUsage = usageFromError(error)
+    const failedCost = failedUsage ? costForUsage(failedUsage, price) : undefined
+    if (failedCost) {
+      workspace.recordCost(root, {
+        agentId: replay.run.agentId,
+        model,
+        tokensIn: failedCost.tokensIn,
+        tokensOut: failedCost.tokensOut,
+        cacheHitTokens: failedCost.cacheHitTokens,
+        costCents: failedCost.costCents,
+      })
+      broadcastDataChanged('ink:model:cost', [projectId, replay.run.chapterNo ?? 0], null)
+    }
     workspace.traceAppend(root, run.id, 'error', {
       message: error instanceof Error ? error.message : String(error),
       ...(aborted ? { code: 'INK_RUN_CANCELLED' } : {}),
     })
-    workspace.traceFinish(root, run.id, aborted ? 'aborted' : 'failed')
+    workspace.traceFinish(
+      root,
+      run.id,
+      aborted ? 'aborted' : 'failed',
+      failedCost
+        ? {
+            tokensIn: failedCost.tokensIn,
+            tokensOut: failedCost.tokensOut,
+            cacheHitTokens: failedCost.cacheHitTokens,
+            costCents: failedCost.costCents,
+          }
+        : undefined,
+    )
     throw error
   } finally {
+    operationSignal?.removeEventListener('abort', onOperationAbort)
     releaseGlobalReservation?.()
     activeAbortControllers.delete(run.id)
   }
@@ -4781,6 +4888,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
       {
         chapters: chaptersToRun,
         startChapter,
+        maxChapter: project.totalChapters,
         budgetCents: nightBudget,
         minScore: request.minScore,
         autoRevise: request.autoRevise,
@@ -5520,14 +5628,34 @@ function registerIpc(): void {
     const previousLegacy = secrets.has(LEGACY_SECRET_REF)
       ? secrets.getValue(LEGACY_SECRET_REF)
       : undefined
+    const applyRestore = (): void => {
+      if (previousKey !== undefined) secrets.set(LLM_SECRET_REF, previousKey)
+      else secrets.delete(LLM_SECRET_REF)
+      if (previousLegacy !== undefined) secrets.set(LEGACY_SECRET_REF, previousLegacy)
+      else secrets.delete(LEGACY_SECRET_REF)
+    }
     const restoreSecrets = (): void => {
+      let failure: unknown
       try {
-        if (previousKey !== undefined) secrets.set(LLM_SECRET_REF, previousKey)
-        else secrets.delete(LLM_SECRET_REF)
-        if (previousLegacy !== undefined) secrets.set(LEGACY_SECRET_REF, previousLegacy)
-        else secrets.delete(LEGACY_SECRET_REF)
-      } catch {
-        // 回滚失败时保留原异常；下次加载会按端点不一致拒绝复用旧 Key。
+        // 写回旧值后旧主文件会成为 .bak；再写一次把 .bak 也滚动回旧值，
+        // 避免新 Key 留在备份里，之后主文件损坏时被误用于旧端点。
+        applyRestore()
+        applyRestore()
+      } catch (error) {
+        failure = error
+        try {
+          secrets.delete(LLM_SECRET_REF)
+          secrets.delete(LEGACY_SECRET_REF)
+        } catch {
+          // 尽力清理不确定的密钥，错误在下方显式返回。
+        }
+      }
+      if (failure) {
+        throw new InkError(
+          'INK_LLM_AUTH_FAILED',
+          '保存模型配置失败且 API Key 回滚失败；请重新输入密钥',
+          failure,
+        )
       }
     }
     // 先更新/清理密钥，再提交 llm.json：钥匙串写入失败时不能让磁盘配置
@@ -5659,14 +5787,17 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.llmProbe, async (_event, request?: LlmSaveRequest) =>
     probeModelCapabilities(request),
   )
-  handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) =>
-    workspace.backup(
+  handle(IPC_CHANNELS.dataBackup, (_event, projectId: string) => {
+    if (appSettings.backupDirectory) {
+      importPathAllowlist.assertAllowed(appSettings.backupDirectory)
+    }
+    return workspace.backup(
       rootFor(projectId),
       appSettings.backupDirectory || undefined,
       appSettings.backupRetention,
       projectId.slice(0, 8),
-    ),
-  )
+    )
+  })
   handle(IPC_CHANNELS.dataMaintain, (_event, projectId: string) =>
     workspace.maintain(rootFor(projectId)),
   )
@@ -5859,7 +5990,18 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.settingsGet, (): AppSettings => ({ ...appSettings }))
   handle(IPC_CHANNELS.settingsSave, async (_event, settings: AppSettings): Promise<AppSettings> => {
     const previous = appSettings
-    const saved = saveAppSettings(settingsPath(), settings)
+    let nextSettings = settings
+    if (
+      settings.backupDirectory.trim() &&
+      settings.backupDirectory.trim() !== previous.backupDirectory
+    ) {
+      // 备份目录只能来自目录选择器授权，不能由渲染进程任意指定后写盘/轮转。
+      nextSettings = {
+        ...settings,
+        backupDirectory: importPathAllowlist.assertAllowed(settings.backupDirectory),
+      }
+    }
+    const saved = saveAppSettings(settingsPath(), nextSettings)
     appSettings = saved
     if (pluginKernel) pluginKernel.logger.level = saved.logLevel
     if (appLogger) appLogger.level = saved.logLevel
@@ -5931,6 +6073,11 @@ app
       await runBundleSmoke()
       return
     }
+    if (appSettings.backupDirectory) {
+      // 该路径在 settingsSave 时已验证来自目录选择器并持久化；重启后重新授权同一路径。
+      importPathAllowlist.allowTree(appSettings.backupDirectory)
+    }
+    importPathAllowlist.allowTree(app.getPath('userData'))
     for (const project of workspace.list()) {
       try {
         const backup = workspace.backupIfDue(

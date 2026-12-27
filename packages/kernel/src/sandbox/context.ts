@@ -1,4 +1,5 @@
 import type { PluginManifest, UiSlot } from '@inkcube/contract'
+import { toolArgsPass } from '@inkcube/sdk'
 import type {
   AgentDefinitionLike,
   GateDefinitionLike,
@@ -45,7 +46,7 @@ export class SandboxContext implements PluginContext {
     private readonly config: unknown,
     private readonly send: (message: SandboxToParent) => void,
     private readonly requestTimeoutMs = 15_000,
-    private readonly availableSecrets?: ReadonlySet<string>,
+    _availableSecrets?: ReadonlySet<string>,
   ) {
     this.manifest = frozenClone(manifest)
     this.scopes = Object.freeze([...scopes])
@@ -95,9 +96,8 @@ export class SandboxContext implements PluginContext {
         if (!this.scopes.includes(`secrets:read:${ref}`)) {
           throw new Error(`未授权密钥：${ref}`)
         }
-        if (this.availableSecrets && !this.availableSecrets.has(ref)) {
-          throw new Error(`密钥不存在：${ref}`)
-        }
+        // 返回的是 redacted 句柄，明文只在宿主解析；密钥可能在沙箱启动后
+        // 新增/删除，不能按初始化时的静态快照拒绝/放行。
         return { ref, redacted: true }
       },
       has: async (ref) => {
@@ -228,7 +228,7 @@ export class SandboxContext implements PluginContext {
   ): Promise<ToolResult> {
     if (tool.validate) {
       try {
-        if (!tool.validate(args)) {
+        if (!toolArgsPass(tool, args)) {
           return {
             ok: false,
             error: {

@@ -20,5 +20,5 @@ config:
     platforms: [fanqie, qidian, qimao, jinjiang]
     extraWords: []
 trust:
-  checksum: 'sha256:3f95e352ebe8386b8753e268f91a34d83e065da6da20f3d0b0892e4f5c5e154f'
-  packageChecksum: sha256:9a54c61c07225daaa2692be56d403cfad2f4347bd6f86eae2e7ad4f935a8653d
+  checksum: 'sha256:a10a362f81f6033340160e440b264d05911274589e114f3ce0d0f4982422c29a'
+  packageChecksum: sha256:69f948f5df7ca6434a68fe638b1e908851b9b935e3d2fa04f00d1367162cb20f

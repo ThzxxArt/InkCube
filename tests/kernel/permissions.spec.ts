@@ -51,6 +51,17 @@ describe('permissions', () => {
     expect(() => permissionSet({ fs: { write: ['$project/LEDGER/**'] } })).toThrow(InkError)
     expect(() => permissionSet({ fs: { write: ['$project/outline/**'] } })).not.toThrow()
     expect(() => permissionSet({ fs: { write: ['$plugin/**'] } })).not.toThrow()
+    // 花括号里带斜杠拆段、否定/扩展 glob、首段通配都不能绕过写保护。
+    expect(() =>
+      permissionSet({ fs: { write: ['$project/chapters{/chapter-002.md,x}'] } }),
+    ).toThrow(InkError)
+    expect(() =>
+      permissionSet({
+        fs: { write: ['$project/!{chapters{/chapter-001.md,},ledger{/entities.yaml,}}'] },
+      }),
+    ).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/o*/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/!(outline)/**'] } })).toThrow(InkError)
     expect(() => permissionSet({ db: { write: ['chapters'] } })).toThrow(InkError)
     expect(() => permissionSet({ net: ['bad host!'] })).toThrow(InkError)
     expect(() => permissionSet({ fs: { read: ['../escape'] } })).toThrow(InkError)
@@ -104,6 +115,20 @@ describe('permissions', () => {
     expect(() => guard.resolve('/etc/passwd', 'read')).toThrow(InkError)
     expect(() => guard.resolve('$project/other.txt', 'read')).toThrow(InkError)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'PathGuard 写模式拒绝内部指向 chapters/ledger 的符号链接',
+    () => {
+      const root = tempProject()
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      mkdirSync(join(root, 'chapters'), { recursive: true })
+      symlinkSync(join(root, 'chapters'), join(root, 'outline/link'))
+      const guard = new PathGuard(permissionSet({ fs: { write: ['$project/outline/**'] } }), {
+        projectRoot: root,
+      })
+      expect(() => guard.resolve('$project/outline/link/chapter-001.md', 'write')).toThrow(InkError)
+    },
+  )
 
   it.skipIf(process.platform === 'win32')('PathGuard 阻止符号链接逃逸', () => {
     const root = tempProject()
@@ -300,6 +325,18 @@ describe('permissions', () => {
     ).rejects.toThrow('上限')
     expect(await readResponseText(new Response(null, { status: 204 }), 10)).toBe('')
     expect(await readResponseText(new Response('ok'), 0)).toBe('ok')
+
+    let cancelled = false
+    const oversized = new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled = true
+        },
+      }),
+      { status: 200, headers: { 'content-length': '100' } },
+    )
+    await expect(readResponseText(oversized, 10)).rejects.toThrow('上限')
+    expect(cancelled).toBe(true)
   })
 
   it('PermissionBroker 网络超时与响应体上限', async () => {

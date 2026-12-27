@@ -137,22 +137,38 @@ export async function consumeSse(
   }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
+  // 统一把 CRLF / CR / LF 归一化为 LF 后再按空行分帧；跨 chunk 的 \r\n
+  // 需要把尾部 \r 留到下一块再判断，否则会把一个换行误拆成两个空行。
   let buffer = ''
+  let carry = ''
+  const appendNormalized = (text: string): void => {
+    const combined = carry + text
+    carry = ''
+    let normalized = combined.replace(/\r\n|\r/gu, '\n')
+    if (combined.endsWith('\r')) {
+      normalized = normalized.slice(0, -1)
+      carry = '\r'
+    }
+    buffer += normalized
+  }
   try {
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      buffer += decoder.decode(value, { stream: true })
+      appendNormalized(decoder.decode(value, { stream: true }))
       for (;;) {
-        // SSE 规范允许 CRLF / LF / CR 三种行结束；只认 CRLF 会丢弃裸 CR 流。
-        const match = buffer.match(/\r\n\r\n|\n\n|\r\r/u)
-        if (!match || match.index === undefined) break
-        const frame = buffer.slice(0, match.index)
-        buffer = buffer.slice(match.index + match[0].length)
+        const boundary = buffer.indexOf('\n\n')
+        if (boundary < 0) break
+        const frame = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
         emitFrame(frame, onEvent)
       }
     }
-    buffer += decoder.decode()
+    appendNormalized(decoder.decode())
+    if (carry) {
+      buffer += '\n'
+      carry = ''
+    }
     if (buffer.trim()) emitFrame(buffer, onEvent)
   } catch (error) {
     // 业务回调（例如流内 error 帧）抛错时必须主动取消响应体；

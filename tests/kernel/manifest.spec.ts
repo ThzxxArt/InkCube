@@ -91,6 +91,46 @@ describe('plugin manifest', () => {
     expect(parsed.uiEntryPath).toBe(join(baseDir, 'src/ui.ts'))
   })
 
+  it('containment 拒绝指向插件目录外的符号链接入口', () => {
+    const base = tempProject()
+    const plugin = join(base, 'plugin')
+    mkdirSync(plugin, { recursive: true })
+    const outside = join(base, 'outside.mjs')
+    writeFileSync(outside, 'export default {}', 'utf8')
+    symlinkSync(outside, join(plugin, 'link.mjs'))
+    expect(() =>
+      parsePluginManifest(
+        {
+          ...manifest('ink-plugin-symlink-01'),
+          entry: { host: './link.mjs' },
+        },
+        { baseDir: plugin, enforceEntryContainment: true },
+      ),
+    ).toThrow(/必须位于插件目录内/)
+  })
+
+  it.skipIf(process.platform === 'win32')('loadPluginManifest 拒绝符号链接清单', () => {
+    const base = tempProject()
+    const plugin = join(base, 'plugin')
+    mkdirSync(plugin, { recursive: true })
+    const realManifest = join(base, 'real.yaml')
+    writeFileSync(
+      realManifest,
+      `apiVersion: inkcube/v1
+id: ink-plugin-link-01
+name: 链接插件
+version: 0.1.0
+kind: [tool]
+engines: { inkcube: '>=0.1.0 <2.0.0', node: '>=24.9.0' }
+entry: { host: ./index.mjs }
+permissions: {}
+`,
+      'utf8',
+    )
+    symlinkSync(realManifest, join(plugin, 'plugin.yaml'))
+    expect(() => loadPluginManifest(join(plugin, 'plugin.yaml'))).toThrow(/符号链接/)
+  })
+
   it('拒绝不兼容的宿主 / Node 版本', () => {
     expect(() =>
       parsePluginManifest(manifest(), { hostVersion: '9.0.0', nodeVersion: '24.9.0' }),
@@ -278,6 +318,26 @@ permissions: {}
     expect(isPathInside('/tmp/plugin', '/tmp/plugin/src/index.ts')).toBe(true)
     expect(isPathInside('/tmp/plugin', '/tmp/plugin')).toBe(false)
     expect(isPathInside('/tmp/plugin', '/tmp/other/index.ts')).toBe(false)
+    const base = tempProject()
+    expect(isPathInside(base, join(base, 'not-created/child.ts'))).toBe(true)
+    // 无 trust / 仅 signature 的签名载荷分支。
+    expect(
+      JSON.parse(manifestSignaturePayload(manifest('ink-plugin-unsigned-01'))),
+    ).not.toHaveProperty('trust')
+    expect(
+      JSON.parse(
+        manifestSignaturePayload({
+          ...manifest('ink-plugin-signature-only-01'),
+          trust: { signature: 'ed25519:abc' },
+        }),
+      ),
+    ).not.toHaveProperty('trust')
+    expect(
+      verifyManifestSignature({
+        ...manifest('ink-plugin-bad-key-01'),
+        trust: { signature: 'ed25519:abc', publicKey: 'ed25519:not-der' },
+      }),
+    ).toMatchObject({ status: 'invalid' })
   })
 
   it('entry.ui 相对/绝对路径与默认版本', () => {

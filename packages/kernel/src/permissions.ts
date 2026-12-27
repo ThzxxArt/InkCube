@@ -251,28 +251,39 @@ function assertSafePattern(pattern: string, field: string): void {
  */
 function assertWritablePath(pattern: string): void {
   const normalizedPattern = pattern.replaceAll('\\', '/')
-  // 否定 glob 会绕过固定样例探测，插件写权限只允许正向白名单。
-  if (normalizedPattern.startsWith('!')) {
+  // 先剥掉 $project/ 与 ./ 前缀再检查否定 glob，避免 `!$project/**` 只是换了个写法。
+  const withoutRoot = normalizedPattern.replace(/^\$project\//u, '').replace(/^\.\//u, '')
+  if (normalizedPattern.startsWith('!') || withoutRoot.startsWith('!')) {
     throw new InkError('INK_PERMISSION_DENIED', `fs.write 不允许否定模式：${pattern}`)
   }
   if (normalizedPattern.startsWith('$plugin/')) return
-  const normalized = normalizedPattern.replace(/^\$project\//u, '').replace(/^\.\//u, '')
+  if (withoutRoot.includes('!')) {
+    throw new InkError('INK_PERMISSION_DENIED', `fs.write 不允许否定/extglob 模式：${pattern}`)
+  }
+  const normalized = withoutRoot
   if (/(^|\/)(chapters|ledger)(\/|$)/iu.test(normalized)) {
     throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
   }
-  // 首段若可能匹配 chapters/ledger（含字符类、花括号、大小写变体），一律拒绝；
-  // 不能只探测固定样例，否则 [c]hapters/chapter-00[2].md 这类 glob 会漏网。
+  // 首段必须是字面目录名：花括号/字符类/通配符/括号都可能改变路径段边界
+  // （如 chapters{/chapter-002.md,x}），不允许用它们伪装首段。
   const firstSegment = normalized.split('/')[0] ?? ''
-  if (firstSegment) {
-    const matchesSegment = picomatch(firstSegment, { dot: true, nocase: true })
-    if (matchesSegment('chapters') || matchesSegment('ledger')) {
-      throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
-    }
+  if (
+    firstSegment &&
+    (firstSegment.toLowerCase() === 'chapters' || firstSegment.toLowerCase() === 'ledger')
+  ) {
+    throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
   }
-  const matches = picomatch(normalized, { dot: true, nocase: true })
+  if (firstSegment && /[!*?[\]{}()]/u.test(firstSegment)) {
+    throw new InkError(
+      'INK_PERMISSION_DENIED',
+      `fs.write 首段路径必须是字面目录名，不能包含通配/花括号：${pattern}`,
+    )
+  }
+  const matches = picomatch(normalized, { dot: true, nocase: true, nonegate: true })
   if (
     matches('chapters') ||
     matches('chapters/chapter-001.md') ||
+    matches('chapters/chapter-002.md') ||
     matches('ledger') ||
     matches('ledger/entities.yaml')
   ) {
@@ -312,18 +323,42 @@ export class PathGuard {
     const candidate = resolve(root, relativePath)
     this.assertInside(root, candidate)
     this.assertPattern(relativePath, mode, kind)
+    this.assertNotProtectedWrite(root, candidate, mode, kind)
 
     const realRoot = realpathIfExists(root)
     const existingAncestor = nearestExisting(candidate)
     if (existingAncestor) {
       const realAncestor = realpathSync.native(existingAncestor)
       // 目标文件尚未创建时，最近存在的祖先可能就是根目录本身。
-      if (realAncestor !== realRoot) this.assertInside(realRoot, realAncestor)
+      if (realAncestor !== realRoot) {
+        this.assertInside(realRoot, realAncestor)
+        this.assertNotProtectedWrite(realRoot, realAncestor, mode, kind)
+      }
     }
     if (existsSync(candidate)) {
-      this.assertInside(realRoot, realpathSync.native(candidate))
+      const realTarget = realpathSync.native(candidate)
+      this.assertInside(realRoot, realTarget)
+      this.assertNotProtectedWrite(realRoot, realTarget, mode, kind)
     }
     return candidate
+  }
+
+  /** 写模式按解析后的真实路径再次封锁 chapters/ledger，覆盖 glob 展开与内部 symlink。 */
+  private assertNotProtectedWrite(
+    root: string,
+    target: string,
+    mode: 'read' | 'write',
+    kind: 'project' | 'plugin',
+  ): void {
+    if (mode !== 'write' || kind !== 'project') return
+    const rel = relative(root, target).split(sep).join('/')
+    const first = rel.split('/')[0]?.toLowerCase() ?? ''
+    if (first === 'chapters' || first === 'ledger') {
+      throw new InkError(
+        'INK_PERMISSION_DENIED',
+        '插件不得直接写 chapters/ledger；必须经 ctx.pipeline',
+      )
+    }
   }
 
   private splitRoot(userPath: string): {
@@ -376,7 +411,7 @@ export class PathGuard {
         : 'project'
       if (patternKind !== kind) return false
       const normalizedPattern = pattern.replace(/^\$(project|plugin)\//, '')
-      return picomatch(normalizedPattern, { dot: true })(normalized)
+      return picomatch(normalizedPattern, { dot: true, nonegate: true })(normalized)
     })
     if (!allowed) {
       throw new InkError('INK_PERMISSION_DENIED', `未授权 ${mode} 路径：${relativePath}`)
@@ -422,6 +457,7 @@ export async function readResponseText(
     Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_MAX_FETCH_BYTES
   const declared = Number(response.headers?.get?.('content-length') ?? 0)
   if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel?.().catch(() => undefined)
     throw new InkError('INK_PERMISSION_DENIED', `响应体超过 ${limit} 字节上限`)
   }
   if (!response.body) {
@@ -563,9 +599,13 @@ export class PermissionBroker {
           redirect: 'manual',
         })
         if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel?.().catch(() => undefined)
           throw new InkError('INK_PERMISSION_DENIED', `不允许自动重定向：${url}`)
         }
-        if (!response.ok) throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
+        if (!response.ok) {
+          await response.body?.cancel?.().catch(() => undefined)
+          throw new InkError('INK_LLM_UNAVAILABLE', `请求失败：${response.status}`)
+        }
         return await readResponseText(response, this.maxFetchBytes)
       } catch (error) {
         if (controller.signal.aborted) {

@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs'
-import { delimiter, resolve } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { basename, delimiter, dirname, resolve } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import { isPathInside } from '@inkcube/kernel'
 
@@ -50,9 +50,19 @@ export class ImportPathAllowlist {
 
   assertAllowed(path: string): string {
     const resolved = resolve(path)
+    // 对不存在的目标也要逐段解析现存祖先的真实路径，否则“已选目录/符号链接/新文件”
+    // 会只做词法 containment 判断，被 symlink 带到目录树之外。
+    let ancestor = resolved
+    const tail: string[] = []
+    while (!existsSync(ancestor)) {
+      const parent = dirname(ancestor)
+      if (parent === ancestor) break
+      tail.unshift(basename(ancestor))
+      ancestor = parent
+    }
     let real = resolved
     try {
-      real = realpathSync(resolved)
+      real = tail.length > 0 ? resolve(realpathSync(ancestor), ...tail) : realpathSync(resolved)
     } catch {
       // 不存在的路径稍后由预览/创建逻辑报错。
     }

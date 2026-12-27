@@ -212,14 +212,24 @@ function resolveHumanPolishEdits(
       reject(before, `修改新增了原文没有的数字/编号：${introducedNumbers.join('、')}`)
       continue
     }
-    const missingFacts = protectedTokens.filter(
-      (token) =>
-        token.length >= 2 &&
-        before.includes(token) &&
-        !after.includes(token) &&
-        !beforeContext.includes(token) &&
-        !afterContext.includes(token),
-    )
+    // 受保护专名可能被修改区间的边界切成两半：不能只检查完整落在 before 内的 token，
+    // 还要检查与 [start, end) 相交的 token；若该 token 在修改区间外没有其他出现，
+    // 替换后的 after 必须仍保留它。
+    const missingFacts = protectedTokens.filter((token) => {
+      if (token.length < 2) return false
+      let cursor = 0
+      let overlaps = false
+      let appearsOutside = false
+      while (cursor <= body.length) {
+        const index = body.indexOf(token, cursor)
+        if (index < 0) break
+        if (index < end && index + token.length > start) overlaps = true
+        else appearsOutside = true
+        cursor = index + 1
+      }
+      if (!overlaps || appearsOutside) return false
+      return !after.includes(token)
+    })
     if (missingFacts.length > 0) {
       reject(before, `修改删除了不可丢失的事实/专名：${missingFacts.join('、')}`)
       continue

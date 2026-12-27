@@ -26,6 +26,8 @@ const STORAGE_KEY = 'inkcube.app-settings.v1'
 
 export const useSettingsStore = defineStore('settings', () => {
   const appSettings = ref<AppSettings>({ ...FALLBACK })
+  // 已持久化基线；设置页的即时预览只改 appSettings，不污染这个基线。
+  const persisted = ref<AppSettings>({ ...FALLBACK })
   const loaded = ref(false)
 
   async function load(): Promise<void> {
@@ -38,21 +40,24 @@ export const useSettingsStore = defineStore('settings', () => {
     } else {
       appSettings.value = readLocal()
     }
+    persisted.value = { ...appSettings.value }
     loaded.value = true
   }
 
   async function save(patch: Partial<AppSettings>): Promise<AppSettings> {
-    const next = { ...appSettings.value, ...patch }
+    // 部分更新（例如标题栏切换主题）基于已持久化值合并，不能把设置页未保存预览一起落盘。
+    const next = { ...persisted.value, ...patch }
     if (typeof window !== 'undefined' && window.ink) {
       appSettings.value = await window.ink.settings.save(next)
     } else {
       appSettings.value = next
       writeLocal(next)
     }
+    persisted.value = { ...appSettings.value }
     return appSettings.value
   }
 
-  return { appSettings, loaded, load, save }
+  return { appSettings, persisted, loaded, load, save }
 })
 
 function readLocal(): AppSettings {

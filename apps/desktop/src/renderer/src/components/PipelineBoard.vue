@@ -41,6 +41,38 @@ const showSample = ref(false)
 const sample = ref<CheckpointSample | null>(null)
 const sampleLoading = ref(false)
 let loadToken = 0
+let sampleToken = 0
+let actionToken = 0
+
+interface ActionSnapshot {
+  token: number
+  projectId: string
+  chapterNo: number
+  stage: Stage
+}
+
+function beginAction(): ActionSnapshot | null {
+  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return null
+  busy.value = true
+  return {
+    token: ++actionToken,
+    projectId: props.projectId,
+    chapterNo: chapterNo.value,
+    stage: stage.value,
+  }
+}
+
+function isCurrentAction(action: ActionSnapshot): boolean {
+  return (
+    action.token === actionToken &&
+    props.projectId === action.projectId &&
+    chapterNo.value === action.chapterNo
+  )
+}
+
+function endAction(action: ActionSnapshot): void {
+  if (action.token === actionToken) busy.value = false
+}
 
 const stage = computed<Stage>(() => (status.value?.stage ?? 'idle') as Stage)
 const liveProgress = computed(() =>
@@ -131,80 +163,105 @@ async function load(): Promise<void> {
 }
 
 async function passCheckpoint(noteText?: string): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
-  busy.value = true
+  const action = beginAction()
+  if (!action) return
   try {
-    checkpoint.value = await window.ink.checkpoint.pass(
-      props.projectId,
+    const nextCheckpoint = await window.ink!.checkpoint.pass(
+      action.projectId,
       noteText?.trim() || undefined,
     )
+    if (!isCurrentAction(action)) return
+    checkpoint.value = nextCheckpoint
     await load()
+    if (!isCurrentAction(action)) return
     showSample.value = false
     note.value = 'G-C 归档抽查已通过'
     message.success(note.value)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
 async function openCheckpointSample(): Promise<void> {
-  if (!window.ink || !props.projectId || !checkpoint.value?.chapterNo) return
+  if (!window.ink || !props.projectId || !checkpoint.value?.chapterNo || sampleLoading.value) return
+  const targetProject = props.projectId
+  const targetChapter = checkpoint.value.chapterNo
+  const token = ++sampleToken
   sampleLoading.value = true
   try {
-    sample.value = await window.ink.checkpoint.sample(props.projectId, checkpoint.value.chapterNo)
+    const nextSample = await window.ink.checkpoint.sample(targetProject, targetChapter)
+    if (
+      token !== sampleToken ||
+      props.projectId !== targetProject ||
+      checkpoint.value?.chapterNo !== targetChapter
+    ) {
+      return
+    }
+    sample.value = nextSample
     showSample.value = true
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === sampleToken && props.projectId === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    sampleLoading.value = false
+    if (token === sampleToken) sampleLoading.value = false
   }
 }
 
 async function generateWorldPlan(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
-  busy.value = true
+  const action = beginAction()
+  if (!action) return
   try {
-    const result = await window.ink.chapter.worldPlan(props.projectId, chapterNo.value, {})
+    const result = await window.ink!.chapter.worldPlan(action.projectId, action.chapterNo, {})
+    if (!isCurrentAction(action)) return
     gateStore.applyReport(result.report)
     await load()
+    if (!isCurrentAction(action)) return
     note.value = `P1 世界规则 ${result.rules} 条 · ${result.report.pass ? '门控通过' : `阻断 ${result.report.blocking.length} 项`}`
     message[result.report.pass ? 'success' : 'warning'](note.value)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
-async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
-  busy.value = true
+async function runStageAction(
+  actionType: 'review' | 'check' | 'ledger' | 'finalize',
+): Promise<void> {
+  const action = beginAction()
+  if (!action) return
   try {
-    if (action === 'review') {
-      const result = await window.ink.chapter.review(props.projectId, chapterNo.value, {})
+    if (actionType === 'review') {
+      const result = await window.ink!.chapter.review(action.projectId, action.chapterNo, {})
+      if (!isCurrentAction(action)) return
       gateStore.applyReport(result.report)
       note.value = `P4 评审 ${result.total} 分 · ${result.report.pass ? '通过' : `阻断 ${result.report.blocking.length} 项`}`
-    } else if (action === 'check') {
-      const report = await window.ink.chapter.check(props.projectId, chapterNo.value)
+      message.success(note.value)
+    } else if (actionType === 'check') {
+      const report = await window.ink!.chapter.check(action.projectId, action.chapterNo)
+      if (!isCurrentAction(action)) return
       gateStore.applyReport(report)
       note.value = report.pass ? 'P6 机检通过' : `P6 阻断 ${report.blocking.length} 项`
       message[report.pass ? 'success' : 'warning'](note.value)
-      await load()
-      return
-    } else if (action === 'ledger') {
-      const result = await window.ink.chapter.syncLedger(props.projectId, chapterNo.value, {})
+    } else if (actionType === 'ledger') {
+      const result = await window.ink!.chapter.syncLedger(action.projectId, action.chapterNo, {})
+      if (!isCurrentAction(action)) return
       gateStore.applyReport(result.report)
       note.value = result.report.pass
         ? `P7 已同步 ${result.entities + result.items + result.foreshadows} 条账本变化`
         : `P7 阻断 ${result.report.blocking.length} 项`
       message[result.report.pass ? 'success' : 'warning'](note.value)
-      await load()
-      return
     } else {
-      const archivedChapter = chapterNo.value
-      const result = await window.ink.chapter.finalize(props.projectId, chapterNo.value, {})
+      const archivedChapter = action.chapterNo
+      const result = await window.ink!.chapter.finalize(action.projectId, action.chapterNo, {})
+      if (!isCurrentAction(action)) return
       gateStore.applyReport(result.report)
       await advanceAfterArchive()
       note.value = `第 ${archivedChapter} 章 P8 定稿并归档 · ${result.receipt.committedAt}${
@@ -213,42 +270,47 @@ async function runStageAction(action: 'review' | 'check' | 'ledger' | 'finalize'
       message.success(note.value)
       return
     }
-    message.success(note.value)
     await load()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
 async function submitCurrent(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value || !canSubmit.value)
-    return
-  busy.value = true
+  if (!canSubmit.value) return
+  const action = beginAction()
+  if (!action) return
   try {
-    const brief = await window.ink.pipeline.brief(props.projectId, stage.value as PipelineStage)
-    report.value = await window.ink.pipeline.submit(
-      props.projectId,
-      stage.value as PipelineStage,
-      { chapterNo: chapterNo.value, briefDigest: brief.digest },
+    const brief = await window.ink!.pipeline.brief(action.projectId, action.stage as PipelineStage)
+    if (!isCurrentAction(action)) return
+    const nextReport = await window.ink!.pipeline.submit(
+      action.projectId,
+      action.stage as PipelineStage,
+      { chapterNo: action.chapterNo, briefDigest: brief.digest },
       crypto.randomUUID(),
     )
-    gateStore.applyReport(report.value)
-    const passed = report.value.pass
-    const blocking = report.value.blocking.length
-    await load()
-    note.value = passed ? `${stage.value} 门控通过` : `${stage.value} 阻断 ${blocking} 项`
+    if (!isCurrentAction(action)) return
+    report.value = nextReport
+    gateStore.applyReport(nextReport)
+    const passed = nextReport.pass
+    const blocking = nextReport.blocking.length
+    note.value = passed ? `${action.stage} 门控通过` : `${action.stage} 阻断 ${blocking} 项`
     message[passed ? 'success' : 'warning'](note.value)
+    await load()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
 async function transitionTo(target: Stage): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
   const requiresReason =
     stage.value === 'done' ||
     (STAGE_INDEX[target] < STAGE_INDEX[stage.value] &&
@@ -258,40 +320,49 @@ async function transitionTo(target: Stage): Promise<void> {
     message.warning('跨阶段回退或重开必须填写原因')
     return
   }
-  busy.value = true
+  const action = beginAction()
+  if (!action) return
+  const targetReason = reason.value.trim()
   try {
-    await window.ink.pipeline.transition(
-      props.projectId,
-      chapterNo.value,
+    await window.ink!.pipeline.transition(
+      action.projectId,
+      action.chapterNo,
       target,
-      reason.value.trim() || undefined,
+      targetReason || undefined,
     )
+    if (!isCurrentAction(action)) return
     reason.value = ''
     await load()
+    if (!isCurrentAction(action)) return
     note.value = `已迁移到 ${target}`
     message.success(note.value)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
 async function archive(): Promise<void> {
-  if (!window.ink || !props.projectId || busy.value || operationBusy.value) return
-  busy.value = true
+  const action = beginAction()
+  if (!action) return
   try {
-    const receipt = await window.ink.pipeline.archive(props.projectId, chapterNo.value)
-    const archivedChapter = chapterNo.value
+    const receipt = await window.ink!.pipeline.archive(action.projectId, action.chapterNo)
+    if (!isCurrentAction(action)) return
+    const archivedChapter = action.chapterNo
     await advanceAfterArchive()
     note.value = `第 ${archivedChapter} 章归档 committed · ${receipt.committedAt}${
       chapterNo.value !== archivedChapter ? ` · 已切换到第 ${chapterNo.value} 章` : ''
     }`
     message.success('本章已归档')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (isCurrentAction(action)) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = false
+    endAction(action)
   }
 }
 
@@ -320,6 +391,11 @@ function nextChapter(): void {
 watch(
   () => props.projectId,
   () => {
+    actionToken += 1
+    sampleToken += 1
+    loadToken += 1
+    busy.value = false
+    sampleLoading.value = false
     status.value = null
     checkpoint.value = null
     report.value = null
@@ -333,6 +409,8 @@ watch(
   { immediate: true },
 )
 watch(chapterNo, () => {
+  sampleToken += 1
+  sampleLoading.value = false
   status.value = null
   report.value = null
   note.value = ''
@@ -377,7 +455,13 @@ useDataRefresh(
         <h2>单章流水线</h2>
         <span class="ink-muted">P0–P9 人工编排 · 门控通过后再迁移</span>
       </div>
-      <n-input-number v-model:value="chapterNo" :min="1" :max="totalChapters" size="small" />
+      <n-input-number
+        v-model:value="chapterNo"
+        :min="1"
+        :max="totalChapters"
+        :disabled="busy || operationBusy"
+        size="small"
+      />
     </div>
 
     <stage-rail :current="liveStage" :statuses="liveStatuses" />

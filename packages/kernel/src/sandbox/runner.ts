@@ -42,6 +42,8 @@ async function init(message: Extract<SandboxToChild, { type: 'init' }>): Promise
     send({ type: 'fatal', message: error instanceof Error ? error.message : String(error) })
     process.exitCode = 1
     process.disconnect?.()
+    // 插件可能留下 interval/socket；给 IPC 留出发送 fatal 的时间后强制退出。
+    setTimeout(() => process.exit(1), 50)
   }
 }
 
@@ -61,6 +63,8 @@ process.on('message', (raw: unknown) => {
       context.dispose()
     } finally {
       process.disconnect?.()
+      // 不等待残留句柄，避免忽略 SIGTERM 的插件进程常驻。
+      setTimeout(() => process.exit(0), 10)
     }
     return
   }

@@ -110,6 +110,15 @@ describe('rules lint branches', () => {
     )
   })
 
+  it('共享 AI 套话词表并识别 CRLF 连续空行', () => {
+    expect(
+      lintText('# 第1章 标题\n\n作为人工智能我无法继续。').some((f) => f.code === 'R-L-01'),
+    ).toBe(true)
+    expect(lintText('# 第1章 标题\r\n\r\n甲\r\n\r\n\r\n乙').some((f) => f.code === 'R-F-07')).toBe(
+      true,
+    )
+  })
+
   it('规则包完整性错误分支全部可诊断', () => {
     const base = inspectRulepackIntegrity()
     const variants = [

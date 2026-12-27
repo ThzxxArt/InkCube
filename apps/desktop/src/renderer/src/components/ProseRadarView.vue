@@ -120,6 +120,9 @@ async function loadChapters(): Promise<void> {
 
 async function loadChapter(): Promise<void> {
   if (!window.ink || !projectId.value) return
+  // 读取新章会使正在进行的雷达分析结果失去文本依据，旧请求必须失效。
+  analysisRequest += 1
+  analyzing.value = false
   const request = ++chapterRequest
   const project = projectId.value
   const chapter = chapterNo.value
@@ -166,16 +169,24 @@ async function analyze(): Promise<void> {
   const request = ++analysisRequest
   const project = projectId.value
   const chapter = chapterNo.value
+  const input = text.value
   analyzing.value = true
   error.value = ''
   try {
     const response: PluginToolResponse = await bridge.invokeTool({
       name: tool.value,
-      args: { text: text.value },
+      args: { text: input },
       projectId: project,
       chapterNo: chapter,
     })
-    if (request !== analysisRequest || project !== projectId.value) return
+    if (
+      request !== analysisRequest ||
+      project !== projectId.value ||
+      chapter !== chapterNo.value ||
+      text.value !== input
+    ) {
+      return
+    }
     if (!response.ok) {
       throw new Error(response.error?.message ?? '工具返回失败')
     }
@@ -200,6 +211,8 @@ onMounted(async () => {
 
 watch(chapterNo, () => {
   if (loadedChapter.value === chapterNo.value) return
+  analysisRequest += 1
+  analyzing.value = false
   result.value = null
   text.value = ''
   loadedChapter.value = null
@@ -234,7 +247,9 @@ watch(projectId, async () => {
           :disabled="loadingChapter || analyzing"
           placeholder="选择章节"
         />
-        <n-button secondary :loading="loadingChapter" @click="loadChapter">读取本章</n-button>
+        <n-button secondary :loading="loadingChapter" :disabled="analyzing" @click="loadChapter"
+          >读取本章</n-button
+        >
         <n-button type="primary" :loading="analyzing" @click="analyze">分析文本</n-button>
       </div>
       <p class="panel-note">

@@ -297,10 +297,12 @@ const METAPHOR_MARKERS = ['仿佛', '如同', '宛如', '犹如', '好似', '恰
 
 const QUOTE_PATTERN = /[“"「](.*?)[”"」]/gu
 
+const SCENE_SEPARATOR = /^(?:……|\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)$/u
+
 function bodyOf(text: string): string {
   return text
     .split('\n')
-    .filter((line) => !line.startsWith('# '))
+    .filter((line) => !line.startsWith('# ') && !SCENE_SEPARATOR.test(line.trim()))
     .join('\n')
 }
 
@@ -319,7 +321,10 @@ function paragraphsOf(text: string): string[] {
   return text
     .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
-    .filter((paragraph) => paragraph.length > 0 && !paragraph.startsWith('# '))
+    .filter(
+      (paragraph) =>
+        paragraph.length > 0 && !paragraph.startsWith('# ') && !SCENE_SEPARATOR.test(paragraph),
+    )
 }
 
 function narrationSentencesOf(narration: string): string[] {

@@ -8,6 +8,18 @@ interface WebnovelConfig {
 const ALL_PLATFORMS = ['fanqie', 'qidian', 'qimao', 'jinjiang']
 const BASE_WORDS = ['政治', '色情', '赌博', '毒品']
 
+function fitExtraWords(extraWords: string[]): string[] {
+  const fitted: string[] = []
+  let length = BASE_WORDS.map(escapeRegExp).join('|').length
+  for (const word of extraWords) {
+    const escaped = escapeRegExp(word)
+    if (length + escaped.length + 1 > 400) break
+    fitted.push(word)
+    length += escaped.length + 1
+  }
+  return fitted
+}
+
 function readConfig(value: unknown): { platforms: string[]; extraWords: string[] } {
   const config = (value && typeof value === 'object' ? value : {}) as WebnovelConfig
   const platforms = Array.isArray(config.platforms)
@@ -15,7 +27,7 @@ function readConfig(value: unknown): { platforms: string[]; extraWords: string[]
         .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
         .map((item) => item.trim())
     : []
-  const extraWords = Array.isArray(config.extraWords)
+  const rawWords = Array.isArray(config.extraWords)
     ? config.extraWords
         .filter((item): item is string => typeof item === 'string')
         .map((item) => item.trim())
@@ -24,7 +36,8 @@ function readConfig(value: unknown): { platforms: string[]; extraWords: string[]
     : []
   return {
     platforms: platforms.length > 0 ? [...new Set(platforms)] : ALL_PLATFORMS,
-    extraWords: [...new Set(extraWords)],
+    // 宿主会跳过超过 500 字符的插件门控正则；提前按转义后长度截断，避免整条 XG 规则静默失效。
+    extraWords: fitExtraWords([...new Set(rawWords)]),
   }
 }
 

@@ -29,6 +29,15 @@ describe('模型 JSON 收尾解析', () => {
   it('没有 JSON 对象时抛可重试错误', () => {
     expect(() => parseModelJson('没有 JSON')).toThrow(InkError)
   })
+
+  it('截断尾逗号、孤立反斜杠与前置引用数组都能安全解析', () => {
+    expect(repairJson('{"a":1,')).toBe('{"a":1}')
+    expect(parseModelJson('{"a":1,')).toEqual({ a: 1 })
+    expect(parseModelJson('{"a":"x\\')).toEqual({ a: 'x' })
+    expect(parseModelJson('[1] {"ok":true}')).toEqual({ ok: true })
+    expect(parseModelJson('示例 {x} 后 {"ok":true}')).toEqual({ ok: true })
+    expect(parseModelJson('[{"a":1}]')).toEqual([{ a: 1 }])
+  })
 })
 
 describe('摘要卡结构归一化', () => {

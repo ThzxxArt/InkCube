@@ -1180,6 +1180,42 @@ describe('provider response reliability', () => {
     expect(result.text).toBe('最终正文')
   })
 
+  it('Responses 流多个 output/reasoning done 片段会累积而不是丢弃后续内容', async () => {
+    const deltas: string[] = []
+    const provider = new OpenAICompatibleProvider({
+      apiKey: 'x',
+      mode: 'responses',
+      fetchImpl: (async () =>
+        sse([
+          `event: response.output_text.done\ndata: ${JSON.stringify({
+            type: 'response.output_text.done',
+            text: '第一段',
+          })}\n\n`,
+          `event: response.output_text.done\ndata: ${JSON.stringify({
+            type: 'response.output_text.done',
+            text: '第二段',
+          })}\n\n`,
+          `event: response.reasoning_text.done\ndata: ${JSON.stringify({
+            type: 'response.reasoning_text.done',
+            text: '思考一',
+          })}\n\n`,
+          `event: response.reasoning_text.done\ndata: ${JSON.stringify({
+            type: 'response.reasoning_text.done',
+            text: '思考二',
+          })}\n\n`,
+        ])) as typeof fetch,
+    })
+    const result = await provider.complete({
+      model: 'gpt',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+      onDelta: (delta) => deltas.push(`${delta.type}:${delta.text}`),
+    })
+    expect(result.text).toBe('第一段第二段')
+    expect(result.reasoning).toBe('思考一思考二')
+    expect(deltas).toEqual(['text:第一段', 'text:第二段', 'reasoning:思考一', 'reasoning:思考二'])
+  })
+
   it('OpenAI Chat 发送稳定缓存键与 JSON 输出约束', async () => {
     const calls: Call[] = []
     const provider = new OpenAICompatibleProvider({

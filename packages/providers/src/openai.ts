@@ -327,6 +327,8 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     let text = ''
     let reasoning = ''
     let refusal = ''
+    let sawTextDelta = false
+    let sawReasoningDelta = false
     let final: ResponsesPayload | undefined
     await consumeSse(response, ({ data, event }) => {
       if (!data || data === '[DONE]') return
@@ -340,17 +342,18 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       if (type === 'response.output_text.delta') {
         const delta = typeof payload.delta === 'string' ? payload.delta : ''
         if (delta) {
+          sawTextDelta = true
           text += delta
           request.onDelta?.({ type: 'text', text: delta })
         }
         return
       }
-      // 某些网关只发送 done 事件而不发送 delta；用最终文本兜底一次，
-      // 已有 delta 时不重复追加。
+      // 某些网关只发送 done 事件而不发送 delta；按内容块逐个 done 累积，
+      // 已有 delta 时不重复追加。多个 done 片段不能丢掉后续内容。
       if (type === 'response.output_text.done') {
         const doneText = typeof payload.text === 'string' ? payload.text : ''
-        if (!text && doneText) {
-          text = doneText
+        if (!sawTextDelta && doneText) {
+          text += doneText
           request.onDelta?.({ type: 'text', text: doneText })
         }
         return
@@ -366,6 +369,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       ) {
         const delta = typeof payload.delta === 'string' ? payload.delta : ''
         if (delta) {
+          sawReasoningDelta = true
           reasoning += delta
           request.onDelta?.({ type: 'reasoning', text: delta })
         }
@@ -376,8 +380,8 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         type === 'response.reasoning_summary_text.done'
       ) {
         const doneReasoning = typeof payload.text === 'string' ? payload.text : ''
-        if (!reasoning && doneReasoning) {
-          reasoning = doneReasoning
+        if (!sawReasoningDelta && doneReasoning) {
+          reasoning += doneReasoning
           request.onDelta?.({ type: 'reasoning', text: doneReasoning })
         }
         return

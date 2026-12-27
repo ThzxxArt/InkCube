@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import {
   InkError,
   RULEPACK_VERSION,
@@ -1141,8 +1142,19 @@ export class NightChapterPipeline {
       this.workspace.applyLedgerDelta(root, chapterNo, parsedLedger.value, subjectHash)
     }
     // P7 产物必须真实存在，否则 PG-01 会阻断归档。没有新增状态时也写一张空 delta，
-    // 让人工阶段板与轨迹能看到“本章已做过账本同步”。
-    if (!existsSync(join(root, 'ledger', `ch${String(chapterNo).padStart(3, '0')}.delta.yaml`))) {
+    // 让人工阶段板与轨迹能看到“本章已做过账本同步”；已有旧 delta 但 subjectHash
+    // 不是当前正文（重开重写 / copy 项目）时必须重新绑定，不能复用陈旧 hash。
+    const deltaPath = join(root, 'ledger', `ch${String(chapterNo).padStart(3, '0')}.delta.yaml`)
+    let deltaFresh = false
+    if (existsSync(deltaPath)) {
+      try {
+        const raw = parseYaml(readFileSync(deltaPath, 'utf8')) as { subjectHash?: unknown } | null
+        deltaFresh = typeof raw?.subjectHash === 'string' && raw.subjectHash === subjectHash
+      } catch {
+        deltaFresh = false
+      }
+    }
+    if (!deltaFresh) {
       this.workspace.applyLedgerDelta(root, chapterNo, [], subjectHash)
     }
     const p7Report = this.gate(root, chapterNo, {

@@ -50,4 +50,29 @@ describe('DOCX / EPUB export', () => {
     const opf = await zip.file('OEBPS/content.opf')?.async('string')
     expect(opf).toContain('&lt;&amp;&quot;&apos;&gt;')
   })
+
+  it('EPUB 过滤 XML 非法控制字符，且 OPF 与 NCX 标识一致', async () => {
+    const dirty = await exportEpub(project, [
+      {
+        no: 1,
+        title: '标题\u000b控制',
+        content: '正文\u0000\u000b\u001f内容 & <tag>',
+      },
+    ])
+    const zip = await JSZip.loadAsync(dirty)
+    const opf = (await zip.file('OEBPS/content.opf')?.async('string')) ?? ''
+    const ncx = (await zip.file('OEBPS/toc.ncx')?.async('string')) ?? ''
+    const chapter = (await zip.file('OEBPS/ch001.xhtml')?.async('string')) ?? ''
+    const hasIllegalControl = (value: string): boolean =>
+      [...value].some((char) => {
+        const code = char.codePointAt(0) ?? 0
+        return code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d
+      })
+    expect(hasIllegalControl(chapter)).toBe(false)
+    expect(hasIllegalControl(opf)).toBe(false)
+    const opfId = /<dc:identifier id="book-id">([^<]+)<\/dc:identifier>/u.exec(opf)?.[1]
+    const ncxId = /content="([^"]+)"\/><\/head>/u.exec(ncx)?.[1]
+    expect(opfId).toBe('urn:uuid:p1')
+    expect(ncxId).toBe(opfId)
+  })
 })

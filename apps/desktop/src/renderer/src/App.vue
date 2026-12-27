@@ -496,6 +496,11 @@ watch(
 )
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing) return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  const editable = Boolean(
+    target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
+  )
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
     event.preventDefault()
     ui.commandOpen = false
@@ -529,6 +534,8 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && route.name !== 'manuscript') {
+    // 输入框/文本域里 Ctrl+Enter 是编辑操作；模态框/抽屉打开时也不能向后端提交阶段门控。
+    if (editable || document.querySelector('[role="dialog"], .n-modal, .n-drawer')) return
     event.preventDefault()
     window.dispatchEvent(new CustomEvent('inkcube:submit-stage'))
     return

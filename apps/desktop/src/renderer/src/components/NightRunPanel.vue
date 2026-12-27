@@ -91,17 +91,27 @@ const keyInput = ref('')
 const savingKey = ref(false)
 const checkpointPending = computed(() => checkpoint.value?.pending === true)
 const pausedByCheckpoint = computed(
-  () => report.value?.paused === true && report.value.pauseReason === 'checkpoint',
+  () =>
+    reportProjectId.value === props.projectId &&
+    report.value?.paused === true &&
+    report.value.pauseReason === 'checkpoint',
 )
 const remainingAfterPause = computed(() => {
-  if (!pausedByCheckpoint.value) return 0
+  if (!pausedByCheckpoint.value || reportProjectId.value !== props.projectId) return 0
   // 主进程会把请求章数夹到本书剩余章数；必须用实际 report.chapters 计算剩余。
   const runChapters = report.value?.chapters ?? lastRunRequested.value
   return Math.max(0, runChapters - (report.value?.completed ?? 0) - (report.value?.skipped ?? 0))
 })
 const checkpointChapterNo = computed(
-  () => checkpoint.value?.chapterNo ?? report.value?.records.at(-1)?.chapterNo ?? null,
+  () =>
+    checkpoint.value?.chapterNo ??
+    (reportProjectId.value === props.projectId
+      ? report.value?.records.at(-1)?.chapterNo
+      : undefined) ??
+    null,
 )
+let checkpointToken = 0
+let startToken = 0
 const checkpointConfirmLabel = computed(() =>
   continueAfterGate.value ? '通过并继续夜航' : '通过并继续',
 )
@@ -120,8 +130,12 @@ async function refreshKey(): Promise<void> {
 
 async function refreshCheckpoint(): Promise<void> {
   if (!window.ink || !props.projectId) return
+  const targetProject = props.projectId
+  const token = ++checkpointToken
   try {
-    checkpoint.value = await window.ink.checkpoint.status(props.projectId)
+    const next = await window.ink.checkpoint.status(targetProject)
+    if (token !== checkpointToken || props.projectId !== targetProject) return
+    checkpoint.value = next
   } catch {
     // G-C 状态读取失败不阻塞夜航控制台；后端仍会在模型调用前强制校验。
   }
@@ -159,12 +173,18 @@ async function passCheckpoint(note?: string): Promise<void> {
   const resumeChapters = remainingAfterPause.value
   checkpointBusy.value = true
   try {
-    checkpoint.value = await window.ink.checkpoint.pass(targetProject, note?.trim() || undefined)
+    const nextCheckpoint = await window.ink.checkpoint.pass(
+      targetProject,
+      note?.trim() || undefined,
+    )
     if (props.projectId !== targetProject) return
+    checkpointToken += 1
+    checkpoint.value = nextCheckpoint
     showCheckpoint.value = false
     continueAfterGate.value = false
     message.success('G-C 归档抽查已通过')
     await projectStore.refresh()
+    if (props.projectId !== targetProject) return
     if (shouldContinue && resumeChapters > 0) {
       await start(resumeChapters, true)
     }
@@ -211,24 +231,27 @@ async function start(overrideChapters?: number, fromGate = false): Promise<void>
     message.warning('G-C 归档抽查待确认，请先查看抽查并通过 G-C')
     return
   }
+  const targetProject = props.projectId
   const requestedChapters = Math.max(
     1,
     Math.round(overrideChapters ?? chapters.value ?? DEFAULT_NIGHT_RUN_CHAPTERS),
   )
+  const runToken = ++startToken
   running.value = true
-  runProjectId.value = props.projectId
-  reportProjectId.value = props.projectId
+  runProjectId.value = targetProject
+  reportProjectId.value = targetProject
   ui.nightRunRunning = true
-  ui.nightRunProjectId = props.projectId
+  ui.nightRunProjectId = targetProject
   lastRunRequested.value = requestedChapters
   report.value = null
   activity.value = null
   progress.value = '准备夜航…'
   const unsubscribe = window.ink.nightRun.onProgress((text) => {
+    if (props.projectId !== targetProject || runToken !== startToken) return
     progress.value = text
   })
   try {
-    report.value = await window.ink.nightRun.start(props.projectId, {
+    const result = await window.ink.nightRun.start(targetProject, {
       chapters: requestedChapters,
       budgetCents: Math.max(
         1,
@@ -239,23 +262,29 @@ async function start(overrideChapters?: number, fromGate = false): Promise<void>
       maxReviseRounds: settingsStore.appSettings.autoReviseRounds,
       onError: onError.value,
     })
+    if (props.projectId !== targetProject || runToken !== startToken) return
+    report.value = result
+    reportProjectId.value = targetProject
+    lastRunRequested.value = result.chapters
     await Promise.all([refreshCheckpoint(), projectStore.refresh()])
-    const reason = report.value.pauseReason
+    if (props.projectId !== targetProject || runToken !== startToken) return
+    const reason = result.pauseReason
     progress.value =
       reason === 'checkpoint'
         ? `夜航因 G-C 归档抽查挂起：第 ${checkpointChapterNo.value ?? '?'} 章已归档，等待人工确认`
         : reason === 'cancelled'
           ? '夜航已中止，断点已保留'
           : reason === 'budget'
-            ? `夜航因预算耗尽挂起${report.value.error ? `：${report.value.error}` : ''}`
+            ? `夜航因预算耗尽挂起${result.error ? `：${result.error}` : ''}`
             : reason === 'quality'
-              ? `夜航因质量/门控阻断挂起${report.value.error ? `：${report.value.error}` : ''}`
-              : report.value.error
-                ? `夜航异常：${report.value.error}`
-                : report.value.paused
+              ? `夜航因质量/门控阻断挂起${result.error ? `：${result.error}` : ''}`
+              : result.error
+                ? `夜航异常：${result.error}`
+                : result.paused
                   ? '夜航挂起，保留断点'
                   : '夜航完成'
   } catch (error) {
+    if (props.projectId !== targetProject || runToken !== startToken) return
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
       /abort|中止/u.test(error instanceof Error ? error.message : String(error))
@@ -339,6 +368,8 @@ watch(
     const runningProjectId = nightRunTask.value?.projectId ?? runProjectId.value
     const previousRunActive = anyNightRun.value && runningProjectId === previous
     // 切项目后旧项目的抽查弹框、挂起报告与 busy 状态必须全部清掉，不能带到新书。
+    checkpointToken += 1
+    startToken += 1
     checkpoint.value = null
     checkpointSample.value = null
     showCheckpoint.value = false

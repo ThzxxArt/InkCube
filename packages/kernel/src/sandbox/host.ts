@@ -14,6 +14,7 @@ import {
 import type { ContributionRegistry } from '../registry.js'
 import type { AuditSink, SecretStore } from '../permissions.js'
 import { PermissionBroker } from '../permissions.js'
+import { toolArgsPass } from '@inkcube/sdk'
 import type { ToolContext, ToolResult, NetRequestOptions } from '@inkcube/sdk'
 
 export interface SandboxRuntimeOptions {
@@ -95,7 +96,8 @@ export class SandboxRuntime {
   private killChild(): void {
     if (this.child.exitCode !== null) return
     try {
-      this.child.kill()
+      // 强杀而不是只发 SIGTERM：插件可能监听并忽略 SIGTERM，或仍持有 interval/socket。
+      this.child.kill('SIGKILL')
     } catch {
       // 子进程可能刚退出；失败收敛不因 kill 失败而中断。
     }
@@ -112,13 +114,7 @@ export class SandboxRuntime {
     }
     this.pendingInvokes.clear()
     this.notifyStatus()
-    if (this.child.exitCode === null) {
-      try {
-        this.child.kill()
-      } catch {
-        // 子进程可能刚退出；失败收敛不因 kill 失败而中断。
-      }
-    }
+    this.killChild()
   }
 
   private notifyStatus(): void {
@@ -186,7 +182,7 @@ export class SandboxRuntime {
       )
     } catch (error) {
       try {
-        child.kill()
+        child.kill('SIGKILL')
       } catch {
         // 子进程可能尚未启动完成。
       }
@@ -222,7 +218,7 @@ export class SandboxRuntime {
   private waitForReady(timeoutMs: number): Promise<SandboxContributions> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.child.kill()
+        this.killChild()
         reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱启动超时：${this.info.id}`))
       }, timeoutMs)
 
@@ -274,11 +270,7 @@ export class SandboxRuntime {
         clearTimeout(timer)
         this.child.off('message', onMessage)
         this.child.off('exit', onExit)
-        try {
-          this.child.kill()
-        } catch {
-          // 子进程可能已经退出。
-        }
+        this.killChild()
         reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱 IPC 不可用：${this.info.id}`))
       }
     })
@@ -493,7 +485,7 @@ export class SandboxRuntime {
               let invalidMessage = `工具参数不符合 schema：${name}`
               if (tool.validate) {
                 try {
-                  valid = tool.validate(args[1])
+                  valid = toolArgsPass(tool, args[1])
                 } catch (error) {
                   valid = false
                   invalidMessage =
@@ -558,17 +550,25 @@ export class SandboxRuntime {
     }
     if (this.child.exitCode === null && this.child.connected) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          this.child.kill()
-          resolve()
-        }, timeoutMs)
-        this.child.once('exit', () => {
+        let settled = false
+        let fallback: ReturnType<typeof setTimeout> | undefined
+        const done = (): void => {
+          if (settled) return
+          settled = true
           clearTimeout(timer)
+          if (fallback) clearTimeout(fallback)
+          this.child.off('exit', done)
           resolve()
-        })
+        }
+        const timer = setTimeout(() => {
+          this.killChild()
+          // SIGKILL 后等 exit 确认；极端情况下兜底超时避免卸载永久挂起。
+          fallback = setTimeout(done, 500)
+        }, timeoutMs)
+        this.child.once('exit', done)
       })
     } else {
-      this.child.kill()
+      this.killChild()
     }
     this.cleanupContributions()
     for (const pending of this.pendingInvokes.values()) {

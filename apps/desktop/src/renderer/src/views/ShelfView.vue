@@ -400,6 +400,7 @@ const previewParams = ref<{
   includePreamble: boolean
 } | null>(null)
 let previewToken = 0
+let pendingImportProjectId = ''
 const previewStale = computed(() => {
   if (!preview.value || !previewParams.value) return false
   return (
@@ -445,6 +446,8 @@ function openImport(): void {
     projectId: store.activeProject?.id ?? '',
   })
   preview.value = null
+  previewToken += 1
+  pendingImportProjectId = ''
   importModel.value = store.projects.length > 0 ? 'active' : 'new'
   showImport.value = true
 }
@@ -514,38 +517,57 @@ async function confirmImport(): Promise<void> {
     message.warning('切分选项或文件已变化，请重新预览后再确认导入')
     return
   }
+  // 快照点击确认时的预览与表单：之后用户改文件/正则或切预览不能影响已开始的导入。
+  const targetModel = importModel.value
+  const targetPreview = preview.value.chapters.map((chapter) => ({
+    title: chapter.title,
+    content: chapter.content,
+    startLine: chapter.startLine,
+    chars: chapter.chars,
+  }))
+  const targetSource = importForm.filePath
+  const targetForm = {
+    projectId: importForm.projectId,
+    title: importForm.title.trim(),
+    genre: importForm.genre,
+    platform: importForm.platform,
+    stylePack: importForm.stylePack,
+    rootPath: importForm.rootPath.trim(),
+    wordsMin: importForm.wordsMin,
+    wordsMax: importForm.wordsMax,
+    budget: importForm.budget,
+  }
   importBusy.value = true
   try {
-    let projectId = importForm.projectId
-    if (importModel.value === 'new') {
-      if (!importForm.title.trim() || !importForm.rootPath.trim()) {
+    let projectId = targetModel === 'new' ? pendingImportProjectId : targetForm.projectId
+    if (targetModel === 'new') {
+      if (!targetForm.title || !targetForm.rootPath) {
         throw new Error('请填写书名并选择项目目录')
       }
-      projectId =
-        (await store.create({
-          title: importForm.title.trim(),
-          genre: importForm.genre,
-          platform: importForm.platform,
-          stylePack: importForm.stylePack,
-          totalChapters: preview.value.chapters.length,
-          wordsMin: importForm.wordsMin,
-          wordsMax: importForm.wordsMax,
-          budgetCents: Math.round(importForm.budget * 100),
-          rootPath: importForm.rootPath.trim(),
-        })) ?? ''
+      if (!projectId) {
+        projectId =
+          (await store.create({
+            title: targetForm.title,
+            genre: targetForm.genre,
+            platform: targetForm.platform,
+            stylePack: targetForm.stylePack,
+            totalChapters: targetPreview.length,
+            wordsMin: targetForm.wordsMin,
+            wordsMax: targetForm.wordsMax,
+            budgetCents: Math.round(targetForm.budget * 100),
+            rootPath: targetForm.rootPath,
+          })) ?? ''
+        if (projectId) pendingImportProjectId = projectId
+      }
       if (projectId) await window.ink.project.confirmStyle(projectId)
     }
     if (!projectId) throw new Error('请选择目标项目')
     // 预览结果是 Vue reactive 数组，IPC 结构化克隆前必须转成纯对象。
     const imported = await window.ink.import.commit(projectId, {
-      chapters: preview.value.chapters.map((chapter) => ({
-        title: chapter.title,
-        content: chapter.content,
-        startLine: chapter.startLine,
-        chars: chapter.chars,
-      })),
-      source: importForm.filePath,
+      chapters: targetPreview,
+      source: targetSource,
     })
+    pendingImportProjectId = ''
     await store.refresh()
     store.select(projectId)
     showImport.value = false

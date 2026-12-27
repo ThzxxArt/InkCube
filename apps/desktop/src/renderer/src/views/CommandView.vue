@@ -74,6 +74,7 @@ const blueprintStages = computed(() =>
 )
 let unsubscribeActivity: (() => void) | null = null
 const projectId = computed(() => store.activeProject?.id ?? '')
+const dataReady = ref(false)
 const operationBusy = computed(() => (projectId.value ? sync.isBusy(projectId.value) : false))
 const activeOperation = computed(() => runtimeStore.operationForProject(projectId.value))
 const blueprintRunning = computed(
@@ -247,7 +248,9 @@ const hasBlueprint = computed(() => Boolean(blueprintGate.value?.exists))
 const blueprintMissing = computed(
   () => blueprintGate.value !== null && blueprintGate.value.exists === false,
 )
-const heroBusy = computed(() => generating.value || operationBusy.value || blueprintLoading.value)
+const heroBusy = computed(
+  () => !dataReady.value || generating.value || operationBusy.value || blueprintLoading.value,
+)
 const targetDescription = computed(() => {
   if (bookComplete.value) return `全书 ${totalChapters.value} 章已归档，可以复核质量或准备投稿。`
   if (blueprintRunning.value) return '正在生成全书蓝图与章卡；完成后会停在 G-B 等待确认。'
@@ -402,6 +405,10 @@ function handleRow(row: QualityRow): void {
 }
 
 function heroClick(): void {
+  if (!dataReady.value) {
+    message.info('项目数据仍在加载，请稍候')
+    return
+  }
   if (heroAction.value.kind === 'busy') return
   if (heroAction.value.kind === 'quality') {
     void router.push(`/p/${projectId.value}/quality`)
@@ -450,6 +457,8 @@ async function loadData(): Promise<void> {
   targetPlan.value = !chapterChanged && plan.status === 'fulfilled' ? plan.value : null
   if (cost.status === 'fulfilled') costSummary.value = cost.value
   await store.loadDetail(targetProject)
+  if (token !== loadToken || projectId.value !== targetProject) return
+  dataReady.value = store.detail?.id === targetProject
 }
 
 async function acceptBlueprint(): Promise<void> {
@@ -509,6 +518,10 @@ function plannedBlueprintChapterCount(): number {
 
 async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
   if (!window.ink || !projectId.value || blueprintLoading.value || operationBusy.value) return
+  if (!dataReady.value) {
+    message.warning('项目数据仍在加载，请稍候再生成蓝图')
+    return
+  }
   const targetProject = projectId.value
   blueprintLoading.value = true
   blueprintActivity.value = null
@@ -670,6 +683,10 @@ async function passCheckpoint(note?: string): Promise<void> {
 }
 
 function openGenerate(chapterNo: number): void {
+  if (!dataReady.value) {
+    message.warning('项目数据仍在加载，请稍候再生成')
+    return
+  }
   if (blockedReason.value) {
     message.warning(blockedReason.value)
     return
@@ -684,6 +701,10 @@ function openGenerate(chapterNo: number): void {
 
 async function runGenerate(chapterNo: number): Promise<void> {
   if (!window.ink || !projectId.value || generating.value || operationBusy.value) return
+  if (!dataReady.value) {
+    message.warning('项目数据仍在加载，请稍候再生成')
+    return
+  }
   if (blockedReason.value) {
     message.warning(blockedReason.value)
     return
@@ -842,6 +863,7 @@ useDataRefresh(
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  dataReady.value = false
   foreshadows.value = []
   qualityRows.value = []
   blueprintGate.value = null
@@ -897,7 +919,7 @@ watch(
           v-if="!blueprintMissing"
           secondary
           :loading="blueprintLoading"
-          :disabled="operationBusy"
+          :disabled="operationBusy || !dataReady"
           @click="generateOrRegenerate"
           >{{ blueprintGate?.exists ? '重生成蓝图' : '生成蓝图' }}</n-button
         >
@@ -909,7 +931,9 @@ watch(
           @click="cancelBlueprint"
           >中止蓝图</n-button
         >
-        <n-button type="primary" @click="nightOpen = true">开始夜航</n-button>
+        <n-button type="primary" :disabled="!dataReady" @click="nightOpen = true"
+          >开始夜航</n-button
+        >
       </div>
     </header>
 

@@ -156,6 +156,14 @@ describe('headless CLI 全命令真实链路', { timeout: 120_000 }, () => {
     expect(lint.stdout).toContain('PASS')
   })
 
+  it('lint 初始化规则包并识别规则包词表中的 AI 自述语', () => {
+    const file = join(tempRoot, 'ai-phrase.txt')
+    writeFileSync(file, '# 第1章 测试\n\n作为人工智能我无法继续。\n', 'utf8')
+    const lint = runCli(['lint', file])
+    expect(lint.status).toBe(1)
+    expect(lint.stdout).toContain('R-L-01')
+  })
+
   it('export 生成 md / txt / docx / epub 四种真实文件', { timeout: 90_000 }, () => {
     const outputs = [
       ['md', 'book.md'],

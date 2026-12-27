@@ -1,7 +1,8 @@
+import { Readable } from 'node:stream'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import JSZip from 'jszip'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   detectMaterialKind,
   inspectMaterialFile,
@@ -125,6 +126,21 @@ describe('开书素材解析与落盘', () => {
     expect(loadProjectMaterials(root)[0]?.content).toContain('鲸油')
     saveMaterialDrafts(root, [], { replace: true })
     expect(listProjectMaterials(root)).toEqual([])
+  })
+
+  it('全量替换校验失败时保留旧素材文件与清单', async () => {
+    const root = tempProject()
+    const first = await inspectMaterialFile('旧设定.md', encoder.encode('旧规则：灯可以随便点。'))
+    saveMaterialDrafts(root, [first])
+    expect(() =>
+      saveMaterialDrafts(root, [{ ...first, digest: 'sha256:large', chars: 2_000_001 }], {
+        replace: true,
+      }),
+    ).toThrow(/超过 2000000 字上限/)
+    expect(loadProjectMaterials(root)[0]?.content).toBe(first.content)
+    expect(
+      readdirSync(join(root, 'materials')).filter((name) => name.endsWith('.txt')),
+    ).toHaveLength(1)
   })
 
   it('素材清单路径越界时拒绝读取', async () => {
@@ -330,5 +346,61 @@ describe('开书素材解析与落盘', () => {
     expect(textFile).toBeDefined()
     expect(readFileSync(join(root, 'materials', textFile), 'utf8')).toContain('第1章 借灯')
     expect(files.some((name) => name.endsWith('.docx'))).toBe(false)
+  })
+
+  it('UTF-8 BOM 文本与空目录全量替换', async () => {
+    const draft = await inspectMaterialFile(
+      'bom.md',
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('设定：鲸油', 'utf8')]),
+    )
+    expect(draft.content).toBe('设定：鲸油')
+    const root = tempProject()
+    const replaced = saveMaterialDrafts(root, [], { replace: true })
+    expect(replaced.files).toEqual([])
+  })
+
+  it('DOCX 解压字符上限、流错误与构造异常都在检查前收敛', async () => {
+    const chunks = Array.from({ length: 33 }, () => Buffer.alloc(1_048_576, 'a'))
+    const tooLarge = vi.spyOn(JSZip, 'loadAsync').mockResolvedValue({
+      file: () => ({ nodeStream: () => Readable.from(chunks) }),
+    } as unknown as JSZip)
+    try {
+      await expect(inspectMaterialFile('bomb.docx', new Uint8Array([1, 2, 3]))).rejects.toThrow(
+        /3200 万字符/,
+      )
+    } finally {
+      tooLarge.mockRestore()
+    }
+
+    const brokenStream = new Readable({
+      read() {
+        this.destroy(new Error('stream boom'))
+      },
+    })
+    const streamError = vi.spyOn(JSZip, 'loadAsync').mockResolvedValue({
+      file: () => ({ nodeStream: () => brokenStream }),
+    } as unknown as JSZip)
+    try {
+      await expect(inspectMaterialFile('broken-stream.docx', new Uint8Array([1]))).rejects.toThrow(
+        /DOCX 正文解压失败/,
+      )
+    } finally {
+      streamError.mockRestore()
+    }
+
+    const syncThrow = vi.spyOn(JSZip, 'loadAsync').mockResolvedValue({
+      file: () => ({
+        nodeStream: () => {
+          throw new Error('nodeStream boom')
+        },
+      }),
+    } as unknown as JSZip)
+    try {
+      await expect(inspectMaterialFile('sync-throw.docx', new Uint8Array([1]))).rejects.toThrow(
+        /DOCX 正文解压失败/,
+      )
+    } finally {
+      syncThrow.mockRestore()
+    }
   })
 })

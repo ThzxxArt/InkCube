@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
@@ -197,6 +197,24 @@ describe('night chapter pipeline', () => {
       expect(service.quality(root)[0]?.score).toBe(outcome.score)
       expect(existsSync(join(root, 'plans/ch001.world.yaml'))).toBe(true)
       expect(service.readWorldPlan(root, 1)?.rules).toHaveLength(1)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('陈旧 delta 在 syncLedger=false 时按当前正文 hash 重新绑定', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.applyLedgerDelta(root, 1, [], 'stale-subject-hash')
+      const outcome = await new NightChapterPipeline(service).run(
+        root,
+        { project, chapterNo: 1, attempt: 1, model: fakeModel() },
+        service.projectSettings(root),
+      )
+      expect(outcome.archived).toBe(true)
+      const raw = readFileSync(join(root, 'ledger/ch001.delta.yaml'), 'utf8')
+      expect(raw).not.toContain('stale-subject-hash')
+      expect(raw).toContain(service.readChapter(root, 1).contentHash ?? '')
     } finally {
       service.closeAll()
     }

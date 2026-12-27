@@ -146,7 +146,8 @@ function scoreLanguage(
   context: MachineScoringContext,
 ): number {
   const sentences = sentencesOf(text)
-  const avg = sentences.length === 0 ? 0 : countChars(text) / sentences.length
+  const prose = proseOf(text)
+  const avg = sentences.length === 0 ? 0 : countChars(prose) / sentences.length
   // 句长目标优先用项目风格包实测目标；没有目标时回退通用区间。
   // 古风/武侠的平均句长天然偏短，不能用 18–34 一刀切。
   const fallbackRange: [number, number] =
@@ -308,11 +309,15 @@ function scoreContinuity(
   return Math.max(0, score)
 }
 
-function sentencesOf(text: string): string[] {
+function proseOf(text: string): string {
   return text
     .split('\n')
     .filter((line) => !line.startsWith('# '))
     .join('\n')
+}
+
+function sentencesOf(text: string): string[] {
+  return proseOf(text)
     .split(/[。！？!?]/)
     .map((sentence) => sentence.trim())
     .filter(Boolean)

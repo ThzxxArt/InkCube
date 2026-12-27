@@ -138,7 +138,11 @@ describe('sandbox context', () => {
       ref: 'keychain://demo',
       redacted: true,
     })
-    expect(() => restricted.secrets.get('keychain://other')).toThrow('密钥不存在')
+    // get 只返回 redacted 句柄；密钥可能在沙箱启动后新增/删除，实际存在性由 has/宿主解析。
+    expect(restricted.secrets.get('keychain://other')).toEqual({
+      ref: 'keychain://other',
+      redacted: true,
+    })
     const secretPromise = restricted.secrets.has('keychain://other')
     const secretMessage = restrictedSent.at(-1)
     if (secretMessage?.type !== 'permission') throw new Error('expected permission message')

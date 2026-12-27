@@ -98,6 +98,52 @@ describe('agent runtime', () => {
     expect(result.steps).toBe(2)
   })
 
+  it('工具循环中 abort 后不再执行剩余工具调用', async () => {
+    const controller = new AbortController()
+    const calls: string[] = []
+    const fake: AgentModel = {
+      async complete() {
+        return {
+          text: '',
+          toolCalls: [
+            { id: '1', name: 'first', args: {} },
+            { id: '2', name: 'second', args: {} },
+          ],
+        }
+      },
+    }
+    const tools = {
+      first: {
+        name: 'first',
+        title: 'First',
+        description: 'first',
+        scopes: [],
+        async handler() {
+          calls.push('first')
+          controller.abort()
+          return { ok: true }
+        },
+      },
+      second: {
+        name: 'second',
+        title: 'Second',
+        description: 'second',
+        scopes: [],
+        async handler() {
+          calls.push('second')
+          return { ok: true }
+        },
+      },
+    }
+    const result = await new AgentRuntime(fake).run(
+      { ...agent, allowedTools: ['first', 'second'] },
+      [],
+      { tools, signal: controller.signal },
+    )
+    expect(calls).toEqual(['first'])
+    expect(result.stoppedBy).toBe('aborted')
+  })
+
   it('工具结果回灌时标记为 untrusted 外部素材', async () => {
     let seen: AgentMessage[] = []
     let calls = 0

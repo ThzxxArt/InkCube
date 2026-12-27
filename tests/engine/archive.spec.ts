@@ -65,6 +65,88 @@ describe('seven-step archive', () => {
     }
   })
 
+  it('归档 files 不得用不同内容覆盖章节正文', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const service = new ArchiveService(root, handle.database)
+      await expect(
+        service.archive({
+          projectId,
+          chapterNo: 1,
+          title: '雾',
+          content: '真实正文',
+          files: { 'chapters/chapter-001.md': '伪造正文' },
+        }),
+      ).rejects.toThrow(/不得用不同内容覆盖章节正文/)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('untouched 恢复同时把 chapter 与 pipeline_state 退回 P3 并清旧门控', async () => {
+    const { root, projectId, handle } = project()
+    try {
+      const txid = 'tx-untouched-reset'
+      handle.database.db
+        .prepare(
+          "INSERT INTO chapter (project_id, no, title, status, word_count, score, content_hash, archived_at) VALUES (?, 21, '旧', 'P9', 1, 120, 'hash', NULL)",
+        )
+        .run(projectId)
+      handle.database.db
+        .prepare(
+          "INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at) VALUES (?, 21, 'P9', 120, 0, ?)",
+        )
+        .run(projectId, Date.now())
+      handle.database.db
+        .prepare(
+          "INSERT INTO gate_result (id, project_id, chapter_no, stage, rulepack_version, pass, blocking_json, advisory_json, evaluated_at) VALUES ('g-old', ?, 21, 'P6', '1.0.0', 0, '[]', '[]', ?)",
+        )
+        .run(projectId, new Date().toISOString())
+      handle.database.db
+        .prepare(
+          "INSERT INTO machine_score (id, project_id, chapter_no, dimension, max, deduction, effective, hits_json) VALUES ('m-old', ?, 21, 'R-W-13', 6, 0, 6, '[]')",
+        )
+        .run(projectId)
+      writeFileSync(
+        join(root, 'journal.jsonl'),
+        `${JSON.stringify({
+          type: 'tx.pending',
+          txid,
+          at: new Date().toISOString(),
+          projectId,
+          chapterNo: 21,
+          files: [{ path: 'chapters/chapter-021.md', hash: 'x', size: 1 }],
+        })}\n`,
+      )
+      const report = new ArchiveService(root, handle.database).recover()
+      expect(report.untouched).toContain(txid)
+      expect(
+        handle.database.db
+          .prepare('SELECT status FROM chapter WHERE project_id = ? AND no = 21')
+          .get(projectId),
+      ).toEqual({ status: 'P3' })
+      expect(
+        handle.database.db
+          .prepare(
+            'SELECT stage, score FROM pipeline_state WHERE project_id = ? AND chapter_no = 21',
+          )
+          .get(projectId),
+      ).toEqual({ stage: 'P3', score: null })
+      expect(
+        handle.database.db
+          .prepare('SELECT count(*) c FROM gate_result WHERE project_id = ? AND chapter_no = 21')
+          .get(projectId),
+      ).toEqual({ c: 0 })
+      expect(
+        handle.database.db
+          .prepare('SELECT count(*) c FROM machine_score WHERE project_id = ? AND chapter_no = 21')
+          .get(projectId),
+      ).toEqual({ c: 0 })
+    } finally {
+      handle.close()
+    }
+  })
+
   it('同内容幂等，expectedHash 不匹配拒绝，受保护路径拒绝', async () => {
     const { root, projectId, handle } = project()
     try {

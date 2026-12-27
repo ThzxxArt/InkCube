@@ -273,6 +273,29 @@ describe('P0–P2 blueprint pipeline', () => {
         ),
       ).rejects.toThrow(InkError)
       expect(service.outline(root)).toHaveLength(0)
+      expect(readBlueprint(root)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('已有蓝图时 P2 失败保持旧蓝图不变', async () => {
+    const { service, root, project } = setup()
+    try {
+      service.saveBlueprint(root, { logline: '旧蓝图' })
+      await expect(
+        new BlueprintPipeline(service).generate(
+          root,
+          project,
+          service.projectSettings(root),
+          fakeModel({
+            plans: 'not json',
+          }),
+          { chapterCount: 1 },
+        ),
+      ).rejects.toThrow(InkError)
+      expect(readBlueprint(root)?.logline).toBe('旧蓝图')
+      expect(service.outline(root)).toHaveLength(0)
     } finally {
       service.closeAll()
     }

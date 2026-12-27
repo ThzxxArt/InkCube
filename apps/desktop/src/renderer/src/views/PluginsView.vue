@@ -144,12 +144,20 @@ const filteredMarket = computed(() =>
   }),
 )
 
+let loadToken = 0
+let logsToken = 0
+
 async function load(): Promise<void> {
+  const token = ++loadToken
   if (typeof window !== 'undefined' && window.ink) {
-    appVersion.value = (await window.ink.app.info()).version
-    plugins.value = await window.ink.plugins.list()
-    runtime.value = await window.ink.plugins.runtime()
+    const nextVersion = (await window.ink.app.info()).version
+    const nextPlugins = await window.ink.plugins.list()
+    const nextRuntime = await window.ink.plugins.runtime()
     await pluginStore.refresh(true)
+    if (token !== loadToken) return
+    appVersion.value = nextVersion
+    plugins.value = nextPlugins
+    runtime.value = nextRuntime
     // 插件并发装载时注册顺序可能变化；按 slot/plugin/id 固定排序，
     // 页面与视觉基线才不会因加载时序抖动。
     contributions.value = [...pluginStore.contributions].sort(
@@ -535,15 +543,22 @@ function openDetail(plugin: PluginSummary): void {
 
 async function openLogs(plugin: PluginSummary): Promise<void> {
   if (!window.ink) return
+  const targetId = plugin.id
+  const token = ++logsToken
   logsPlugin.value = plugin
   showLogs.value = true
   logsLoading.value = true
+  logs.value = []
   try {
-    logs.value = await window.ink.plugins.audit(plugin.id)
+    const entries = await window.ink.plugins.audit(targetId)
+    if (token !== logsToken || logsPlugin.value?.id !== targetId) return
+    logs.value = entries
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === logsToken && logsPlugin.value?.id === targetId) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    logsLoading.value = false
+    if (token === logsToken) logsLoading.value = false
   }
 }
 

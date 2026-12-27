@@ -8,8 +8,14 @@ import {
   type HumanPolishRejected,
   type LlmThinkingSettings,
   type ProjectSummary,
+  type Stage,
 } from '@inkcube/contract'
-import { computeScore, missingForeshadowSummaryCodes, resolveWordTarget } from '@inkcube/domain'
+import {
+  computeScore,
+  isLegalTransition,
+  missingForeshadowSummaryCodes,
+  resolveWordTarget,
+} from '@inkcube/domain'
 import { auditHumanTexture, measureStyleMetrics } from '@inkcube/rules'
 import {
   applyHumanPolishEdits,
@@ -131,6 +137,30 @@ const SUMMARY_FIELDS = [
 export class ChapterStageService {
   constructor(private readonly workspace: WorkspaceService) {}
 
+  /** 已归档章只读：任何阶段入口都不能在归档后消耗模型或覆盖产物。 */
+  private assertNotArchived(root: string, chapterNo: number): void {
+    const chapter = this.workspace.readChapter(root, chapterNo)
+    if (chapter.status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开（P3）再操作')
+    }
+  }
+
+  /**
+   * 人工阶段入口在调用模型 / 改产物前先校验当前阶段可进入目标阶段；
+   * 否则会产生真实模型成本并覆盖旧产物，最后才在 submitStage 报非法迁移。
+   */
+  private assertStageAllowed(root: string, chapterNo: number, target: Stage): void {
+    this.assertNotArchived(root, chapterNo)
+    const current = this.workspace.pipelineStatus(root, chapterNo).stage as Stage
+    if (current !== target && !isLegalTransition(current, target)) {
+      throw new InkError(
+        'INK_STAGE_ILLEGAL_TRANSITION',
+        `当前阶段 ${current} 不能执行 ${target} 阶段任务`,
+        { from: current, to: target },
+      )
+    }
+  }
+
   private safeBlueprint(root: string): RoleContextInput['blueprint'] {
     try {
       return this.workspace.blueprintDetail(root)
@@ -216,6 +246,7 @@ export class ChapterStageService {
     chapterNo: number,
     model: StageModel,
   ): Promise<ReviseReport> {
+    this.assertNotArchived(root, chapterNo)
     const chapter = this.workspace.readChapter(root, chapterNo)
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
@@ -406,6 +437,7 @@ export class ChapterStageService {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做一致性校验')
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
+    this.assertStageAllowed(root, chapterNo, 'P6')
     this.assertCanEnterP6(root, chapterNo)
     const settings = this.workspace.projectSettings(root)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
@@ -467,6 +499,7 @@ export class ChapterStageService {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法评审')
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
+    this.assertStageAllowed(root, chapterNo, 'P4')
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
@@ -560,6 +593,7 @@ export class ChapterStageService {
     chapterNo: number,
     model: StageModel,
   ): Promise<WorldPlanReport> {
+    this.assertStageAllowed(root, chapterNo, 'P1')
     const input = this.roleInput(root, project, chapterNo)
     const request = buildRoleRequest('worldsmith', input, { reservedOut: 8000 })
     const worldStageRequest: StageModelRequest = {
@@ -598,6 +632,7 @@ export class ChapterStageService {
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法语义校验')
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
+    this.assertStageAllowed(root, chapterNo, 'P6')
     this.assertCanEnterP6(root, chapterNo)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)

@@ -70,8 +70,19 @@ export class ArchiveService {
       throw new InkError('INK_TXN_READBACK_MISMATCH', '提交内容 hash 与 expectedHash 不一致')
     }
     const files: Record<string, string> = {
-      [`chapters/chapter-${String(input.chapterNo).padStart(3, '0')}.md`]: input.content,
       ...(input.files ?? {}),
+      [`chapters/chapter-${String(input.chapterNo).padStart(3, '0')}.md`]: input.content,
+    }
+    const chapterFile = `chapters/chapter-${String(input.chapterNo).padStart(3, '0')}.md`
+    if (
+      input.files &&
+      Object.prototype.hasOwnProperty.call(input.files, chapterFile) &&
+      input.files[chapterFile] !== input.content
+    ) {
+      throw new InkError(
+        'INK_TXN_READBACK_MISMATCH',
+        '归档 files 不得用不同内容覆盖章节正文；请通过 content 提交正文',
+      )
     }
     const existing = this.database.db
       .prepare(
@@ -139,16 +150,22 @@ export class ArchiveService {
         }
       }
 
-      // 3. backup
-      mkdirSync(backupDir, { recursive: true })
+      // 3. backup：先写入 .staging 临时目录，全部复制完成后再原子改名为正式备份；
+      // 中途失败时 backupDir 不存在，rollback 不会用不完整备份覆盖项目目录。
+      const backupStagingDir = join(this.projectRoot, '.staging', `${txid}-backup`)
+      mkdirSync(backupStagingDir, { recursive: true })
       for (const dir of backupDirectories(manifest)) {
         const source = join(this.projectRoot, dir)
-        if (existsSync(source)) cpSync(source, join(backupDir, dir), { recursive: true })
+        if (existsSync(source)) {
+          cpSync(source, join(backupStagingDir, dir), { recursive: true })
+        }
       }
       writeFileSync(
-        join(backupDir, 'manifest.json'),
+        join(backupStagingDir, 'manifest.json'),
         JSON.stringify({ txid, files: manifest }, null, 2),
       )
+      mkdirSync(dirname(backupDir), { recursive: true })
+      renameSync(backupStagingDir, backupDir)
 
       // 4. pending
       this.appendJournal({
@@ -344,11 +361,6 @@ export class ArchiveService {
         .prepare("UPDATE journal SET state = 'committed' WHERE txid = ?")
         .run(record.txid)
     } else {
-      if (note === 'needsHumanReview' && record.projectId && record.chapterNo !== undefined) {
-        this.database.db
-          .prepare("UPDATE chapter SET status = 'P3' WHERE project_id = ? AND no = ?")
-          .run(record.projectId, record.chapterNo)
-      }
       this.resetPipelineState(record)
       this.database.db
         .prepare("UPDATE journal SET state = 'rolled_back', note = ? WHERE txid = ?")
@@ -403,20 +415,31 @@ export class ArchiveService {
   }
 
   /**
-   * 崩溃回滚后，pipeline_state 可能仍停在归档前的 P9。
-   * 必须同步回 P3，避免 UI 显示 P9 但正文实际已被回滚。
+   * 崩溃回滚后，chapter / pipeline_state 可能仍停在归档前的 P9 或 done。
+   * 必须同步回 P3 并清掉旧分数与门控证据，避免 UI 显示 P9 但正文实际已被回滚。
    */
   private resetPipelineState(record: JournalRecord): void {
     if (!record.projectId || record.chapterNo === undefined) return
-    this.database.db
-      .prepare(
-        `INSERT INTO pipeline_state
-         (project_id, chapter_no, stage, score, blocking_count, updated_at)
-         VALUES (?, ?, 'P3', NULL, 0, ?)
-         ON CONFLICT(project_id, chapter_no) DO UPDATE SET
-           stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
-      )
-      .run(record.projectId, record.chapterNo, Date.now())
+    this.database.transaction(() => {
+      this.database.db
+        .prepare(`UPDATE chapter SET status = 'P3', score = NULL WHERE project_id = ? AND no = ?`)
+        .run(record.projectId, record.chapterNo)
+      this.database.db
+        .prepare(
+          `INSERT INTO pipeline_state
+           (project_id, chapter_no, stage, score, blocking_count, updated_at)
+           VALUES (?, ?, 'P3', NULL, 0, ?)
+           ON CONFLICT(project_id, chapter_no) DO UPDATE SET
+             stage = 'P3', score = NULL, blocking_count = 0, updated_at = excluded.updated_at`,
+        )
+        .run(record.projectId, record.chapterNo, Date.now())
+      this.database.db
+        .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+        .run(record.projectId, record.chapterNo)
+      this.database.db
+        .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
+        .run(record.projectId, record.chapterNo)
+    })
   }
 
   /**
@@ -506,7 +529,8 @@ export class ArchiveService {
 
   private rollback(txid: string): void {
     const backupDir = join(this.projectRoot, 'backups', txid)
-    if (existsSync(backupDir)) {
+    // 只有完整备份（manifest.json 已落盘）才允许覆盖项目目录；半备份会丢稿。
+    if (existsSync(backupDir) && existsSync(join(backupDir, 'manifest.json'))) {
       for (const dir of backupDirsIn(backupDir)) {
         const backup = join(backupDir, dir)
         if (!existsSync(backup)) continue
@@ -515,6 +539,10 @@ export class ArchiveService {
       }
     }
     rmSync(join(this.projectRoot, '.staging', txid), { recursive: true, force: true })
+    rmSync(join(this.projectRoot, '.staging', `${txid}-backup`), {
+      recursive: true,
+      force: true,
+    })
     this.appendJournal({
       type: 'tx.rolled_back',
       txid,

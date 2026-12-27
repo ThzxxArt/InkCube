@@ -61,6 +61,8 @@ const extensionCodeSchema = z
   .strict()
 
 const ruleCodeKey = z.string().regex(/^R-[FLPCXS]-\d{2}$/u)
+const exemptionsSchema = z.object({ allow: z.array(ruleCodeKey).max(200) }).strict()
+const mutexSchema = z.array(z.tuple([ruleCodeKey, ruleCodeKey])).max(200)
 
 const rulepackSchema = z
   .object({
@@ -73,14 +75,8 @@ const rulepackSchema = z
     thresholds: thresholdsSchema.optional(),
     scores: z.record(z.string(), scoreSpecSchema).optional(),
     codes: z.record(ruleCodeKey, baseCodeSchema).optional(),
-    exemptions: z
-      .object({ allow: z.array(ruleCodeKey).max(200) })
-      .strict()
-      .optional(),
-    mutex: z
-      .array(z.tuple([ruleCodeKey, ruleCodeKey]))
-      .max(200)
-      .optional(),
+    exemptions: exemptionsSchema.optional(),
+    mutex: mutexSchema.optional(),
   })
   .passthrough()
 
@@ -101,6 +97,8 @@ const extensionSchema = z
         z.object({ severity: severitySchema, downgrade: z.boolean().optional() }).strict(),
       )
       .optional(),
+    exemptions: exemptionsSchema.optional(),
+    mutex: mutexSchema.optional(),
   })
   .passthrough()
 
@@ -212,8 +210,12 @@ export function loadRulepackRuntime(
       ...(extension?.scores ?? {}),
     },
     codes,
-    exemptions: [...(base.exemptions?.allow ?? [])],
-    mutex: (base.mutex ?? []).map(([left, right]) => [left, right] as [string, string]),
+    exemptions: [
+      ...new Set([...(base.exemptions?.allow ?? []), ...(extension?.exemptions?.allow ?? [])]),
+    ],
+    mutex: [...(base.mutex ?? []), ...(extension?.mutex ?? [])].map(
+      ([left, right]) => [left, right] as [string, string],
+    ),
     sourcePath: basePath,
   }
   cache.set(key, runtime)
@@ -299,21 +301,29 @@ function compileRulepackCodes(
     }
   }
 
-  for (const code of base.exemptions?.allow ?? []) {
-    if (!isKnownRuleCode(code)) invalid(`exemptions.allow 引用了未知规则码：${code}`)
-  }
-  for (const pair of base.mutex ?? []) {
-    const [left, right] = pair
-    if (!isKnownRuleCode(left) || !isKnownRuleCode(right)) {
-      invalid(`mutex 引用了未知规则码：${left} / ${right}`)
+  const validateExemptionsAndMutex = (
+    source: '主包' | '扩展包',
+    exemptions: { allow?: string[] } | undefined,
+    mutex: Array<[string, string]> | undefined,
+  ): void => {
+    for (const code of exemptions?.allow ?? []) {
+      if (!isKnownRuleCode(code)) invalid(`${source} exemptions.allow 引用了未知规则码：${code}`)
     }
-    if (left === right) invalid(`mutex 不能引用同一个规则码：${left}`)
+    for (const pair of mutex ?? []) {
+      const [left, right] = pair
+      if (!isKnownRuleCode(left) || !isKnownRuleCode(right)) {
+        invalid(`${source} mutex 引用了未知规则码：${left} / ${right}`)
+      }
+      if (left === right) invalid(`${source} mutex 不能引用同一个规则码：${left}`)
+    }
   }
+  validateExemptionsAndMutex('主包', base.exemptions, base.mutex)
   for (const [name, pattern] of Object.entries(base.regex ?? {})) {
     assertSafeRegex(name, pattern, invalid)
   }
 
   if (!extension) return merged
+  validateExemptionsAndMutex('扩展包', extension.exemptions, extension.mutex)
 
   const applyPatch = (
     source: 'overrides' | 'codes',

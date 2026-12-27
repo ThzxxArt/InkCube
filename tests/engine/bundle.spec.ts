@@ -359,6 +359,25 @@ describe('project bundle', () => {
     }
   })
 
+  it('拒绝超过 1MB 的 manifest.json（zip 解压上限）', async () => {
+    const base = tempProject()
+    const bad = join(base, 'huge-manifest.inkproject')
+    const zip = new JSZip()
+    zip.file(
+      'manifest.json',
+      JSON.stringify({
+        format: 'inkcube/inkproject@1',
+        createdAt: new Date().toISOString(),
+        project: { id: 'p1', title: '超长清单' },
+        pad: 'x'.repeat(1_100_000),
+      }),
+    )
+    writeFileSync(bad, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
+    await expect(restoreProjectBundle(bad, join(base, 'dest'))).rejects.toThrow(
+      /manifest\.json 超过大小上限/,
+    )
+  })
+
   it('不存在的包、空目标目录可还原、缺 manifest 文本与非 JSON manifest 抛错', async () => {
     const base = tempProject()
     const { service, root } = setup()

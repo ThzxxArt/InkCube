@@ -1463,6 +1463,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.70 文档同步**：§14.1 补入 `foreshadow.upsert` 编号统一大写归一；§14.2 与 PG-13 明确 P8 摘要/交接伏笔编号按独立 token 匹配（`FS-1` 不得被 `FS-10` 冒充）并兼容数组/对象形态“伏笔动作”；夜航 G-C 人工闸门挂起原因与通过后续跑口径见设计书 §6.3/架构书 §8.4。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 >
 > **0.1.71 文档同步**：规则包运行时 `exemptions`/`mutex` 与扩展词表/阈值/严重度覆盖统一在 `detectAll`/`lintText` 生效；`lintText`/`evaluateTextGates` 中 R-W-14 与 PG-03 的 blocking 口径对齐；R-F-01 容忍标题前空行；R-X-06 收窄到具体性/暴力词组；R-C-03 修复左右眼/年龄误判；R-C-04 按技能名所在句邻近匹配并解析中文/阿拉伯数字等级（未登记能力检测保持保守）；R-C-06 跳过同章时间线并支持 `HH:MM` 与日期；R-C-07 覆盖 destroyed/transferred/missing 状态并做否定匹配。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
+>
+> **0.1.72 文档同步**：规则口径继续收敛——`R-C-11` 说话人识别排除旁白“他低声说道”并支持四字姓名；`R-C-07` 改为分句局部否定判定并去掉裸 `无/没/空`；`R-C-03` 仅属性/状态断言判相反眼漂移；`R-C-04` 等级单位与邻近绑定；`R-F-07` 识别 CRLF 连续空行；`R-L-11` 场景分隔重置且要求多个第三人称主语；`R-P-10` 使用情绪强度归一化方差；`R-P-11` 跳过视角描述词并按姓名/别称/第三人称代词句占比校验；`style-metrics`/`human-texture` 排除场景分隔符；`rulepack-runtime` 校验并合并 `exemptions`/`mutex`；锚点段落 diff 保留 CRLF/尾随空格且支持部分接受；规则包与 `lintText` 共享 AI/总结词表；CLI `lint` 初始化规则包；`ink-gatepack-webnovel` 附加词按转义长度截断并重新 seal。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

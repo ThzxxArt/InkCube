@@ -140,6 +140,12 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onQueryEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  chooseFirst()
+}
+
 watch(open, (value) => {
   if (value) void nextTick(() => inputRef.value?.focus())
 })
@@ -185,7 +191,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         clearable
         placeholder="搜索书名 / 题材 / 平台 / 标签"
         @keydown.esc="close"
-        @keydown.enter.prevent="chooseFirst"
+        @keydown.enter="onQueryEnter"
       />
       <div v-if="tasks.length" class="project-switcher-tasks">
         <div class="project-switcher-task-head">

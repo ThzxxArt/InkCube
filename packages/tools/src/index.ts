@@ -1,5 +1,6 @@
 import { InkError } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
+import { toolArgsPass } from '@inkcube/sdk'
 import type { ToolContext, ToolDefinition, ToolResult } from '@inkcube/sdk'
 
 export class ToolRegistry {
@@ -44,7 +45,7 @@ export class ToolRegistry {
     }
     if (tool.validate) {
       try {
-        if (!tool.validate(args)) {
+        if (!toolArgsPass(tool, args)) {
           return {
             ok: false,
             error: {

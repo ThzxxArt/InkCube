@@ -51,6 +51,13 @@ describe('style metrics 口径', () => {
     expect(styleMetricValues(even)['R-S-08']).toBeGreaterThan(0)
   })
 
+  it('场景分隔符不污染句长与短句率统计', () => {
+    const withSeparator = '# 第1章 雾\n\n第一段足够长。\n\n……\n\n第二段足够长。'
+    const withoutSeparator = '# 第1章 雾\n\n第一段足够长。\n\n第二段足够长。'
+    expect(styleMetricValues(withSeparator)).toEqual(styleMetricValues(withoutSeparator))
+    expect(styleMetricValues(withSeparator)['R-S-01']).toBe(7)
+  })
+
   it('measureStyleMetrics 映射目标区间并跳过未知指标', () => {
     const text = '短句。\n\n雾像一张网。'
     const measured = measureStyleMetrics(text, {
