@@ -160,7 +160,9 @@ describe('diagnostic bundle', () => {
     const json = JSON.stringify(report)
     expect(json).not.toContain(userData)
     expect(json).toContain('[path]')
-    expect(json.replaceAll('\\', '/')).toContain('plugins/leaky/src/index.ts')
+    // JSON.stringify 会把 Windows 路径的反斜杠转义成两个反斜杠，先归一化 JSON 转义再断言。
+    const normalized = json.split(String.fromCharCode(92, 92)).join('/')
+    expect(normalized).toContain('plugins/leaky/src/index.ts')
   })
 
   it('没有项目目录或数据库时仍生成基础诊断', async () => {
