@@ -245,9 +245,9 @@
 | --- | --- | --- | --- |
 | FR-PLG-01 | 系统**必须**支持 8 类贡献点插件：`provider:llm`、`provider:store`、`tool`、`agent`、`stage`、`gate`、`rulepack`、`ui/exporter/theme`；`plugin.yaml` 的 `kind` 枚举为 10 个独立取值（`ui`/`exporter`/`theme` 分列，合并计为 1 类） | M | 架构书 §5.1、规则书 §12.1 |
 | FR-PLG-02 | 插件**必须**由 `plugin.yaml` 声明；`apiVersion/id/name/version/kind/engines/entry` 缺失即拒绝加载，`permissions/config/trust` 可缺省并按空值归一化；入口 `definePlugin` 的 `id/name/version` **必须**与清单一致 | M | §5.2 |
-| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED`；SDK `define*` **必须**做运行时校验，`ctx.manifest/permissions` **必须**冻结，工具 `validate` 失败返回 `INK_SCHEMA_FIELD_MISSING`；`net` 方法/头/体受限，`secretRef` 由宿主代填且不返回明文 | M | §5.3 |
+| FR-PLG-03 | 插件**必须**在独立沙箱进程装载，崩溃**不得**影响主进程与其它插件（标 `failed` 并继续）；子进程 → 宿主消息**必须**经 schema 校验，贡献点数量受上限约束，非法工具结果归一化为 `INK_PLUGIN_CRASHED`；SDK `define*` **必须**做运行时校验，`ctx.manifest/permissions` **必须**冻结，工具 `validate` 失败返回 `INK_SCHEMA_FIELD_MISSING`；`net` 方法/头/体受限，`secretRef` 由宿主代填且不返回明文；`fs.write` **必须**拒绝否定 glob 与首段可匹配 `chapters`/`ledger` 的模式，`$plugin` 路径**必须**绑定显式插件私有根 | M | §5.3 |
 | FR-PLG-04 | 插件**必须**支持热重载：连续 3 次失败降级为"禁用并告警" | M | §5.3 |
-| FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；包内清单 `id` / `version` / `repository` **必须**与市场条目一致；可选 ed25519 清单签名**必须**验签并钉住 keyId；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
+| FR-PLG-05 | 插件安装**必须**校验 `checksum`、包摘要与 `plugin.yaml` 字节摘要；包内清单 `id` / `version` / `repository` **必须**与市场条目一致；可选 ed25519 清单签名**必须**验签并钉住 keyId，签名载荷**必须**覆盖 `publicKey`/`keyId`/`checksum`/`packageChecksum` 与全部可执行契约（仅排除 `signature` 自身）；校验失败 `INK_PLUGIN_SIGNATURE_INVALID` | M | §5.3 |
 | FR-PLG-06 | 含 `net` / `fs.write` 权限的插件安装时**必须**触发 **G-E** 逐项授权；权限升级需重新授权 | M | 设计书 §6.4、规则书 §12.2 |
 | FR-PLG-07 | 禁用插件后 UI 贡献点**必须**完全消失且不报错；卸载**必须**逆序执行 disposer，5s 超时强杀；runtime dispose 超时/失败时按 `pluginId` 兜底清理注册表 | M | §5.3 |
 | FR-PLG-08 | 插件台**必须**显示：来源、版本、权限摘要、状态、最近错误、"谁覆盖了谁"（同名 agent/stage 覆盖关系） | M | §7.7 |
@@ -265,8 +265,8 @@
 | FR-AGT-02 | 每个角色**必须**声明 `allowedTools`（最小权限）、`temperature`、`maxOutputTokens`、`budget`、`outputSchema`、`onFailure` | M | §7.1 |
 | FR-AGT-03 | 角色**必须**可被同名插件覆盖，覆盖关系在插件台可见 | M | §7.1 |
 | FR-AGT-04 | 系统**必须**支持子代理（`dispatch`）：共享 `traceId`、独立 `runId`，结果聚合后由主代理裁决；`packages/agent` 已提供 `dispatch()`，桌面流水线尚未启用 | M | §7.2 |
-| FR-AGT-05 | Agent Loop **必须**有终止条件：产物满足契约 / `maxSteps`（默认 12）/ 预算耗尽 / 用户中止 | M | §7.2 |
-| FR-AGT-06 | 工具调用**必须**先过 schema 校验与权限校验；参数非法回灌错误但不计入重试上限 | M | §7.3 |
+| FR-AGT-05 | Agent Loop **必须**有终止条件：产物满足契约 / `maxSteps`（默认 12）/ 预算耗尽 / 用户中止；响应返回后**必须**复核预算，`dispatch` 显式预算由子代理共享不得各自翻倍 | M | §7.2 |
+| FR-AGT-06 | 工具调用**必须**先过 schema 校验与权限校验；参数非法回灌错误但不计入重试上限；工具结果回灌时**必须**包装为不可信外部素材并转义伪造边界标记与标题标记 | M | §7.3 |
 | FR-AGT-07 | 夜航**必须**支持参数：章数上限（面板默认 5，来自 `DEFAULT_NIGHT_RUN_CHAPTERS`）、预算上限（默认 8 元，来自 `DEFAULT_NIGHT_RUN_BUDGET_CENTS`）、质量下限（默认 120）、是否自动修订、异常策略（挂起/跳过） | M | §6.3 设计书 |
 | FR-AGT-08 | 夜航**不得**跳过门控；PG-07 分数未达标或仍有未解决评审 blocker **不得**自动归档；预算耗尽**必须**挂起而非降级；G-B/G-C 未确认时**必须**在模型调用前停止；G-C 触发的人工挂起**必须**在报告中给出明确原因，人工通过后可从下一未完成章续跑 | M | §6.3 |
 | FR-AGT-09 | 夜航结束**必须**产出日报（每章得分/字数/被拒次数/花费），未达标章标黄待人工 | M | §6.3 |

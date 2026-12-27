@@ -115,19 +115,22 @@ const isRevisionCompass = computed(
         </button>
       </aside>
       <section v-if="isCompliance && active" class="compliance-shell">
-        <PlatformComplianceView :view="active" />
+        <PlatformComplianceView
+          :key="`${projectId}:${active.pluginId}:${active.id}`"
+          :view="active"
+        />
       </section>
       <section v-else-if="isContinuity && active" class="compliance-shell">
-        <ContinuityAuditView :view="active" />
+        <ContinuityAuditView :key="`${projectId}:${active.pluginId}:${active.id}`" :view="active" />
       </section>
       <section v-else-if="isStyle && active" class="compliance-shell">
-        <StyleProfileView :view="active" />
+        <StyleProfileView :key="`${projectId}:${active.pluginId}:${active.id}`" :view="active" />
       </section>
       <section v-else-if="isProseRadar && active" class="compliance-shell">
-        <ProseRadarView :view="active" />
+        <ProseRadarView :key="`${projectId}:${active.pluginId}:${active.id}`" :view="active" />
       </section>
       <section v-else-if="isRevisionCompass && active" class="compliance-shell">
-        <RevisionCompassView :view="active" />
+        <RevisionCompassView :key="`${projectId}:${active.pluginId}:${active.id}`" :view="active" />
       </section>
       <section v-else-if="active" class="panel">
         <div class="panel-head">

@@ -41,7 +41,7 @@ export function buildContinuityAgent(rawConfig: unknown = {}) {
     modelRole: 'continuity',
     allowedTools: ['chapter.read', 'ledger.read', 'rules.lint', 'ledger.reconcile'],
     temperature: config.temperature,
-    maxOutputTokens: 48000,
+    maxOutputTokens: 256_000,
     budget: {
       maxCallsPerChapter: config.maxCallsPerChapter,
       maxTokensPerChapter: config.maxTokensPerChapter,

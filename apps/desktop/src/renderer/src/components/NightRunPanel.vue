@@ -95,10 +95,9 @@ const pausedByCheckpoint = computed(
 )
 const remainingAfterPause = computed(() => {
   if (!pausedByCheckpoint.value) return 0
-  return Math.max(
-    0,
-    lastRunRequested.value - (report.value?.completed ?? 0) - (report.value?.skipped ?? 0),
-  )
+  // 主进程会把请求章数夹到本书剩余章数；必须用实际 report.chapters 计算剩余。
+  const runChapters = report.value?.chapters ?? lastRunRequested.value
+  return Math.max(0, runChapters - (report.value?.completed ?? 0) - (report.value?.skipped ?? 0))
 })
 const checkpointChapterNo = computed(
   () => checkpoint.value?.chapterNo ?? report.value?.records.at(-1)?.chapterNo ?? null,
@@ -338,11 +337,25 @@ watch(
   (next, previous) => {
     if (!next || !previous || next === previous) return
     const runningProjectId = nightRunTask.value?.projectId ?? runProjectId.value
-    if (!anyNightRun.value || runningProjectId !== previous) return
+    const previousRunActive = anyNightRun.value && runningProjectId === previous
+    // 切项目后旧项目的抽查弹框、挂起报告与 busy 状态必须全部清掉，不能带到新书。
+    checkpoint.value = null
+    checkpointSample.value = null
+    showCheckpoint.value = false
+    continueAfterGate.value = false
+    checkpointBusy.value = false
+    report.value = null
+    reportProjectId.value = ''
+    progress.value = ''
+    activity.value = null
+    lastRunRequested.value = 0
     visible.value = false
-    const title =
-      projectStore.projects.find((project) => project.id === previous)?.title ?? '上一项目'
-    message.info(`夜航仍在《${title}》后台继续；可从项目切换器返回查看或中止`)
+    void refreshCheckpoint()
+    if (previousRunActive) {
+      const title =
+        projectStore.projects.find((project) => project.id === previous)?.title ?? '上一项目'
+      message.info(`夜航仍在《${title}》后台继续；可从项目切换器返回查看或中止`)
+    }
   },
 )
 </script>

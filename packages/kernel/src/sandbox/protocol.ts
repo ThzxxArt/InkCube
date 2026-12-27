@@ -46,6 +46,8 @@ export type SandboxToChild =
       config: unknown
       projectRoot: string
       scopes: string[]
+      /** 已授权且真实存在的密钥引用；沙箱内 secrets.get 用它做同步存在性校验。 */
+      availableSecrets?: string[]
     }
   | {
       type: 'invoke'

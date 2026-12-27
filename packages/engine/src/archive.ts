@@ -69,32 +69,55 @@ export class ArchiveService {
     if (input.expectedHash && input.expectedHash !== hash) {
       throw new InkError('INK_TXN_READBACK_MISMATCH', '提交内容 hash 与 expectedHash 不一致')
     }
+    const files: Record<string, string> = {
+      [`chapters/chapter-${String(input.chapterNo).padStart(3, '0')}.md`]: input.content,
+      ...(input.files ?? {}),
+    }
     const existing = this.database.db
       .prepare(
         'SELECT txid FROM archive_digest WHERE project_id = ? AND chapter_no = ? AND content_hash = ?',
       )
       .get(input.projectId, input.chapterNo, hash) as { txid: string } | undefined
     if (existing) {
-      // 同正文重存是幂等的，但重评/补评可能带来新分数或标题。
-      // 只更新元数据，不新增 revision、不重写正文、不改变 txid。
-      if (input.title !== undefined || input.score !== undefined) {
-        this.database.db
-          .prepare(
-            `UPDATE chapter
-             SET title = COALESCE(?, title), score = COALESCE(?, score)
-             WHERE project_id = ? AND no = ?`,
-          )
-          .run(input.title ?? null, input.score ?? null, input.projectId, input.chapterNo)
+      // 只有当前章节行仍是同一正文的 done 状态，且全部归档产物与本次提交一致时，
+      // 才是真正幂等重存；否则（重开后同稿再归档、侧车摘要变化、文件缺失）必须走完整事务。
+      const row = this.database.db
+        .prepare(
+          'SELECT status, content_hash, archived_at FROM chapter WHERE project_id = ? AND no = ?',
+        )
+        .get(input.projectId, input.chapterNo) as
+        { status: string; content_hash: string | null; archived_at: string | null } | undefined
+      const filesMatch = Object.entries(files).every(([path, content]) => {
+        try {
+          const target = this.safePath(path)
+          return existsSync(target) && readFileSync(target, 'utf8') === content
+        } catch {
+          return false
+        }
+      })
+      if (
+        row?.status === 'done' &&
+        row.content_hash === hash &&
+        Boolean(row.archived_at) &&
+        filesMatch
+      ) {
+        // 同正文重存是幂等的，但重评/补评可能带来新分数或标题。
+        // 只更新元数据，不新增 revision、不重写正文、不改变 txid。
+        if (input.title !== undefined || input.score !== undefined) {
+          this.database.db
+            .prepare(
+              `UPDATE chapter
+               SET title = COALESCE(?, title), score = COALESCE(?, score)
+               WHERE project_id = ? AND no = ?`,
+            )
+            .run(input.title ?? null, input.score ?? null, input.projectId, input.chapterNo)
+        }
+        return { txid: existing.txid, idempotent: true, committedAt: new Date().toISOString() }
       }
-      return { txid: existing.txid, idempotent: true, committedAt: new Date().toISOString() }
     }
 
     const txid = randomUUID()
     const stagingDir = join(this.projectRoot, '.staging', txid)
-    const files: Record<string, string> = {
-      [`chapters/chapter-${String(input.chapterNo).padStart(3, '0')}.md`]: input.content,
-      ...(input.files ?? {}),
-    }
     const manifest: ManifestFile[] = []
     const backupDir = join(this.projectRoot, 'backups', txid)
     let dbCommitted = false
@@ -200,7 +223,10 @@ export class ArchiveService {
           )
         this.database.db
           .prepare(
-            'INSERT INTO archive_digest (project_id, chapter_no, content_hash, txid, created_at) VALUES (?, ?, ?, ?, ?)',
+            `INSERT INTO archive_digest (project_id, chapter_no, content_hash, txid, created_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(project_id, chapter_no, content_hash) DO UPDATE SET
+               txid = excluded.txid, created_at = excluded.created_at`,
           )
           .run(input.projectId, input.chapterNo, hash, txid, new Date().toISOString())
         const chapter = this.database.db

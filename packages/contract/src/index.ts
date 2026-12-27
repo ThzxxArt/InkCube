@@ -1753,6 +1753,8 @@ export interface PluginSummary {
     node: string
   }
   trust?: PluginTrustInfo
+  /** 仅当安装来源经市场/官方仓库校验后才为 true；清单自报 repository 不产生该标记。 */
+  verifiedOfficial?: boolean
 }
 
 /* ------------------------------------------------------------------ */

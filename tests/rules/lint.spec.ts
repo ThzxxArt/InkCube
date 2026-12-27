@@ -42,11 +42,20 @@ describe('rules lint branches', () => {
     const long = `# 第1章 标题\n\n${'字'.repeat(300)}`
     expect(lintText(long).some((finding) => finding.code === 'R-L-09')).toBe(true)
     const short = '# 第1章 标题\n\n太短'
+    const wordFindings = lintText(short, { wordsMin: 100, wordsMax: 200 })
+    expect(wordFindings.find((finding) => finding.code === 'R-W-14')).toMatchObject({
+      severity: 'blocking',
+    })
+    const gateReport = evaluateTextGates(short, { wordsMin: 100, wordsMax: 200 })
     expect(
-      lintText(short, { wordsMin: 100, wordsMax: 200 }).some(
-        (finding) => finding.code === 'R-W-14',
-      ),
+      gateReport.blocking.some((finding) => finding.code === 'R-W-14' && finding.gate === 'PG-03'),
     ).toBe(true)
+  })
+
+  it('标题前有空行不误报 R-F-08', () => {
+    expect(lintText('\n\n# 第1章 标题\n\n正文足够干净。').some((f) => f.code === 'R-F-08')).toBe(
+      false,
+    )
   })
 
   it('括号配对 / 空文本 / 安全段落统计', () => {

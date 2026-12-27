@@ -69,6 +69,86 @@ describe('text anchors', () => {
     expect(applyDiff(before, ops)).toBe(after)
   })
 
+  it('resolveAnchor 空引文、非法偏移与同段重复引文就近匹配', () => {
+    const duplicateText = '# 第1章\n\n雾里有一盏灯。雾里有一盏灯。'
+    const base = createAnchor(duplicateText, '雾里有一盏灯')!
+    // 偏移指向第二次出现，重解析时必须仍然高亮第二次。
+    const secondStart = duplicateText.lastIndexOf('雾里有一盏灯')
+    const paragraphStart = duplicateText.indexOf('雾里有一盏灯')
+    const second = resolveAnchor(duplicateText, {
+      ...base,
+      offsetFrom: secondStart - paragraphStart,
+      offsetTo: secondStart - paragraphStart + '雾里有一盏灯'.length,
+    })
+    expect(second.valid).toBe(true)
+    expect(second.start).toBe(secondStart)
+    // 偏移不再是整数时退回首处匹配。
+    const badOffset = resolveAnchor(duplicateText, {
+      ...base,
+      offsetFrom: 0.5,
+      offsetTo: 1.5,
+    })
+    expect(badOffset).toMatchObject({ valid: true, start: duplicateText.indexOf('雾里有一盏灯') })
+    // 同段找不到但全文其他段存在时标记位移并重定位。
+    const relocatedText = '# 第1章\n\n另一段文字\n\n雾里有一盏灯。'
+    const relocated = resolveAnchor(relocatedText, {
+      paragraph: 1,
+      offsetFrom: 2,
+      offsetTo: 9,
+      quote: '雾里有一盏灯',
+    })
+    expect(relocated).toMatchObject({
+      valid: false,
+      start: relocatedText.indexOf('雾里有一盏灯'),
+      paragraph: 2,
+    })
+    // 空引文与完全不存在的段落都返回无效。
+    expect(resolveAnchor(duplicateText, { ...base, quote: '' })).toEqual({
+      start: -1,
+      end: -1,
+      valid: false,
+      paragraph: base.paragraph,
+    })
+    expect(resolveAnchor(duplicateText, { ...base, paragraph: 99, quote: '不存在' })).toEqual({
+      start: -1,
+      end: -1,
+      valid: false,
+      paragraph: 99,
+    })
+  })
+
+  it('段落切分容忍 CRLF 与含空白空行', () => {
+    expect(splitParagraphTexts('第一段\r\n \t\r\n第二段\n\n \n第三段')).toEqual([
+      '第一段',
+      '第二段',
+      '第三段',
+    ])
+  })
+
+  it('段落 diff 处理尾部增删与空段落', () => {
+    const hunks = diffParagraphs('甲\n\n乙\n\n丙', '甲\n\n乙')
+    expect(
+      applyParagraphHunks(
+        hunks,
+        hunks.map(() => false),
+      ),
+    ).toBe('甲\n\n乙\n\n丙')
+    expect(
+      applyParagraphHunks(
+        hunks,
+        hunks.map(() => true),
+      ),
+    ).toBe('甲\n\n乙')
+    const inserted = diffParagraphs('甲', '甲\n\n乙')
+    expect(
+      applyParagraphHunks(
+        inserted,
+        inserted.map(() => true),
+      ),
+    ).toBe('甲\n\n乙')
+    expect(diffParagraphs('', '').every((hunk) => !hunk.changed)).toBe(true)
+  })
+
   it('段落级建议 diff 支持逐段接受与拒绝', () => {
     const before = '# 标题\n\n第一段\n\n第二段\n\n第三段'
     const after = '# 标题\n\n第一段改\n\n第二段\n\n新增段\n\n第三段'

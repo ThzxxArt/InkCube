@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -20,7 +20,13 @@ import { splitManuscript, WorkspaceService } from '@inkcube/engine'
 import { exportDocx, exportEpub, toMarkdown, toPlainText } from '@inkcube/export'
 import { assertRulepackIntegrity, inspectRulepackIntegrity, lintText } from '@inkcube/rules'
 import { openDatabase } from '@inkcube/store'
-import { defaultPrice, generateHeadless, initHeadlessProject, polishHeadless } from './headless.js'
+import {
+  defaultPrice,
+  defaultResourcesDir,
+  generateHeadless,
+  initHeadlessProject,
+  polishHeadless,
+} from './headless.js'
 import type { HeadlessAuth, HeadlessProviderId } from './headless.js'
 
 function appVersion(): string {
@@ -748,9 +754,10 @@ async function main(): Promise<number> {
         return 0
       }
       if (!values.project) throw new Error('--commit 需要 --project <root>')
-      const service = new WorkspaceService(
-        join(tmpdir(), `inkcube-import-${process.pid}-${Date.now()}.json`),
-      )
+      const temporaryShelf = join(tmpdir(), `inkcube-import-${process.pid}-${Date.now()}.json`)
+      const service = new WorkspaceService(temporaryShelf, {
+        resourcesDir: defaultResourcesDir(),
+      })
       try {
         service.open(values.project)
         const snapshots = service.importChapters(values.project, chapters, basename(file))
@@ -759,6 +766,8 @@ async function main(): Promise<number> {
         }
       } finally {
         service.closeAll()
+        rmSync(temporaryShelf, { force: true })
+        rmSync(`${temporaryShelf}.bak`, { force: true })
       }
       return 0
     }
@@ -766,9 +775,10 @@ async function main(): Promise<number> {
       const root = args[0]
       if (!root) throw new Error('缺少项目目录')
       if (!values.out) throw new Error('缺少 --out')
-      const service = new WorkspaceService(
-        join(tmpdir(), `inkcube-report-${process.pid}-${Date.now()}.json`),
-      )
+      const temporaryShelf = join(tmpdir(), `inkcube-report-${process.pid}-${Date.now()}.json`)
+      const service = new WorkspaceService(temporaryShelf, {
+        resourcesDir: defaultResourcesDir(),
+      })
       try {
         service.open(root)
         const markdown = service.qualityReport(root)
@@ -782,6 +792,8 @@ async function main(): Promise<number> {
         }
       } finally {
         service.closeAll()
+        rmSync(temporaryShelf, { force: true })
+        rmSync(`${temporaryShelf}.bak`, { force: true })
       }
       return 0
     }

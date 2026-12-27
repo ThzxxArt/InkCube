@@ -162,30 +162,46 @@ export async function fetchMarketIndex(
   const timeoutMs = options.timeoutMs ?? 5000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  let response: Response
   try {
-    response = await fetchImpl(url, {
-      headers: { accept: 'application/json' },
-      signal: controller.signal,
-    })
-  } catch (error) {
-    const timedOut = controller.signal.aborted
-    throw new InkError(
-      'INK_PLUGIN_INCOMPATIBLE',
-      timedOut ? `市场索引请求超时（${timeoutMs}ms）：${url}` : `市场索引不可达：${url}`,
-      error,
-    )
+    let response: Response
+    try {
+      response = await fetchImpl(url, {
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      const timedOut = controller.signal.aborted
+      throw new InkError(
+        'INK_PLUGIN_INCOMPATIBLE',
+        timedOut ? `市场索引请求超时（${timeoutMs}ms）：${url}` : `市场索引不可达：${url}`,
+        error,
+      )
+    }
+    if (!response.ok) {
+      await cancelBody(response)
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场索引返回 ${response.status}`)
+    }
+    try {
+      // 读取响应体也受同一个总超时保护，不能响应头返回后就清掉定时器。
+      const payload: unknown = await response.json()
+      return parseMarketIndex(payload, options.source ?? 'remote')
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场索引请求超时（${timeoutMs}ms）：${url}`)
+      }
+      if (error instanceof InkError) throw error
+      throw new InkError('INK_SCHEMA_PARSE_FAILED', '市场索引解析失败', error)
+    }
   } finally {
     clearTimeout(timer)
   }
-  if (!response.ok) {
-    throw new InkError('INK_PLUGIN_INCOMPATIBLE', `市场索引返回 ${response.status}`)
-  }
+}
+
+async function cancelBody(response: Response): Promise<void> {
   try {
-    return parseMarketIndex(await response.json(), options.source ?? 'remote')
-  } catch (error) {
-    if (error instanceof InkError) throw error
-    throw new InkError('INK_SCHEMA_PARSE_FAILED', '市场索引解析失败', error)
+    await response.body?.cancel()
+  } catch {
+    // 响应体已释放或连接已断开。
   }
 }
 

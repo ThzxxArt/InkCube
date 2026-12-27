@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   DEFAULT_LLM_CATALOG_TIMEOUT_MS,
   DEFAULT_LLM_MAX_RETRIES,
@@ -190,6 +192,30 @@ const DEFAULT_PRICE: HeadlessPrice = {
 const KNOWN_PRICES: Record<string, HeadlessPrice> = {
   'deepseek-flash': DEFAULT_PRICE,
   'deepseek-v4-pro': { inputPerMTok: 9, outputPerMTok: 27, cacheHitPerMTok: 0.3 },
+  'deepseek-v4.1-flash': { inputPerMTok: 1.08, outputPerMTok: 4.32, cacheHitPerMTok: 0.0216 },
+  'mimo-v2.6-pro': { inputPerMTok: 3.132, outputPerMTok: 6.264, cacheHitPerMTok: 0.0261 },
+}
+
+/**
+ * 解析随仓库/安装包发布的 resources 目录。
+ *
+ * CLI 可能从任意 cwd 启动（例如 `inkcube generate /path/to/book`），不能依赖
+ * `resolve('resources')` 相对当前目录；优先环境变量，其次包位置，最后 cwd。
+ */
+export function defaultResourcesDir(): string {
+  const explicit = process.env['INKCUBE_RESOURCES_DIR']?.trim()
+  if (explicit) return resolve(explicit)
+  const moduleDirectory = dirname(fileURLToPath(import.meta.url))
+  const candidates = [
+    resolve(moduleDirectory, '../../../resources'),
+    resolve(moduleDirectory, '../../resources'),
+    resolve(process.cwd(), 'resources'),
+  ]
+  return (
+    candidates.find((candidate) =>
+      existsSync(join(candidate, 'rulepacks', 'zh-base.rulepack.yaml')),
+    ) ?? candidates[0]!
+  )
 }
 
 export function defaultShelfPath(): string {
@@ -250,7 +276,7 @@ export function createHeadlessProvider(options: HeadlessModelOptions): ProviderT
 /** 初始化一个可供 headless 生成的项目。 */
 export function initHeadlessProject(options: HeadlessInitOptions): HeadlessInitResult {
   const shelfPath = resolve(options.shelfPath?.trim() || defaultShelfPath())
-  const workspace = new WorkspaceService(shelfPath)
+  const workspace = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const project = workspace.create({
       title: options.title,
@@ -285,7 +311,7 @@ export async function generateHeadless(
 ): Promise<HeadlessGenerateReport> {
   validateGenerateOptions(options)
   const shelfPath = resolve(options.shelfPath?.trim() || defaultShelfPath())
-  const workspace = new WorkspaceService(shelfPath)
+  const workspace = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const root = resolve(rootPath)
     const project = workspace.open(root)
@@ -312,7 +338,6 @@ export async function generateHeadless(
     const runBudget = Math.max(1, Math.min(options.budgetCents ?? remaining, remaining))
     const maxReviseRounds = Math.max(0, Math.min(5, options.maxReviseRounds ?? 0))
     const provider = createHeadlessProvider(options)
-    const model = createHeadlessModel(workspace, root, project.id, provider, options)
     const cost = workspace.costService(
       root,
       {
@@ -323,6 +348,12 @@ export async function generateHeadless(
       },
       false,
     )
+    const model = createHeadlessModel(workspace, root, project.id, provider, options, {
+      root,
+      baselineCents: costSummary.projectCents,
+      limitCents: runBudget,
+      projectLimitCents: settings.budgetCents,
+    })
     const pipeline = new NightChapterPipeline(workspace)
     const night = new NightRunService(cost)
     const onProgress = options.onProgress ?? (() => undefined)
@@ -338,6 +369,7 @@ export async function generateHeadless(
         shouldPause: () => workspace.checkpointStatus(root).pending,
         externalPauseReason: () =>
           workspace.checkpointStatus(root).pending ? 'checkpoint' : undefined,
+        isChapterDone: (chapterNo) => workspace.readChapter(root, chapterNo).status === 'done',
         costForChapter: (chapterNo) => workspace.chapterCostCents(root, chapterNo),
       },
       async (chapterNo, attempt) => {
@@ -409,7 +441,7 @@ export async function polishHeadless(
 ): Promise<HeadlessPolishReport> {
   validateGenerateOptions({ ...options, reviewerModel: options.reviewerModel || options.model })
   const shelfPath = resolve(options.shelfPath?.trim() || defaultShelfPath())
-  const workspace = new WorkspaceService(shelfPath)
+  const workspace = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const root = resolve(rootPath)
     const project = workspace.open(root)
@@ -439,7 +471,12 @@ export async function polishHeadless(
     try {
       const chapterNo = options.chapter ?? workspace.nextChapterNo(root)
       const provider = createHeadlessProvider(options)
-      const nightModel = createHeadlessModel(workspace, root, project.id, provider, options)
+      const nightModel = createHeadlessModel(workspace, root, project.id, provider, options, {
+        root,
+        baselineCents: currentCost.projectCents,
+        limitCents: runBudget,
+        projectLimitCents: settings.budgetCents,
+      })
       const stageModel: StageModel = {
         async complete(request) {
           const response = await nightModel.complete({
@@ -525,12 +562,55 @@ function validateGenerateOptions(options: HeadlessGenerateOptions): void {
   }
 }
 
+interface HeadlessBudgetGuard {
+  root: string
+  baselineCents: number
+  limitCents: number
+  projectLimitCents: number
+}
+
+function assertHeadlessBudget(
+  workspace: WorkspaceService,
+  guard: HeadlessBudgetGuard | undefined,
+): void {
+  if (!guard) return
+  const current = workspace.costSummary(guard.root).projectCents
+  const operationSpent = Math.max(0, current - guard.baselineCents)
+  if (current >= guard.projectLimitCents) {
+    throw new InkError(
+      'INK_COST_BUDGET_EXCEEDED',
+      `预算已耗尽：项目已用 ${current} 分 / 上限 ${guard.projectLimitCents} 分`,
+      {
+        current,
+        projectLimitCents: guard.projectLimitCents,
+        operationSpent,
+      },
+    )
+  }
+  if (operationSpent >= guard.limitCents) {
+    throw new InkError(
+      'INK_COST_BUDGET_EXCEEDED',
+      `本次运行预算已用尽：已用 ${operationSpent} 分 / 上限 ${guard.limitCents} 分`,
+      { operationSpent, limitCents: guard.limitCents },
+    )
+  }
+}
+
+function isCancellation(error: unknown): boolean {
+  if (error instanceof InkError && error.code === 'INK_RUN_CANCELLED') return true
+  if (error instanceof DOMException && error.name === 'AbortError') return true
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError') return true
+  return (error as { code?: unknown }).code === 'ABORT_ERR'
+}
+
 function createHeadlessModel(
   workspace: WorkspaceService,
   root: string,
   projectId: string,
   provider: ProviderTransport,
   options: HeadlessModelOptions,
+  budgetGuard?: HeadlessBudgetGuard,
 ): NightModel {
   return {
     async complete(request: NightModelRequest): Promise<NightModelResponse> {
@@ -574,34 +654,75 @@ function createHeadlessModel(
       let attemptThinking = thinking
       let attemptStream = options.stream
       let lastError: unknown
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-          const response = await provider.complete({
-            model,
-            messages,
-            temperature,
-            maxTokens: attemptMaxTokens,
-            stream: attemptStream,
-            thinking: attemptThinking,
-            includeEffort: true,
-            cacheKey: promptCacheKey(projectId, cacheRoleForPurpose(request.purpose)),
-            jsonMode: purposeUsesJson(request.purpose),
-          })
-          const cost = costForUsage(response.usage, options.price)
+      let recordedError = false
+      const failedUsage = { tokensIn: 0, tokensOut: 0, cacheHitTokens: 0, costCents: 0 }
+      try {
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          // 每次真实调用前（含空输出重试）都必须复核预算，不能只依赖章级预占。
+          assertHeadlessBudget(workspace, budgetGuard)
+          let response: Awaited<ReturnType<ProviderTransport['complete']>>
+          try {
+            response = await provider.complete({
+              model,
+              messages,
+              temperature,
+              maxTokens: attemptMaxTokens,
+              stream: attemptStream,
+              thinking: attemptThinking,
+              includeEffort: true,
+              cacheKey: promptCacheKey(projectId, cacheRoleForPurpose(request.purpose)),
+              jsonMode: purposeUsesJson(request.purpose),
+            })
+          } catch (error) {
+            lastError = error
+            const failed = usageFromError(error)
+            if (failed) {
+              const cost = costForUsage(failed, options.price)
+              failedUsage.tokensIn += cost.tokensIn
+              failedUsage.tokensOut += cost.tokensOut
+              failedUsage.cacheHitTokens += cost.cacheHitTokens
+              failedUsage.costCents += cost.costCents
+              // 失败/截断调用真实计费；立即落账供下一次重试与预算复核看到。
+              workspace.recordCost(root, {
+                agentId,
+                model,
+                tokensIn: cost.tokensIn,
+                tokensOut: cost.tokensOut,
+                cacheHitTokens: cost.cacheHitTokens,
+                costCents: cost.costCents,
+              })
+            }
+            workspace.traceAppend(root, run.id, 'error', {
+              message: error instanceof Error ? error.message : String(error),
+              code: error instanceof InkError ? error.code : 'INK_LLM_UNAVAILABLE',
+              details: error instanceof InkError ? (error.details ?? null) : null,
+            })
+            recordedError = true
+            const retry = planEmptyOutputRetry({
+              error,
+              attempt,
+              maxTokens: attemptMaxTokens,
+              maxOutputTokens: options.maxOutput,
+              thinking: attemptThinking,
+            })
+            if (!retry) throw error
+            attemptMaxTokens = retry.maxTokens
+            attemptThinking = retry.thinking
+            attemptStream = retry.stream
+            continue
+          }
+          const finalCost = costForUsage(response.usage, options.price)
+          const total = {
+            tokensIn: finalCost.tokensIn + failedUsage.tokensIn,
+            tokensOut: finalCost.tokensOut + failedUsage.tokensOut,
+            cacheHitTokens: finalCost.cacheHitTokens + failedUsage.cacheHitTokens,
+            costCents: finalCost.costCents + failedUsage.costCents,
+          }
           workspace.traceAppend(root, run.id, 'assistant', {
             content: response.text,
             ...(response.reasoning ? { reasoning: response.reasoning } : {}),
             ...(response.finishReason ? { finishReason: response.finishReason } : {}),
             usage: response.usage ?? null,
-          })
-          workspace.traceFinish(root, run.id, 'ok', cost)
-          workspace.recordCost(root, {
-            agentId,
-            model,
-            tokensIn: cost.tokensIn,
-            tokensOut: cost.tokensOut,
-            cacheHitTokens: cost.cacheHitTokens,
-            costCents: cost.costCents,
           })
           if (attempt > 1) {
             workspace.traceAppend(root, run.id, 'inject', {
@@ -610,51 +731,42 @@ function createHeadlessModel(
               maxOutputTokens: attemptMaxTokens,
             })
           }
+          workspace.traceFinish(root, run.id, 'ok', total)
+          workspace.recordCost(root, {
+            agentId,
+            model,
+            tokensIn: finalCost.tokensIn,
+            tokensOut: finalCost.tokensOut,
+            cacheHitTokens: finalCost.cacheHitTokens,
+            costCents: finalCost.costCents,
+          })
           return {
             text: response.text,
-            costCents: cost.costCents,
-            tokensIn: cost.tokensIn,
-            tokensOut: cost.tokensOut,
+            costCents: total.costCents,
+            tokensIn: total.tokensIn,
+            tokensOut: total.tokensOut,
             ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
           }
-        } catch (error) {
-          lastError = error
-          const failed = usageFromError(error)
-          if (failed) {
-            const cost = costForUsage(failed, options.price)
-            workspace.traceFinish(root, run.id, 'failed', cost)
-            workspace.recordCost(root, {
-              agentId,
-              model,
-              tokensIn: cost.tokensIn,
-              tokensOut: cost.tokensOut,
-              cacheHitTokens: cost.cacheHitTokens,
-              costCents: cost.costCents,
-            })
-          } else {
-            workspace.traceFinish(root, run.id, 'failed')
-          }
+        }
+        throw lastError instanceof Error
+          ? lastError
+          : new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型未返回正文')
+      } catch (error) {
+        if (!recordedError) {
           workspace.traceAppend(root, run.id, 'error', {
             message: error instanceof Error ? error.message : String(error),
             code: error instanceof InkError ? error.code : 'INK_LLM_UNAVAILABLE',
             details: error instanceof InkError ? (error.details ?? null) : null,
           })
-          const retry = planEmptyOutputRetry({
-            error,
-            attempt,
-            maxTokens: attemptMaxTokens,
-            maxOutputTokens: options.maxOutput,
-            thinking: attemptThinking,
-          })
-          if (!retry) throw error
-          attemptMaxTokens = retry.maxTokens
-          attemptThinking = retry.thinking
-          attemptStream = retry.stream
         }
+        const aborted = isCancellation(error)
+        if (failedUsage.tokensIn || failedUsage.tokensOut || failedUsage.costCents) {
+          workspace.traceFinish(root, run.id, aborted ? 'aborted' : 'failed', failedUsage)
+        } else {
+          workspace.traceFinish(root, run.id, aborted ? 'aborted' : 'failed')
+        }
+        throw error
       }
-      throw lastError instanceof Error
-        ? lastError
-        : new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型未返回正文')
     },
   }
 }

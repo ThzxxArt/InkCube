@@ -61,8 +61,14 @@ function requireFields(
  * applyLedgerDelta 才抛错，整章生成会在 P7 直接崩溃，DB 事务虽回滚但
  * 用户看到的是不可恢复的失败。
  */
+export interface LedgerDeltaValidationOptions {
+  /** 已存在伏笔编号（大写）；用于在解析期拦截“新伏笔直接 paid/abandoned”。 */
+  existingForeshadowCodes?: ReadonlySet<string>
+}
+
 export function validateLedgerDeltaOperations(
   rawOperations: readonly unknown[],
+  options: LedgerDeltaValidationOptions = {},
 ): LedgerDeltaOperation[] {
   if (rawOperations.length > 100) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
@@ -96,17 +102,33 @@ export function validateLedgerDeltaOperations(
       }
       case 'foreshadow.upsert': {
         requireFields(operation, index, op, ['code', 'title'])
-        const state = raw['state']
-        if (
-          state !== undefined &&
-          state !== null &&
-          state !== '' &&
-          !(LEDGER_FORESHADOW_STATES as readonly string[]).includes(String(state))
-        ) {
-          throw new InkError(
-            'INK_DELTA_LEDGER_INCONSISTENT',
-            `账本 delta ${position} foreshadow.upsert state 非法：${String(state)}`,
-          )
+        const rawState = raw['state']
+        if (rawState !== undefined && rawState !== null) {
+          const state = typeof rawState === 'string' ? rawState.trim() : String(rawState)
+          if (!state) {
+            throw new InkError(
+              'INK_DELTA_LEDGER_INCONSISTENT',
+              `账本 delta ${position} foreshadow.upsert state 不能为空`,
+            )
+          }
+          if (!(LEDGER_FORESHADOW_STATES as readonly string[]).includes(state)) {
+            throw new InkError(
+              'INK_DELTA_LEDGER_INCONSISTENT',
+              `账本 delta ${position} foreshadow.upsert state 非法：${String(state)}`,
+            )
+          }
+          operation['state'] = state
+          const code = textOf(operation['code']).trim().toUpperCase()
+          if (
+            options.existingForeshadowCodes &&
+            (state === 'paid' || state === 'abandoned') &&
+            !options.existingForeshadowCodes.has(code)
+          ) {
+            throw new InkError(
+              'INK_DELTA_LEDGER_INCONSISTENT',
+              `账本 delta ${position} 新伏笔 ${code} 只能从 planted 或 advanced 开始`,
+            )
+          }
         }
         break
       }
@@ -133,10 +155,13 @@ export function validateLedgerDeltaOperations(
   })
 }
 
-export function parseLedgerDeltaPayload(text: string): LedgerDeltaOperation[] {
+export function parseLedgerDeltaPayload(
+  text: string,
+  options: LedgerDeltaValidationOptions = {},
+): LedgerDeltaOperation[] {
   const raw = parseModelJson(text, '账本 delta')
   if (!isRecord(raw) || !Array.isArray(raw['delta'])) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '账本 delta 必须是 ≤100 的数组')
   }
-  return validateLedgerDeltaOperations(raw['delta'])
+  return validateLedgerDeltaOperations(raw['delta'], options)
 }

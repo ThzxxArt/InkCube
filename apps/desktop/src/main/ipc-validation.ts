@@ -749,5 +749,7 @@ function exact(channel: string, args: unknown[], schemas: z.ZodType[]): void {
         issues: result.error.issues,
       })
     }
+    // 把 zod 的 trim/默认值/白名单字段结果写回实际参数，不能只校验不落值。
+    if (index < args.length) args[index] = result.data
   }
 }

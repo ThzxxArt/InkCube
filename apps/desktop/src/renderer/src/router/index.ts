@@ -58,5 +58,12 @@ router.beforeEach(async (to) => {
     return { path: '/', replace: true }
   }
   if (projectStore.activeId !== routeProjectId) projectStore.select(routeProjectId)
+  if (to.name === 'manuscript') {
+    const raw = Array.isArray(to.params.chapterNo) ? to.params.chapterNo[0] : to.params.chapterNo
+    const chapter = typeof raw === 'string' && /^\d+$/u.test(raw) ? Number(raw) : Number.NaN
+    if (!Number.isInteger(chapter) || chapter < 1 || chapter > 100_000) {
+      return { path: `/p/${routeProjectId}/manuscript/1`, replace: true }
+    }
+  }
   return true
 })

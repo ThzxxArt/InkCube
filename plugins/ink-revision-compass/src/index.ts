@@ -245,7 +245,23 @@ export function analyzeRevision(
 ): RevisionImpactResult {
   const beforeParagraphs = splitParagraphs(before)
   const afterParagraphs = splitParagraphs(after)
-  const hunks = diffParagraphs(beforeParagraphs, afterParagraphs)
+  const rawHunks = diffParagraphs(beforeParagraphs, afterParagraphs)
+  // LCS 在连续替换块尾部可能拆成“纯删除 + 纯插入”两个相邻 hunk；
+  // 统计前先合并相邻非 equal hunk，避免把 3 段改写误计成 6 段。
+  const hunks: RevisionHunk[] = []
+  for (const hunk of rawHunks) {
+    if (isEqualHunk(hunk)) {
+      hunks.push(hunk)
+      continue
+    }
+    const last = hunks.at(-1)
+    if (last && !isEqualHunk(last)) {
+      last.before.push(...hunk.before)
+      last.after.push(...hunk.after)
+    } else {
+      hunks.push({ before: [...hunk.before], after: [...hunk.after] })
+    }
+  }
   let insertedParagraphs = 0
   let deletedParagraphs = 0
   let changedParagraphs = 0

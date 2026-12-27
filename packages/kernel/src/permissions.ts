@@ -250,12 +250,26 @@ function assertSafePattern(pattern: string, field: string): void {
  * 实际匹配检查，避免只按字符串前缀判断被绕过。
  */
 function assertWritablePath(pattern: string): void {
-  if (pattern.startsWith('$plugin/')) return
-  const normalized = pattern.replace(/^\$project\//u, '').replace(/^\.\//u, '')
+  const normalizedPattern = pattern.replaceAll('\\', '/')
+  // 否定 glob 会绕过固定样例探测，插件写权限只允许正向白名单。
+  if (normalizedPattern.startsWith('!')) {
+    throw new InkError('INK_PERMISSION_DENIED', `fs.write 不允许否定模式：${pattern}`)
+  }
+  if (normalizedPattern.startsWith('$plugin/')) return
+  const normalized = normalizedPattern.replace(/^\$project\//u, '').replace(/^\.\//u, '')
   if (/(^|\/)(chapters|ledger)(\/|$)/iu.test(normalized)) {
     throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
   }
-  const matches = picomatch(normalized, { dot: true })
+  // 首段若可能匹配 chapters/ledger（含字符类、花括号、大小写变体），一律拒绝；
+  // 不能只探测固定样例，否则 [c]hapters/chapter-00[2].md 这类 glob 会漏网。
+  const firstSegment = normalized.split('/')[0] ?? ''
+  if (firstSegment) {
+    const matchesSegment = picomatch(firstSegment, { dot: true, nocase: true })
+    if (matchesSegment('chapters') || matchesSegment('ledger')) {
+      throw new InkError('INK_PERMISSION_DENIED', `插件不得直接写 ${pattern}；必须经 ctx.pipeline`)
+    }
+  }
+  const matches = picomatch(normalized, { dot: true, nocase: true })
   if (
     matches('chapters') ||
     matches('chapters/chapter-001.md') ||
@@ -279,14 +293,15 @@ export interface PathGuardOptions {
 
 export class PathGuard {
   private readonly projectRoot: string
-  private readonly pluginRoot: string
+  private readonly pluginRoot: string | null
 
   constructor(
     private readonly permissions: PermissionSet,
     options: PathGuardOptions,
   ) {
     this.projectRoot = realpathIfExists(options.projectRoot)
-    this.pluginRoot = realpathIfExists(options.pluginRoot ?? options.projectRoot)
+    // 没有显式插件私有根时绝不回退到项目根；$plugin 路径在 resolve 时直接拒绝。
+    this.pluginRoot = options.pluginRoot ? realpathIfExists(options.pluginRoot) : null
   }
 
   resolve(userPath: string, mode: 'read' | 'write'): string {
@@ -317,6 +332,9 @@ export class PathGuard {
     kind: 'project' | 'plugin'
   } {
     if (userPath.startsWith('$plugin/')) {
+      if (!this.pluginRoot) {
+        throw new InkError('INK_PATH_OUT_OF_SCOPE', '未配置插件私有根目录，拒绝访问 $plugin 路径')
+      }
       return {
         root: this.pluginRoot,
         relativePath: userPath.slice('$plugin/'.length),
@@ -579,6 +597,13 @@ export class PermissionBroker {
       this.permissions.assert(`secrets:read:${ref}`)
       return this.secrets.getHandle(ref)
     })
+  }
+
+  /** 初始化沙箱可用密钥清单；不写审计（插件真正读取/代填时才记录）。 */
+  listExistingSecrets(refs: readonly string[]): string[] {
+    return refs.filter(
+      (ref) => this.permissions.has(`secrets:read:${ref}`) && this.secrets.has(ref),
+    )
   }
 
   private track<T>(scope: PermissionScope, target: string, work: () => T): T {

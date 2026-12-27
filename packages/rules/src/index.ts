@@ -2,7 +2,7 @@ import { DEFAULT_MIN_SCORE, RULEPACK_VERSION } from '@inkcube/contract'
 import type { GateFinding, GateReport, GateSeverity, RuleCodeGroup } from '@inkcube/contract'
 import { SCORE_DIMENSIONS, countChars, countParagraphs } from '@inkcube/domain'
 import type { RuleConsumer } from './guidance.js'
-import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
+import { activeRulepack, filterRulepackMutex, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface RuleCodeDefinition {
   code: string
@@ -562,7 +562,8 @@ function finding(code: string, message: string, quote?: string): LintFinding {
   const definition = RULE_CODE_MAP.get(code)
   return {
     code,
-    severity: definition?.severity ?? 'advisory',
+    // R-W-14 是评分维度而非 67 条机检码之一；字数越界在 PG-03 中始终是 blocking。
+    severity: code === 'R-W-14' ? 'blocking' : (definition?.severity ?? 'advisory'),
     message,
     quote,
   }
@@ -594,7 +595,7 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
       .find((line) => line.trim().length > 0)
       ?.trim() ?? ''
 
-  const body = text.replace(/^# 第\d+章[^\n]*\n?/u, '')
+  const body = text.replace(/^\s*# 第\d+章[^\n]*(?:\n|$)/u, '')
 
   if (MARKDOWN_RESIDUE.test(body)) {
     findings.push(finding('R-F-01', '正文含 Markdown 残留'))
@@ -654,10 +655,11 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
 
   // 与 detectAll 保持同一口径：规则包的 codes/overrides 可以调整严重度，
   // 不能让 lintText 继续返回编译期默认值，否则同一正文在不同入口得到不同结论。
-  return findings.map((item) => {
+  const resolved = findings.map((item) => {
     const severity = runtime?.codes[item.code]?.severity
     return severity && severity !== item.severity ? { ...item, severity } : item
   })
+  return filterRulepackMutex(resolved, runtime)
 }
 
 export function countParagraphsSafe(text: string): number {

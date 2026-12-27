@@ -457,6 +457,7 @@ export class WorkspaceService {
       totalChapters: source.totalChapters,
       wordsMin: settings.wordsMin,
       wordsMax: settings.wordsMax,
+      minScore: settings.minScore,
       budgetCents: settings.budgetCents,
       rootPath: input.rootPath,
       meta: this.detail(sourceRoot).meta,
@@ -1818,19 +1819,34 @@ export class WorkspaceService {
       })
     }
     const now = Date.now()
+    const clearScore = to === 'P3' || to === 'idle' || STAGE_INDEX[to] < STAGE_INDEX[current]
     handle.database.transaction(() => {
       handle.database.db
         .prepare(
           `INSERT INTO pipeline_state (project_id, chapter_no, stage, score, blocking_count, updated_at)
            VALUES (?, ?, ?, NULL, 0, ?)
            ON CONFLICT(project_id, chapter_no) DO UPDATE SET
-             stage = excluded.stage, updated_at = excluded.updated_at`,
+             stage = excluded.stage,
+             score = CASE WHEN ? THEN NULL ELSE pipeline_state.score END,
+             blocking_count = CASE WHEN ? THEN 0 ELSE pipeline_state.blocking_count END,
+             updated_at = excluded.updated_at`,
         )
-        .run(handle.id, chapterNo, to, now)
+        .run(handle.id, chapterNo, to, now, clearScore ? 1 : 0, clearScore ? 1 : 0)
       handle.database.db
-        .prepare('UPDATE chapter SET status = ? WHERE project_id = ? AND no = ?')
-        .run(to, handle.id, chapterNo)
+        .prepare(
+          `UPDATE chapter SET status = ?, score = CASE WHEN ? THEN NULL ELSE score END
+           WHERE project_id = ? AND no = ?`,
+        )
+        .run(to, clearScore ? 1 : 0, handle.id, chapterNo)
     })
+    if (clearScore) {
+      handle.database.db
+        .prepare('DELETE FROM gate_result WHERE project_id = ? AND chapter_no = ?')
+        .run(handle.id, chapterNo)
+      handle.database.db
+        .prepare('DELETE FROM machine_score WHERE project_id = ? AND chapter_no = ?')
+        .run(handle.id, chapterNo)
+    }
     this.appendJournalNote(root, handle.id, 'stage.transition', reason?.trim() ?? '', {
       chapterNo,
       from: current,
@@ -2977,7 +2993,7 @@ export class WorkspaceService {
     const existing = handle.database.db
       .prepare(
         `SELECT id, title, state, planted_chapter, planned_payoff, paid_chapter, weight
-         FROM ledger_foreshadow WHERE project_id = ? AND code = ?`,
+         FROM ledger_foreshadow WHERE project_id = ? AND UPPER(code) = ?`,
       )
       .get(handle.id, code) as
       | {
@@ -3033,10 +3049,20 @@ export class WorkspaceService {
     if (existing) {
       handle.database.db
         .prepare(
-          `UPDATE ledger_foreshadow SET title = ?, planted_chapter = ?, planned_payoff = ?,
+          `UPDATE ledger_foreshadow SET code = ?, title = ?, planted_chapter = ?, planned_payoff = ?,
              paid_chapter = ?, state = ?, weight = ? WHERE project_id = ? AND id = ?`,
         )
-        .run(title, plantedChapter, plannedPayoff, paidChapter, input.state, weight, handle.id, id)
+        .run(
+          code,
+          title,
+          plantedChapter,
+          plannedPayoff,
+          paidChapter,
+          input.state,
+          weight,
+          handle.id,
+          id,
+        )
     } else {
       handle.database.db
         .prepare(
@@ -4573,7 +4599,7 @@ export class WorkspaceService {
    * 且没有仍未通过的语义项/机检 blocking。缺失 check 不能当成通过。
    */
   assertP6Passed(rootPathInput: string, chapterNo: number): void {
-    const { root } = this.handleFor(rootPathInput)
+    const { root, handle } = this.handleFor(rootPathInput)
     const chapter = this.readChapter(root, chapterNo)
     const subjectHash = sha256(chapter.text)
     const check = this.readCheck(root, chapterNo)
@@ -4587,6 +4613,16 @@ export class WorkspaceService {
         'P6 检查快照与当前正文不一致；请先重新运行 P6',
         { checkHash, subjectHash },
       )
+    }
+    // check.yaml 保存的是原始机检/语义结果；作者豁免或 P4 machineOverrides 复核后，
+    // 最新 P6 gate_result 才是应用豁免后的最终结论。存在 P6 门控记录时必须以其为准，
+    // 否则合法豁免会在 P7/P8 被更早的原始 verdict 永久拦截。
+    const p6Gate = this.latestGateResult(handle, chapterNo, 'P6')
+    if (p6Gate) {
+      if (!p6Gate.pass) {
+        throw new InkError('INK_GATE_BLOCKED', 'P6 一致性校验未通过，不能进入 P7 及后续阶段')
+      }
+      return
     }
     if (check.verdict !== 'pass') {
       throw new InkError('INK_GATE_BLOCKED', 'P6 一致性校验未通过，不能进入 P7 及后续阶段')
@@ -4893,12 +4929,13 @@ export class WorkspaceService {
             }
             const existing = handle.database.db
               .prepare(
-                `SELECT id, state, planned_payoff, paid_chapter
-                 FROM ledger_foreshadow WHERE project_id = ? AND code = ?`,
+                `SELECT id, code, state, planned_payoff, paid_chapter
+                 FROM ledger_foreshadow WHERE project_id = ? AND UPPER(code) = ?`,
               )
               .get(handle.id, code) as
               | {
                   id: string
+                  code: string
                   state: string
                   planned_payoff: number | null
                   paid_chapter: number | null
@@ -4942,10 +4979,10 @@ export class WorkspaceService {
               handle.database.db
                 .prepare(
                   `UPDATE ledger_foreshadow
-                   SET title = ?, state = ?, planned_payoff = ?, paid_chapter = ?
+                   SET code = ?, title = ?, state = ?, planned_payoff = ?, paid_chapter = ?
                    WHERE id = ?`,
                 )
-                .run(title, state, plannedPayoff, paidChapter, existing.id)
+                .run(code, title, state, plannedPayoff, paidChapter, existing.id)
             } else {
               handle.database.db
                 .prepare(
@@ -5209,8 +5246,13 @@ export class WorkspaceService {
       throw new InkError('INK_PROJECT_INVALID_FIELD', '单次导入最多 2000 章')
     }
     const { root, handle } = this.handleFor(rootPathInput)
+    // 起始章只按“已有正文/归档”的章节计算；蓝图预建的 P2 空白章卡行
+    // （content_hash 为空且 word_count=0）不应把导入推到第 N+1 章。
     const maxRow = handle.database.db
-      .prepare('SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter WHERE project_id = ?')
+      .prepare(
+        `SELECT COALESCE(MAX(no), 0) AS max_no FROM chapter
+         WHERE project_id = ? AND (status = 'done' OR content_hash IS NOT NULL OR word_count > 0)`,
+      )
       .get(handle.id) as { max_no: number }
     const fingerprint = sha256(
       JSON.stringify(chapters.map((chapter) => [chapter.title, chapter.content])),

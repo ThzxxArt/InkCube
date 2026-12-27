@@ -14,6 +14,8 @@ export interface NightRunOptions {
   shouldPause?: () => boolean
   /** 外部暂停触发时报告的原因（例如 checkpoint）。 */
   externalPauseReason?: () => NightRunPauseReason | undefined
+  /** 判断章节是否已归档；续跑遇到夹在中间的已归档章时跳过，不重复调用模型。 */
+  isChapterDone?: (chapterNo: number) => boolean
   /** 返回该章当前累计实际成本（分）；异常章用它结算已花掉的真金白银。 */
   costForChapter?: (chapterNo: number) => number
 }
@@ -130,8 +132,16 @@ export class NightRunService {
       records: [],
     }
 
-    for (let offset = 0; offset < options.chapters; offset += 1) {
-      const chapterNo = (options.startChapter ?? 1) + offset
+    let nextChapterNo = options.startChapter ?? 1
+    let processed = 0
+    let scanned = 0
+    while (processed < options.chapters) {
+      scanned += 1
+      if (scanned > 10_000) break
+      const chapterNo = nextChapterNo
+      nextChapterNo += 1
+      if (options.isChapterDone?.(chapterNo)) continue
+      processed += 1
       const baselineCost = safeChapterCost(options.costForChapter, chapterNo) ?? 0
       let reservation: string
       try {
@@ -207,6 +217,11 @@ export class NightRunService {
           }
           report.skipped += 1
           report.records.push({ ...record, status: 'skipped' })
+          if (options.shouldPause?.()) {
+            report.paused = true
+            report.pauseReason = options.externalPauseReason?.() ?? 'external'
+            break
+          }
           continue
         }
         report.completed += 1
@@ -214,6 +229,15 @@ export class NightRunService {
         if (options.shouldPause?.()) {
           report.paused = true
           report.pauseReason = options.externalPauseReason?.() ?? 'external'
+          break
+        }
+        if (
+          report.costCents > options.budgetCents ||
+          (report.costCents >= options.budgetCents && processed < options.chapters)
+        ) {
+          report.paused = true
+          report.pauseReason = 'budget'
+          report.error = `预算不足：本轮已用 ${report.costCents} 分 / 上限 ${options.budgetCents} 分`
           break
         }
       } catch (error) {

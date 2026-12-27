@@ -90,21 +90,35 @@ async function load(): Promise<void> {
   }
 }
 
+let reconcileToken = 0
 async function reconcile(): Promise<void> {
-  if (!window.ink || !projectId.value || reconciling.value) return
+  const targetProject = projectId.value
+  if (!window.ink || !targetProject || reconciling.value) return
+  const targetChapter = chapterNo.value
+  const token = ++reconcileToken
   reconciling.value = true
   try {
-    conflicts.value = await window.ink.worldbook.reconcile(projectId.value, chapterNo.value)
+    const nextConflicts = await window.ink.worldbook.reconcile(targetProject, targetChapter)
+    if (
+      token !== reconcileToken ||
+      projectId.value !== targetProject ||
+      chapterNo.value !== targetChapter
+    ) {
+      return
+    }
+    conflicts.value = nextConflicts
     reconciled.value = true
-    message[conflicts.value.length > 0 ? 'warning' : 'success'](
-      conflicts.value.length > 0
-        ? `第 ${chapterNo.value} 章发现 ${conflicts.value.length} 处连续性冲突`
-        : `第 ${chapterNo.value} 章未发现连续性冲突`,
+    message[nextConflicts.length > 0 ? 'warning' : 'success'](
+      nextConflicts.length > 0
+        ? `第 ${targetChapter} 章发现 ${nextConflicts.length} 处连续性冲突`
+        : `第 ${targetChapter} 章未发现连续性冲突`,
     )
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === reconcileToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    reconciling.value = false
+    if (token === reconcileToken) reconciling.value = false
   }
 }
 
@@ -336,12 +350,17 @@ onMounted(() => {
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  reconcileToken += 1
+  reconciling.value = false
   entities.value = []
   ledger.value = null
   conflicts.value = []
   query.value = ''
   kindFilter.value = 'all'
   show.value = false
+  showForeshadow.value = false
+  showLedgerEdit.value = false
+  ledgerError.value = ''
   reconciled.value = false
   chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)
   await load()

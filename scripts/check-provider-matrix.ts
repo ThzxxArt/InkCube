@@ -37,20 +37,22 @@ interface MatrixResult {
   error?: string
 }
 
+const matrixProvider =
+  process.env['INKCUBE_MATRIX_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
+// 按 provider 优先取对应 Key，避免把 DeepSeek Key 发往 OpenCode 端点（或反之）。
 const apiKey =
-  process.env['DEEPSEEK_API_KEY']?.trim() ||
-  process.env['OPENCODE_API_KEY']?.trim() ||
-  process.env['INKCUBE_LLM_API_KEY']?.trim() ||
-  ''
+  matrixProvider === 'opencode'
+    ? process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
+    : process.env['DEEPSEEK_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
 if (!apiKey) {
   process.stderr.write(
-    '缺少 DEEPSEEK_API_KEY / OPENCODE_API_KEY / INKCUBE_LLM_API_KEY；跳过真实矩阵\n',
+    matrixProvider === 'opencode'
+      ? '缺少 OPENCODE_API_KEY / INKCUBE_LLM_API_KEY；跳过真实矩阵\n'
+      : '缺少 DEEPSEEK_API_KEY / INKCUBE_LLM_API_KEY；跳过真实矩阵\n',
   )
   process.exit(2)
 }
 
-const matrixProvider =
-  process.env['INKCUBE_MATRIX_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
 const model =
   process.env['INKCUBE_MATRIX_MODEL']?.trim() ||
   (matrixProvider === 'opencode' ? 'deepseek-v4.1-flash' : 'deepseek-flash')

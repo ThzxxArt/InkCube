@@ -1,8 +1,23 @@
-import { existsSync, mkdirSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InkError } from '@inkcube/contract'
-import { ProjectLock, ProjectService, ROOT_ENTRIES } from '@inkcube/engine'
+import {
+  ProjectLock,
+  ProjectService,
+  ROOT_ENTRIES,
+  emptyProjectMeta,
+  normalizeProjectMeta,
+  parseProjectMeta,
+} from '@inkcube/engine'
 import { openDatabase } from '@inkcube/store'
 import { tempProject } from '../kernel/helpers.js'
 
@@ -139,10 +154,75 @@ describe('project service (FR-PRJ-01/02)', () => {
       { totalChapters: 0 },
       { wordsMin: 3000, wordsMax: 3000 },
       { wordsMin: 1.5, wordsMax: 3000 },
+      { wordsMax: 60_001 },
+      { minScore: 89 },
+      { minScore: 141 },
       { budgetCents: 0 },
+      { title: '长'.repeat(81) },
       { rootPath: '' },
+      { rootPath: 'a'.repeat(4097) },
     ]) {
       expect(() => service.create({ ...input(root), ...patch } as never)).toThrow(InkError)
+    }
+  })
+
+  it('创作档案解析容忍损坏 JSON 与非对象输入', () => {
+    expect(emptyProjectMeta()).toMatchObject({
+      author: '',
+      tags: [],
+      premise: '',
+      forbidden: [],
+      notes: '',
+    })
+    expect(parseProjectMeta('{broken')).toEqual(emptyProjectMeta())
+    expect(parseProjectMeta(null)).toEqual(emptyProjectMeta())
+    expect(
+      parseProjectMeta({
+        author: '  作者  ',
+        tags: ['标签', '标签', '  ', 1],
+        referenceWorks: 'not-array',
+      }),
+    ).toMatchObject({ author: '作者', tags: ['标签'], referenceWorks: [] })
+    expect(normalizeProjectMeta({ author: '长'.repeat(100) }).author).toHaveLength(80)
+  })
+
+  it('summary 计算完成状态、健康度与缺失行；costTotal 容忍缺失项目', () => {
+    const root = join(tempProject(), 'book')
+    const service = new ProjectService()
+    const handle = service.create({ ...input(root), totalChapters: 1, minScore: 120 })
+    try {
+      const database = openDatabase({ path: join(root, 'inkcube.db') })
+      database.db
+        .prepare(
+          `INSERT INTO chapter
+           (project_id, no, title, status, word_count, score, content_hash, archived_at)
+           VALUES (?, 1, '第1章', 'done', 100, 110, NULL, ?)`,
+        )
+        .run(handle.id, new Date().toISOString())
+      database.close()
+      const summary = service.summary(root)
+      expect(summary.status).toBe('completed')
+      expect(summary.archivedChapters).toBe(1)
+      expect(summary.health).toBe('yellow')
+
+      const costDatabase = openDatabase({ path: join(root, 'inkcube.db') })
+      costDatabase.db
+        .prepare(
+          `INSERT INTO cost_ledger
+           (id, project_id, day, agent_id, model, tokens_in, tokens_out, cache_hit_tokens, cost_cents, created_at)
+           VALUES ('cost-1', ?, '2026-12-27', NULL, NULL, 0, 0, 0, 25, ?)`,
+        )
+        .run(handle.id, new Date().toISOString())
+      costDatabase.close()
+      expect(service.costTotal(root, '2026-12-27')).toBe(25)
+      expect(service.costTotal(join(root, 'missing'), '2026-12-27')).toBe(0)
+
+      const cleanup = openDatabase({ path: join(root, 'inkcube.db') })
+      cleanup.db.prepare('DELETE FROM project WHERE id = ?').run(handle.id)
+      cleanup.close()
+      expect(() => service.summary(root)).toThrow(InkError)
+    } finally {
+      handle.close()
     }
   })
 
@@ -180,6 +260,19 @@ describe('project service (FR-PRJ-01/02)', () => {
     held.release()
     expect(existsSync(held.path)).toBe(true)
     unlinkSync(held.path)
+
+    // pid 字段非法/缺失时视为陈旧锁。
+    writeFileSync(stale, JSON.stringify({ pid: 'unknown' }), 'utf8')
+    const noPid = ProjectLock.acquire(root)
+    noPid.release()
+    writeFileSync(stale, '{}', 'utf8')
+    const missingPid = ProjectLock.acquire(root)
+    missingPid.release()
+
+    // 锁路径无法 inspect（目录）时持续重试后明确报占用，不误删。
+    mkdirSync(stale, { recursive: true })
+    expect(() => ProjectLock.acquire(root)).toThrow(InkError)
+    rmSync(stale, { recursive: true, force: true })
   })
 
   it('schema 太新导致打开失败时释放锁，重试仍报真实错误', () => {

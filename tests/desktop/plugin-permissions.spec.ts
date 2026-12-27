@@ -55,24 +55,34 @@ describe('plugin permission approval', () => {
     )
   })
 
-  it('工具桥只信任内置插件或官方仓库的升级版', () => {
+  it('工具桥只信任内置插件或安装流程验证过的官方仓库升级版', () => {
     expect(isTrustedToolOwner({ source: 'builtin' })).toBe(true)
     expect(
       isTrustedToolOwner({
         source: 'installed',
         repository: 'https://github.com/ThzxxArt/InkCube',
+        verifiedOfficial: true,
       }),
     ).toBe(true)
     expect(
       isTrustedToolOwner({
         source: 'installed',
         repository: 'https://www.github.com/thzxxart/inkcube.git/',
+        verifiedOfficial: true,
       }),
     ).toBe(true)
+    // 仅清单自报官方 repository 不能获得渲染进程工具桥信任。
+    expect(
+      isTrustedToolOwner({
+        source: 'installed',
+        repository: 'https://github.com/ThzxxArt/InkCube',
+      }),
+    ).toBe(false)
     expect(
       isTrustedToolOwner({
         source: 'installed',
         repository: 'https://github.com/evil/InkCube',
+        verifiedOfficial: true,
       }),
     ).toBe(false)
     expect(isTrustedToolOwner({ source: 'installed' })).toBe(false)

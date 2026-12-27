@@ -87,6 +87,15 @@ export const useUpdateStore = defineStore('update', () => {
       throw new Error('当前环境无法检查更新')
     }
     if (checking.value) throw new Error('正在检查更新，请稍候')
+    if (
+      state.value?.phase === 'downloading' ||
+      state.value?.phase === 'downloaded' ||
+      state.value?.phase === 'scheduled'
+    ) {
+      modalOpen.value = true
+      await refresh()
+      throw new Error('更新正在下载或等待安装，暂不能重新检查')
+    }
     checking.value = true
     const previous = state.value
     modalOpen.value = true

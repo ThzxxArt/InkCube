@@ -76,7 +76,10 @@ const releaseNotice = computed(() => {
 watch(
   () => [store.modalOpen, phase.value] as const,
   ([open]) => {
-    if (open) actionError.value = ''
+    if (open) {
+      actionError.value = ''
+      void store.refresh()
+    }
   },
 )
 

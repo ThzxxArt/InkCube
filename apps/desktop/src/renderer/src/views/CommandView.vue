@@ -32,6 +32,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useSyncStore } from '@/stores/sync'
 import { friendlyError } from '@/utils/errors'
 import { isBlueprintProgressFor } from '@/utils/blueprint-progress'
+import { formatLocalTime } from '@/utils/time-format'
 import {
   chapterRowAction,
   chapterStatusLabel,
@@ -106,6 +107,7 @@ const generationStopReason = ref<ChapterGenerateStopReason | null>(null)
 const generationReport = ref<ChapterGenerateReport | null>(null)
 const generationActivity = ref<ModelActivity | null>(null)
 let unsubscribeGeneration: (() => void) | null = null
+let generationRunToken = 0
 
 const archived = computed(() => store.activeProject?.archivedChapters ?? 0)
 const pendingForeshadows = computed(() =>
@@ -687,6 +689,15 @@ async function runGenerate(chapterNo: number): Promise<void> {
     return
   }
   const targetProject = projectId.value
+  const token = ++generationRunToken
+  const unsubscribe = window.ink.chapter.onGenerateProgress((event) => {
+    if (token !== generationRunToken || !isChapterProgressFor(event, targetProject, chapterNo))
+      return
+    if (projectId.value !== targetProject) return
+    generationProgress.value = event.message
+    generationLog.value = [...generationLog.value.slice(-7), event.message]
+  })
+  unsubscribeGeneration = unsubscribe
   generating.value = true
   generationChapterNo.value = chapterNo
   generationProgress.value = '准备生成…'
@@ -695,19 +706,12 @@ async function runGenerate(chapterNo: number): Promise<void> {
   generationStopReason.value = null
   generationReport.value = null
   generationActivity.value = null
-  unsubscribeGeneration?.()
-  unsubscribeGeneration = window.ink.chapter.onGenerateProgress((event) => {
-    if (!isChapterProgressFor(event, targetProject, chapterNo)) return
-    if (projectId.value !== targetProject) return
-    generationProgress.value = event.message
-    generationLog.value = [...generationLog.value.slice(-7), event.message]
-  })
   try {
     const report = await window.ink.chapter.generate(targetProject, chapterNo, {
       minScore: minScore.value,
       autoRevise: autoReviseRounds.value > 0,
     })
-    if (projectId.value !== targetProject) return
+    if (token !== generationRunToken || projectId.value !== targetProject) return
     generationReport.value = report
     generationAttempts.value = report.attempts ?? []
     generationStopReason.value = report.stopReason ?? null
@@ -724,7 +728,7 @@ async function runGenerate(chapterNo: number): Promise<void> {
     await store.refresh()
     await loadData()
   } catch (error) {
-    if (projectId.value !== targetProject) return
+    if (token !== generationRunToken || projectId.value !== targetProject) return
     const messageText = friendlyError(error)
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
@@ -744,9 +748,12 @@ async function runGenerate(chapterNo: number): Promise<void> {
     }
     await loadData()
   } finally {
-    unsubscribeGeneration?.()
-    unsubscribeGeneration = null
-    if (projectId.value === targetProject) generating.value = false
+    unsubscribe()
+    // 只清理自己注册的监听，不能误删另一项目新生成的监听。
+    if (unsubscribeGeneration === unsubscribe) unsubscribeGeneration = null
+    if (token === generationRunToken && projectId.value === targetProject) {
+      generating.value = false
+    }
   }
 }
 
@@ -773,6 +780,7 @@ async function cancelGeneration(): Promise<void> {
 }
 
 function resetGenerationState(): void {
+  generationRunToken += 1
   unsubscribeGeneration?.()
   unsubscribeGeneration = null
   generating.value = false
@@ -805,8 +813,18 @@ onMounted(async () => {
     }) ?? null
   if (!settingsStore.loaded) await settingsStore.load()
   void loadData()
-  if (route.query.nightrun === '1') nightOpen.value = true
+  if (route.query.nightrun === '1') {
+    nightOpen.value = true
+    consumeNightrunQuery()
+  }
 })
+
+function consumeNightrunQuery(): void {
+  if (route.query.nightrun !== '1') return
+  const query = { ...route.query }
+  delete query.nightrun
+  void router.replace({ path: route.path, query })
+}
 
 onBeforeUnmount(() => {
   unsubscribeActivity?.()
@@ -852,7 +870,10 @@ watch(projectId, async (next, previous) => {
 watch(
   () => route.query.nightrun,
   (value) => {
-    if (value === '1') nightOpen.value = true
+    if (value === '1') {
+      nightOpen.value = true
+      consumeNightrunQuery()
+    }
   },
 )
 </script>
@@ -921,7 +942,8 @@ watch(
         <div>
           <strong>{{ commandOperationLabel }}</strong>
           <span class="ink-muted">
-            {{ commandOperation.startedAt.slice(11, 19) }} 开始 · 项目写锁已持有，其他章节仍可查看
+            {{ formatLocalTime(commandOperation.startedAt) }} 开始 ·
+            项目写锁已持有，其他章节仍可查看
           </span>
         </div>
       </div>

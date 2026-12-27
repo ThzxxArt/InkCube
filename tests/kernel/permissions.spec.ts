@@ -42,11 +42,25 @@ describe('permissions', () => {
     expect(() => permissionSet({ fs: { write: ['$project/**'] } })).toThrow(InkError)
     expect(() => permissionSet({ fs: { write: ['**/*'] } })).toThrow(InkError)
     expect(() => permissionSet({ fs: { write: ['foo/chapters/**'] } })).toThrow(InkError)
+    // 否定 glob 与字符类/花括号/大小写变体不能绕过固定样例探测。
+    expect(() => permissionSet({ fs: { write: ['!$project/outline/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/[c]hapters/**'] } })).toThrow(InkError)
+    expect(() => permissionSet({ fs: { write: ['$project/{chapters,outline}/**'] } })).toThrow(
+      InkError,
+    )
+    expect(() => permissionSet({ fs: { write: ['$project/LEDGER/**'] } })).toThrow(InkError)
     expect(() => permissionSet({ fs: { write: ['$project/outline/**'] } })).not.toThrow()
     expect(() => permissionSet({ fs: { write: ['$plugin/**'] } })).not.toThrow()
     expect(() => permissionSet({ db: { write: ['chapters'] } })).toThrow(InkError)
     expect(() => permissionSet({ net: ['bad host!'] })).toThrow(InkError)
     expect(() => permissionSet({ fs: { read: ['../escape'] } })).toThrow(InkError)
+  })
+
+  it('未配置 pluginRoot 时 PathGuard 拒绝 $plugin 路径', () => {
+    const projectRoot = tempProject()
+    const guard = new PathGuard(permissionSet({ fs: { read: ['$plugin/**'] } }), { projectRoot })
+    expect(() => guard.resolve('$plugin/assets/a.txt', 'read')).toThrow(InkError)
+    expect(() => guard.resolve('$plugin/assets/a.txt', 'read')).toThrow(/插件私有根目录/)
   })
 
   it('$plugin 模式只匹配插件私有根，不能跨根读写项目文件', () => {
@@ -155,6 +169,16 @@ describe('permissions', () => {
       redacted: true,
     })
     expect(audit.entries.every((entry) => entry.result === 'allowed')).toBe(true)
+    expect(audit.entries.length).toBe(6)
+
+    expect(
+      broker.listExistingSecrets([
+        'keychain://inkcube/demo',
+        'keychain://inkcube/missing',
+        'keychain://inkcube/unauthorized',
+      ]),
+    ).toEqual(['keychain://inkcube/demo'])
+    // 初始化可用密钥清单不应写审计记录。
     expect(audit.entries.length).toBe(6)
   })
 

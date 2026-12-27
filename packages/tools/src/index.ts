@@ -11,7 +11,8 @@ export class ToolRegistry {
     }
     this.tools.set(tool.name, tool)
     return () => {
-      this.tools.delete(tool.name)
+      // 只注销自己注册的那个定义；旧 disposer 不能误删后来注册的同名新工具。
+      if (this.tools.get(tool.name) === tool) this.tools.delete(tool.name)
     }
   }
 
@@ -24,6 +25,7 @@ export class ToolRegistry {
   }
 
   listFor(allowedTools: readonly string[]): ToolDefinition[] {
+    if (allowedTools.includes('*')) return this.list()
     const allowed = new Set(allowedTools)
     return this.list().filter((tool) => allowed.has(tool.name))
   }
@@ -38,6 +40,29 @@ export class ToolRegistry {
           message: `工具不存在：${name}`,
           hint: '检查插件是否注册该工具',
         },
+      }
+    }
+    if (tool.validate) {
+      try {
+        if (!tool.validate(args)) {
+          return {
+            ok: false,
+            error: {
+              code: 'INK_SCHEMA_FIELD_MISSING',
+              message: `工具参数不符合 schema：${name}`,
+              hint: '修正参数后重试',
+            },
+          }
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: 'INK_SCHEMA_FIELD_MISSING',
+            message: error instanceof Error ? error.message : `工具参数不符合 schema：${name}`,
+            hint: '修正参数后重试',
+          },
+        }
       }
     }
     return tool.handler(args, ctx)

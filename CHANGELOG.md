@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.71] - 2026-12-27
+
+### Added
+
+- **全面审查回归**：新增/扩充 `tests/rules/detectors.spec.ts`、`rulepack-runtime.spec.ts`、`lint.spec.ts`、`tests/domain/anchor.spec.ts`、`tests/agent/agent.spec.ts`、`tests/tools/tools.spec.ts`、`tests/kernel/secrets.spec.ts`、`sandbox-context.spec.ts`、`permissions.spec.ts`、`manifest.spec.ts`、`tests/desktop/import-paths.spec.ts`、`tests/engine/blueprint.spec.ts`、`project.spec.ts`、`project-export.spec.ts`、`ledger-delta.spec.ts`、`submission.spec.ts`、`workspace.spec.ts`、`workspace-branches.spec.ts` 与 `tests/renderer/time-format.spec.ts`，覆盖本轮修复的安全、流水线、持久化与渲染层边界。
+- **本地时间展示工具**：新增 `apps/desktop/src/renderer/src/utils/time-format.ts`，统一按本地时区展示评审、修订、轨迹、插件日志与更新中心时间，非法值回退原文。
+- **E2E 回归**：新增非法章号深链重定向到第 1 章与 `nightrun` query 消费断言。
+
+### Changed
+
+- **插件/安全边界收紧**：`PathGuard` 缺少显式 `pluginRoot` 时拒绝 `$plugin` 路径；`fs.write` 拒绝否定 glob 与首段可匹配 `chapters`/`ledger` 的模式（含字符类/花括号/大小写变体）；清单签名载荷仅排除 `trust.signature`，将 `checksum`/`packageChecksum`/`publicKey`/`keyId` 纳入签名；`scripts/plugin.ts` 的 `seal` 可直接重算旧摘要、`sign` 先把 `publicKey`/`keyId` 写入签名清单；渲染进程工具桥 `isTrustedToolOwner` 要求内置插件或安装记录 `verifiedOfficial: true` 且仓库匹配；加密文件 keychain 支持 `.bak` 回退与原子持久化；导入路径白名单新增 `allowTree` 并校验项目创建/复制/恢复/示例、导出与 bundle；沙箱先构造 `PermissionBroker` 再 fork、启动失败立即 kill、日志按 level 分发、init 下发可用密钥列表；`importPluginModule` 支持 cache-bust 重载；`ToolRegistry` 执行 validate、disposer 身份安全与 `listFor('*')`。
+- **流水线与持久化加固**：`NightChapterPipeline` 拒绝已归档章；`NightRunService` 跳过中间已归档章、skip 后检查 `shouldPause`、结算后复核预算；预算耗尽/取消/人工闸门等硬停止错误不被修复 catch 或 `onError=skip` 吞掉；P6 豁免/复核通过后 `assertP6Passed` 以最新 P6 `gate_result` 为准；`transitionStage` 回退清空旧分数/门控/机检覆盖；`archive` 幂等分支校验章节 `done` 与全部归档文件一致，否则走完整事务并 upsert digest；`ProjectLock` 陈旧锁认领改为原子改名并核对内容；`copyProject` 保留 `minScore`；`importChapters` 跳过蓝图预建空白规划章；`submission` SC-03 取投稿包前三章；`readProjectExport` 跳过空正文；`ledger-delta` 拒绝空 foreshadow 状态及新伏笔直接终态；`blueprint` 修复失败累计成本并重抛致命错误；`repairJson` 尾逗号处理字符串感知；摘要缺失字段进入一次定向修复；`wrapUntrustedText`/Agent 工具结果转义伪造边界与标题标记。
+- **规则/领域/Provider 口径修正**：`R-W-14` 在 `lintText`/`evaluateTextGates` 为 blocking；`R-F-01` 容忍标题前空行；`R-X-06` 收窄到具体性/暴力词组；`R-C-03` 修复左右眼/年龄误判；`R-C-04` 按技能名所在句邻近匹配并解析中文/阿拉伯数字等级；`R-C-06` 同章内跳过且支持 `HH:MM` 与日期；`R-C-07` 覆盖 destroyed/transferred/missing 并做状态否定匹配；规则包运行时合并扩展词表/阈值并在 `detectAll`/`lintText` 执行 `exemptions`/`mutex`；`resolveAnchor` 使用 offset 优先与重复引文就近匹配；`splitParagraphTexts` 支持 CRLF/空白空行；Provider 非流式响应体总超时；OpenAI `mode=off` 始终发送 temperature。
+- **桌面、CLI 与渲染层**：`llmSave` 先更新/回滚密钥再写配置；`createStageModel` 的 `modelOverride` 同时作用于 drafter/reviewer；回放纳入项目操作锁与写通道并按预算裁剪；更新检查在下载/已下载/待安装阶段返回忙碌且 UI 禁用；macOS 退出在 `will-quit` 清理；修复 IPv6 `[::1]` 本地 URL；IPC `exact()` 写回 zod 解析值；headless 统一 `defaultResourcesDir()`、OpenCode 价格、调用级预算守卫与失败成本累计；`ManuscriptView` 保存/加载/刷新/切章/卸载均带上下文 token 并防重复提交；插件视图、质量台、轨迹台、设定集、导入预览、模型设置、夜航面板、更新中心、设置页修复切项目/异步竞态与本地时间展示；非法章号路由重定向；`nightrun`/`import` query 消费；插件更新按同仓库匹配。
+- **文档口径**：需求书 `FR-PLG-03/05`、`FR-AGT-05/06`，设计书 §7.4/§7.5，架构书 §8.4/§12.1/§12.2，规则书 §6.4/附录 C，`docs/plugin-publishing.md` 签名载荷与 seal 流程，`docs/README.md`、README、CHANGELOG 与 `docs/provider-compatibility.md` 同步 0.1.71；规则包 `1.1.1`、67 码 / 26 blocking / 41 advisory、15 门控、15 维 150 分不变。
+
+### Fixed
+
+- **插件提权与供应链风险**：缺失插件根时不再把 `$plugin` 指向项目；否定/字符类 glob 无法绕过章节与账本写保护；签名覆盖入口/整包摘要与公钥指纹；仅清单自报官方仓库的安装升级版不再获得渲染进程工具桥信任；损坏密钥文件不会覆盖健康 `.bak`。
+- **夜航与持久化状态错误**：已归档章可直接被夜航重跑覆盖；结算后超预算仍继续；预算/取消/人工闸门被 `onError=skip` 吞掉继续空转；P6 合法豁免仍被原始 check 永久拦截；归档幂等分支跳过缺失/损坏文件检查；陈旧锁恢复可能误删新锁；空白规划章把导入推到错误章号；复制项目丢失自定义评分门槛；回退后残留旧分数与门控记录。
+- **规则误报/漏报与锚点错位**：修正 R-C-03/04/06/07、R-X-06、R-F-01、R-W-14 与规则包扩展/互斥口径；同段重复引文高亮不再总跳到第一处；CRLF 段落切分正确。
+- **渲染层串书与时间错误**：切项目/切章后旧请求不再覆盖新数据；稿件保存/刷新/自动保存不覆盖新章或已保存草稿；导入预览参数变化立即失效；设置页开关即时作用于稿件台；夜航剩余章数使用实际报告章数；时间不再按 UTC 截取显示。
+
+### Tests
+
+- Vitest **1087 个 / 111 个文件**全部通过；覆盖率语句 **95.48%** / 分支 **89.72%** / 函数 **97.59%** / 行 **96.66%**（per-file ≥85%）。
+- Chromium E2E **110 通过**（73 交互 + 15 验收 + 5 更新中心 + 17 视觉基线）；Electron **9 通过 + 4 个真实模型 opt-in 跳过**（2.2 分钟；4/4 真实 opt-in 通过）；真实模型矩阵、专项探针与真实 Electron opt-in 结果见 `docs/release/v0.1.71.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；不改变任何判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- 旧版签名（未覆盖 `checksum`/`packageChecksum`/`publicKey`/`keyId`）需重新 `seal` + `sign`；未签名插件与既有安装记录兼容。
+
 ## [0.1.70] - 2026-12-18
 
 ### Added

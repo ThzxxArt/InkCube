@@ -23,6 +23,7 @@ import {
 } from '@inkcube/contract'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { usePluginStore } from '@/stores/plugins'
+import { formatLocalDateTime } from '@/utils/time-format'
 
 const message = useMessage()
 const pluginStore = usePluginStore()
@@ -229,7 +230,7 @@ function updateAvailable(entry: MarketPlugin): boolean {
 }
 
 function pluginHasUpdate(plugin: PluginSummary): boolean {
-  const entry = market.value.find((item) => item.id === plugin.id)
+  const entry = marketEntry(plugin.id)
   return entry ? updateAvailable(entry) : false
 }
 
@@ -1003,7 +1004,7 @@ useDataRefresh(['plugins'], load, 120)
       <div v-if="logsLoading" class="command-empty"><n-spin size="small" /> 读取日志…</div>
       <div v-else-if="logs.length" class="audit-list">
         <div v-for="(entry, index) in logs" :key="`${entry.at}-${index}`" class="audit-row">
-          <span class="mono">{{ entry.at.slice(0, 19).replace('T', ' ') }}</span>
+          <span class="mono">{{ formatLocalDateTime(entry.at) }}</span>
           <strong>{{ entry.action }}</strong>
           <span class="ink-muted">{{ entry.detail ?? '' }}</span>
         </div>

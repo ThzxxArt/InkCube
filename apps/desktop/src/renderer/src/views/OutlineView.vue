@@ -83,12 +83,18 @@ function openNew(): void {
   show.value = true
 }
 
+let editToken = 0
 async function openEdit(row: OutlineRow): Promise<void> {
-  chapterNo.value = row.chapterNo
+  const targetProject = projectId.value
+  const targetChapter = row.chapterNo
+  const token = ++editToken
   const plan =
-    (window.ink && projectId.value
-      ? await window.ink.outline.plan(projectId.value, row.chapterNo)
+    (window.ink && targetProject
+      ? await window.ink.outline.plan(targetProject, targetChapter)
       : null) ?? emptyPlan(row.title)
+  // 快速连续点击不同章卡时，旧响应不能覆盖新目标章的表单。
+  if (token !== editToken || projectId.value !== targetProject) return
+  chapterNo.value = targetChapter
   Object.assign(form, {
     title: plan.title || row.title,
     pov: plan.pov ?? '',
@@ -154,6 +160,7 @@ onMounted(() => {
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  editToken += 1
   rows.value = []
   query.value = ''
   show.value = false

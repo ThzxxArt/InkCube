@@ -7,9 +7,11 @@ import {
   activeRulepack,
   configureRulepackRoot,
   detectAll,
+  filterRulepackMutex,
   getConfiguredRulepackRoot,
   lintText,
   loadRulepackRuntime,
+  type RulepackRuntime,
 } from '@inkcube/rules'
 
 const roots: string[] = []
@@ -96,6 +98,214 @@ describe('rulepack runtime', () => {
       },
     })
     expect(runtime?.codes['R-X-01']).toMatchObject({ severity: 'blocking' })
+  })
+
+  it('阈值与扩展字段可只覆盖部分项，缺失项保持默认/主包值', () => {
+    const root = fixture()
+    writeFileSync(
+      join(root, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'thresholds:',
+        '  paragraphMax: 88',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(root, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'thresholds:',
+        '  avgSentenceLen: { min: 12, max: 22 }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const runtime = loadRulepackRuntime(root, 'fanqie')!
+    expect(runtime.thresholds).toEqual({
+      paragraphMax: 88,
+      avgSentenceMin: 12,
+      avgSentenceMax: 22,
+      repeatNgram: 0.06,
+      minScore: 120,
+    })
+  })
+
+  it('合法 exemptions 与 mutex 可加载，filterRulepackMutex 按严重度/顺序去重', () => {
+    const root = fixture()
+    writeFileSync(
+      join(root, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'exemptions:',
+        '  allow: [R-X-01]',
+        'mutex:',
+        '  - [R-L-01, R-C-02]',
+        '  - [R-F-01, R-F-02]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const runtime = loadRulepackRuntime(root, 'none')!
+    expect(runtime.exemptions).toEqual(['R-X-01'])
+    expect(runtime.mutex).toEqual([
+      ['R-L-01', 'R-C-02'],
+      ['R-F-01', 'R-F-02'],
+    ])
+
+    const blockingVsAdvisory = filterRulepackMutex(
+      [
+        { code: 'R-L-01', severity: 'blocking' as const },
+        { code: 'R-C-02', severity: 'advisory' as const },
+      ],
+      runtime,
+    )
+    expect(blockingVsAdvisory.map((item) => item.code)).toEqual(['R-L-01'])
+
+    const advisoryVsBlocking = filterRulepackMutex(
+      [
+        { code: 'R-L-01', severity: 'advisory' as const },
+        { code: 'R-C-02', severity: 'blocking' as const },
+      ],
+      runtime,
+    )
+    expect(advisoryVsBlocking.map((item) => item.code)).toEqual(['R-C-02'])
+
+    const equalSeverity = filterRulepackMutex(
+      [
+        { code: 'R-F-01', severity: 'blocking' as const },
+        { code: 'R-F-02', severity: 'blocking' as const },
+      ],
+      runtime,
+    )
+    expect(equalSeverity.map((item) => item.code)).toEqual(['R-F-01'])
+
+    const unaffected = [{ code: 'R-L-01', severity: 'advisory' as const }]
+    expect(filterRulepackMutex(unaffected, runtime)).toEqual(unaffected)
+    expect(filterRulepackMutex(unaffected, null)).toEqual(unaffected)
+    const emptyMutex: RulepackRuntime = { ...runtime, mutex: [] }
+    expect(filterRulepackMutex(unaffected, emptyMutex)).toEqual(unaffected)
+  })
+
+  it('扩展未知名、降级、owner/exempt 补丁与 mutex 未知码都被编译断言拒绝', () => {
+    const unknownExt = fixture()
+    writeFileSync(
+      join(unknownExt, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'codes:',
+        '  R-L-01: { severity: blocking }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    // 主包已声明 R-L-01 owner=language，扩展 codes 不改 owner 也可通过；
+    // 这里仅验证扩展 codes 合法路径能合并 exempt/owner。
+    const extRuntime = loadRulepackRuntime(unknownExt, 'fanqie')!
+    expect(extRuntime.codes['R-L-01']).toMatchObject({
+      severity: 'blocking',
+      owner: 'language',
+      exempt: false,
+    })
+
+    const patchExt = fixture()
+    writeFileSync(
+      join(patchExt, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'codes:',
+        '  R-X-01: { owner: compliance, exempt: false }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(loadRulepackRuntime(patchExt, 'fanqie')!.codes['R-X-01']).toMatchObject({
+      owner: 'compliance',
+      exempt: false,
+    })
+
+    const badMutexRef = fixture()
+    writeFileSync(
+      join(badMutexRef, 'zh-base.rulepack.yaml'),
+      [
+        'schema: inkcube/rulepack@1',
+        'id: test-base',
+        'version: 1.0.0',
+        'mutex:',
+        '  - [R-L-01, R-F-13]',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(badMutexRef)).toThrow(/mutex 引用了未知规则码/)
+
+    const extUnknown = fixture()
+    writeFileSync(
+      join(extUnknown, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'codes:',
+        '  R-F-13: { exempt: true }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(extUnknown, 'fanqie')).toThrow(/扩展包 codes/)
+
+    const extDowngrade = fixture()
+    writeFileSync(
+      join(extDowngrade, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'codes:',
+        '  R-F-01: { severity: advisory }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(extDowngrade, 'fanqie')).toThrow(/静默降级/)
+
+    const extOwnerConflict = fixture()
+    writeFileSync(
+      join(extOwnerConflict, 'platform-fanqie.ext.yaml'),
+      [
+        'schema: inkcube/rulepack-ext@1',
+        'id: test-fanqie',
+        'version: 1.0.1',
+        'extends: test-base',
+        'platform: fanqie',
+        'codes:',
+        '  R-L-01: { owner: compliance }',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(() => loadRulepackRuntime(extOwnerConflict, 'fanqie')).toThrow(/owner 冲突/)
   })
 
   it('detectAll / lintText 使用运行时词表与阈值', () => {

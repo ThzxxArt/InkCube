@@ -495,7 +495,8 @@ function gate08(context: GateContext): GateFinding[] {
     )
   }
   for (const issue of newBlockers) {
-    if (issue.anchor?.quote && !context.text.includes(issue.anchor.quote)) {
+    const quote = issue.anchor?.quote?.trim() ?? ''
+    if (quote && !context.text.includes(quote)) {
       findings.push(finding('PG-08', 'INK_GATE_BLOCKED', 'blocking', '修订锚点不在正文中'))
     }
   }
@@ -544,7 +545,8 @@ function gate09(context: GateContext): GateFinding[] {
     }
   }
   for (const issue of review.issues ?? []) {
-    if (issue.anchor?.quote && !context.text.includes(issue.anchor.quote)) {
+    const quote = issue.anchor?.quote?.trim() ?? ''
+    if (quote && !context.text.includes(quote)) {
       findings.push(
         finding('PG-09', 'INK_PROOF_QUOTE_NOT_FOUND', 'blocking', 'issue 锚点引文不可定位'),
       )

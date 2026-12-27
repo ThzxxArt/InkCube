@@ -53,12 +53,14 @@ const semverRangeSchema = z
   .min(1)
   .refine((value) => semver.validRange(value) !== null, '必须是合法 semver 范围')
 
+const STRICT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
+
 const manifestSchema = z
   .object({
     apiVersion: z.literal('inkcube/v1'),
     id: z.string().regex(/^ink-plugin-[a-z0-9-]{2,40}$/),
     name: z.string().min(1).max(40),
-    version: z.string().refine((value) => semver.valid(value) !== null, '必须是 semver'),
+    version: z.string().regex(STRICT_SEMVER, '必须是 semver'),
     kind: z.array(pluginKindSchema).min(1),
     description: z.string().min(1).max(200).optional(),
     category: z.string().min(1).max(40).optional(),
@@ -222,7 +224,13 @@ export function loadPluginManifest(
   } catch (error) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取插件清单：${manifestPath}`, error)
   }
-  const parsed = parsePluginManifest(parseYaml(bytes.toString('utf8')), {
+  let parsedYaml: unknown
+  try {
+    parsedYaml = parseYaml(bytes.toString('utf8'))
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `插件清单 YAML 解析失败：${manifestPath}`, error)
+  }
+  const parsed = parsePluginManifest(parsedYaml, {
     ...options,
     baseDir: options.baseDir ?? resolve(manifestPath, '..'),
   })
@@ -235,12 +243,20 @@ export function computeManifestDigest(source: string | Buffer): string {
 }
 
 /**
- * 清单签名载荷：去掉 trust 字段后做稳定键序 JSON。
- * 签名覆盖权限、入口、版本等全部可执行契约，但不覆盖签名自身。
+ * 清单签名载荷：只排除签名自身（trust.signature），保留 publicKey/keyId 与
+ * checksum/packageChecksum，使入口与整包摘要同样受签名保护。
  */
 export function manifestSignaturePayload(manifest: PluginManifest): string {
   const unsigned = { ...(manifest as unknown as Record<string, unknown>) }
-  delete unsigned.trust
+  const trust = unsigned.trust
+  if (trust && typeof trust === 'object' && !Array.isArray(trust)) {
+    const nextTrust: Record<string, unknown> = { ...(trust as Record<string, unknown>) }
+    delete nextTrust.signature
+    if (Object.keys(nextTrust).length > 0) unsigned.trust = nextTrust
+    else delete unsigned.trust
+  } else {
+    delete unsigned.trust
+  }
   return stableJson(unsigned)
 }
 

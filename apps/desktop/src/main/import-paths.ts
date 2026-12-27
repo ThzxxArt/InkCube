@@ -12,6 +12,7 @@ import { isPathInside } from '@inkcube/kernel'
  */
 export class ImportPathAllowlist {
   private readonly picked = new Set<string>()
+  private readonly pickedTrees = new Set<string>()
   private readonly limit = 200
 
   allow(path: string): string {
@@ -30,19 +31,47 @@ export class ImportPathAllowlist {
     return resolved
   }
 
+  /** 用户通过目录选择器明确选中的目录，其子路径也视为已授权。 */
+  allowTree(path: string): string {
+    const resolved = resolve(path)
+    this.pickedTrees.add(resolved)
+    try {
+      this.pickedTrees.add(realpathSync(resolved))
+    } catch {
+      // 目录可能尚不存在；后续创建时按 resolved 路径归属判断。
+    }
+    while (this.pickedTrees.size > this.limit) {
+      const oldest = this.pickedTrees.values().next().value
+      if (oldest === undefined) break
+      this.pickedTrees.delete(oldest)
+    }
+    return resolved
+  }
+
   assertAllowed(path: string): string {
     const resolved = resolve(path)
     let real = resolved
     try {
       real = realpathSync(resolved)
     } catch {
-      // 不存在的路径稍后由预览逻辑报错。
+      // 不存在的路径稍后由预览/创建逻辑报错。
     }
     if (this.picked.has(resolved) || this.picked.has(real)) return resolved
+    const insideTree = (root: string): boolean => {
+      if (real === root) return true
+      try {
+        return isPathInside(root, real)
+      } catch {
+        return false
+      }
+    }
+    for (const root of this.pickedTrees) {
+      if (insideTree(root)) return resolved
+    }
     for (const root of testRoots()) {
       if (real === root || isPathInside(root, real)) return resolved
     }
-    throw new InkError('INK_PATH_OUT_OF_SCOPE', '导入文件必须通过文件选择器选择')
+    throw new InkError('INK_PATH_OUT_OF_SCOPE', '路径必须通过文件/目录选择器选择')
   }
 }
 

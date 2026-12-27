@@ -126,6 +126,10 @@ export interface RulepackRuntime {
   /** 规则包声明的评分目标；未声明时由 scoring.ts 使用内置默认值。 */
   scores: Record<string, { max?: number; target?: [number, number] }>
   codes: Record<string, { severity?: GateSeverity; exempt?: boolean; owner?: string }>
+  /** 允许豁免的规则码白名单（规则包 exemptions.allow）。 */
+  exemptions: string[]
+  /** 互斥规则码：同时命中时保留更严重/更靠前的一条，抑制另一条。 */
+  mutex: Array<[string, string]>
   sourcePath: string
 }
 
@@ -187,25 +191,14 @@ export function loadRulepackRuntime(
 
   const codes = compileRulepackCodes(base, extension, extPath ?? basePath)
   const words = {
-    aiPhrases: readWords(rulepackRoot, base.words?.ai_phrases),
-    cliche: readWords(rulepackRoot, base.words?.cliche),
+    aiPhrases: readWords(rulepackRoot, extension?.words?.ai_phrases ?? base.words?.ai_phrases),
+    cliche: readWords(rulepackRoot, extension?.words?.cliche ?? base.words?.cliche),
     platform: readWords(rulepackRoot, extension?.words?.platform ?? base.words?.platform),
   }
   const thresholds: RulepackThresholds = {
     ...DEFAULT_THRESHOLDS,
-    ...(base.thresholds?.paragraphMax !== undefined
-      ? { paragraphMax: base.thresholds.paragraphMax }
-      : {}),
-    ...(base.thresholds?.avgSentenceLen
-      ? {
-          avgSentenceMin: base.thresholds.avgSentenceLen.min,
-          avgSentenceMax: base.thresholds.avgSentenceLen.max,
-        }
-      : {}),
-    ...(base.thresholds?.repeatNgram !== undefined
-      ? { repeatNgram: base.thresholds.repeatNgram }
-      : {}),
-    ...(base.thresholds?.minScore !== undefined ? { minScore: base.thresholds.minScore } : {}),
+    ...runtimeThresholdPatch(base.thresholds),
+    ...runtimeThresholdPatch(extension?.thresholds),
   }
   const runtime: RulepackRuntime = {
     id: base.id,
@@ -219,10 +212,52 @@ export function loadRulepackRuntime(
       ...(extension?.scores ?? {}),
     },
     codes,
+    exemptions: [...(base.exemptions?.allow ?? [])],
+    mutex: (base.mutex ?? []).map(([left, right]) => [left, right] as [string, string]),
     sourcePath: basePath,
   }
   cache.set(key, runtime)
   return runtime
+}
+
+function runtimeThresholdPatch(
+  raw: z.infer<typeof thresholdsSchema> | undefined,
+): Partial<RulepackThresholds> {
+  if (!raw) return {}
+  const patch: Partial<RulepackThresholds> = {}
+  if (raw.paragraphMax !== undefined) patch.paragraphMax = raw.paragraphMax
+  if (raw.avgSentenceLen) {
+    patch.avgSentenceMin = raw.avgSentenceLen.min
+    patch.avgSentenceMax = raw.avgSentenceLen.max
+  }
+  if (raw.repeatNgram !== undefined) patch.repeatNgram = raw.repeatNgram
+  if (raw.minScore !== undefined) patch.minScore = raw.minScore
+  return patch
+}
+
+/**
+ * 规则包 mutex 生效：每对互斥码若同时命中，保留严重度更高者；
+ * 严重度相同保留互斥表中靠前的一者，抑制另一条，避免同一现象双重计数。
+ */
+export function filterRulepackMutex<T extends { code: string; severity: GateSeverity }>(
+  findings: readonly T[],
+  runtime: RulepackRuntime | null,
+): T[] {
+  if (!runtime || runtime.mutex.length === 0) return [...findings]
+  const severityByCode = new Map<string, GateSeverity>()
+  for (const item of findings) {
+    if (!severityByCode.has(item.code)) severityByCode.set(item.code, item.severity)
+  }
+  const suppressed = new Set<string>()
+  for (const [left, right] of runtime.mutex) {
+    const leftSeverity = severityByCode.get(left)
+    const rightSeverity = severityByCode.get(right)
+    if (!leftSeverity || !rightSeverity) continue
+    if (SEVERITY_RANK[leftSeverity] >= SEVERITY_RANK[rightSeverity]) suppressed.add(right)
+    else suppressed.add(left)
+  }
+  if (suppressed.size === 0) return [...findings]
+  return findings.filter((item) => !suppressed.has(item.code))
 }
 
 export function activeRulepack(platform?: Platform): RulepackRuntime | null {

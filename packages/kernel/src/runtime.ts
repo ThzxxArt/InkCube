@@ -254,8 +254,13 @@ export class PluginRuntime {
   }
 }
 
-export async function importPluginModule(entryPath: string): Promise<PluginModule> {
-  const module = (await import(pathToFileURL(entryPath).href)) as {
+export async function importPluginModule(
+  entryPath: string,
+  bustCache = false,
+): Promise<PluginModule> {
+  const url = pathToFileURL(entryPath)
+  if (bustCache) url.searchParams.set('reload', `${Date.now()}-${Math.random()}`)
+  const module = (await import(url.href)) as {
     default?: PluginModule
     apply?: PluginModule['apply']
   }

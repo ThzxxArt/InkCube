@@ -31,6 +31,7 @@ import type {
   ModelCapabilitySnapshot,
   OpenCodeFamily,
 } from '@inkcube/contract'
+import { formatLocalDateTime } from '@/utils/time-format'
 
 const message = useMessage()
 const emit = defineEmits<{
@@ -322,9 +323,57 @@ const capabilityHint = computed(() => {
 
 const selectedModelIds = computed(() => new Set([drafter.value, reviewer.value]))
 
+const effectiveModels = computed<ModelCapability[]>(() => {
+  const overrides = new Map(modelOverrides.value.map((item) => [item.id, item]))
+  const seen = new Set<string>()
+  const models = (capabilities.value?.models ?? []).map((model) => {
+    seen.add(model.id)
+    const override = overrides.get(model.id)
+    if (!override) return model
+    const context = override.context ?? model.context
+    const supportsThinking =
+      override.supportsThinking ?? (override.reasoningEfforts ? true : model.supportsThinking)
+    return {
+      ...model,
+      context,
+      maxOutput: Math.min(override.maxOutput ?? model.maxOutput, context),
+      supportsTools: override.supportsTools ?? model.supportsTools,
+      supportsJson: override.supportsJson ?? model.supportsJson,
+      supportsThinking,
+      ...(override.reasoningEfforts !== undefined
+        ? { reasoningEfforts: supportsThinking ? override.reasoningEfforts : [] }
+        : supportsThinking === false
+          ? { reasoningEfforts: [] }
+          : {}),
+      price: override.price ?? model.price,
+    }
+  })
+  for (const override of modelOverrides.value) {
+    if (seen.has(override.id)) continue
+    const context = override.context ?? 1_000_000
+    const supportsThinking = override.supportsThinking ?? Boolean(override.reasoningEfforts?.length)
+    models.push({
+      id: override.id,
+      context,
+      maxOutput: Math.min(
+        override.maxOutput ?? Math.min(384_000, Math.floor(context / 2)),
+        context,
+      ),
+      supportsTools: override.supportsTools ?? false,
+      supportsJson: override.supportsJson ?? false,
+      supportsThinking,
+      ...(override.reasoningEfforts !== undefined
+        ? { reasoningEfforts: supportsThinking ? override.reasoningEfforts : [] }
+        : {}),
+      price: override.price ?? { inputPerMTok: 2, outputPerMTok: 8, cacheHitPerMTok: 0.04 },
+    })
+  }
+  return models
+})
+
 const filteredModels = computed(() => {
   const keyword = modelSearch.value.trim().toLowerCase()
-  return (capabilities.value?.models ?? []).filter((model) => {
+  return effectiveModels.value.filter((model) => {
     if (keyword && !model.id.toLowerCase().includes(keyword)) return false
     if (modelFilter.value === 'selected') return selectedModelIds.value.has(model.id)
     if (modelFilter.value === 'thinking') return model.supportsThinking
@@ -756,7 +805,7 @@ defineExpose({ load, save })
           <span class="ink-chip">{{ stream ? '流式' : '非流式' }}</span>
           <span class="ink-chip">{{ timeoutSec }}s · 重试 {{ maxRetries }}</span>
           <span class="ink-chip">
-            {{ capabilities?.models.length ?? 0 }} 个模型 · {{ capabilities?.source ?? '—' }}
+            {{ effectiveModels.length }} 个模型 · {{ capabilities?.source ?? '—' }}
           </span>
         </div>
       </div>
@@ -1119,9 +1168,9 @@ defineExpose({ load, save })
           <div class="panel-head">
             <h2>模型能力表</h2>
             <span class="ink-muted">
-              {{ capabilities?.source ?? '—' }} · {{ capabilities?.models.length ?? 0 }} 个
+              {{ capabilities?.source ?? '—' }} · {{ effectiveModels.length }} 个
               <template v-if="capabilities?.probedAt">
-                · {{ capabilities.probedAt.replace('T', ' ').slice(0, 19) }}</template
+                · {{ formatLocalDateTime(capabilities.probedAt) }}</template
               >
             </span>
           </div>

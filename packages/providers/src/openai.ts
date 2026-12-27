@@ -452,8 +452,9 @@ export function createDeepSeekProvider(options: DeepSeekProviderOptions): DeepSe
 
 function shouldSendTemperature(thinking: LlmThinkingSettings | undefined): boolean {
   // OpenAI 推理模型在推理开启时拒绝 temperature；DeepSeek 会忽略它。
+  // 只要思考模式明确关闭（无论 effort 字段是否保留旧值），就应当发送 temperature。
   if (!thinking) return true
-  return thinking.mode === 'off' && (thinking.effort === 'default' || thinking.effort === 'none')
+  return thinking.mode === 'off'
 }
 
 function reasoningEffort(thinking: LlmThinkingSettings | undefined): string | undefined {

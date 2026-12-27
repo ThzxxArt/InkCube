@@ -14,42 +14,40 @@ export const usePluginStore = defineStore('plugins', () => {
   const contributions = ref<PluginUiContribution[]>([])
   const loaded = ref(false)
   let inflight: Promise<void> | null = null
-  let refreshAgain = false
+  let forceRequested = false
 
   /**
    * 拉取插件贡献点。
    *
    * `force` 用于插件启停事件：如果此时正有一个旧请求在飞，不能直接复用它，
-   * 否则侧边栏会短暂保留已禁用插件的菜单。这里会等旧请求结束后再拉一次。
+   * 否则侧边栏会短暂保留已禁用插件的菜单。这里会等旧请求结束后再拉一次，
+   * 并让强制调用方等待新一轮结果返回。
    */
-  async function refresh(force = false): Promise<void> {
+  function refresh(force = false): Promise<void> {
     if (typeof window === 'undefined' || !window.ink) {
       contributions.value = []
       loaded.value = true
-      return
+      return Promise.resolve()
     }
-    if (inflight) {
-      refreshAgain = refreshAgain || force
-      return inflight
-    }
+    if (force) forceRequested = true
+    if (inflight) return inflight
     inflight = (async () => {
       try {
-        contributions.value = await window.ink.plugins.contributions()
-      } catch {
-        contributions.value = []
+        do {
+          forceRequested = false
+          try {
+            contributions.value = await window.ink.plugins.contributions()
+          } catch {
+            contributions.value = []
+          } finally {
+            loaded.value = true
+          }
+        } while (forceRequested)
       } finally {
-        loaded.value = true
+        inflight = null
       }
     })()
-    try {
-      await inflight
-    } finally {
-      inflight = null
-    }
-    if (refreshAgain) {
-      refreshAgain = false
-      await refresh(true)
-    }
+    return inflight
   }
 
   function forSlot(slot: UiSlot): PluginUiContribution[] {

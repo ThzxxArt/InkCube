@@ -98,6 +98,26 @@ interface PlannedChapter extends ChapterPlanInput {
   no: number
 }
 
+function isFatalBlueprintError(error: unknown): boolean {
+  if (error instanceof InkError) {
+    return error.code === 'INK_RUN_CANCELLED' || error.code === 'INK_COST_BUDGET_EXCEEDED'
+  }
+  if (error instanceof DOMException && error.name === 'AbortError') return true
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError') return true
+  return (error as { code?: unknown }).code === 'ABORT_ERR'
+}
+
+function costFromBlueprintError(error: unknown, fallback: number): number {
+  if (error instanceof InkError) {
+    const details = error.details as { costCents?: unknown } | undefined
+    if (typeof details?.costCents === 'number' && Number.isFinite(details.costCents)) {
+      return Math.max(0, details.costCents)
+    }
+  }
+  return fallback
+}
+
 /**
  * P0–P2：项目/世界观/章卡生成。
  * 一次生成蓝图 + 前 N 张章卡，落盘 outline/blueprint.yaml、plans/、
@@ -255,7 +275,8 @@ export class BlueprintPipeline {
                 )
               : lastError
         } catch (error) {
-          costCents += plansResponse.costCents
+          if (isFatalBlueprintError(error)) throw error
+          costCents += costFromBlueprintError(error, plansResponse.costCents)
           lastError = error
         }
         if (found.size < expectedNos.length && attempt < 3) {
@@ -316,7 +337,8 @@ export class BlueprintPipeline {
             if (plan) found.set(no, plan)
             else lastError = new InkError('INK_SCHEMA_FIELD_MISSING', `第 ${no} 章章卡字段不完整`)
           } catch (error) {
-            costCents += response.costCents
+            if (isFatalBlueprintError(error)) throw error
+            costCents += costFromBlueprintError(error, response.costCents)
             lastError = error
           }
         }

@@ -25,7 +25,11 @@ export function isAllowedUpdateFeedUrl(raw: string): boolean {
     const url = new URL(raw)
     if (url.username || url.password) return false
     if (url.protocol === 'https:') return true
-    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
+    const host = url.hostname.toLowerCase()
+    return (
+      url.protocol === 'http:' &&
+      (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]')
+    )
   } catch {
     return false
   }

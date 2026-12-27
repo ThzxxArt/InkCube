@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectAll, idiomDensity, styleMetricValues } from '@inkcube/rules'
+import { detectAll, idiomDensity, matchesPlanPhrase, styleMetricValues } from '@inkcube/rules'
 import type { DetectionContext } from '@inkcube/rules'
 
 const title = '# 第1章 测试\n\n'
@@ -358,6 +358,135 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     expect(values['R-S-01']).toBeGreaterThan(0)
     expect(values['R-S-07']).toBeGreaterThan(0)
     expect(values['R-S-08']).toBeGreaterThan(0)
+  })
+
+  it('R-F-10 括号配对覆盖无开括号与错配闭括号', () => {
+    expect(codes(`${title}）`).has('R-F-10')).toBe(true)
+    expect(codes(`${title}（甲]`).has('R-F-10')).toBe(true)
+    expect(codes(`${title}（甲）[乙]`).has('R-F-10')).toBe(false)
+  })
+
+  it('R-C-07 覆盖 transferred / missing 状态与否定表达', () => {
+    const transferred = { ledger: { items: [{ name: '霜行', state: 'transferred' }] } }
+    expect(codes(`${title}霜行已经转交给老周。`, transferred).has('R-C-07')).toBe(false)
+    expect(codes(`${title}霜行还在桌上。`, transferred).has('R-C-07')).toBe(true)
+    const missing = { ledger: { items: [{ name: '霜行', state: 'missing' }] } }
+    expect(codes(`${title}霜行早已遗失。`, missing).has('R-C-07')).toBe(false)
+    expect(codes(`${title}霜行被放在门口。`, missing).has('R-C-07')).toBe(true)
+    // 同一条 finding 只报一次（去重键命中）。
+    const duplicate = {
+      ledger: {
+        items: [
+          { name: '霜行', state: 'destroyed' },
+          { name: '霜行', state: 'destroyed' },
+        ],
+      },
+    }
+    expect(
+      detectAll(`${title}霜行。`, duplicate).filter((item) => item.code === 'R-C-07'),
+    ).toHaveLength(1)
+  })
+
+  it('章卡短语匹配：空短语、短短语、四字窗口与双字覆盖率', () => {
+    expect(matchesPlanPhrase('正文', '，。')).toBe(false)
+    expect(matchesPlanPhrase('他找到账本', '账本')).toBe(true)
+    expect(matchesPlanPhrase('他找到账本', '密钥')).toBe(false)
+    expect(matchesPlanPhrase('甲乙xx丙丁xx戊己', '甲乙丙丁戊己')).toBe(true)
+    expect(matchesPlanPhrase('完全无关的文字', '甲乙丙丁戊己')).toBe(false)
+  })
+
+  it('R-C-04 支持阿拉伯数字、百位中文数字、未登记能力与越界/跳过分支', () => {
+    const arabic = { ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '2阶' }] } }
+    expect(codes(`${title}天雷诀突破到3阶。`, arabic).has('R-C-04')).toBe(true)
+    expect(codes(`${title}天雷诀运转到一百零一阶。`, arabic).has('R-C-04')).toBe(true)
+    expect(codes(`${title}天雷诀突破到2阶。`, arabic).has('R-C-04')).toBe(false)
+    const unparsable = { ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '无等级' }] } }
+    expect(codes(`${title}天雷诀突破到3阶。`, unparsable).has('R-C-04')).toBe(false)
+    const unknown = {
+      ledger: { powers: [{ owner: '沈砚', name: '天雷诀', level: '一阶' }] },
+    }
+    expect(detectAll(`${title}他施展了玄冰诀。`, unknown)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'R-C-04', message: '未登记能力：玄冰诀' }),
+      ]),
+    )
+    // 句中出现已登记能力名时整句跳过，不误报其他能力为未登记。
+    expect(
+      detectAll(`${title}他催动天雷诀与玄冰诀。`, unknown).some(
+        (item) => item.code === 'R-C-04' && item.message.includes('未登记能力'),
+      ),
+    ).toBe(false)
+    // 没有能力条目时不启用未登记能力扫描。
+    expect(codes(`${title}他施展了玄冰诀。`, { ledger: { powers: [] } }).has('R-C-04')).toBe(false)
+  })
+
+  it('R-C-03 字段漂移覆盖年龄中文数字、身份与通用字段', () => {
+    const age = { ledger: { entities: [{ name: '沈潮生', locked: { age: '三十岁' } }] } }
+    expect(codes(`${title}三十岁的沈潮生进门。`, age).has('R-C-03')).toBe(false)
+    expect(codes(`${title}沈潮生今年三十一岁。`, age).has('R-C-03')).toBe(true)
+    expect(codes(`${title}沈潮生站在三十岁的门口。`, age).has('R-C-03')).toBe(false)
+    expect(codes(`${title}沈潮生进门。邻居今年二十岁。`, age).has('R-C-03')).toBe(false)
+    // locked 年龄无法解析时跳过，不误判。
+    const vagueAge = { ledger: { entities: [{ name: '沈潮生', locked: { age: '年长' } }] } }
+    expect(codes(`${title}沈潮生今年二十岁。`, vagueAge).has('R-C-03')).toBe(false)
+
+    const identity = { ledger: { entities: [{ name: '沈潮生', locked: { identity: '公证人' } }] } }
+    expect(codes(`${title}沈潮生身份不是公证人。`, identity).has('R-C-03')).toBe(true)
+    expect(codes(`${title}沈潮生的真实身份是公证人。`, identity).has('R-C-03')).toBe(false)
+    expect(codes(`${title}沈潮生身份是巡夜人。`, identity).has('R-C-03')).toBe(true)
+    expect(codes(`${title}沈潮生走进门。`, identity).has('R-C-03')).toBe(false)
+
+    const generic = { ledger: { entities: [{ name: '沈潮生', locked: { weapon: '黑伞' } }] } }
+    expect(codes(`${title}沈潮生 weapon 不是黑伞。`, generic).has('R-C-03')).toBe(true)
+    expect(codes(`${title}沈潮生拿着黑伞。`, generic).has('R-C-03')).toBe(false)
+    // 过短或过长的锁定值不作为逐字漂移依据。
+    const shortLock = { ledger: { entities: [{ name: '沈潮生', locked: { eye: '眼' } }] } }
+    expect(codes(`${title}沈潮生右眼有疤。`, shortLock).has('R-C-03')).toBe(false)
+  })
+
+  it('R-C-06 支持时刻与日期比较，非法时间跳过', () => {
+    const regression = (previous: string, current: string) =>
+      codes(`${title}正文。`, {
+        ledger: {
+          timeline: [
+            { chapterNo: 1, storyTime: previous },
+            { chapterNo: 2, storyTime: current },
+          ],
+        },
+      }).has('R-C-06')
+    expect(regression('10:00', '09:30')).toBe(true)
+    expect(regression('09:30', '10:00')).toBe(false)
+    expect(regression('25:00', '09:30')).toBe(false)
+    expect(regression('2026-12-27T10:00:00Z', '2026-12-26T10:00:00Z')).toBe(true)
+    expect(regression('2026-12-26T10:00:00Z', '2026-12-27T10:00:00Z')).toBe(false)
+    expect(regression('2026-99-99', '2026-12-27')).toBe(false)
+    expect(regression('', '10:00')).toBe(false)
+    expect(regression('1.5', '1.1')).toBe(true)
+    expect(
+      codes(`${title}正文。`, {
+        ledger: {
+          timeline: [
+            { chapterNo: 1, storyTime: '08:00', location: '东区', cast: ['沈砚'] },
+            { chapterNo: 1, storyTime: '08:00', location: '西区', cast: ['沈砚'] },
+          ],
+        },
+      }).has('R-C-05'),
+    ).toBe(true)
+    expect(
+      codes(`${title}正文。`, {
+        ledger: {
+          timeline: [
+            { chapterNo: 1, storyTime: '', location: '东区', cast: ['沈砚'] },
+            { chapterNo: 1, storyTime: '', location: '西区', cast: ['沈砚'] },
+          ],
+        },
+      }).has('R-C-05'),
+    ).toBe(false)
+  })
+
+  it('R-X-06 仅命中具体性/暴力词组，不因泛泛提及未成年人误报', () => {
+    expect(codes(`${title}未成年人也在场，气氛紧张。`).has('R-X-06')).toBe(false)
+    expect(codes(`${title}未成年人遭受暴力描写。`).has('R-X-06')).toBe(true)
   })
 
   it('干净文本不产生 blocking', () => {

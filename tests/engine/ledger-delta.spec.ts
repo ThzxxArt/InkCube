@@ -57,6 +57,30 @@ describe('P7 账本 delta 解析与校验', () => {
     expect(() =>
       validateLedgerDeltaOperations([{ op: 'foreshadow.upsert', code: 'FS-1' }]),
     ).toThrow(/foreshadow\.upsert 缺 title/u)
+    expect(() =>
+      validateLedgerDeltaOperations([
+        { op: 'foreshadow.upsert', code: 'FS-1', title: 'x', state: '   ' },
+      ]),
+    ).toThrow(/state 不能为空/u)
+    // 新伏笔不能直接以 paid/abandoned 开始；已存在编号允许更新到终态。
+    expect(() =>
+      validateLedgerDeltaOperations(
+        [{ op: 'foreshadow.upsert', code: 'fs-1', title: 'x', state: 'paid' }],
+        { existingForeshadowCodes: new Set(['FS-002']) },
+      ),
+    ).toThrow(/只能从 planted 或 advanced 开始/u)
+    expect(() =>
+      validateLedgerDeltaOperations(
+        [{ op: 'foreshadow.upsert', code: 'fs-002', title: 'x', state: 'abandoned' }],
+        { existingForeshadowCodes: new Set(['FS-002']) },
+      ),
+    ).not.toThrow()
+    expect(() =>
+      validateLedgerDeltaOperations(
+        [{ op: 'foreshadow.upsert', code: 'fs-001', title: 'x', state: 'paid' }],
+        { existingForeshadowCodes: new Set(['FS-001']) },
+      ),
+    ).not.toThrow()
   })
 
   it('逐类检查必填字段、未知 op 与非对象项', () => {

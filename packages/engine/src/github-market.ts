@@ -115,11 +115,14 @@ async function fetchWithTimeout(
   init: RequestInit,
   timeoutMs: number,
   label: string,
-): Promise<Response> {
+): Promise<{ response: Response; text: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal })
+    const response = await fetchImpl(url, { ...init, signal: controller.signal })
+    // 响应体读取也必须在超时生命周期内，避免响应头返回后卡住 body 永久挂起。
+    const text = await response.text()
+    return { response, text }
   } catch (error) {
     if (controller.signal.aborted) {
       throw new InkError('INK_PLUGIN_INCOMPATIBLE', `${label}超时（${timeoutMs}ms）`)
@@ -178,7 +181,7 @@ async function loadRepositoryEntry(
   },
 ): Promise<MarketPlugin> {
   const metadataUrl = `https://github.com/${repo.fullName}/releases/latest/download/${options.metadataAsset}`
-  const response = await fetchWithTimeout(
+  const { response, text } = await fetchWithTimeout(
     options.fetchImpl,
     metadataUrl,
     {
@@ -194,7 +197,6 @@ async function loadRepositoryEntry(
   if (!response.ok) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `GitHub Release 元数据返回 ${response.status}`)
   }
-  const text = await response.text()
   if (Buffer.byteLength(text, 'utf8') > MAX_METADATA_BYTES) {
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', 'GitHub Release 元数据超过 64KB 上限')
   }
@@ -297,8 +299,9 @@ export async function fetchGitHubTopicMarket(
     `topic:${topic}`,
   )}&sort=updated&order=desc&per_page=${perPage}`
   let response: Response
+  let searchText: string
   try {
-    response = await fetchWithTimeout(
+    const result = await fetchWithTimeout(
       fetchImpl,
       searchUrl,
       {
@@ -312,6 +315,8 @@ export async function fetchGitHubTopicMarket(
       timeoutMs,
       'GitHub 插件搜索',
     )
+    response = result.response
+    searchText = result.text
   } catch (error) {
     if (error instanceof InkError) throw error
     throw new InkError('INK_PLUGIN_INCOMPATIBLE', `GitHub 插件搜索不可达（topic:${topic}）`, error)
@@ -319,7 +324,7 @@ export async function fetchGitHubTopicMarket(
   if (!response.ok) throw searchError(response, topic)
   let payload: unknown
   try {
-    payload = await response.json()
+    payload = JSON.parse(searchText) as unknown
   } catch (error) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', 'GitHub 搜索响应不是合法 JSON', error)
   }
@@ -375,6 +380,7 @@ export async function fetchGitHubTopicMarket(
     if (existing.verified !== true && entry.verified === true) {
       warnings.push(`${entry.id}: 使用官方仓库 ${entry.repository ?? entry.id}`)
       byId.set(entry.id, entry)
+      conflicts.delete(entry.id)
       continue
     }
     conflicts.add(entry.id)

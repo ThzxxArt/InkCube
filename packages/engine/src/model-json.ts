@@ -120,24 +120,39 @@ export function normalizeSummaryPayload(raw: unknown): {
  * 不补全缺失的键值，避免把截断内容伪装成完整数据。
  */
 export function repairJson(source: string): string {
-  let text = source.trim().replace(/,\s*([}\]])/gu, '$1')
+  const text = source.trim()
+  const output: string[] = []
   const stack: string[] = []
   let inString = false
   let escaped = false
-  for (const char of text) {
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index] ?? ''
     if (inString) {
+      output.push(char)
       if (escaped) escaped = false
       else if (char === '\\') escaped = true
       else if (char === '"') inString = false
       continue
     }
-    if (char === '"') inString = true
-    else if (char === '{' || char === '[') stack.push(char)
+    if (char === '"') {
+      inString = true
+      output.push(char)
+      continue
+    }
+    if (char === ',') {
+      // 只在字符串外删除闭括号前的尾逗号；不能破坏字符串字面量内的 ",}" / ",]"。
+      let lookahead = index + 1
+      while (lookahead < text.length && /\s/u.test(text[lookahead] ?? '')) lookahead += 1
+      const next = text[lookahead]
+      if (next === '}' || next === ']') continue
+    }
+    if (char === '{' || char === '[') stack.push(char)
     else if (char === '}' || char === ']') stack.pop()
+    output.push(char)
   }
-  if (inString) text += '"'
+  if (inString) output.push('"')
   for (let index = stack.length - 1; index >= 0; index -= 1) {
-    text += stack[index] === '{' ? '}' : ']'
+    output.push(stack[index] === '{' ? '}' : ']')
   }
-  return text.replace(/,\s*([}\]])/gu, '$1')
+  return output.join('')
 }

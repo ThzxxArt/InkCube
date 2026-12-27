@@ -67,7 +67,13 @@ export function loadModelsConfig(path: string): ModelsConfig {
   } catch (error) {
     throw new InkError('INK_SCHEMA_PARSE_FAILED', `无法读取模型配置：${path}`, error)
   }
-  return parseModelsConfig(parseYaml(source), path)
+  let parsedYaml: unknown
+  try {
+    parsedYaml = parseYaml(source)
+  } catch (error) {
+    throw new InkError('INK_SCHEMA_PARSE_FAILED', `模型配置 YAML 解析失败：${path}`, error)
+  }
+  return parseModelsConfig(parsedYaml, path)
 }
 
 export function resolveModel(role: string, config: ModelsConfig): ModelCapability {

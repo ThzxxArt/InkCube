@@ -67,11 +67,13 @@ export function readProjectExport(rootPathInput: string): ProjectExportData {
             `第 ${row.no} 章正文与索引 hash 不一致，请先恢复或重新保存`,
           )
         }
+        const content = stripChapterHeading(raw)
+        if (!content.trim()) return []
         return [
           {
             no: row.no,
             title: extractChapterTitle(`# ${row.title}`, row.title),
-            content: stripChapterHeading(raw),
+            content,
             score: row.score,
           },
         ]

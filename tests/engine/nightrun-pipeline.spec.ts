@@ -965,6 +965,15 @@ describe('night chapter pipeline', () => {
       expect(purposes).toContain('plan')
       expect(service.readChapterPlan(root, 1)?.title).toBe(plan.title)
 
+      // 已归档章只读，自动修订重跑前必须显式重开（P3）；直接重跑必须被拒绝。
+      await expect(
+        pipeline.run(
+          root,
+          { project, chapterNo: 1, attempt: 2, model },
+          service.projectSettings(root),
+        ),
+      ).rejects.toMatchObject({ code: 'INK_GATE_BLOCKED' })
+      service.transitionStage(root, 1, 'P3', '重新打开验证复用章卡')
       purposes.length = 0
       const second = await pipeline.run(
         root,

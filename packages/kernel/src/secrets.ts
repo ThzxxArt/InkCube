@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 import { InkError } from '@inkcube/contract'
 import type { SecretHandle, SecretStore } from './permissions.js'
@@ -46,11 +54,29 @@ export class EncryptedFileKeychain implements KeychainAdapter {
     private readonly path: string,
     private readonly cipher: KeychainCipher,
   ) {
-    if (!existsSync(path)) return
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
-    for (const [ref, encrypted] of Object.entries(raw)) {
-      this.values.set(ref, cipher.decrypt(encrypted))
+    const backupPath = `${path}.bak`
+    if (!existsSync(path) && !existsSync(backupPath)) return
+    let lastError: unknown
+    for (const candidate of [path, backupPath]) {
+      if (!existsSync(candidate)) continue
+      try {
+        const raw = JSON.parse(readFileSync(candidate, 'utf8')) as Record<string, string>
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new Error('密钥文件结构非法')
+        }
+        const decrypted = new Map<string, string>()
+        for (const [ref, encrypted] of Object.entries(raw)) {
+          if (typeof encrypted !== 'string') throw new Error('密钥文件条目非法')
+          decrypted.set(ref, cipher.decrypt(encrypted))
+        }
+        this.values.clear()
+        for (const [ref, value] of decrypted) this.values.set(ref, value)
+        return
+      } catch (error) {
+        lastError = error
+      }
     }
+    throw lastError instanceof Error ? lastError : new Error('密钥文件无法读取')
   }
 
   get(ref: string): string | undefined {
@@ -76,7 +102,28 @@ export class EncryptedFileKeychain implements KeychainAdapter {
     const payload = Object.fromEntries(
       [...this.values.entries()].map(([ref, value]) => [ref, this.cipher.encrypt(value)]),
     )
-    writeFileSync(this.path, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
+    const temporary = `${this.path}.${process.pid}.${Date.now()}.tmp`
+    writeFileSync(temporary, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
+    try {
+      if (existsSync(this.path)) {
+        try {
+          // 只有当前主文件可解析时才滚动到 .bak，避免用损坏文件覆盖健康备份。
+          JSON.parse(readFileSync(this.path, 'utf8'))
+          copyFileSync(this.path, `${this.path}.bak`)
+        } catch {
+          // 保留上一份健康备份。
+        }
+      }
+      try {
+        renameSync(temporary, this.path)
+      } catch {
+        copyFileSync(temporary, this.path)
+        rmSync(temporary, { force: true })
+      }
+    } catch (error) {
+      rmSync(temporary, { force: true })
+      throw error
+    }
   }
 }
 

@@ -64,6 +64,7 @@ function validate(
   directoryInput: string,
   strict = false,
   enforceContainment = true,
+  options: { skipDigestErrors?: boolean } = {},
 ): ValidationResult {
   const directory = resolve(directoryInput)
   const warnings: string[] = []
@@ -94,7 +95,8 @@ function validate(
       errors.push(`入口不存在：${relative(directory, parsed.entryPath)}`)
     } else {
       entryChecksumVerified = verifyEntryChecksum(parsed.manifest, parsed.entryPath)
-      if (!entryChecksumVerified) errors.push('entry checksum 校验失败')
+      if (!entryChecksumVerified && !options.skipDigestErrors)
+        errors.push('entry checksum 校验失败')
     }
     if (parsed.uiEntryPath && !existsSync(parsed.uiEntryPath)) {
       errors.push(`UI 入口不存在：${relative(directory, parsed.uiEntryPath)}`)
@@ -105,7 +107,9 @@ function validate(
     packageChecksum = computePackageChecksum(directory)
     if (packageChecksumDeclared) {
       packageChecksumVerified = verifyPackageChecksum(parsed.manifest, directory)
-      if (!packageChecksumVerified) errors.push('packageChecksum 校验失败')
+      if (!packageChecksumVerified && !options.skipDigestErrors) {
+        errors.push('packageChecksum 校验失败')
+      }
     } else if (strict) {
       errors.push('缺少 trust.packageChecksum；发布包必须声明包级摘要')
     } else {
@@ -290,7 +294,8 @@ async function release(directoryInput: string, output?: string): Promise<void> {
 
 function seal(directoryInput: string): void {
   const directory = resolve(directoryInput)
-  const result = validate(directory, false)
+  // 源码变更后旧 checksum/packageChecksum 必然过期；seal 的职责正是重算并写回。
+  const result = validate(directory, false, true, { skipDigestErrors: true })
   if (result.errors.length > 0) {
     printResult(result, false)
     process.exitCode = 1
@@ -346,9 +351,18 @@ function signManifest(directoryInput: string): void {
       })
   const publicDer = createPublicKey(key).export({ type: 'spki', format: 'der' })
   const keyId = `ed25519:sha256:${createHash('sha256').update(publicDer).digest('hex')}`
+  // 签名载荷包含 checksum/packageChecksum 与 publicKey/keyId，只排除 signature 自身。
+  const signingManifest = {
+    ...parsed.manifest,
+    trust: {
+      ...(parsed.manifest.trust ?? {}),
+      publicKey: `ed25519:${publicDer.toString('base64')}`,
+      keyId,
+    },
+  }
   const signature = cryptoSign(
     null,
-    Buffer.from(manifestSignaturePayload(parsed.manifest), 'utf8'),
+    Buffer.from(manifestSignaturePayload(signingManifest), 'utf8'),
     key,
   )
   const document = parseDocument(readFileSync(manifestPath, 'utf8'))

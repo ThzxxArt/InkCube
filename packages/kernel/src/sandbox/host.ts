@@ -92,6 +92,15 @@ export class SandboxRuntime {
    * 失败前留下 interval / socket / 原生句柄。宿主必须 kill，否则会留下僵尸
    * 子进程，尤其在 `ready` 之前失败时没有任何 runtime 句柄可供后续清理。
    */
+  private killChild(): void {
+    if (this.child.exitCode !== null) return
+    try {
+      this.child.kill()
+    } catch {
+      // 子进程可能刚退出；失败收敛不因 kill 失败而中断。
+    }
+  }
+
   private fail(reason: string): void {
     if (this.disposed) return
     if (this.info.status !== 'failed') this.info.error = reason
@@ -146,13 +155,8 @@ export class SandboxRuntime {
     }
     const unpacked = runnerPath.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`)
     const executableRunner = existsSync(unpacked) ? unpacked : runnerPath
-    const child = fork(executableRunner, [], {
-      cwd: process.cwd(),
-      execArgv: extension === '.ts' ? ['--import', 'tsx'] : [],
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: sandboxEnvironment(),
-    })
-
+    // 先编译/校验权限再 fork：权限非法时不能先创建子进程再抛错，否则会泄漏
+    // 一个等待 init 消息的常驻 Node 进程。
     const broker = new PermissionBroker({
       manifest,
       projectRoot: options.projectRoot,
@@ -160,18 +164,34 @@ export class SandboxRuntime {
       audit: options.audit,
       secrets: options.secrets,
     })
-    const runtime = new SandboxRuntime(
-      manifest,
-      entryPath,
-      config,
-      options.projectRoot,
-      child,
-      broker,
-      options.registry,
-      options.logger,
-      options.onStatusChange,
-      options.invokeTimeoutMs ?? 5000,
-    )
+    const child = fork(executableRunner, [], {
+      cwd: process.cwd(),
+      execArgv: extension === '.ts' ? ['--import', 'tsx'] : [],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: sandboxEnvironment(),
+    })
+    let runtime: SandboxRuntime
+    try {
+      runtime = new SandboxRuntime(
+        manifest,
+        entryPath,
+        config,
+        options.projectRoot,
+        child,
+        broker,
+        options.registry,
+        options.logger,
+        options.onStatusChange,
+        options.invokeTimeoutMs ?? 5000,
+      )
+    } catch (error) {
+      try {
+        child.kill()
+      } catch {
+        // 子进程可能尚未启动完成。
+      }
+      throw error
+    }
     child.stderr?.on('data', (chunk: Buffer) => {
       options.logger.error({ plugin: manifest.id }, chunk.toString().trim())
     })
@@ -212,6 +232,7 @@ export class SandboxRuntime {
           clearTimeout(timer)
           this.child.off('message', onMessage)
           this.child.off('exit', onExit)
+          this.killChild()
           reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱发送了非法消息：${this.info.id}`))
           return
         }
@@ -224,6 +245,7 @@ export class SandboxRuntime {
           clearTimeout(timer)
           this.child.off('message', onMessage)
           this.child.off('exit', onExit)
+          this.killChild()
           reject(new InkError('INK_PLUGIN_CRASHED', `插件沙箱失败：${message.message}`))
         }
       }
@@ -246,6 +268,7 @@ export class SandboxRuntime {
         config: this.config,
         projectRoot: this.projectRoot,
         scopes: [...this.broker.permissions.scopes],
+        availableSecrets: this.broker.listExistingSecrets(this.manifest.permissions.secrets ?? []),
       })
       if (!sent) {
         clearTimeout(timer)
@@ -391,8 +414,11 @@ export class SandboxRuntime {
           message.fields && typeof message.fields === 'object' && !Array.isArray(message.fields)
             ? (message.fields as Record<string, unknown>)
             : {}
-        // plugin 字段最后写入，避免插件伪造归属。
-        this.logger.info({ ...fields, plugin: this.info.id }, message.message)
+        // plugin 字段最后写入，避免插件伪造归属；按插件声明级别分发日志。
+        const payload = { ...fields, plugin: this.info.id }
+        if (message.level === 'error') this.logger.error(payload, message.message)
+        else if (message.level === 'warn') this.logger.warn(payload, message.message)
+        else this.logger.info(payload, message.message)
         break
       }
       case 'fatal':

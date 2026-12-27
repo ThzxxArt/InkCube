@@ -80,9 +80,13 @@ export function formatPermissionList(keys: readonly string[]): string {
  * - 其它第三方插件即使注册了工具，也不允许渲染进程直接调用。
  */
 export function isTrustedToolOwner(
-  plugin: { source?: string; repository?: string } | undefined,
+  plugin: { source?: string; repository?: string; verifiedOfficial?: boolean } | undefined,
 ): boolean {
   if (!plugin) return false
   if (plugin.source === 'builtin') return true
-  return sameRepository(plugin.repository, OFFICIAL_PLUGIN_REPOSITORY)
+  // installed 版本必须由安装流程验证过来源仓库；仅凭清单自报 repository 可伪造。
+  return (
+    plugin.verifiedOfficial === true &&
+    sameRepository(plugin.repository, OFFICIAL_PLUGIN_REPOSITORY)
+  )
 }

@@ -23,7 +23,13 @@ if (!apiKey) {
 const baseUrl =
   process.env['INKCUBE_CACHE_BASE']?.trim() || 'https://opencode.ai/inference/go/openai/v1'
 const model = process.env['INKCUBE_CACHE_MODEL']?.trim() || 'deepseek-v4.1-flash'
-const rounds = Math.max(1, Math.min(5, Number(process.env['INKCUBE_CACHE_ROUNDS'] ?? 2)))
+const rawRounds = process.env['INKCUBE_CACHE_ROUNDS']
+const parsedRounds = rawRounds === undefined ? 2 : Number(rawRounds)
+if (!Number.isInteger(parsedRounds) || parsedRounds < 1 || parsedRounds > 5) {
+  process.stderr.write('INKCUBE_CACHE_ROUNDS 必须是 1–5 的整数\n')
+  process.exit(2)
+}
+const rounds = parsedRounds
 
 const project: ProjectSummary = {
   id: 'cache-probe',
@@ -199,12 +205,18 @@ async function main(): Promise<number> {
   const totalCached = roles
     .flatMap((role) => role.calls)
     .reduce((sum, call) => sum + call.cachedTokens, 0)
+  const systemIdentical = roles.every((role) => role.systemIdentical)
+  const cacheHitOk = roles.every(
+    (role) =>
+      role.systemIdentical &&
+      (role.calls.length <= 1 || role.calls.slice(1).some((call) => call.cachedTokens > 0)),
+  )
   const result = {
     model,
     rounds,
     roles,
     cacheHitRate: totalPrompt > 0 ? Math.round((totalCached / totalPrompt) * 1000) / 10 : 0,
-    ok: roles.every((role) => role.systemIdentical),
+    ok: systemIdentical && cacheHitOk,
   }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   for (const role of roles) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NTag } from 'naive-ui'
 import type { ChapterIssue, PluginUiContribution, QualityRow } from '@inkcube/contract'
@@ -34,17 +34,19 @@ const codeCounts = computed(() => {
   return [...counts.entries()].sort(([left], [right]) => left.localeCompare(right))
 })
 
+let loadToken = 0
 async function load(): Promise<void> {
-  if (!window.ink || !projectId.value || loading.value) return
+  const targetProject = projectId.value
+  if (!window.ink || !targetProject) return
+  const token = ++loadToken
   loading.value = true
   error.value = ''
   try {
-    const quality = await window.ink.quality.list(projectId.value)
-    totalChapters.value = quality.length
+    const quality = await window.ink.quality.list(targetProject)
     const recent = quality.slice(-PAGE_SIZE)
-    rows.value = await Promise.all(
+    const nextRows = await Promise.all(
       recent.map(async (row) => {
-        const issues = await window.ink.chapter.issues(projectId.value, row.chapterNo)
+        const issues = await window.ink.chapter.issues(targetProject, row.chapterNo)
         return {
           ...row,
           hits: issues.filter(
@@ -56,10 +58,17 @@ async function load(): Promise<void> {
         }
       }),
     )
+    if (token !== loadToken || projectId.value !== targetProject) return
+    totalChapters.value = quality.length
+    rows.value = nextRows
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    if (token === loadToken && projectId.value === targetProject) {
+      rows.value = []
+      totalChapters.value = 0
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
   } finally {
-    loading.value = false
+    if (token === loadToken) loading.value = false
   }
 }
 
@@ -75,6 +84,16 @@ function statusType(status: string): 'success' | 'warning' | 'default' {
 }
 
 onMounted(() => {
+  void load()
+})
+
+watch(projectId, (next, previous) => {
+  if (!next || next === previous) return
+  loadToken += 1
+  rows.value = []
+  totalChapters.value = 0
+  error.value = ''
+  loading.value = false
   void load()
 })
 </script>

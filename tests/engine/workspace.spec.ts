@@ -1074,6 +1074,52 @@ ${Array.from({ length: 12 }, (_, index) => `第${index + 1}段没有任何目标
     }
   })
 
+  it('assertP6Passed 以最新 P6 gate_result 为准，豁免后可放行', () => {
+    const { service, root } = workspace()
+    try {
+      service.create(input(root))
+      service.saveDraft(root, 1, '# 第1章 雾\n\n沈砚走进雾里。')
+      const hash = service.readChapter(root, 1).contentHash ?? ''
+      service.saveCheck(root, 1, {
+        schema: 'inkcube/check@1',
+        chapter: 1,
+        subjectHash: hash,
+        machine: { total: 1, hits: [] },
+        semantic: [{ id: 'SEM-01', pass: false }],
+        verdict: 'fail',
+        checkedAt: new Date().toISOString(),
+      })
+      expect(() => service.assertP6Passed(root, 1)).toThrow(/P6 一致性校验未通过/)
+
+      service.recordGateReport(root, 1, 'P6', {
+        pass: true,
+        blocking: [],
+        advisory: [],
+        evaluatedAt: '2026-12-27T00:00:01.000Z',
+        rulepackVersion: '1.1.1',
+      })
+      expect(() => service.assertP6Passed(root, 1)).not.toThrow()
+
+      service.recordGateReport(root, 1, 'P6', {
+        pass: false,
+        blocking: [
+          {
+            gate: 'PG-06',
+            code: 'SEM-01',
+            severity: 'blocking',
+            message: '语义校验未通过',
+          },
+        ],
+        advisory: [],
+        evaluatedAt: '2026-12-27T00:00:02.000Z',
+        rulepackVersion: '1.1.1',
+      })
+      expect(() => service.assertP6Passed(root, 1)).toThrow(/P6 一致性校验未通过/)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('正文改动后清空旧门控结果，避免批注显示上一版阻断', () => {
     const { service, root } = workspace()
     try {

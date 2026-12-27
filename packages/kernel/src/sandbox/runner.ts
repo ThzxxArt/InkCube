@@ -28,7 +28,14 @@ async function init(message: Extract<SandboxToChild, { type: 'init' }>): Promise
     if (!pluginModule) throw new Error('入口未导出 apply')
     assertPluginDefinitionMatchesManifest(pluginModule, message.manifest)
 
-    context = new SandboxContext(message.manifest, message.scopes, message.config, send)
+    context = new SandboxContext(
+      message.manifest,
+      message.scopes,
+      message.config,
+      send,
+      undefined,
+      message.availableSecrets ? new Set(message.availableSecrets) : undefined,
+    )
     await pluginModule.apply(context, message.config)
     send({ type: 'ready', contributions: context.contributions })
   } catch (error) {

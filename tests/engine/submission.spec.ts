@@ -89,6 +89,8 @@ describe('submission package', () => {
       }),
     )
     expect(report.checks.find((check) => check.id === 'SC-10')?.passed).toBe(true)
+    // SC-03 看投稿包前三章（而非硬编码章号 <= 3）。
+    expect(report.checks.find((check) => check.id === 'SC-03')?.passed).toBe(true)
   })
 
   it('SC-09 与门控共用 detectAll：HTML 实体同样阻断排版规范', () => {

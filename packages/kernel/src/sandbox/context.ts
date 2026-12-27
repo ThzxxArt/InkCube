@@ -45,6 +45,7 @@ export class SandboxContext implements PluginContext {
     private readonly config: unknown,
     private readonly send: (message: SandboxToParent) => void,
     private readonly requestTimeoutMs = 15_000,
+    private readonly availableSecrets?: ReadonlySet<string>,
   ) {
     this.manifest = frozenClone(manifest)
     this.scopes = Object.freeze([...scopes])
@@ -93,6 +94,9 @@ export class SandboxContext implements PluginContext {
       get: (ref) => {
         if (!this.scopes.includes(`secrets:read:${ref}`)) {
           throw new Error(`未授权密钥：${ref}`)
+        }
+        if (this.availableSecrets && !this.availableSecrets.has(ref)) {
+          throw new Error(`密钥不存在：${ref}`)
         }
         return { ref, redacted: true }
       },

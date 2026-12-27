@@ -108,7 +108,13 @@ async function openReleasePage(): Promise<void> {
       </div>
 
       <div class="app-update-actions">
-        <n-button secondary :loading="store.checking" @click="check">检查更新</n-button>
+        <n-button
+          secondary
+          :loading="store.checking"
+          :disabled="phase === 'downloading' || phase === 'downloaded' || phase === 'scheduled'"
+          @click="check"
+          >检查更新</n-button
+        >
         <n-button secondary @click="openDetails">查看更新详情</n-button>
         <n-button quaternary @click="openReleasePage">打开发布页</n-button>
       </div>

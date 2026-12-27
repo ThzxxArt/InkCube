@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -55,7 +56,7 @@ export class ProjectLock {
     const lock = new ProjectLock(rootPath)
     mkdirSync(join(rootPath, '.staging'), { recursive: true })
     // 用 O_EXCL 原子抢占，避免两个进程同时 existsSync=false 后都写入成功。
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         const fd = openSync(lock.path, 'wx')
         try {
@@ -70,37 +71,75 @@ export class ProjectLock {
         return lock
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if (!lock.isStale()) {
+        const snapshot = lock.inspect()
+        if (!snapshot) continue
+        if (!snapshot.stale) {
           throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
         }
+        // 不能按路径盲删陈旧锁：先原子改名认领并核对内容仍是刚读到的陈旧锁，
+        // 否则可能删掉另一个进程在 isStale 与 unlink 之间刚创建的新锁。
+        const claim = `${lock.path}.stale-${process.pid}-${lock.token}-${attempt}`
         try {
-          unlinkSync(lock.path)
-        } catch {
-          // 另一个进程已经清理；下一次 O_EXCL 会给出最终结果。
+          renameSync(lock.path, claim)
+        } catch (renameError) {
+          if ((renameError as NodeJS.ErrnoException).code === 'ENOENT') continue
+          throw renameError
+        }
+        try {
+          const claimedRaw = readFileSync(claim, 'utf8')
+          if (claimedRaw !== snapshot.raw) {
+            // 锁已被别的进程替换：尽量放回原位并让调用方按“已被占用”失败。
+            try {
+              if (!existsSync(lock.path)) renameSync(claim, lock.path)
+              else unlinkSync(claim)
+            } catch {
+              // 恢复失败时保留 claim 文件供人工排查；绝不继续删除新锁。
+            }
+            throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, {
+              lockPath: lock.path,
+            })
+          }
+          unlinkSync(claim)
+        } catch (claimError) {
+          if (claimError instanceof InkError) throw claimError
+          try {
+            unlinkSync(claim)
+          } catch {
+            // 认领文件已清理或无法删除时继续重试获取。
+          }
         }
       }
     }
     throw new InkError('INK_LOCK_HELD', `项目已被占用：${rootPath}`, { lockPath: lock.path })
   }
 
-  private isStale(): boolean {
+  private inspect(): { raw: string; stale: boolean } | null {
     try {
       const stat = statSync(this.path)
+      const raw = readFileSync(this.path, 'utf8')
       // 另一个进程已 O_EXCL 创建但还没写入 pid；5 秒内视为仍持有。
-      if (stat.size === 0) return Date.now() - stat.mtimeMs > 5000
-      const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { pid?: unknown; at?: unknown }
-      const pid = typeof raw.pid === 'number' ? raw.pid : null
+      if (stat.size === 0) return { raw, stale: Date.now() - stat.mtimeMs > 5000 }
+      let parsed: { pid?: unknown; at?: unknown }
+      try {
+        parsed = JSON.parse(raw) as { pid?: unknown; at?: unknown }
+      } catch {
+        return { raw, stale: true }
+      }
+      const pid = typeof parsed.pid === 'number' ? parsed.pid : null
       if (pid !== null) {
         try {
           process.kill(pid, 0)
-          return false
+          return { raw, stale: false }
         } catch (error) {
-          return (error as NodeJS.ErrnoException).code === 'EPERM' ? false : true
+          return {
+            raw,
+            stale: (error as NodeJS.ErrnoException).code !== 'EPERM',
+          }
         }
       }
-      return true
+      return { raw, stale: true }
     } catch {
-      return true
+      return null
     }
   }
 

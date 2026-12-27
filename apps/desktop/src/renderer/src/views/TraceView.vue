@@ -7,6 +7,7 @@ import PluginSlot from '@/components/PluginSlot.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useProjectStore } from '@/stores/project'
 import { useTraceStore } from '@/stores/trace'
+import { formatLocalTime } from '@/utils/time-format'
 
 const message = useMessage()
 const router = useRouter()
@@ -239,7 +240,7 @@ function formatNumber(value: number): string {
 }
 
 function formatTime(value: string): string {
-  return value.slice(11, 19)
+  return formatLocalTime(value)
 }
 
 function roleLabel(role: string): string {
@@ -462,6 +463,8 @@ watch(
   () => traceStore.selectedRun,
   () => {
     selectedEvent.value = null
+    // 不变量校验结果绑定具体 run；切 run 后旧结果不能继续显示。
+    invariant.value = null
   },
 )
 

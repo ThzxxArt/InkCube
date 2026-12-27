@@ -33,6 +33,18 @@ describe('import path allowlist', () => {
     expect(allowlist.assertAllowed(inside)).toBe(inside)
   })
 
+  it('目录选择器选中的整个目录树都允许访问，树外仍拒绝', () => {
+    const root = tempProject()
+    const outside = join(tempProject(), 'outside.txt')
+    writeFileSync(join(root, 'a.txt'), 'a', 'utf8')
+    writeFileSync(outside, 'outside', 'utf8')
+    const allowlist = new ImportPathAllowlist()
+    expect(allowlist.allowTree(root)).toBe(root)
+    expect(allowlist.assertAllowed(join(root, 'a.txt'))).toBe(join(root, 'a.txt'))
+    expect(allowlist.assertAllowed(join(root, 'new.txt'))).toBe(join(root, 'new.txt'))
+    expect(() => allowlist.assertAllowed(outside)).toThrow(InkError)
+  })
+
   it('测试根目录内的路径允许预览，根外仍然拒绝', () => {
     const root = tempProject()
     const inside = join(root, 'inside.txt')

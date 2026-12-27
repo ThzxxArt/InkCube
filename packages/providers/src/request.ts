@@ -71,9 +71,10 @@ export async function fetchWithRetry(
       const response = await fetchImpl(url, { ...init, signal })
       if (timer) clearTimeout(timer)
       if (!retryableStatus(response.status) || attempt >= maxRetries) {
-        return withBodyIdleTimeout(
+        return withBodyReadTimeout(
           response,
           responseBodyIdleTimeout(response.headers.get('content-type'), timeoutMs),
+          (response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream'),
         )
       }
       await cancelBody(response)
@@ -215,32 +216,43 @@ export async function responseErrorDetail(response: Response): Promise<string> {
 
 /**
  * 响应头已返回但正文不结束时，`fetchWithRetry` 的 header timeout 已经失效。
- * 这里用流式空闲计时器包住 body：任意 chunk 都会重置计时，超时则 error。
+ * SSE 使用空闲计时器：任意 chunk 都会重置计时，超时则 error；
+ * 非流式使用覆盖整个响应体读取的总超时，慢速滴流不能无限续命。
  */
-function withBodyIdleTimeout(response: Response, idleMs: number): Response {
-  if (!response.body || idleMs <= 0) return response
+function withBodyReadTimeout(
+  response: Response,
+  timeoutMs: number,
+  resetOnChunk: boolean,
+): Response {
+  if (!response.body || timeoutMs <= 0) return response
   let timer: NodeJS.Timeout | undefined
   let streamController: TransformStreamDefaultController<Uint8Array> | undefined
   const clear = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
   }
-  const reset = (): void => {
+  const startTimer = (): void => {
     clear()
     timer = setTimeout(() => {
       streamController?.error(
-        new InkError('INK_LLM_UNAVAILABLE', `模型响应体读取超时（${idleMs}ms 无数据）`, { idleMs }),
+        new InkError(
+          'INK_LLM_UNAVAILABLE',
+          resetOnChunk
+            ? `模型响应体读取超时（${timeoutMs}ms 无数据）`
+            : `模型响应体读取超时（${timeoutMs}ms）`,
+          { idleMs: timeoutMs, streaming: resetOnChunk },
+        ),
       )
-    }, idleMs)
+    }, timeoutMs)
     timer.unref?.()
   }
   const transform = new TransformStream<Uint8Array, Uint8Array>({
     start(controller) {
       streamController = controller
-      reset()
+      startTimer()
     },
     transform(chunk, controller) {
-      reset()
+      if (resetOnChunk) startTimer()
       controller.enqueue(chunk)
     },
     flush: clear,

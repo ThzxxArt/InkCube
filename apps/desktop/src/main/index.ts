@@ -40,6 +40,7 @@ import {
   RULEPACK_VERSION,
   compareVersions,
   parsePluginRegistrySource,
+  sameRepository,
   type AppInfo,
   type AppSettings,
   type ArchiveReceipt,
@@ -224,6 +225,7 @@ import {
   isTrustedToolOwner,
   newPluginPermissionKeys,
   pluginPermissionKeys,
+  OFFICIAL_PLUGIN_REPOSITORY,
 } from './plugin-permissions'
 import { validateIpcArgs } from './ipc-validation'
 import { MaterialDraftCache } from './material-cache'
@@ -242,6 +244,7 @@ let updaterConfigured = false
 let updateCheckPromise: Promise<UpdateCheckResult> | null = null
 let updateDownloadPromise: Promise<void> | null = null
 let updateState: UpdateState | null = null
+let appCleanedUp = false
 const promptedUpdateVersions = new Set<string>()
 let nightRunActive = false
 const operationLocks = new ProjectOperationLocks()
@@ -342,11 +345,13 @@ function beginProjectOperation(
 ): void {
   operationLocks.begin(projectId, kind, meta)
   broadcastDataChanged('ink:runtime:changed', [projectId, meta.chapterNo], null)
+  if (updateState && updateState.phase !== 'idle') publishUpdateState({}, false)
 }
 
 function endProjectOperation(projectId: string, kind: ProjectOperationKind): void {
   if (!operationLocks.end(projectId, kind)) return
   broadcastDataChanged('ink:runtime:changed', [projectId], null)
+  if (updateState && updateState.phase !== 'idle') publishUpdateState({}, false)
 }
 
 function runtimeSnapshot(): RuntimeSnapshot {
@@ -445,6 +450,7 @@ const MUTATING_CHANNELS = new Set<string>([
   IPC_CHANNELS.dataBackup,
   IPC_CHANNELS.dataMaintain,
   IPC_CHANNELS.dataExportAll,
+  IPC_CHANNELS.runReplay,
   IPC_CHANNELS.traceReplay,
   IPC_CHANNELS.traceFork,
   IPC_CHANNELS.nightRunStart,
@@ -495,6 +501,7 @@ const PROJECT_SCOPED_MUTATIONS = new Set<string>([
   IPC_CHANNELS.exportProject,
   IPC_CHANNELS.dataBackup,
   IPC_CHANNELS.dataMaintain,
+  IPC_CHANNELS.runReplay,
   IPC_CHANNELS.traceReplay,
   IPC_CHANNELS.traceFork,
   IPC_CHANNELS.nightRunStart,
@@ -513,12 +520,17 @@ function mutationProjectId(channel: string, args: unknown[]): string | undefined
   if (!PROJECT_SCOPED_MUTATIONS.has(channel)) return undefined
   const first = args[0]
   if (
-    (channel === IPC_CHANNELS.projectDelete || channel === IPC_CHANNELS.projectCopy) &&
-    first &&
-    typeof first === 'object'
+    channel === IPC_CHANNELS.projectDelete ||
+    channel === IPC_CHANNELS.projectCopy ||
+    channel === IPC_CHANNELS.projectRestore
   ) {
-    const projectId = (first as { projectId?: unknown }).projectId
-    return typeof projectId === 'string' ? projectId : undefined
+    if (first && typeof first === 'object') {
+      const input = first as { projectId?: unknown }
+      return typeof input.projectId === 'string' ? input.projectId : undefined
+    }
+  }
+  if (channel === IPC_CHANNELS.runReplay && typeof first === 'string') {
+    return workspace.projectIdForRun(first)
   }
   return typeof first === 'string' ? first : undefined
 }
@@ -578,6 +590,7 @@ function scopesForChannel(channel: string): DataScope[] {
     return ['pipeline', 'project', 'chapter', 'quality', 'cost']
   }
   if (channel.startsWith('ink:trace:')) return ['trace', 'cost']
+  if (channel.startsWith('ink:run:')) return ['trace', 'cost']
   if (channel.startsWith('ink:data:')) return ['project', 'settings']
   return []
 }
@@ -1211,6 +1224,8 @@ interface PluginManifestApproval {
   version: string
   keyId?: string
   approvedAt: string
+  /** 由市场/官方仓库校验安装时记录；本地安装不能通过清单自报获得。 */
+  verifiedOfficial?: boolean
 }
 
 function loadPluginManifests(): Record<string, PluginManifestApproval> {
@@ -1226,6 +1241,7 @@ function loadPluginManifests(): Record<string, PluginManifestApproval> {
       version: typeof record.version === 'string' ? record.version : '',
       ...(typeof record.keyId === 'string' ? { keyId: record.keyId } : {}),
       approvedAt: typeof record.approvedAt === 'string' ? record.approvedAt : '',
+      ...(record.verifiedOfficial === true ? { verifiedOfficial: true } : {}),
     }
   }
   return result
@@ -1235,7 +1251,11 @@ function savePluginManifests(records: Record<string, PluginManifestApproval>): v
   writeJsonAtomic(pluginManifestsPath(), records)
 }
 
-function recordPluginManifest(manifest: PluginManifest, digest: string | undefined): void {
+function recordPluginManifest(
+  manifest: PluginManifest,
+  digest: string | undefined,
+  options: { verifiedOfficial?: boolean } = {},
+): void {
   if (!digest) return
   const records = loadPluginManifests()
   const signature = verifyManifestSignature(manifest)
@@ -1244,6 +1264,10 @@ function recordPluginManifest(manifest: PluginManifest, digest: string | undefin
     version: manifest.version,
     ...(signature.keyId ? { keyId: signature.keyId } : {}),
     approvedAt: new Date().toISOString(),
+    ...(options.verifiedOfficial === true &&
+    sameRepository(manifest.repository, OFFICIAL_PLUGIN_REPOSITORY)
+      ? { verifiedOfficial: true }
+      : {}),
   }
   savePluginManifests(records)
 }
@@ -1588,6 +1612,32 @@ function scheduleUpdateInstall(mode: UpdateInstallMode): UpdateState {
 
 async function checkForUpdates(source: UpdateCheckSource): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion()
+  const currentState = updateSnapshot()
+  // 下载/已下载/等待安装期间不允许重新检查覆盖状态机，否则已下载的更新会丢失。
+  if (
+    currentState.phase === 'downloading' ||
+    currentState.phase === 'downloaded' ||
+    currentState.phase === 'scheduled'
+  ) {
+    if (source === 'tray') showMainWindow()
+    if (source !== 'auto') sendUpdateState(currentState, true)
+    return updateResult(
+      currentState.phase === 'downloading' ? 'not-available' : 'available',
+      currentVersion,
+      {
+        ...(currentState.release?.version ? { version: currentState.release.version } : {}),
+        message:
+          currentState.phase === 'downloading'
+            ? '更新正在下载，暂不能重新检查'
+            : '更新已下载或等待安装，暂不能重新检查',
+        ...(currentState.release ? { release: currentState.release } : {}),
+        canAutoUpdate: currentState.canAutoUpdate,
+        ...(currentState.supportMessage ? { supportMessage: currentState.supportMessage } : {}),
+        ...(currentState.checkedAt ? { checkedAt: currentState.checkedAt } : {}),
+        source: currentState.source ?? source,
+      },
+    )
+  }
   if (updateCheckPromise) {
     if (source === 'tray') {
       showMainWindow()
@@ -2223,6 +2273,11 @@ function buildPluginSummary(
   // 示例插件在非开发模式下只作为“可安装/可参考”清单展示，不应伪装成 active。
   const enabled = !disabledPlugins.has(manifest.id) && (source !== 'example' || pluginDevMode)
   const runtime = pluginRuntimeInfo.get(manifest.id)
+  const manifestApproval = source === 'installed' ? loadPluginManifests()[manifest.id] : undefined
+  const verifiedOfficial =
+    source === 'installed' &&
+    manifestApproval?.verifiedOfficial === true &&
+    sameRepository(manifest.repository, OFFICIAL_PLUGIN_REPOSITORY)
   const status = !enabled
     ? 'disabled'
     : runtime?.status === 'failed'
@@ -2249,6 +2304,7 @@ function buildPluginSummary(
     ...(manifest.homepage ? { homepage: manifest.homepage } : {}),
     ...(manifest.repository ? { repository: manifest.repository } : {}),
     engines: manifest.engines,
+    ...(verifiedOfficial ? { verifiedOfficial: true } : {}),
     trust: pluginTrustInfo(
       manifest,
       pluginPath,
@@ -2425,7 +2481,12 @@ async function installPluginAt(
   }
   disabledPlugins.delete(parsed.manifest.id)
   persistDisabledPlugins()
-  recordPluginManifest(parsed.manifest, parsed.manifestDigest)
+  const verifiedOfficial =
+    options.market?.verified === true &&
+    (options.market.source === 'github' || options.market.source === 'bundled') &&
+    sameRepository(options.market.repository, OFFICIAL_PLUGIN_REPOSITORY) &&
+    sameRepository(parsed.manifest.repository, OFFICIAL_PLUGIN_REPOSITORY)
+  recordPluginManifest(parsed.manifest, parsed.manifestDigest, { verifiedOfficial })
   // 同版本重装也必须重新装载；syncPluginRuntime 只在版本变化时自动重载。
   appendPluginAudit(
     previous ? 'update' : 'install',
@@ -2559,8 +2620,10 @@ function isSecurePluginDownload(url: string): boolean {
     const parsed = new URL(url)
     if (parsed.protocol === 'https:') return true
     // 仅本地开发允许 http；公网明文下载插件包不可接受。
+    const host = parsed.hostname.toLowerCase()
     return (
-      parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)
+      parsed.protocol === 'http:' &&
+      (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]')
     )
   } catch {
     return false
@@ -3333,11 +3396,15 @@ function createNightModel(
                 : {}),
             },
           })
+          const totalTokensIn = input + failedUsage.tokensIn
+          const totalTokensOut = output + failedUsage.tokensOut
+          const totalCached = cached + failedUsage.cacheHitTokens
+          const totalCostCents = costCents + failedUsage.costCents
           workspace.traceFinish(trace!.projectId, run.id, 'ok', {
-            tokensIn: input,
-            tokensOut: output,
-            cacheHitTokens: cached,
-            costCents,
+            tokensIn: totalTokensIn,
+            tokensOut: totalTokensOut,
+            cacheHitTokens: totalCached,
+            costCents: totalCostCents,
           })
           workspace.recordCost(trace!.projectId, {
             agentId,
@@ -3350,6 +3417,14 @@ function createNightModel(
           // 长任务里每完成一次模型调用就刷新成本与轨迹，用户不必等整章结束。
           broadcastDataChanged('ink:model:cost', [trace!.projectId, chapterNo], null)
           broadcastDataChanged('ink:trace:run', [trace!.projectId], null)
+          return {
+            text: response.text,
+            // 失败重试已真实计费并记入 cost_ledger；调用方报告与 run 行必须包含这部分。
+            costCents: totalCostCents,
+            tokensIn: totalTokensIn,
+            tokensOut: totalTokensOut,
+            ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
+          }
         }
         return {
           text: response.text,
@@ -3411,6 +3486,12 @@ async function runBlueprint(
     const blueprintLimit = limitForAnyModel(blueprintModelId)
     const costSummary = workspace.costSummary(root)
     const dayRemaining = globalDayRemainingCents()
+    if (settings.budgetCents - costSummary.projectCents <= 0) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
+    }
+    if (dayRemaining <= 0) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '今日预算已耗尽，请明日继续或提高日上限')
+    }
     const budgetLimit = Math.max(
       1,
       Math.min(settings.budgetCents - costSummary.projectCents, dayRemaining),
@@ -3910,6 +3991,23 @@ async function replayTraceRun(
   atSeq?: number,
   modelOverride?: string,
 ): Promise<string> {
+  beginProjectOperation(projectId, 'stage', {
+    key: `replay:${projectId}`,
+    label: '轨迹回放',
+  })
+  try {
+    return await executeReplayTraceRun(projectId, runId, atSeq, modelOverride)
+  } finally {
+    endProjectOperation(projectId, 'stage')
+  }
+}
+
+async function executeReplayTraceRun(
+  projectId: string,
+  runId: string,
+  atSeq?: number,
+  modelOverride?: string,
+): Promise<string> {
   const apiKey = requireLlmApiKey()
   const root = rootFor(projectId)
   const replay = workspace.traceReplayRequest(root, runId, atSeq)
@@ -3920,15 +4018,12 @@ async function replayTraceRun(
   const model = modelOverride?.trim() || replay.model || settings.models.drafter
   const provider = createLlmProvider(settings, apiKey)
   const modelLimit = limitForAnyModel(model)
-  const maxTokens =
-    replay.maxOutputTokens === undefined
-      ? undefined
-      : Math.min(replay.maxOutputTokens, modelLimit.maxOutput)
+  const price = modelPrices().get(model) ?? FALLBACK_PRICE
   // 回放/分叉同样是真实模型调用：必须先过项目、单章与全局日预算硬闸，
   // 否则用户可以通过轨迹台绕过预算并让成本账本失真。
   const projectSettings = workspace.projectSettings(root)
   const costSummary = workspace.costSummary(root)
-  assertReplayBudget({
+  const replayBudget = assertReplayBudget({
     projectCents: costSummary.projectCents,
     projectLimitCents: projectSettings.budgetCents,
     globalTodayCents: workspace.globalTodayCostCents(),
@@ -3937,7 +4032,18 @@ async function replayTraceRun(
     chapterBudgetCents: appSettings.chapterBudgetCents,
     budgetAction: appSettings.budgetAction,
   })
-  const price = modelPrices().get(model) ?? FALLBACK_PRICE
+  const affordableTokens = Math.max(
+    1,
+    Math.floor(
+      (replayBudget.limitCents * 1_000_000) /
+        (100 * Math.max(price.inputPerMTok, price.outputPerMTok, 0.01)),
+    ),
+  )
+  const maxTokens = Math.min(
+    replay.maxOutputTokens ?? modelLimit.maxOutput,
+    modelLimit.maxOutput,
+    affordableTokens,
+  )
   const run = workspace.traceStart(root, {
     projectId,
     chapterNo: replay.run.chapterNo,
@@ -4057,6 +4163,8 @@ async function exportProjectPackage(
   if (request.format === 'bundle') {
     const target = join(directory, `${slug}.inkproject`)
     await createProjectBundle(root, target)
+    // 导出路径属于应用生成的可信产物，允许后续 restore 直接使用。
+    importPathAllowlist.allow(target)
     return { path: target, bytes: statSync(target).size, format: 'bundle' }
   }
   if (request.format === 'submission') {
@@ -4124,7 +4232,7 @@ async function exportProjectPackage(
 
 function createStageModel(
   apiKey: string,
-  drafterModel: string | undefined,
+  modelOverride: string | undefined,
   context: ModelTraceContext,
   activity?: ModelActivityReporter,
   signal?: AbortSignal,
@@ -4153,7 +4261,7 @@ function createStageModel(
       minScore: 120,
       autoRevise: false,
       onError: 'pause',
-      drafterModel,
+      ...(modelOverride ? { drafterModel: modelOverride, reviewerModel: modelOverride } : {}),
     },
     traceContext,
     {
@@ -4619,6 +4727,9 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
       throw new InkError('INK_COST_BUDGET_EXCEEDED', '项目预算已耗尽，请追加预算后继续')
     }
     const dayRemaining = globalDayRemainingCents()
+    if (dayRemaining <= 0) {
+      throw new InkError('INK_COST_BUDGET_EXCEEDED', '今日预算已耗尽，请明日继续或提高日上限')
+    }
     const nightBudget = Math.min(
       request.budgetCents,
       remaining,
@@ -4678,6 +4789,7 @@ async function runNightRun(projectId: string, request: NightRunRequest): Promise
         shouldPause: () => workspace.checkpointStatus(root).pending,
         externalPauseReason: () =>
           workspace.checkpointStatus(root).pending ? 'checkpoint' : undefined,
+        isChapterDone: (chapterNo) => workspace.readChapter(root, chapterNo).status === 'done',
         costForChapter: (chapterNo) => workspace.chapterCostCents(root, chapterNo),
       },
       async (chapterNo, attempt) => {
@@ -4790,6 +4902,7 @@ function registerIpc(): void {
     return items
   })
   handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
+    importPathAllowlist.assertAllowed(input.rootPath)
     const summary = workspace.create(input)
     return { id: summary.id }
   })
@@ -4808,18 +4921,23 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.projectDelete, (_event, input: ProjectDeleteInput): { movedTo: string } =>
     workspace.deleteProject(input),
   )
-  handle(IPC_CHANNELS.projectCopy, (_event, input: ProjectCopyInput): ProjectSummary =>
-    workspace.copyProject(input),
-  )
+  handle(IPC_CHANNELS.projectCopy, (_event, input: ProjectCopyInput): ProjectSummary => {
+    importPathAllowlist.assertAllowed(input.rootPath)
+    return workspace.copyProject(input)
+  })
   handle(
     IPC_CHANNELS.projectSample,
-    (_event, input?: ProjectSampleInput): Promise<ProjectSummary> =>
-      workspace.createSampleProject(input?.rootPath),
+    (_event, input?: ProjectSampleInput): Promise<ProjectSummary> => {
+      if (input?.rootPath) importPathAllowlist.assertAllowed(input.rootPath)
+      return workspace.createSampleProject(input?.rootPath)
+    },
   )
   handle(
     IPC_CHANNELS.projectRestore,
     async (_event, input: ProjectRestoreInput): Promise<ProjectSummary> => {
-      const summary = await restoreProjectBundle(input.bundlePath, input.targetPath)
+      const bundlePath = importPathAllowlist.assertAllowed(input.bundlePath)
+      const targetPath = importPathAllowlist.assertAllowed(input.targetPath)
+      const summary = await restoreProjectBundle(bundlePath, targetPath)
       workspace.open(summary.rootPath)
       return workspace.list().find((item) => item.id === summary.id) ?? summary
     },
@@ -5397,13 +5515,35 @@ function registerIpc(): void {
     }
     const previous = loadLlmSettings(llmSettingsPath())
     const next = validateLlmSettings(settings as LlmSettings)
-    saveLlmSettings(llmSettingsPath(), next)
-    if (key) {
-      secrets.set(LLM_SECRET_REF, key)
-    } else if (llmCredentialIdentity(previous) !== llmCredentialIdentity(next)) {
-      // 端点/目录/认证方式变了却沿用旧 Key，等于把旧凭据发给新地址。
-      secrets.delete(LLM_SECRET_REF)
-      secrets.delete(LEGACY_SECRET_REF)
+    const identityChanged = llmCredentialIdentity(previous) !== llmCredentialIdentity(next)
+    const previousKey = secrets.has(LLM_SECRET_REF) ? secrets.getValue(LLM_SECRET_REF) : undefined
+    const previousLegacy = secrets.has(LEGACY_SECRET_REF)
+      ? secrets.getValue(LEGACY_SECRET_REF)
+      : undefined
+    const restoreSecrets = (): void => {
+      try {
+        if (previousKey !== undefined) secrets.set(LLM_SECRET_REF, previousKey)
+        else secrets.delete(LLM_SECRET_REF)
+        if (previousLegacy !== undefined) secrets.set(LEGACY_SECRET_REF, previousLegacy)
+        else secrets.delete(LEGACY_SECRET_REF)
+      } catch {
+        // 回滚失败时保留原异常；下次加载会按端点不一致拒绝复用旧 Key。
+      }
+    }
+    // 先更新/清理密钥，再提交 llm.json：钥匙串写入失败时不能让磁盘配置
+    // 先指向新端点而旧 Key 仍留在钥匙串里被发往新地址。
+    try {
+      if (key) {
+        secrets.set(LLM_SECRET_REF, key)
+      } else if (identityChanged) {
+        // 端点/目录/认证方式变了却沿用旧 Key，等于把旧凭据发给新地址。
+        secrets.delete(LLM_SECRET_REF)
+        secrets.delete(LEGACY_SECRET_REF)
+      }
+      saveLlmSettings(llmSettingsPath(), next)
+    } catch (error) {
+      restoreSecrets()
+      throw error
     }
     return llmStatus()
   })
@@ -5524,6 +5664,7 @@ function registerIpc(): void {
       rootFor(projectId),
       appSettings.backupDirectory || undefined,
       appSettings.backupRetention,
+      projectId.slice(0, 8),
     ),
   )
   handle(IPC_CHANNELS.dataMaintain, (_event, projectId: string) =>
@@ -5613,7 +5754,8 @@ function registerIpc(): void {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
     })
-    return result.canceled ? null : (result.filePaths[0] ?? null)
+    const selected = result.canceled ? undefined : result.filePaths[0]
+    return selected ? importPathAllowlist.allowTree(selected) : null
   })
   handle(
     IPC_CHANNELS.fsPickFile,
@@ -5801,6 +5943,7 @@ app
         smokeLog(`daily backup skipped: ${project.id}: ${String(error)}`)
       }
     }
+    importPathAllowlist.allowTree(app.getPath('userData'))
     const keychain = process.env['INKCUBE_DISABLE_SAFE_STORAGE']
       ? null
       : createSafeStorageKeychain()
@@ -5866,15 +6009,30 @@ app.on('before-quit', () => {
 })
 
 app.on('will-quit', () => {
+  cleanupBeforeExit()
   tray?.destroy()
   tray = null
 })
+
+function cleanupBeforeExit(): void {
+  if (appCleanedUp) return
+  appCleanedUp = true
+  try {
+    workspace?.closeAll()
+  } catch {
+    // 退出清理失败不能阻塞进程退出。
+  }
+  try {
+    closePluginRuntime()
+  } catch {
+    // 插件清理失败不能阻塞进程退出。
+  }
+}
 
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return
   // 托盘常驻时窗口全部关闭只代表“隐藏”，真正退出由托盘菜单或 app.quit() 触发。
   if (tray && !isQuitting) return
-  workspace?.closeAll()
-  closePluginRuntime()
+  cleanupBeforeExit()
   app.quit()
 })

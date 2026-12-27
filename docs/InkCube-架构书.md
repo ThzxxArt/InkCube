@@ -702,6 +702,7 @@ loop:
 - 夜航单章在模型调用前检查 G-C 归档抽查与 G-B 蓝图确认；未确认时直接抛 `INK_GATE_BLOCKED`，不产生模型成本。
 - **夜航人工闸门与挂起原因（0.1.70）**：`NightRunReport`/`HeadlessGenerateReport` 增加可选 `pauseReason`（`checkpoint` / `blueprint` / `quality` / `budget` / `cancelled` / `external` / `error`）；`NightRunService` 对 `INK_GATE_BLOCKED`（G-C/G-B）、`INK_COST_BUDGET_EXCEEDED`、`INK_RUN_CANCELLED` 与 `AbortError` 一律立即挂起，即使 `onError=skip` 也不得跳过剩余章节空转。夜航遇 G-C 归档后挂起并保留已完成章；控制台复用 `CheckpointSampleModal` 显示待确认章节与剩余章数，人工通过 G-C 后可由 `nextChapterNo()` 从下一未完成章继续剩余请求章数。IPC `NightRunReport` 仅新增可选字段，无数据库迁移。
 - **归档抽查交接展示与细节修复（0.1.70）**：`CheckpointSampleModal` 统一指挥台、单章流水线与夜航控制台的 G-C 抽查弹框；摘要卡字段化展示（数组列表、嵌套对象 2 空格缩进 JSON），交接卡提供字段化内容与格式化 JSON（可滚动/复制）。`missingForeshadowSummaryCodes` 对 FS 编号做独立 token 边界匹配并兼容数组/对象形态的“伏笔动作”；P7 `foreshadow.upsert` 编号统一大写；审稿报告结论纳入逾期伏笔提示。
+- **持久化与流水线审查加固（0.1.71）**：`WorkspaceService.transitionStage` 回退/重开时清空旧 `score`、`gate_result` 与 `machine_score`；`copyProject` 保留 `minScore`；`importChapters` 忽略蓝图预建的空白规划章；`applyLedgerDelta`/`saveForeshadow` 按 `UPPER(code)` 命中已有伏笔并归一编号；`archive` 幂等仅在章节 `done` 且全部归档文件一致时短路，否则走完整事务并 upsert digest；`createSubmissionPackage` 的 SC-03 取投稿包前三章；`readProjectExport` 跳过空正文；夜航跳过中间已归档章并在结算后复核预算。无数据库迁移。
 - 任务书 digest：`sha256(briefTemplate + rulepackVersion + stylePack + projectSeed)`；提交时校验，不匹配 → `INK_BRIEF_STALE`。
 
 ### 8.5 正文 hash 完整性
@@ -1030,8 +1031,8 @@ ctx.registerUi('stage.views', {
 | # | 威胁 | 载体 | 缓解 |
 | --- | --- | --- | --- |
 | T1 | 恶意插件窃取书稿/密钥 | 第三方插件 | 权限清单 + 子进程 + 密钥不出主进程（`ctx.secrets` 只返回句柄）；原生模块仍可绕过，见 §12.2 |
-| T2 | 插件供应链投毒 | GitHub topic / Release / 自定义索引 | 发现仓库与 `inkplugin.json.repository` 绑定；归档 SHA256 + 入口/包 checksum + 清单字节摘要 + 可选 ed25519 验签 + 本地 keyId 钉住；官方 owner 标记；未签名安装包仍依赖人工可信 |
-| T3 | Prompt 注入（书稿/网页内容劫持智能体） | 导入文本、`web.research` 结果 | 0.1.33 起 `ContextBlock.trust='untrusted'` 会包装边界标记并写入 `context_meta`，Agent 工具结果同样标记；导入文本转为正文后仍按作者稿件处理，高风险工具人工确认仍是目标项 |
+| T2 | 插件供应链投毒 | GitHub topic / Release / 自定义索引 | 发现仓库与 `inkplugin.json.repository` 绑定；归档 SHA256 + 入口/包 checksum + 清单字节摘要 + 可选 ed25519 验签 + 本地 keyId 钉住；签名载荷仅排除 `signature` 自身，覆盖 `publicKey`/`keyId`/`checksum`/`packageChecksum`；官方 owner 标记需由安装流程验证 `verifiedOfficial`，渲染进程工具桥不信任清单自报 repository；未签名安装包仍依赖人工可信 |
+| T3 | Prompt 注入（书稿/网页内容劫持智能体） | 导入文本、`web.research` 结果 | 0.1.33 起 `ContextBlock.trust='untrusted'` 会包装边界标记并写入 `context_meta`，Agent 工具结果同样标记并转义伪造边界/标题标记；导入文本转为正文后仍按作者稿件处理，高风险工具人工确认仍是目标项 |
 | T4 | 路径逃逸 | 插件传 `../../` | `PathGuard`：规范化/realpath 后必须落在配置的 `projectRoot` 内（当前为 userData），否则 `INK_PATH_OUT_OF_SCOPE` |
 | T5 | 渲染进程被 XSS 提权 | 插件 UI、Markdown 渲染 | `sandbox` / `contextIsolation`、不执行第三方 UI 组件、Markdown 走 sanitize；0.1.30 起生产构建注入 CSP（`script-src 'self' file:`、`connect-src 'self'`、`object-src 'none'`），开发态不注入以保留 HMR |
 | T6 | 数据库损坏/半写 | 崩溃、并发 | WAL + 单写者 + 事务 + 七步归档 + journal 恢复 |
@@ -1052,7 +1053,9 @@ type Scope =
 - **命名对应**：`plugin.yaml` 的 `permissions` 用点号键（`fs.read`/`fs.write`/`net`/`db.read`/`db.write`/`llm`/`ui.slots`/`secrets`，权威定义见规则书 §12.2），加载时由装载器编译成上表的冒号式 `Scope` 令牌（`fs:write`、`net:api.deepseek.com` 等）。两套写法是**同一语义的两种表示**：清单侧点号、运行时令牌冒号，转换只发生在装载边界。
 - 插件运行时通过**能力代理对象**访问资源：`ctx.fs`（白名单 glob）、`ctx.net.fetchText`（域名白名单）、`ctx.secrets.get`（只返回 `{ref, redacted}` 句柄）。`db` / `llm` 权限已在清单 schema 与权限编译中预留，但 SDK 当前没有暴露对应代理。
 - **0.1.50 安全边界**：子进程没有启用 Node `--experimental-permission`，也没有拦截 `import('node:fs')` / 原生 `fetch`；恶意插件仍可绕过 `ctx` 直接访问系统。桌面 `PermissionBroker` 的 `$project` 当前解析为 Electron `userData`，不是当前书目录；按书作用域尚未实现。`$plugin/**` 已绑定到**当前插件自己的安装目录**，不再与 `$project/**` 跨根匹配；`PermissionSet.scopes` 冻结，`ctx.manifest` 与 `ctx.permissions` 也深冻结，插件不能通过修改清单或权限数组自我提权。`ctx.net` 的 `secretRef` 由宿主读取密钥并代填请求头，插件只拿到响应，密钥读取单独审计。已安装插件启动时对比权限 key、清单字节摘要与签名 keyId，任一变化都会拒绝装载。GitHub 市场还会校验发现仓库、`inkplugin.json.repository` 与包内清单一致，跨仓库同名 id 不能接管升级。安装前必须把插件视为可执行代码，只安装可信来源。`trust.signature` 为可选 ed25519 验签，未签名插件仍依赖 Release SHA256、包摘要与本地审批记录。
-- **0.1.31 沙箱纵深**：子进程 → 宿主的消息必须通过 zod schema；贡献点数量超限、`kind` 不匹配、UI 插槽未授权都会被宿主拒绝。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
+- **0.1.71 插件与密钥安全加固**：`PathGuard` 在缺少显式 `pluginRoot` 时拒绝 `$plugin` 路径；`fs.write` 拒绝否定 glob 与首段可匹配 `chapters`/`ledger` 的模式；清单签名载荷仅排除 `trust.signature`，将 `checksum`/`packageChecksum`/`publicKey`/`keyId` 纳入签名；渲染进程工具桥只信任内置插件或安装记录 `verifiedOfficial: true` 的官方仓库升级版；加密文件 keychain 支持 `.bak` 回退与原子持久化，坏主文件不会覆盖健康备份；沙箱先构造 `PermissionBroker` 再 fork，`waitForReady` 失败即 kill 子进程，插件重载使用 cache-bust 导入。
+- **0.1.71 数据一致性与预算边界**：`NightChapterPipeline` 拒绝已归档章；`NightRunService` 跳过中间已归档章并在结算后复核预算；预算耗尽、取消、人工闸门等整轮硬停止异常不被修复 catch 或 `onError=skip` 吞掉；P6 豁免/复核通过后 `assertP6Passed` 以最新 P6 `gate_result` 为准；`archive` 幂等分支校验章节 `done` 与全部归档文件一致，必要时走完整事务并 upsert digest；项目锁陈旧认领改为原子改名；`AgentRuntime` 响应后复核预算、共享显式预算并转义工具结果边界。
+- **0.1.71 沙箱与执行加固**：沙箱宿主先构造 `PermissionBroker` 再 fork，`waitForReady` 失败立即 kill 子进程；日志按 level 分发，init 下发可用密钥列表；插件模块导入支持 cache-bust 与热重载；工具注册表执行 `validate` 并保证旧 disposer 不误删同名新工具。`ctx.fs` 继续做 realpath/glob 双重校验；`ctx.net.fetchText` 默认 15s 超时、4MB 响应上限，并在流式读取阶段累计字节数，且使用 `redirect: 'manual'` 拒绝白名单域名跳转到内网。Provider 非 2xx 响应会先取消 body 再抛错。`fatal` / `error` / 非法 IPC 会 kill 子进程，避免失败插件留下 interval/socket；卸载时即使 runtime dispose 超时，也会按 `pluginId` 回收贡献点。
 - 权限升级 = 重新授权；降级 = 自动生效。
 - 审计：`PermissionBroker` 对 `ctx.fs/net/secrets` 调用记录到注入的 audit sink；桌面当前以 `plugin-audit.jsonl` 记录生命周期事件，未把每条权限调用写入 `plugin_audit` 表。
 

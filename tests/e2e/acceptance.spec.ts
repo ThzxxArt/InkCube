@@ -28,6 +28,16 @@ test('全部页面可直达且没有运行时错误', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('非法章号深链重定向到第 1 章，夜航 query 打开后即被消费', async ({ page }) => {
+  await page.goto('/#/p/demo-wugang/manuscript/abc')
+  await expect(page).toHaveURL(/#\/p\/demo-wugang\/manuscript\/1$/)
+  await expect(page.locator('.ink-editor-content')).toBeVisible()
+
+  await page.goto('/#/p/demo-wugang/command?nightrun=1')
+  await page.waitForSelector('.nightrun-modal')
+  await expect(page).not.toHaveURL(/nightrun=1/)
+})
+
 test('书架：删除必须输入完整书名，复制与导出携带真实参数', async ({ page }) => {
   await page.goto('/#/')
   const card = page.locator('.project-card', { hasText: '雾港档案' })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -61,6 +62,18 @@ describe('project export snapshot', () => {
         )
         .run(project.id)
       expect(readProjectExport(root).chapters.map((chapter) => chapter.no)).toEqual([1])
+
+      // 文件存在但只有标题、没有正文时也不进入导出（无 content_hash 分支）。
+      writeFileSync(join(root, 'chapters/chapter-002.md'), '# 第2章 空章\n\n', 'utf8')
+      expect(readProjectExport(root).chapters.map((chapter) => chapter.no)).toEqual([1])
+
+      // 有 content_hash 但正文只有标题时同样跳过。
+      const raw = '# 第1章 雾\n\n'
+      writeFileSync(join(root, 'chapters/chapter-001.md'), raw, 'utf8')
+      database?.db
+        .prepare('UPDATE chapter SET content_hash = ? WHERE project_id = ? AND no = 1')
+        .run(createHash('sha256').update(raw).digest('hex'), project.id)
+      expect(readProjectExport(root).chapters).toEqual([])
     } finally {
       service.closeAll()
     }

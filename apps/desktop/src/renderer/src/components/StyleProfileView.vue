@@ -87,38 +87,61 @@ const checked = computed(() => rows.value.length)
 const hitRows = computed(() => rows.value.filter((row) => row.hits.length > 0))
 const hitCount = computed(() => rows.value.reduce((sum, row) => sum + row.hits.length, 0))
 
-async function loadProfile(): Promise<void> {
-  if (!window.ink || profile.value) return
-  profile.value = await window.ink.style.profile(stylePack.value as StylePackId)
+let loadToken = 0
+async function loadProfile(targetStyle: string): Promise<void> {
+  if (!window.ink || profile.value?.id === targetStyle) return
+  profile.value = await window.ink.style.profile(targetStyle as StylePackId)
 }
 
 async function load(): Promise<void> {
-  if (!window.ink || !projectId.value || loading.value) return
+  const targetProject = projectId.value
+  const targetStyle = stylePack.value
+  if (!window.ink || !targetProject) return
+  const token = ++loadToken
   loading.value = true
   error.value = ''
   try {
-    await loadProfile()
+    await loadProfile(targetStyle)
+    if (
+      token !== loadToken ||
+      projectId.value !== targetProject ||
+      stylePack.value !== targetStyle
+    ) {
+      return
+    }
     if (mismatch.value) {
       rows.value = []
       totalChapters.value = 0
       return
     }
-    const quality = await window.ink.quality.list(projectId.value)
-    totalChapters.value = quality.length
+    const quality = await window.ink.quality.list(targetProject)
     const recent = quality.slice(-PAGE_SIZE)
-    rows.value = await Promise.all(
+    const nextRows = await Promise.all(
       recent.map(async (row) => {
-        const issues = await window.ink.chapter.issues(projectId.value, row.chapterNo)
+        const issues = await window.ink.chapter.issues(targetProject, row.chapterNo)
         return {
           ...row,
           hits: issues.filter((issue) => /^R-S-\d{2}$/u.test(issue.code) || issue.gate === 'PG-14'),
         }
       }),
     )
+    if (
+      token !== loadToken ||
+      projectId.value !== targetProject ||
+      stylePack.value !== targetStyle
+    ) {
+      return
+    }
+    totalChapters.value = quality.length
+    rows.value = nextRows
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    if (token === loadToken && projectId.value === targetProject) {
+      rows.value = []
+      totalChapters.value = 0
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
   } finally {
-    loading.value = false
+    if (token === loadToken) loading.value = false
   }
 }
 
@@ -138,10 +161,12 @@ onMounted(() => {
 })
 
 watch([stylePack, projectId], () => {
-  profile.value = null
+  loadToken += 1
+  if (profile.value && profile.value.id !== stylePack.value) profile.value = null
   rows.value = []
   totalChapters.value = 0
   error.value = ''
+  loading.value = false
   void load()
 })
 </script>

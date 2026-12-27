@@ -29,7 +29,7 @@ pnpm plugin:release /path/to/my-plugin /path/to/release-output
 gh release create v0.1.0 /path/to/release-output/* --title "v0.1.0"
 ```
 
-> `plugin:release` 会重新打包，因此 `plugin:seal` 必须在打包前执行；`plugin:sign` 必须放在 `plugin:seal` 之后，因为签名载荷包含 `trust` 之外的清单字段，而 `packageChecksum` 不包含 `plugin.yaml` 自身。推荐顺序：**validate → seal → sign → release**。
+> `plugin:release` 会重新打包，因此 `plugin:seal` 必须在打包前执行，且 `plugin:seal` 在源码改动后可直接重算并写回新的 `checksum` / `packageChecksum`（无需先手改旧摘要）；`plugin:sign` 必须放在 `plugin:seal` 之后，因为签名载荷覆盖 `publicKey` / `keyId` / `checksum` / `packageChecksum` 等除 `signature` 外的全部清单字段，而 `packageChecksum` 不包含 `plugin.yaml` 自身。推荐顺序：**validate → seal → sign → release**。
 
 ---
 
@@ -260,7 +260,7 @@ trust:
   keyId: 'ed25519:sha256:<SPKI DER sha256>'
 ```
 
-签名载荷是**去掉 `trust` 后的稳定键序 JSON**。验签失败、`keyId` 与公钥指纹不一致、安装后 `keyId` 变化都会拒绝装载。
+签名载荷是**仅排除 `trust.signature` 自身后的稳定键序 JSON**：`trust.publicKey`、`trust.keyId`、`trust.checksum`、`trust.packageChecksum` 以及权限、入口、版本等全部可执行契约都在签名覆盖范围内，篡改入口/整包摘要或替换公钥都会导致验签失败。验签失败、`keyId` 与公钥指纹不一致、安装后 `keyId` 变化都会拒绝装载。
 
 生成签名：
 

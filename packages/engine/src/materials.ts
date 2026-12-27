@@ -207,28 +207,40 @@ export function saveMaterialDrafts(
   drafts: readonly MaterialDraft[],
   options: SaveMaterialOptions = {},
 ): ProjectMaterialImportResult {
-  if (drafts.length > MATERIAL_LIMITS.maxFiles) {
-    throw new InkError(
-      'INK_PROJECT_INVALID_FIELD',
-      `单次最多保存 ${MATERIAL_LIMITS.maxFiles} 份素材`,
-    )
-  }
-  const draftChars = drafts.reduce((sum, draft) => sum + draft.chars, 0)
-  if (draftChars > MATERIAL_LIMITS.maxTotalChars) {
-    throw new InkError(
-      'INK_PROJECT_INVALID_FIELD',
-      `素材合计 ${draftChars} 字，超过 ${MATERIAL_LIMITS.maxTotalChars} 字上限；请删减后再保存`,
-    )
-  }
   const directory = join(root, MATERIALS_DIR)
   if (options.replace) {
     // 全量替换只用于开书阶段：项目还没有正文依赖这些素材，先清空再写，
     // 可以保证“删除素材后重试”不会残留旧文件。
     rmSync(directory, { recursive: true, force: true })
   }
-  mkdirSync(directory, { recursive: true })
   const manifest = options.replace ? emptyMaterialManifest() : readMaterialManifest(root)
   const byDigest = new Map(manifest.files.map((entry) => [entry.digest, entry]))
+  // 追加素材也必须受项目累计文件数/总字数约束；只看本批会突破上限并让开书
+  // 在 BlueprintPipeline.generate 才因上下文溢出失败。
+  const plannedDigests = new Set(byDigest.keys())
+  let addedFiles = 0
+  let addedChars = 0
+  for (const draft of drafts) {
+    if (plannedDigests.has(draft.digest)) continue
+    plannedDigests.add(draft.digest)
+    addedFiles += 1
+    addedChars += draft.chars
+  }
+  const totalFiles = manifest.files.length + addedFiles
+  const totalChars = manifest.files.reduce((sum, entry) => sum + entry.chars, 0) + addedChars
+  if (totalFiles > MATERIAL_LIMITS.maxFiles) {
+    throw new InkError(
+      'INK_PROJECT_INVALID_FIELD',
+      `素材最多保存 ${MATERIAL_LIMITS.maxFiles} 份（当前已有 ${manifest.files.length} 份）`,
+    )
+  }
+  if (totalChars > MATERIAL_LIMITS.maxTotalChars) {
+    throw new InkError(
+      'INK_PROJECT_INVALID_FIELD',
+      `素材合计 ${totalChars} 字，超过 ${MATERIAL_LIMITS.maxTotalChars} 字上限；请删减后再保存`,
+    )
+  }
+  mkdirSync(directory, { recursive: true })
   const saved: ProjectMaterial[] = []
   let nextNo = nextMaterialNo(manifest.files)
   for (const draft of drafts) {

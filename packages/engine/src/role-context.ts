@@ -1052,36 +1052,39 @@ export function contextBlocksFor(
 
   if (input.recent?.length) {
     const previousNo = input.chapterNo - 1
-    input.recent
+    const orderedRecent = input.recent
       .slice()
       .sort((left, right) => left.chapterNo - right.chapterNo)
-      .forEach((item, index) => {
-        const isPrevious = item.chapterNo === previousNo
-        add({
-          id: `summary_ch${padded(item.chapterNo)}`,
-          kind: 'prev_summary',
-          priority: 10 + index,
-          required:
-            isPrevious && (isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist),
-          source: `summary/ch${padded(item.chapterNo)}.card.yaml`,
-          // 紧凑 JSON 不丢字段；缩进空白在 1M 上下文里也是真实输入成本。
-          content: JSON.stringify(item.summary),
-        })
-        if (isPrevious && item.handoff) {
-          add({
-            id: `handoff_ch${padded(item.chapterNo)}`,
-            kind: 'handoff',
-            priority: 20,
-            required: isDrafter || (isArchivist && mode === 'summary'),
-            source: `handoff/ch${padded(item.chapterNo)}.yaml`,
-            content: `下一章必须承接的角色状态、知识边界与未闭合线索：\n${jsonBlock(
-              'handoff',
-              'handoff',
-              item.handoff,
-            )}`,
-          })
-        }
+    orderedRecent.forEach((item, index) => {
+      const isPrevious = item.chapterNo === previousNo
+      // assembleContext 数字越小越先保留；越新的摘要优先级越高，预算紧张时
+      // 必须先保住上一章，而不是保留最早的摘要、丢掉最近剧情。
+      const recencyPriority = 10 + (orderedRecent.length - 1 - index)
+      add({
+        id: `summary_ch${padded(item.chapterNo)}`,
+        kind: 'prev_summary',
+        priority: recencyPriority,
+        required:
+          isPrevious && (isDrafter || isHumanizer || isReviewer || isContinuity || isArchivist),
+        source: `summary/ch${padded(item.chapterNo)}.card.yaml`,
+        // 紧凑 JSON 不丢字段；缩进空白在 1M 上下文里也是真实输入成本。
+        content: JSON.stringify(item.summary),
       })
+      if (isPrevious && item.handoff) {
+        add({
+          id: `handoff_ch${padded(item.chapterNo)}`,
+          kind: 'handoff',
+          priority: 20,
+          required: isDrafter || (isArchivist && mode === 'summary'),
+          source: `handoff/ch${padded(item.chapterNo)}.yaml`,
+          content: `下一章必须承接的角色状态、知识边界与未闭合线索：\n${jsonBlock(
+            'handoff',
+            'handoff',
+            item.handoff,
+          )}`,
+        })
+      }
+    })
   }
 
   const openThreads = (input.recent ?? [])

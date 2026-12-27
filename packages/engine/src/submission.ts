@@ -87,7 +87,8 @@ export function evaluateSubmission(input: SubmissionInput): SubmissionReport {
     })),
   )
   const minScore = input.minScore ?? 120
-  const firstThree = input.chapters.filter((chapter) => chapter.no <= 3)
+  // SC-03 按投稿包内的前三章判断，与 SC-10 允许卷内非第 1 章起连续编号保持一致。
+  const firstThree = input.chapters.slice(0, 3)
   const firstThreePass =
     firstThree.length === 3 && firstThree.every((chapter) => (chapter.score ?? -1) >= minScore)
   const titleLength = countChars(input.project.title)

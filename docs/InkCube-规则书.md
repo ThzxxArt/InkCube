@@ -654,7 +654,7 @@ pass  = (total ≥ minScore) ∧ (A = Σ R-W-01..06 ≥ 60)
 | R-C-04 | 能力越界（未登记能力或超等级） | blocking | 能力表 + 等级 | N |
 | R-C-05 | 地点冲突（同一时刻两处） | blocking | 三元组（人×地×时） | N |
 | R-C-06 | 时间线冲突（顺序/时长矛盾） | blocking | 时间线账本 | Y |
-| R-C-07 | 物品冲突（已损毁/已交出再出现） | blocking | 物品账本 | N |
+| R-C-07 | 物品冲突（已损毁/已转交/已遗失再出现，否定/状态句不算） | blocking | 物品账本 | N |
 | R-C-08 | 势力关系冲突（敌对→盟友无过渡） | advisory | 关系表 + SEM-04 | Y |
 | R-C-09 | 称谓错误（称呼与关系不符） | advisory | 称谓账本 | Y |
 | R-C-10 | 世界硬规则违背 | blocking | 规则条目 + 关键词 | N |
@@ -1461,6 +1461,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.69 文档同步**：§2.2 N-36 与 §14.2 统一伏笔到期/逾期口径（绝对 `plannedPayoff`、缺省埋设章 + 30 章窗口、`planted/advanced` 均计入）；`foreshadow_focus` 显式注入 P2–P8 角色上下文；PG-13 增加 P8/P9 摘要卡/交接必须按 FS 编号点名到期/逾期/本章已回收伏笔的要求（解析期一次定向修复）；R-P-12 标题/检查口径同步。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分与 `rulepackVersion` `1.1.1`。
 >
 > **0.1.70 文档同步**：§14.1 补入 `foreshadow.upsert` 编号统一大写归一；§14.2 与 PG-13 明确 P8 摘要/交接伏笔编号按独立 token 匹配（`FS-1` 不得被 `FS-10` 冒充）并兼容数组/对象形态“伏笔动作”；夜航 G-C 人工闸门挂起原因与通过后续跑口径见设计书 §6.3/架构书 §8.4。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
+>
+> **0.1.71 文档同步**：规则包运行时 `exemptions`/`mutex` 与扩展词表/阈值/严重度覆盖统一在 `detectAll`/`lintText` 生效；`lintText`/`evaluateTextGates` 中 R-W-14 与 PG-03 的 blocking 口径对齐；R-F-01 容忍标题前空行；R-X-06 收窄到具体性/暴力词组；R-C-03 修复左右眼/年龄误判；R-C-04 按技能名所在句邻近匹配并解析中文/阿拉伯数字等级（未登记能力检测保持保守）；R-C-06 跳过同章时间线并支持 `HH:MM` 与日期；R-C-07 覆盖 destroyed/transferred/missing 状态并做否定匹配。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

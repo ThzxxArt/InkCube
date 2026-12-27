@@ -154,35 +154,44 @@ function applyProjectDetail(detail: ProjectDetail): void {
   projectSettings.value.wordsMax = detail.wordsMax
 }
 
+let lastStoreSettings: AppSettings = { ...settingsStore.appSettings }
+let syncingStore = false
+
 async function loadSettings(): Promise<void> {
   await settingsStore.load()
   Object.assign(appSettings.value, settingsStore.appSettings)
+  lastStoreSettings = { ...settingsStore.appSettings }
   ui.applySettings(settingsStore.appSettings)
 }
 
 async function save(): Promise<void> {
   if (!window.ink || saving.value) return
   const targetProject = projectId.value
+  // 快照当前表单：保存期间切项目/继续编辑时，旧项目写入的仍是用户当时看到的值。
+  const targetProjectSettings = { ...projectSettings.value }
+  const targetCheckpoint = {
+    enabled: checkpointEnabled.value,
+    every: checkpointEvery.value,
+  }
+  const targetAppSettings = { ...appSettings.value }
   saving.value = true
   try {
     const modelSaved = await modelPanel.value?.save()
     if (modelSaved === false) return
     if (targetProject) {
-      await window.ink.checkpoint.saveSettings(targetProject, {
-        enabled: checkpointEnabled.value,
-        every: checkpointEvery.value,
-      })
+      await window.ink.checkpoint.saveSettings(targetProject, targetCheckpoint)
       await window.ink.project.update(targetProject, {
-        budgetCents: Math.round(projectSettings.value.budgetYuan * 100),
-        minScore: projectSettings.value.minScore,
-        totalChapters: projectSettings.value.totalChapters,
-        wordsMin: projectSettings.value.wordsMin,
-        wordsMax: projectSettings.value.wordsMax,
+        budgetCents: Math.round(targetProjectSettings.budgetYuan * 100),
+        minScore: targetProjectSettings.minScore,
+        totalChapters: targetProjectSettings.totalChapters,
+        wordsMin: targetProjectSettings.wordsMin,
+        wordsMax: targetProjectSettings.wordsMax,
       })
-      await projectStore.refresh()
+      if (projectId.value === targetProject) await projectStore.refresh()
     }
-    const saved = await settingsStore.save({ ...appSettings.value })
+    const saved = await settingsStore.save(targetAppSettings)
     Object.assign(appSettings.value, saved)
+    lastStoreSettings = { ...saved }
     ui.applySettings(saved)
     window.dispatchEvent(new CustomEvent('inkcube:plugins-changed'))
     message.success('设置已保存')
@@ -271,6 +280,32 @@ watch(
   appSettings,
   (value) => {
     ui.applySettings(value)
+    if (syncingStore) return
+    // 设置页的即时预览同步到全局 store，稿件台等页面立即读取到 autoSave 等开关。
+    syncingStore = true
+    Object.assign(settingsStore.appSettings, value)
+    lastStoreSettings = { ...settingsStore.appSettings }
+    syncingStore = false
+  },
+  { deep: true },
+)
+
+watch(
+  () => settingsStore.appSettings,
+  (next) => {
+    if (syncingStore) return
+    // 标题栏主题切换等外部更新只覆盖真正变化的字段，不冲掉设置页其他未保存编辑。
+    const patch: Partial<AppSettings> = {}
+    for (const key of Object.keys(next) as Array<keyof AppSettings>) {
+      if (next[key] !== lastStoreSettings[key]) {
+        ;(patch as Record<string, unknown>)[key] = next[key]
+      }
+    }
+    lastStoreSettings = { ...next }
+    if (Object.keys(patch).length > 0) {
+      Object.assign(appSettings.value, patch)
+      ui.applySettings(appSettings.value)
+    }
   },
   { deep: true },
 )

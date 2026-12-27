@@ -18,8 +18,10 @@ export const useQualityStore = defineStore('quality', () => {
     const token = ++loadToken
     loading.value = true
     error.value = null
-    if (loadedProjectId.value !== projectId) {
+    const switchedProject = loadedProjectId.value !== projectId
+    if (switchedProject) {
       loadedProjectId.value = projectId
+      rows.value = []
       selectedChapter.value = null
       detail.value = null
       issues.value = []
@@ -41,7 +43,15 @@ export const useQualityStore = defineStore('quality', () => {
         issues.value = []
       }
     } catch (cause) {
-      if (token === loadToken) error.value = cause instanceof Error ? cause.message : String(cause)
+      if (token === loadToken && loadedProjectId.value === projectId) {
+        error.value = cause instanceof Error ? cause.message : String(cause)
+        if (switchedProject) {
+          rows.value = []
+          selectedChapter.value = null
+          detail.value = null
+          issues.value = []
+        }
+      }
     } finally {
       if (token === loadToken) loading.value = false
     }
@@ -50,18 +60,33 @@ export const useQualityStore = defineStore('quality', () => {
   async function select(projectId: string, chapterNo: number): Promise<void> {
     const token = ++selectToken
     selectedChapter.value = chapterNo
+    detail.value = null
+    issues.value = []
     if (!window.ink) return
     try {
       const [nextDetail, nextIssues] = await Promise.all([
         window.ink.quality.detail(projectId, chapterNo),
         window.ink.chapter.issues(projectId, chapterNo),
       ])
-      if (token !== selectToken || loadedProjectId.value !== projectId) return
+      if (
+        token !== selectToken ||
+        loadedProjectId.value !== projectId ||
+        selectedChapter.value !== chapterNo
+      ) {
+        return
+      }
       detail.value = nextDetail
       issues.value = nextIssues
     } catch (cause) {
-      if (token === selectToken)
+      if (
+        token === selectToken &&
+        loadedProjectId.value === projectId &&
+        selectedChapter.value === chapterNo
+      ) {
+        detail.value = null
+        issues.value = []
         error.value = cause instanceof Error ? cause.message : String(cause)
+      }
     }
   }
 

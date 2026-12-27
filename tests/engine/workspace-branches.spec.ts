@@ -106,6 +106,26 @@ describe('workspace branch coverage', () => {
     }
   })
 
+  it('复制保留 minScore；导入跳过空白规划章从第 1 章开始', () => {
+    const { base, root, service } = setup()
+    try {
+      const project = service.create({ ...input(root), minScore: 133 })
+      const copyRoot = join(base, 'copy')
+      service.copyProject({ projectId: project.id, title: '保留门槛副本', rootPath: copyRoot })
+      expect(service.projectSettings(copyRoot).minScore).toBe(133)
+
+      service.savePlannedChapter(root, 5, '空白规划章')
+      const imported = service.importChapters(root, [
+        { title: '导入一', content: '第一段。', startLine: 1, chars: 4 },
+        { title: '导入二', content: '第二段。', startLine: 3, chars: 4 },
+      ])
+      expect(imported.map((chapter) => chapter.chapterNo)).toEqual([1, 2])
+      expect(service.readChapter(root, 1).text).toContain('# 第1章 导入一')
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('重复保存相同正文不追加 revision，也不把阶段退回 P3', () => {
     const { root, service } = setup()
     try {

@@ -838,7 +838,12 @@ export class ChapterStageService {
     const parsedLedger = await this.completeStructured(
       model,
       ledgerStageRequest,
-      parseLedgerDeltaPayload,
+      (text) =>
+        parseLedgerDeltaPayload(text, {
+          existingForeshadowCodes: new Set(
+            (ledger.foreshadows ?? []).map((item) => item.code.trim().toUpperCase()),
+          ),
+        }),
       'P7 账本 delta',
     )
     const applied = this.workspace.applyLedgerDelta(

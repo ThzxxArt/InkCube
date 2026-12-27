@@ -124,6 +124,13 @@ permissions: {}
     expect(() => loadPluginManifest('/nonexistent/plugin.yaml')).toThrow(InkError)
   })
 
+  it('非法 YAML 清单包装为 InkError 而非原生解析异常', () => {
+    const root = tempProject()
+    const file = writeProjectFile(root, 'plugin.yaml', 'apiVersion: [broken\n')
+    expect(() => loadPluginManifest(file)).toThrow(InkError)
+    expect(() => loadPluginManifest(file)).toThrow(/YAML 解析失败/)
+  })
+
   it('清单字节摘要与 ed25519 签名可验证，篡改后失效', () => {
     const { publicKey, privateKey } = generateKeyPairSync('ed25519')
     const publicKeyText = `ed25519:${publicKey
@@ -151,6 +158,38 @@ permissions: {}
     expect(verifyManifestSignature({ ...base, trust: { signature: 'ed25519:bad' } })).toMatchObject(
       { status: 'invalid' },
     )
+    // checksum / packageChecksum / publicKey / keyId 都纳入签名载荷，篡改后必须失效。
+    const signedWithTrust = (() => {
+      const withTrust = parsePluginManifest({
+        ...manifest('ink-plugin-signed-02'),
+        trust: {
+          publicKey: publicKeyText,
+          checksum: `sha256:${'a'.repeat(64)}`,
+          packageChecksum: `sha256:${'d'.repeat(64)}`,
+        },
+      }).manifest
+      const payload = manifestSignaturePayload(withTrust)
+      expect(payload).toContain(`sha256:${'a'.repeat(64)}`)
+      expect(payload).toContain(`sha256:${'d'.repeat(64)}`)
+      const signature = sign(null, Buffer.from(payload, 'utf8'), privateKey)
+      return {
+        ...withTrust,
+        trust: { ...withTrust.trust, signature: `ed25519:${signature.toString('base64')}` },
+      }
+    })()
+    expect(verifyManifestSignature(signedWithTrust)).toMatchObject({ status: 'verified' })
+    expect(
+      verifyManifestSignature({
+        ...signedWithTrust,
+        trust: { ...signedWithTrust.trust, checksum: 'sha256:tampered' },
+      }),
+    ).toMatchObject({ status: 'invalid' })
+    expect(
+      verifyManifestSignature({
+        ...signedWithTrust,
+        trust: { ...signedWithTrust.trust, packageChecksum: 'sha256:tampered' },
+      }),
+    ).toMatchObject({ status: 'invalid' })
     expect(computeManifestDigest('abc')).toMatch(/^sha256:[0-9a-f]{64}$/)
     const root = tempProject()
     const yaml = JSON.stringify(manifest('ink-plugin-digest-01'))

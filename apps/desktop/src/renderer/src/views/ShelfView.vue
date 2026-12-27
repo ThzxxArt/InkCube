@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -23,6 +23,7 @@ import type {
 import PluginSlot from '@/components/PluginSlot.vue'
 import { useProjectStore } from '@/stores/project'
 import { useSyncStore } from '@/stores/sync'
+import { formatLocalDate } from '@/utils/time-format'
 
 const message = useMessage()
 const store = useProjectStore()
@@ -393,6 +394,20 @@ const importForm = reactive({
   projectId: '',
 })
 const preview = ref<ImportPreviewResult | null>(null)
+const previewParams = ref<{
+  filePath: string
+  chapterRegex: string
+  includePreamble: boolean
+} | null>(null)
+let previewToken = 0
+const previewStale = computed(() => {
+  if (!preview.value || !previewParams.value) return false
+  return (
+    previewParams.value.filePath !== importForm.filePath ||
+    previewParams.value.chapterRegex !== importForm.chapterRegex.trim() ||
+    previewParams.value.includePreamble !== importForm.includePreamble
+  )
+})
 const importBusy = ref(false)
 const importPreviewBusy = ref(false)
 const importPlatformOptions = [
@@ -442,26 +457,51 @@ async function pickImportFile(): Promise<void> {
   importForm.filePath = selected
   const base = selected.split(/[\\/]/u).at(-1) ?? ''
   if (!importForm.title) importForm.title = base.replace(/\.(txt|md|markdown)$/iu, '')
+  // 等参数变更 watcher 先清掉旧预览，再为新文件发起预览（避免自己刚发的请求被失效）。
+  await nextTick()
   await previewImport()
 }
 
 async function previewImport(): Promise<void> {
-  if (!window.ink || !importForm.filePath || importPreviewBusy.value) return
+  if (!window.ink || !importForm.filePath) return
+  const targetParams = {
+    filePath: importForm.filePath,
+    chapterRegex: importForm.chapterRegex.trim(),
+    includePreamble: importForm.includePreamble,
+  }
+  const token = ++previewToken
   importPreviewBusy.value = true
   try {
-    preview.value = await window.ink.import.preview(
-      importForm.filePath,
-      importForm.chapterRegex.trim() || undefined,
-      importForm.includePreamble,
+    const result = await window.ink.import.preview(
+      targetParams.filePath,
+      targetParams.chapterRegex || undefined,
+      targetParams.includePreamble,
     )
-    message.success(`识别到 ${preview.value.chapters.length} 段章节边界`)
+    if (token !== previewToken) return
+    preview.value = result
+    previewParams.value = targetParams
+    message.success(`识别到 ${result.chapters.length} 段章节边界`)
   } catch (error) {
-    preview.value = null
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === previewToken) {
+      preview.value = null
+      previewParams.value = null
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    importPreviewBusy.value = false
+    if (token === previewToken) importPreviewBusy.value = false
   }
 }
+
+// 文件或切分选项变化后旧预览立即失效；旧请求响应也不能覆盖新状态。
+watch(
+  () => [importForm.filePath, importForm.chapterRegex, importForm.includePreamble] as const,
+  () => {
+    previewToken += 1
+    preview.value = null
+    previewParams.value = null
+    importPreviewBusy.value = false
+  },
+)
 
 async function pickImportDirectory(): Promise<void> {
   const selected = await window.ink?.fs.pickDirectory()
@@ -470,6 +510,10 @@ async function pickImportDirectory(): Promise<void> {
 
 async function confirmImport(): Promise<void> {
   if (!window.ink || !preview.value || importBusy.value) return
+  if (previewStale.value) {
+    message.warning('切分选项或文件已变化，请重新预览后再确认导入')
+    return
+  }
   importBusy.value = true
   try {
     let projectId = importForm.projectId
@@ -516,8 +560,18 @@ async function confirmImport(): Promise<void> {
 
 onMounted(() => {
   void store.load()
-  if (route.query.import === '1') openImport()
+  if (route.query.import === '1') {
+    openImport()
+    consumeImportQuery()
+  }
 })
+
+function consumeImportQuery(): void {
+  if (route.query.import !== '1') return
+  const query = { ...route.query }
+  delete query.import
+  void router.replace({ path: route.path, query })
+}
 </script>
 
 <template>
@@ -636,7 +690,7 @@ onMounted(() => {
               <span
                 >均分 <strong>{{ project.averageScore ?? '—' }}</strong></span
               >
-              <span>最近活动 {{ project.updatedAt.slice(0, 10) }}</span>
+              <span>最近活动 {{ formatLocalDate(project.updatedAt) }}</span>
               <span class="health-dot" :class="healthOf(project)" :title="healthTitle(project)" />
             </div>
             <div @click.stop>
@@ -924,7 +978,7 @@ onMounted(() => {
         <n-button
           type="primary"
           :loading="importBusy"
-          :disabled="!preview || preview.chapters.length === 0"
+          :disabled="!preview || previewStale || preview.chapters.length === 0"
           @click="confirmImport"
           >确认导入 {{ preview?.chapters.length ?? 0 }} 章</n-button
         >

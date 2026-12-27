@@ -183,7 +183,7 @@ export class PluginLoader {
     entryPath: string,
     config?: unknown,
   ): Promise<PluginRuntimeInfo> {
-    const module = await importPluginModule(entryPath)
+    const module = await importPluginModule(entryPath, true)
     return this.reload(id, module, config)
   }
 

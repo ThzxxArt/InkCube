@@ -117,7 +117,7 @@ describe('sandbox context', () => {
     context.resolvePermission('unknown', true)
   })
 
-  it('密钥句柄、存在性与未授权密钥', async () => {
+  it('密钥句柄、存在性与未授权/不存在密钥', async () => {
     const { context } = makeContext()
     expect(context.secrets.get('keychain://demo')).toEqual({
       ref: 'keychain://demo',
@@ -125,6 +125,25 @@ describe('sandbox context', () => {
     })
     expect(() => context.secrets.get('other')).toThrow()
     await expect(context.secrets.has('other')).rejects.toThrow('未授权')
+    const restrictedSent: SandboxToParent[] = []
+    const restricted = new SandboxContext(
+      manifest('ink-plugin-secret-list-01', { secrets: ['keychain://demo', 'keychain://other'] }),
+      ['secrets:read:keychain://demo', 'secrets:read:keychain://other'],
+      {},
+      (message) => restrictedSent.push(message),
+      15_000,
+      new Set(['keychain://demo']),
+    )
+    expect(restricted.secrets.get('keychain://demo')).toEqual({
+      ref: 'keychain://demo',
+      redacted: true,
+    })
+    expect(() => restricted.secrets.get('keychain://other')).toThrow('密钥不存在')
+    const secretPromise = restricted.secrets.has('keychain://other')
+    const secretMessage = restrictedSent.at(-1)
+    if (secretMessage?.type !== 'permission') throw new Error('expected permission message')
+    restricted.resolvePermission(secretMessage.id, true, false)
+    await expect(secretPromise).resolves.toBe(false)
   })
 
   it('effect 逆序释放，register 各贡献点，log 发送', async () => {
@@ -363,5 +382,51 @@ describe('sandbox context', () => {
         appliesTo: ['P3'],
       }),
     ).toThrow('kind 未声明 gate')
+  })
+
+  it('本地工具直调、validate 抛错与权限发送失败都收敛为结构化结果', async () => {
+    const { context, sent } = makeContext()
+    context.registerTool({
+      name: 'sandbox.local',
+      title: 'Local',
+      description: 'local',
+      scopes: [],
+      async handler() {
+        return { ok: true, value: 'local' }
+      },
+    })
+    expect(await context.invokeTool('sandbox.local', {}, { projectId: 'p', traceId: 't' })).toEqual(
+      { ok: true, value: 'local' },
+    )
+    expect(sent).toHaveLength(0)
+
+    context.registerTool({
+      name: 'sandbox.throw',
+      title: 'Throw',
+      description: 'throw',
+      scopes: [],
+      validate: () => {
+        throw new Error('validate boom')
+      },
+      async handler() {
+        return { ok: true }
+      },
+    })
+    expect(
+      await context.invoke('sandbox.throw', {}, { projectId: 'p', traceId: 't' }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'INK_SCHEMA_FIELD_MISSING', message: 'validate boom' },
+    })
+
+    const failing = new SandboxContext(
+      manifest('ink-plugin-send-fail-01', { fs: { read: ['$project/**'] } }),
+      ['fs:read:$project/**'],
+      {},
+      () => {
+        throw 'transport down'
+      },
+    )
+    await expect(failing.fs.readFile('$project/a.txt')).rejects.toThrow('transport down')
   })
 })

@@ -48,6 +48,7 @@ import { useUiStore } from '@/stores/ui'
 import { entityKindClass } from '@/utils/entity-kind'
 import { friendlyError } from '@/utils/errors'
 import { isChapterProgressFor } from '@/utils/chapter-progress'
+import { formatLocalDateTime, formatLocalShortDateTime } from '@/utils/time-format'
 
 const message = useMessage()
 const route = useRoute()
@@ -60,8 +61,18 @@ const gateStore = useGateStore()
 const pluginStore = usePluginStore()
 const settingsStore = useSettingsStore()
 const sync = useSyncStore()
-const projectId = computed(() => projectStore.activeProject?.id ?? '')
-const chapterNo = computed(() => Number(route.params.chapterNo ?? 1))
+const routeProjectId = computed(() => {
+  const raw = route.params.projectId
+  return typeof raw === 'string' ? raw : ''
+})
+const projectId = computed(() => routeProjectId.value || projectStore.activeProject?.id || '')
+const chapterNo = computed(() => {
+  const raw = Array.isArray(route.params.chapterNo)
+    ? route.params.chapterNo[0]
+    : route.params.chapterNo
+  const value = Number(raw ?? 1)
+  return Number.isInteger(value) && value >= 1 && value <= 100_000 ? value : 1
+})
 
 interface ChapterContext {
   projectId: string
@@ -173,6 +184,8 @@ let unsubscribeActivity: (() => void) | undefined
 let generationPoll: ReturnType<typeof setInterval> | undefined
 let generationStateToken = 0
 const generationStateRunning = ref(false)
+const submitting = ref(false)
+let submitToken = 0
 const stageBusy = ref<
   'review' | 'revise' | 'polish' | 'check' | 'semantic' | 'ledger' | 'finalize' | ''
 >('')
@@ -280,7 +293,7 @@ const manuscriptPluginEntries = computed(() =>
 const plainEditor = ref(false)
 const revisionOptions = computed(() =>
   revisions.value.map((revision) => ({
-    label: `${revision.kind} · ${revision.actor} · ${revision.createdAt.slice(5, 16).replace('T', ' ')}`,
+    label: `${revision.kind} · ${revision.actor} · ${formatLocalShortDateTime(revision.createdAt)}`,
     value: revision.id,
   })),
 )
@@ -420,6 +433,12 @@ let autosaveDeadline: ReturnType<typeof setTimeout> | undefined
 let firstDirtyAt = 0
 /** 保存响应返回时若编辑器已有新输入，阻止 current watcher 回滚文本。 */
 let suppressCurrentSync = false
+/** 当前编辑器内容对应的项目/章节与最近一次服务端基线，用于安全判断脏稿与切换保存目标。 */
+let loadedProjectId = ''
+let loadedChapterNo = 0
+let loadedBaseText = ''
+let chapterLoadToken = 0
+let refreshReadToken = 0
 
 let ancillaryToken = 0
 async function refreshAncillary(): Promise<void> {
@@ -503,7 +522,9 @@ async function goChapter(target: number): Promise<void> {
 
 async function saveChapter(saveChapterNo: number): Promise<void> {
   if (!projectId.value || !canEdit.value) return
+  if (!Number.isInteger(saveChapterNo) || saveChapterNo < 1) return
   const targetProject = projectId.value
+  const targetChapter = saveChapterNo
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
   autosave = undefined
@@ -512,28 +533,34 @@ async function saveChapter(saveChapterNo: number): Promise<void> {
   saveState.value = 'saving'
   saveError.value = ''
   const submitted = text.value
-  const saved = await chapterStore.save(targetProject, saveChapterNo, submitted)
-  if (saved && projectId.value === targetProject && chapterNo.value === saveChapterNo) {
+  const saved = await chapterStore.save(targetProject, targetChapter, submitted)
+  // 保存期间切项目/切章：旧响应只能留在旧章，不能污染新章状态，也不能写回新章 store。
+  if (projectId.value !== targetProject || chapterNo.value !== targetChapter) return
+  if (saved) {
     // 服务端快照必须写回 current 以刷新 dirty/hash；但若保存期间用户继续输入，
     // 先挂起 current watcher，避免把编辑器回滚到较旧的快照。
     suppressCurrentSync = true
     chapterStore.current = saved
+    loadedProjectId = targetProject
+    loadedChapterNo = targetChapter
+    loadedBaseText = saved.text
     await nextTick()
     suppressCurrentSync = false
+    if (projectId.value !== targetProject || chapterNo.value !== targetChapter) return
     saveState.value = 'saved'
     try {
-      await loadRevisions(saveChapterNo)
-      if (projectId.value !== targetProject || chapterNo.value !== saveChapterNo) return
+      await loadRevisions(targetChapter)
+      if (projectId.value !== targetProject || chapterNo.value !== targetChapter) return
       if (window.ink) {
-        const nextComparison = await window.ink.chapter.compare(targetProject, saveChapterNo)
-        if (projectId.value === targetProject && chapterNo.value === saveChapterNo) {
+        const nextComparison = await window.ink.chapter.compare(targetProject, targetChapter)
+        if (projectId.value === targetProject && chapterNo.value === targetChapter) {
           comparison.value = nextComparison
         }
       }
     } catch {
       // 草稿已经落盘；版本列表/diff 读取失败不应该把保存误报为失败。
     }
-  } else if (!saved) {
+  } else {
     saveState.value = 'error'
     saveError.value = chapterStore.error ?? '保存失败'
   }
@@ -591,35 +618,39 @@ function flushAutosave(): void {
 }
 
 async function submit(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!projectId.value || !window.ink || operationBusy.value || submitting.value) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再提交 P4 门控')
     return
   }
   const context = chapterContext()
+  const token = ++submitToken
+  submitting.value = true
   try {
     if (!(await saveIfDirty())) return
-    if (!isContextCurrent(context)) return
+    if (!isContextCurrent(context) || token !== submitToken) return
     const submittedText = text.value
     const brief = await window.ink.pipeline.brief(context.projectId, 'P4')
-    if (!isContextCurrent(context)) return
+    if (!isContextCurrent(context) || token !== submitToken) return
     const report = await window.ink.pipeline.submit(
       context.projectId,
       'P4',
       { text: submittedText, chapterNo: context.chapterNo, briefDigest: brief.digest },
       crypto.randomUUID(),
     )
-    if (!isContextCurrent(context)) return
+    if (!isContextCurrent(context) || token !== submitToken) return
     gateStore.applyReport(report)
     message[report.pass ? 'success' : 'warning'](
       report.pass ? 'P4 门控通过' : `P4 阻断 ${report.blocking.length} 项`,
     )
     await chapterStore.load(context.projectId, context.chapterNo)
-    await refreshAncillary()
+    if (token === submitToken) await refreshAncillary()
   } catch (error) {
-    if (isContextCurrent(context)) {
+    if (isContextCurrent(context) && token === submitToken) {
       message.error(error instanceof Error ? error.message : String(error))
     }
+  } finally {
+    if (token === submitToken) submitting.value = false
   }
 }
 
@@ -1347,18 +1378,52 @@ watch(runningPipeline, (event) => {
 useDataRefresh(
   ['chapter', 'pipeline', 'checkpoint'],
   async () => {
-    if (!projectId.value || !window.ink) return
-    const last = sync.lastByProject[projectId.value] ?? sync.last
-    if (last?.chapterNo !== undefined && last.chapterNo !== chapterNo.value) return
+    const targetProject = projectId.value
+    const targetChapter = chapterNo.value
+    if (!targetProject || !window.ink || !ready.value) return
+    const last = sync.lastByProject[targetProject] ?? sync.last
+    if (last?.chapterNo !== undefined && last.chapterNo !== targetChapter) return
+    const readToken = ++refreshReadToken
     // 保存草稿事件不重读正文（避免打断输入），但必须刷新批注/评分：
     // 正文一变，旧评分就 stale，旧门控结果也已在引擎侧清空。
     if (last?.channel !== 'ink:chapter:save-draft') {
-      const previous = chapterStore.current?.text ?? ''
-      const dirty = text.value !== previous
-      const next = await window.ink.chapter.read(projectId.value, chapterNo.value)
+      const key = `${targetProject}:${targetChapter}`
+      const textAtStart = text.value
+      const baseline =
+        chapterStore.currentKey === key ? (chapterStore.current?.text ?? '') : loadedBaseText
+      const dirtyBefore = textAtStart !== baseline
+      const next = await window.ink.chapter.read(targetProject, targetChapter)
+      if (
+        readToken !== refreshReadToken ||
+        !ready.value ||
+        projectId.value !== targetProject ||
+        chapterNo.value !== targetChapter ||
+        chapterStore.currentKey !== key
+      ) {
+        return
+      }
+      suppressCurrentSync = true
       chapterStore.current = next
-      if (!dirty) text.value = next.text
+      loadedProjectId = targetProject
+      loadedChapterNo = targetChapter
+      loadedBaseText = next.text
+      await nextTick()
+      suppressCurrentSync = false
+      if (
+        readToken !== refreshReadToken ||
+        projectId.value !== targetProject ||
+        chapterNo.value !== targetChapter
+      ) {
+        return
+      }
+      // 读取期间用户继续输入时不能回滚编辑器；只有读取前无脏稿且期间无输入才采用服务端快照。
+      if (!dirtyBefore && text.value === textAtStart) text.value = next.text
+    } else if (chapterStore.currentKey === `${targetProject}:${targetChapter}`) {
+      loadedProjectId = targetProject
+      loadedChapterNo = targetChapter
+      loadedBaseText = chapterStore.current?.text ?? loadedBaseText
     }
+    if (readToken !== refreshReadToken) return
     await refreshAncillary()
   },
   180,
@@ -1375,12 +1440,27 @@ onMounted(async () => {
     modelActivity.value = activity
   })
   if (!projectId.value) return
+  const token = ++chapterLoadToken
+  const initialProject = projectId.value
+  const initialChapter = chapterNo.value
+  const isInitialCurrent = (): boolean =>
+    token === chapterLoadToken &&
+    projectId.value === initialProject &&
+    chapterNo.value === initialChapter
   if (!settingsStore.loaded) await settingsStore.load()
-  await projectStore.loadDetail()
-  await chapterStore.load(projectId.value, chapterNo.value)
+  if (!isInitialCurrent()) return
+  await projectStore.loadDetail(initialProject)
+  if (!isInitialCurrent()) return
+  await chapterStore.load(initialProject, initialChapter)
+  if (!isInitialCurrent()) return
+  loadedProjectId = initialProject
+  loadedChapterNo = initialChapter
+  loadedBaseText = chapterStore.current?.text ?? ''
   if (chapterStore.current?.text) text.value = chapterStore.current.text
   await refreshAncillary()
+  if (!isInitialCurrent()) return
   await loadGenerationState()
+  if (!isInitialCurrent()) return
   ready.value = true
   await nextTick()
   syncGenerationPolling()
@@ -1400,7 +1480,7 @@ watch([pipelineRunning, generating, generationStateRunning], ([running], [previo
 watch(
   () => chapterStore.current,
   (chapter) => {
-    if (suppressCurrentSync) return
+    if (suppressCurrentSync || !ready.value) return
     if (chapter?.text && chapter.text !== text.value) text.value = chapter.text
   },
 )
@@ -1414,29 +1494,39 @@ watch(text, (next, previous) => {
 
 watch(
   [projectId, () => route.params.chapterNo],
-  async ([nextProject, nextChapterRaw], [previousProject, previousChapterRaw]) => {
+  async ([nextProject, _nextChapterRaw], [previousProject, previousChapterRaw]) => {
     if (!nextProject) return
-    const nextChapter = Number(nextChapterRaw ?? 1)
+    const nextChapter = chapterNo.value
     const previousChapter = Number(previousChapterRaw ?? 1)
     if (nextProject === previousProject && nextChapter === previousChapter) return
-    // 先把上一章/上一本书尚未落盘的输入写回旧位置，再刷新新项目。
+    const token = ++chapterLoadToken
+    submitToken += 1
+    submitting.value = false
+    const isCurrent = (): boolean =>
+      token === chapterLoadToken &&
+      projectId.value === nextProject &&
+      chapterNo.value === nextChapter
+    // 先把编辑器里属于旧项目/旧章的未保存输入写回旧位置，再刷新新项目。
+    // 保存目标取编辑器实际加载的上下文，而不是已经变化的路由参数，避免把 A 书稿写进 B 书。
+    const outgoingProject = loadedProjectId
+    const outgoingChapter = loadedChapterNo
     const previousText = text.value
-    const previousCurrent = chapterStore.current?.text ?? ''
     const wasEditable = ready.value && canEdit.value
+    ready.value = false
     if (autosave) clearTimeout(autosave)
     if (autosaveDeadline) clearTimeout(autosaveDeadline)
     autosave = undefined
     autosaveDeadline = undefined
     firstDirtyAt = 0
-    if (wasEditable && previousProject && previousText !== previousCurrent) {
+    if (wasEditable && outgoingProject && outgoingChapter && previousText !== loadedBaseText) {
       try {
-        await window.ink?.chapter.saveDraft(previousProject, previousChapter, previousText)
+        await window.ink?.chapter.saveDraft(outgoingProject, outgoingChapter, previousText)
       } catch {
         // 旧项目可能已被删除或正在运行写流程；切项目不能因此中断。
       }
     }
+    if (!isCurrent()) return
 
-    ready.value = false
     generating.value = false
     generationStateToken += 1
     generationStateRunning.value = false
@@ -1484,12 +1574,24 @@ watch(
     revisionStats.value = { manual: 0, auto: 0, total: 0 }
     saveState.value = 'saved'
     saveError.value = ''
+    text.value = ''
+    loadedProjectId = ''
+    loadedChapterNo = 0
+    loadedBaseText = ''
 
-    await projectStore.loadDetail()
+    await projectStore.loadDetail(nextProject)
+    if (!isCurrent()) return
     await chapterStore.load(nextProject, nextChapter)
+    if (!isCurrent()) return
+    if (chapterStore.currentKey !== `${nextProject}:${nextChapter}`) return
+    loadedProjectId = nextProject
+    loadedChapterNo = nextChapter
+    loadedBaseText = chapterStore.current?.text ?? ''
     text.value = chapterStore.current?.text ?? ''
     await refreshAncillary()
+    if (!isCurrent()) return
     await loadGenerationState()
+    if (!isCurrent()) return
     ready.value = true
     await nextTick()
     syncGenerationPolling()
@@ -1529,11 +1631,15 @@ watch(text, () => {
 })
 
 async function saveBeforeChapterChange(): Promise<boolean> {
-  if (!ready.value || !projectId.value || !dirty.value) return true
+  if (!ready.value || !loadedProjectId || !loadedChapterNo) return true
   if (!canEdit.value) {
-    message.warning('正文还有未保存修改，且当前项目正在运行；请等待完成或先复制正文')
-    return false
+    if (text.value !== loadedBaseText) {
+      message.warning('正文还有未保存修改，且当前项目正在运行；请等待完成或先复制正文')
+      return false
+    }
+    return true
   }
+  if (text.value === loadedBaseText) return true
   const saved = await save()
   if (!saved) {
     message.error('保存失败，已阻止离开当前章；请重试或先复制正文')
@@ -1558,10 +1664,13 @@ onBeforeUnmount(() => {
     clearInterval(generationPoll)
     generationPoll = undefined
   }
-  // 离开页面前把尚未落盘的输入立即保存，避免 800ms 防抖窗口丢稿。
-  if (ready.value && canEdit.value && projectId.value) {
-    const current = chapterStore.current?.text ?? ''
-    if (text.value !== current) void save()
+  // 离开页面前把尚未落盘的输入立即保存到编辑器实际加载的章节，避免 800ms 防抖窗口丢稿。
+  if (ready.value && canEdit.value && loadedProjectId && loadedChapterNo) {
+    if (text.value !== loadedBaseText) {
+      void window.ink?.chapter
+        .saveDraft(loadedProjectId, loadedChapterNo, text.value)
+        .catch(() => undefined)
+    }
   }
   if (autosave) clearTimeout(autosave)
   if (autosaveDeadline) clearTimeout(autosaveDeadline)
@@ -1630,6 +1739,7 @@ onBeforeUnmount(() => {
           <n-button
             secondary
             :disabled="operationBusy || !hasText"
+            :loading="submitting"
             :title="hasText ? '提交本章 P4 门控' : '正文为空，先生成或粘贴正文'"
             @click="submit"
             >提交 P4 门控</n-button
@@ -1989,7 +2099,7 @@ onBeforeUnmount(() => {
               <span>问题 {{ reviewDetail.issueCount ?? 0 }} 条</span>
             </div>
             <p v-if="reviewDetail.reviewedAt" class="panel-note">
-              评审于 {{ reviewDetail.reviewedAt.replace('T', ' ').slice(0, 16) }}
+              评审于 {{ formatLocalDateTime(reviewDetail.reviewedAt) }}
             </p>
             <p
               v-if="
@@ -2255,7 +2365,7 @@ onBeforeUnmount(() => {
       <template v-if="revisionDetail">
         <p class="ink-muted">
           {{ revisionDetail.kind }} · {{ revisionDetail.actor }} ·
-          {{ revisionDetail.createdAt.replace('T', ' ').slice(0, 19) }} · hash
+          {{ formatLocalDateTime(revisionDetail.createdAt) }} · hash
           {{ revisionDetail.contentHash.slice(0, 12) }}
         </p>
         <pre class="revision-content">{{ revisionDetail.content }}</pre>

@@ -5,6 +5,7 @@ import { InkError } from '@inkcube/contract'
 import {
   BlueprintPipeline,
   WorkspaceService,
+  mergeBlueprint,
   readBlueprint,
   type BlueprintModel,
 } from '@inkcube/engine'
@@ -509,6 +510,8 @@ describe('P0–P2 blueprint pipeline', () => {
       const cases: Array<{ override: Record<string, unknown>; count: number }> = [
         { override: { blueprint: 'not-json' }, count: 3 },
         { override: { blueprint: '{bad}' }, count: 3 },
+        { override: { plans: { foo: 'bar' } }, count: 1 },
+        { override: { plans: { plans: 'not-an-array' } }, count: 1 },
         {
           override: {
             blueprint: {
@@ -601,6 +604,231 @@ describe('P0–P2 blueprint pipeline', () => {
       expect(readBlueprint(root)).toBeNull()
       writeFileSync(path, 'bad: [', 'utf8')
       expect(readBlueprint(root)).toBeNull()
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('preserveEdits 遇到损坏旧蓝图时按新蓝图重新生成', async () => {
+    const { service, root, project } = setup()
+    try {
+      writeFileSync(join(root, 'outline/blueprint.yaml'), 'logline: broken\n', 'utf8')
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        fakeModel(),
+        { chapterCount: 1, preserveEdits: true },
+      )
+      expect(report.logline).toContain('巡夜人')
+      expect(readBlueprint(root)?.logline).toContain('巡夜人')
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('mergeBlueprint 保留作者修改、限制角色上限并在 logline 为空时回退', () => {
+    const previous = {
+      logline: '',
+      themes: ['旧主题'],
+      worldRules: [{ title: '规则', detail: '旧细节' }],
+      factions: [],
+      characters: Array.from({ length: 12 }, (_, index) => ({
+        name: `角色${index}`,
+        role: '旧定位',
+        motivation: '旧动机',
+      })),
+      volumes: [],
+      foreshadows: [],
+    }
+    const generated = {
+      logline: '新 logline',
+      themes: ['新主题'],
+      worldRules: [{ title: '规则', detail: '新细节' }],
+      factions: [],
+      characters: [
+        { name: '角色0', role: '新定位', motivation: '新动机' },
+        { name: '第 13 人', role: '越界', motivation: '被截断' },
+      ],
+      volumes: [],
+      foreshadows: [],
+    }
+    const merged = mergeBlueprint(previous, generated)
+    expect(merged.logline).toBe('新 logline')
+    expect(merged.themes).toEqual(['旧主题', '新主题'])
+    expect(merged.characters).toHaveLength(12)
+    // 已有角色保留作者修改后的旧字段，不让生成内容覆盖。
+    expect(merged.characters[0]).toMatchObject({ role: '旧定位', motivation: '旧动机' })
+    expect(merged.characters.some((item) => item.name === '第 13 人')).toBe(false)
+  })
+
+  it('章卡定位符兼容数字字符串/空字符串/第N章，并拒绝 0 或无效章号', async () => {
+    const { service, root, project } = setup()
+    try {
+      const pipeline = new BlueprintPipeline(service)
+      const settings = service.projectSettings(root)
+      const positional = {
+        plans: [
+          { ...plan(1), no: '  ' },
+          { ...plan(2), no: '第2章' },
+          { ...plan(3), no: '3' },
+        ],
+      }
+      const report = await pipeline.generate(
+        root,
+        project,
+        settings,
+        fakeModel({ plans: positional }),
+        { chapterCount: 3 },
+      )
+      expect(report.chapters).toBe(3)
+      expect(service.outline(root).map((row) => row.chapterNo)).toEqual([1, 2, 3])
+    } finally {
+      service.closeAll()
+    }
+
+    const invalid = setup()
+    try {
+      for (const no of [0, '0', '第0章']) {
+        await expect(
+          new BlueprintPipeline(invalid.service).generate(
+            invalid.root,
+            invalid.project,
+            invalid.service.projectSettings(invalid.root),
+            fakeModel({ plans: { plans: [{ ...plan(1), no }] } }),
+            { chapterCount: 1 },
+          ),
+        ).rejects.toThrow(InkError)
+      }
+    } finally {
+      invalid.service.closeAll()
+    }
+  })
+
+  it('批量契约不足时，单章兜底也拒绝把多章/无号数组当单章', async () => {
+    const { service, root, project } = setup()
+    try {
+      const noNo = { ...plan(1), no: undefined }
+      const payload = { plans: [noNo, { ...plan(2), no: undefined }] }
+      await expect(
+        new BlueprintPipeline(service).generate(
+          root,
+          project,
+          service.projectSettings(root),
+          fakeModel({ plans: payload }),
+          { chapterCount: 3 },
+        ),
+      ).rejects.toThrow(InkError)
+      expect(service.outline(root)).toHaveLength(0)
+    } finally {
+      service.closeAll()
+    }
+  })
+
+  it('P2 修复调用抛出中止/取消类致命错误立即中断并保留原因', async () => {
+    const makeModel = (repairError: () => unknown): BlueprintModel => ({
+      async complete(request) {
+        if (request.purpose === 'blueprint') {
+          return { text: JSON.stringify(blueprint), costCents: 1 }
+        }
+        if (request.temperature === 0.2) throw repairError()
+        return { text: JSON.stringify({ plans: [] }), costCents: 1 }
+      },
+    })
+    for (const repairError of [
+      () => new DOMException('aborted', 'AbortError'),
+      () => Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      () => Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }),
+      () => new InkError('INK_COST_BUDGET_EXCEEDED', '预算耗尽'),
+    ]) {
+      const { service, root, project } = setup()
+      try {
+        await expect(
+          new BlueprintPipeline(service).generate(
+            root,
+            project,
+            service.projectSettings(root),
+            makeModel(repairError),
+            { chapterCount: 1 },
+          ),
+        ).rejects.toThrow()
+        expect(service.outline(root)).toHaveLength(0)
+      } finally {
+        service.closeAll()
+      }
+    }
+  })
+
+  it('单章兜底阶段的致命错误同样重抛；非 Error 修复错误累计成本后按普通失败处理', async () => {
+    const { service, root, project } = setup()
+    try {
+      let plansCalls = 0
+      const model: BlueprintModel = {
+        async complete(request) {
+          if (request.purpose === 'blueprint') {
+            return { text: JSON.stringify(blueprint), costCents: 1 }
+          }
+          plansCalls += 1
+          if (request.temperature === 0.2) {
+            if (request.prompt.includes('只生成第 1 章')) {
+              throw new InkError('INK_RUN_CANCELLED', '已取消')
+            }
+            return { text: JSON.stringify({ plans: [] }), costCents: 1 }
+          }
+          return { text: JSON.stringify({ plans: [] }), costCents: 1 }
+        },
+      }
+      await expect(
+        new BlueprintPipeline(service).generate(
+          root,
+          project,
+          service.projectSettings(root),
+          model,
+          { chapterCount: 1 },
+        ),
+      ).rejects.toThrow('已取消')
+      expect(plansCalls).toBeGreaterThan(0)
+    } finally {
+      service.closeAll()
+    }
+
+    const raw = setup()
+    try {
+      const model: BlueprintModel = {
+        async complete(request) {
+          if (request.purpose === 'blueprint') {
+            return { text: JSON.stringify(blueprint), costCents: 1 }
+          }
+          if (request.temperature === 0.2) throw 'raw repair failure'
+          return { text: JSON.stringify({ plans: [] }), costCents: 1 }
+        },
+      }
+      await expect(
+        new BlueprintPipeline(raw.service).generate(
+          raw.root,
+          raw.project,
+          raw.service.projectSettings(raw.root),
+          model,
+          { chapterCount: 1 },
+        ),
+      ).rejects.toThrow(/单章模式$/)
+    } finally {
+      raw.service.closeAll()
+    }
+  })
+
+  it('maxOutputTokens 与 contextTokens 选项参与预留输出计算', async () => {
+    const { service, root, project } = setup()
+    try {
+      const model = fakeModel()
+      const report = await new BlueprintPipeline(service).generate(
+        root,
+        project,
+        service.projectSettings(root),
+        model,
+        { chapterCount: 1, maxOutputTokens: 2000, contextTokens: 60_000 },
+      )
+      expect(report.chapters).toBe(1)
     } finally {
       service.closeAll()
     }

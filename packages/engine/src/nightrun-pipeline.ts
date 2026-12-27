@@ -204,6 +204,11 @@ export class NightChapterPipeline {
     if (blueprintGate.pending) {
       throw new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图')
     }
+    // 已归档章只读：管线开头必须守住，否则 P0/P1 markStage 会把 done 改成
+    // P0/P1，随后 saveDraft 的只读检查被绕过并覆盖已归档正文。
+    if (this.workspace.readChapter(root, chapterNo).status === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', `第 ${chapterNo} 章已归档只读；请先重开（P3）再生成`)
+    }
     let spentCents = 0
     // 修订前先抓取上一轮门控阻断；P0/P1/P2 会写新的 gate_result，
     // 如果等到 draftContext 再读，最新记录已被这些通过阶段覆盖。
@@ -638,6 +643,8 @@ export class NightChapterPipeline {
             enlargeRepair = false
           }
         } catch (error) {
+          // 预算耗尽、取消/中止属于整轮硬停止条件：修复轮不能吞掉后继续跑门控或后续模型调用。
+          if (isFatalPipelineError(error)) throw error
           // 修复调用失败不应丢掉已经落盘的原稿；继续走门控，让用户看到真实原因。
           progress(
             `第 ${chapterNo} 章：字数/结构修复失败，保留当前最佳稿（${
@@ -1113,7 +1120,12 @@ export class NightChapterPipeline {
       const ledgerResponse = await model.complete(ledgerCompletion)
       const parsedLedger = await parseWithRepair(
         { text: ledgerResponse.text, costCents: ledgerResponse.costCents },
-        (text: string) => parseLedgerDeltaPayload(text),
+        (text: string) =>
+          parseLedgerDeltaPayload(text, {
+            existingForeshadowCodes: new Set(
+              (ledger.foreshadows ?? []).map((item) => item.code.trim().toUpperCase()),
+            ),
+          }),
         async (error, previous) =>
           model.complete({
             ...ledgerCompletion,
@@ -1201,6 +1213,17 @@ export class NightChapterPipeline {
     const summaryResponse = await model.complete(summaryCompletion)
     const parseSummaryWithFocus = (text: string): ReturnType<typeof parseSummary> => {
       const parsed = parseSummary(text)
+      for (const field of REQUIRED_SUMMARY_FIELDS) {
+        const value = parsed.summary[field]
+        const present = Array.isArray(value)
+          ? value.length > 0
+          : typeof value === 'string'
+            ? value.trim().length > 0
+            : value !== undefined && value !== null
+        if (!present) {
+          throw new InkError('INK_SCHEMA_FIELD_MISSING', `摘要卡缺字段：${field}`)
+        }
+      }
       const missing = missingForeshadowSummaryCodes(
         parsed.summary,
         parsed.handoff,
@@ -1457,6 +1480,20 @@ export class NightChapterPipeline {
   }
 }
 
+function isFatalPipelineError(error: unknown): boolean {
+  if (error instanceof InkError) {
+    return (
+      error.code === 'INK_RUN_CANCELLED' ||
+      error.code === 'INK_COST_BUDGET_EXCEEDED' ||
+      error.code === 'INK_GATE_BLOCKED'
+    )
+  }
+  if (error instanceof DOMException && error.name === 'AbortError') return true
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError') return true
+  return (error as { code?: unknown }).code === 'ABORT_ERR'
+}
+
 function repairRoundsForTarget(max: number): number {
   return max >= 5000 ? 5 : max >= 2000 ? 6 : 4
 }
@@ -1560,9 +1597,15 @@ function parsePlan(
   text: string,
   settings: Pick<ProjectSettings, 'wordsMin' | 'wordsMax'>,
 ): ChapterPlan {
-  const raw = extractJson(text) as Partial<ChapterPlan>
+  const raw = extractJson(text) as Partial<ChapterPlan> | null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡必须是 JSON 对象')
+  }
   if (typeof raw.title !== 'string' || !raw.title.trim()) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 title')
+  }
+  if (typeof raw.hook !== 'string' || !raw.hook.trim()) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡缺 hook')
   }
   if (!Array.isArray(raw.beats) || raw.beats.length < 5 || raw.beats.length > 8) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '章卡 beats 必须 5–8 个')
@@ -1570,9 +1613,9 @@ function parsePlan(
   const beats = raw.beats.map((beat) =>
     beat && typeof beat === 'object'
       ? {
-          goal: String((beat as { goal?: unknown }).goal ?? ''),
-          obstacle: String((beat as { obstacle?: unknown }).obstacle ?? ''),
-          turn: String((beat as { turn?: unknown }).turn ?? ''),
+          goal: String((beat as { goal?: unknown }).goal ?? '').trim(),
+          obstacle: String((beat as { obstacle?: unknown }).obstacle ?? '').trim(),
+          turn: String((beat as { turn?: unknown }).turn ?? '').trim(),
         }
       : { goal: '', obstacle: '', turn: '' },
   )
@@ -1581,11 +1624,11 @@ function parsePlan(
   }
   return {
     title: raw.title.trim(),
-    pov: String(raw.pov ?? ''),
-    goal: String(raw.goal ?? ''),
-    obstacle: String(raw.obstacle ?? ''),
+    pov: String(raw.pov ?? '').trim(),
+    goal: String(raw.goal ?? '').trim(),
+    obstacle: String(raw.obstacle ?? '').trim(),
     beats,
-    hook: String(raw.hook ?? ''),
+    hook: raw.hook.trim(),
     // 模型生成的章卡不允许缩窄项目字数区间；只有作者在章卡表
     // 显式保存 manual 时，才允许本章使用不同区间。
     wordTarget: { min: settings.wordsMin, max: settings.wordsMax },
@@ -1595,11 +1638,14 @@ function parsePlan(
 
 export function parseReview(text: string, requireStyle = false): ReviewPayload {
   const raw = extractJson(text) as {
-    scores?: Record<string, unknown>
+    scores?: Record<string, unknown> | null
     issues?: Array<Record<string, unknown>>
     proofs?: Array<Record<string, unknown>>
+  } | null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', '评审必须是 JSON 对象')
   }
-  if (!raw.scores || typeof raw.scores !== 'object') {
+  if (!raw.scores || typeof raw.scores !== 'object' || Array.isArray(raw.scores)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '评审缺 scores')
   }
   const scores: Record<string, number> = {}
@@ -1753,8 +1799,11 @@ export function groundReview(review: ReviewPayload, text: string): ReviewPayload
         })
       : review.proofs
   const issues = review.issues.map((issue) => {
-    if (!issue.anchor?.quote) return issue
-    return text.includes(issue.anchor.quote.trim()) ? issue : { ...issue, anchor: undefined }
+    const quote = issue.anchor?.quote?.trim() ?? ''
+    if (!quote) return { ...issue, anchor: undefined }
+    return text.includes(quote)
+      ? { ...issue, anchor: { ...issue.anchor, quote } }
+      : { ...issue, anchor: undefined }
   })
   const machineOverrides = review.machineOverrides?.map((item) =>
     item.quote && !text.includes(item.quote) ? { ...item, quote: undefined } : item,

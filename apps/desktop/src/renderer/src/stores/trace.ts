@@ -77,7 +77,10 @@ export const useTraceStore = defineStore('trace', () => {
   async function replay(projectId: string, runId: string, model?: string): Promise<string | null> {
     if (!window.ink) return null
     const next = await window.ink.trace.replay(projectId, runId, model)
-    await load(projectId)
+    // 等待期间可能已切到别的项目；旧项目的结果不能把新项目的轨迹列表覆盖回去。
+    if (loadedProjectId.value === null || loadedProjectId.value === projectId) {
+      await load(projectId)
+    }
     return next
   }
 
@@ -89,7 +92,9 @@ export const useTraceStore = defineStore('trace', () => {
   ): Promise<string | null> {
     if (!window.ink) return null
     const next = await window.ink.trace.fork(projectId, runId, atSeq, model)
-    await load(projectId)
+    if (loadedProjectId.value === null || loadedProjectId.value === projectId) {
+      await load(projectId)
+    }
     return next
   }
 

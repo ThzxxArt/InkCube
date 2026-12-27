@@ -49,26 +49,61 @@ export function createAnchor(
 
 export function resolveAnchor(text: string, anchor: TextAnchor): ResolvedAnchor {
   const paragraphs = splitParagraphs(text)
+  const quote = anchor.quote
+  if (!quote) {
+    return { start: -1, end: -1, valid: false, paragraph: anchor.paragraph }
+  }
   const paragraph = paragraphs[anchor.paragraph]
   if (paragraph) {
-    const local = paragraph.text.indexOf(anchor.quote)
+    const hintFrom = Number.isInteger(anchor.offsetFrom) ? anchor.offsetFrom : -1
+    const hintTo = Number.isInteger(anchor.offsetTo) ? anchor.offsetTo : -1
+    if (
+      hintFrom >= 0 &&
+      hintTo === hintFrom + quote.length &&
+      paragraph.text.slice(hintFrom, hintTo) === quote
+    ) {
+      return {
+        start: paragraph.start + hintFrom,
+        end: paragraph.start + hintTo,
+        valid: true,
+        paragraph: anchor.paragraph,
+      }
+    }
+    let local = -1
+    if (hintFrom >= 0) {
+      // 同段重复引文时优先选择离锚点记录偏移最近的一次，避免高亮错位。
+      let cursor = 0
+      let bestDistance = Number.POSITIVE_INFINITY
+      while (cursor <= paragraph.text.length) {
+        const found = paragraph.text.indexOf(quote, cursor)
+        if (found < 0) break
+        const distance = Math.abs(found - hintFrom)
+        if (distance < bestDistance) {
+          bestDistance = distance
+          local = found
+        }
+        cursor = found + 1
+      }
+    } else {
+      local = paragraph.text.indexOf(quote)
+    }
     if (local >= 0) {
       return {
         start: paragraph.start + local,
-        end: paragraph.start + local + anchor.quote.length,
+        end: paragraph.start + local + quote.length,
         valid: true,
         paragraph: anchor.paragraph,
       }
     }
   }
-  const global = text.indexOf(anchor.quote)
+  const global = text.indexOf(quote)
   if (global >= 0) {
     const relocated = paragraphs.findIndex(
       (item) => global >= item.start && global < item.start + item.text.length,
     )
     return {
       start: global,
-      end: global + anchor.quote.length,
+      end: global + quote.length,
       valid: false,
       paragraph: relocated,
     }
@@ -119,7 +154,7 @@ export function diffText(before: string, after: string): DiffOperation[] {
       push('equal', a[i]!)
       i += 1
       j += 1
-    } else if ((table[i + 1]![j] ?? 0) >= (table[i]![j + 1] ?? 0)) {
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) {
       push('delete', a[i]!)
       i += 1
     } else {
@@ -175,8 +210,8 @@ export interface ParagraphDiffHunk {
 
 export function splitParagraphTexts(text: string): string[] {
   return text
-    .trim()
-    .split(/\n{2,}/u)
+    .replace(/\r\n?/gu, '\n')
+    .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
     .filter(Boolean)
 }
@@ -205,7 +240,7 @@ export function diffParagraphs(before: string, after: string): ParagraphDiffHunk
       operations.push({ type: 'equal', value: a[i]! })
       i += 1
       j += 1
-    } else if ((table[i + 1]![j] ?? 0) >= (table[i]![j + 1] ?? 0)) {
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) {
       operations.push({ type: 'delete', value: a[i]! })
       i += 1
     } else {

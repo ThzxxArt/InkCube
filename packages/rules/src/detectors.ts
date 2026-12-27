@@ -1,7 +1,7 @@
 import type { GateSeverity, Platform, StylePackId } from '@inkcube/contract'
 import { countChars, isForeshadowOverdue } from '@inkcube/domain'
 import { auditHumanTexture } from './human-texture.js'
-import { activeRulepack, type RulepackRuntime } from './rulepack-runtime.js'
+import { activeRulepack, filterRulepackMutex, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface LedgerEntitySnapshot {
   name: string
@@ -243,7 +243,7 @@ function detectFormat(text: string, _context: DetectionContext): DetectionFindin
       .split('\n')
       .find((line) => line.trim())
       ?.trim() ?? ''
-  const body = text.replace(/^# 第\d+章[^\n]*\n?/u, '')
+  const body = text.replace(/^\s*# 第\d+章[^\n]*(?:\n|$)/u, '')
   if (
     /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s|^\s*\d+[.)]\s|^\s*>|^\s*#{1,6}\s|^\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*$|`|!\[[^\]]*\]\(|\[[^\]]+\]\(|^\s*\|)/mu.test(
       body,
@@ -364,11 +364,23 @@ function povSwitches(text: string): boolean {
 }
 
 /**
- * 已销毁物品被“没有/不见/已销毁”等否定句提及时，不应判为复活。
- * 只检查名字附近 6 个字，避免把“钟芯没有出现，但另一件物品还在”误判。
+ * 已销毁/已交出/已丢失物品被“没有/不见/已销毁/已转交”等否定/状态句提及时，
+ * 不应判为复活。只检查名字附近 6 个字，避免把“钟芯没有出现，但另一件物品还在”误判。
  */
-function negatedDestroyedMention(text: string, name: string): boolean {
+function negatedItemMention(text: string, name: string, state: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (state === 'transferred') {
+    return new RegExp(
+      `(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在).{0,6}${escaped}|${escaped}.{0,6}(?:已经?转交|已经?交给|已经?送出|已经?送给|已经?转让|易主|落在.{0,6}手里|不在.{0,6}手里|已不在|给了别人|送人了)`,
+      'u',
+    ).test(text)
+  }
+  if (state === 'missing') {
+    return new RegExp(
+      `(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了).{0,6}${escaped}|${escaped}.{0,6}(?:遗失|丢失|失踪|下落不明|不知去向|不见|找不到|没了)`,
+      'u',
+    ).test(text)
+  }
   return new RegExp(
     `(?:没有|没|无|不见|找不到|未发现|已毁|已销毁|已取走|不在|空).{0,6}${escaped}|${escaped}.{0,6}(?:不在|没有|已毁|已销毁|被毁|被销毁|被取走|没了|化成灰|只剩白灰)`,
     'u',
@@ -545,34 +557,138 @@ function preciseStoryTime(value: string | undefined): boolean {
   )
 }
 
+const CN_DIGITS: Record<string, number> = {
+  零: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+}
+
+/** 解析阿拉伯数字或常见中文数字（支持到百位，足够处理年龄/能力阶数）。 */
+function parseNumberToken(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^\d+$/u.test(trimmed)) return Number(trimmed)
+  let total = 0
+  let current = 0
+  let seen = false
+  for (const char of trimmed) {
+    if (char in CN_DIGITS) {
+      current = CN_DIGITS[char] as number
+      seen = true
+    } else if (char === '十') {
+      total += (current || 1) * 10
+      current = 0
+      seen = true
+    } else if (char === '百') {
+      total += (current || 1) * 100
+      current = 0
+      seen = true
+    } else {
+      return null
+    }
+  }
+  return seen ? total + current : null
+}
+
+function parseLevelValue(value: string): { level: number; unit: string } | null {
+  const match = /([0-9]+|[一二三四五六七八九十百零两]+)\s*(阶|级)/u.exec(value)
+  if (!match?.[1] || !match[2]) return null
+  const level = parseNumberToken(match[1])
+  return level === null ? null : { level, unit: match[2] }
+}
+
 function storyTimeRegressed(previous: string, current: string): boolean {
   const numeric = (value: string): number | null =>
     /^\d+(?:\.\d+)?$/u.test(value.trim()) ? Number(value) : null
   const previousNumber = numeric(previous)
   const currentNumber = numeric(current)
   if (previousNumber !== null && currentNumber !== null) return previousNumber > currentNumber
-  const isDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}/u.test(value.trim())
-  if (isDate(previous) && isDate(current)) {
-    const previousTime = Date.parse(previous)
-    const currentTime = Date.parse(current)
-    if (!Number.isNaN(previousTime) && !Number.isNaN(currentTime)) {
-      return previousTime > currentTime
-    }
+  const clock = (value: string): number | null => {
+    const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/u.exec(value.trim())
+    if (!match) return null
+    const hours = Number(match[1])
+    const minutes = Number(match[2])
+    const seconds = Number(match[3] ?? 0)
+    if (hours > 23 || minutes > 59 || seconds > 59) return null
+    return hours * 3600 + minutes * 60 + seconds
   }
+  const previousClock = clock(previous)
+  const currentClock = clock(current)
+  if (previousClock !== null && currentClock !== null) return previousClock > currentClock
+  const dateTime = (value: string): number | null => {
+    if (!/^\d{4}-\d{2}-\d{2}/u.test(value.trim())) return null
+    const parsed = Date.parse(value)
+    return Number.isNaN(parsed) ? null : parsed
+  }
+  const previousDate = dateTime(previous)
+  const currentDate = dateTime(current)
+  if (previousDate !== null && currentDate !== null) return previousDate > currentDate
   // “午夜后 / 凌晨四点 / 黄昏”这类自然语言时间无法安全比较字典序，跳过。
   return false
 }
 
-function lockedConflict(field: string, canonical: string, paragraph: string): boolean {
+function lockedConflict(
+  field: string,
+  canonical: string,
+  paragraph: string,
+  entityName: string,
+): boolean {
   if (field === 'eye') {
     const lockedSide = /左眼|右眼/u.exec(canonical)?.[0]
-    const statedSide = /左眼|右眼/u.exec(paragraph)?.[0]
-    return Boolean(lockedSide && statedSide && lockedSide !== statedSide)
+    if (!lockedSide) return false
+    const opposite = lockedSide === '左眼' ? '右眼' : '左眼'
+    const statedSides = new Set([...paragraph.matchAll(/左眼|右眼/gu)].map((match) => match[0]))
+    // 同时写到左右眼（如“右眼完好，左眼有疤”）时不能拿第一个命中的“右眼”判漂移；
+    // 只有出现相反侧且全段没有锁定侧时才算矛盾。
+    return statedSides.has(opposite) && !statedSides.has(lockedSide)
   }
   if (field === 'age') {
-    const lockedAge = /(\d+|[一二三四五六七八九十百]+)\s*岁/u.exec(canonical)?.[1]
-    const statedAge = /(\d+|[一二三四五六七八九十百]+)\s*岁/u.exec(paragraph)?.[1]
-    return Boolean(lockedAge && statedAge && lockedAge !== statedAge)
+    const canonicalAgeText = /(\d+|[一二三四五六七八九十百零两]+)\s*岁/u.exec(canonical)?.[1] ?? ''
+    const canonicalAge = parseNumberToken(canonicalAgeText)
+    if (canonicalAge === null) return false
+    const clauses = paragraph
+      .split(/[。！？；\n]/u)
+      .map((clause) => clause.trim())
+      .filter((clause) => clause.includes(entityName))
+    const boundAges = new Set<number>()
+    for (const clause of clauses) {
+      const nameStarts: Array<{ start: number; end: number }> = []
+      let cursor = 0
+      while (cursor < clause.length) {
+        const index = clause.indexOf(entityName, cursor)
+        if (index < 0) break
+        nameStarts.push({ start: index, end: index + entityName.length })
+        cursor = index + entityName.length
+      }
+      for (const match of clause.matchAll(/(\d+|[一二三四五六七八九十百零两]+)\s*岁/gu)) {
+        const age = parseNumberToken(match[1] ?? '')
+        if (age === null || match.index === undefined) continue
+        const matchStart = match.index
+        const matchEnd = matchStart + match[0].length
+        const bound = nameStarts.some((name) => {
+          if (matchStart >= name.end) {
+            const between = clause.slice(name.end, matchStart).replace(/[\s，,、]/gu, '')
+            return /^(?:今年|年方|已经|已经年满|现年|刚满|刚|才|已|现|的)?$/u.test(between)
+          }
+          if (matchEnd <= name.start) {
+            const between = clause.slice(matchEnd, name.start).replace(/[\s，,、]/gu, '')
+            return /^(?:的|今年|年方|已经|已经年满|现年|刚满|刚|才|已|现)?$/u.test(between)
+          }
+          // 年龄词与名字重叠/紧邻（如“三十岁的沈潮生”）
+          return matchEnd === name.start
+        })
+        if (bound) boundAges.add(age)
+      }
+    }
+    return [...boundAges].some((age) => age !== canonicalAge)
   }
   if (field === 'identity') {
     if (paragraph.includes(`不是${canonical}`) || paragraph.includes(`并非${canonical}`)) {
@@ -631,7 +747,7 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
         (paragraph) =>
           paragraph.includes(entity.name) && words.some((word) => paragraph.includes(word)),
       )
-      if (related.some((paragraph) => lockedConflict(field, canonical, paragraph))) {
+      if (related.some((paragraph) => lockedConflict(field, canonical, paragraph, entity.name))) {
         out.push(finding('R-C-03', `锁定字段漂移：${entity.name}.${field}`, canonical))
       }
     }
@@ -640,7 +756,12 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   for (let index = 1; index < timeline.length; index += 1) {
     const previous = timeline[index - 1]
     const current = timeline[index]
-    if (previous && current && storyTimeRegressed(previous.storyTime, current.storyTime)) {
+    if (
+      previous &&
+      current &&
+      previous.chapterNo !== current.chapterNo &&
+      storyTimeRegressed(previous.storyTime, current.storyTime)
+    ) {
       out.push(finding('R-C-06', `时间线倒退：${previous.chapterNo} → ${current.chapterNo}`))
     }
     if (
@@ -657,27 +778,63 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
       out.push(finding('R-C-05', `同一人物同章两地：${previous.location}/${current.location}`))
     }
   }
+  const priorItemStates = new Set(['destroyed', 'transferred', 'missing'])
   for (const item of context.ledger?.items ?? []) {
     const earlier = !item.chapterNo || !context.chapterNo || item.chapterNo < context.chapterNo
     if (
-      item.state === 'destroyed' &&
+      priorItemStates.has(item.state) &&
       text.includes(item.name) &&
       earlier &&
-      !negatedDestroyedMention(text, item.name)
+      !negatedItemMention(text, item.name, item.state)
     ) {
       out.push(finding('R-C-07', `物品状态冲突：${item.name}`))
     }
   }
-  for (const power of context.ledger?.powers ?? []) {
+  const abilitySentences = bodyOf(text)
+    .split(/[。！？!?\n]/u)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+  const powers = context.ledger?.powers ?? []
+  const registeredPowerNames = new Set(
+    powers.map((power) => power.name?.trim()).filter((name): name is string => Boolean(name)),
+  )
+  for (const power of powers) {
     if (!power.name || !text.includes(power.name) || !power.level) continue
-    const levelMatch = /([一二三四五六七八九十]+)阶/u.exec(power.level)
-    if (!levelMatch) continue
-    const levels = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-    const current = levels.indexOf(levelMatch[1] ?? '')
-    const mentioned = levels.filter(
-      (level) => current >= 0 && levels.indexOf(level) > current && text.includes(`${level}阶`),
-    )
-    if (mentioned.length > 0) out.push(finding('R-C-04', `能力越界：${power.name}`))
+    const registered = parseLevelValue(power.level)
+    if (!registered) continue
+    const related = abilitySentences.filter((sentence) => sentence.includes(power.name))
+    for (const sentence of related) {
+      const levels = [...sentence.matchAll(/([0-9]+|[一二三四五六七八九十百零两]+)\s*(阶|级)/gu)]
+      const exceeded = levels.some((match) => {
+        const level = parseNumberToken(match[1] ?? '')
+        return level !== null && level > registered.level
+      })
+      if (exceeded) {
+        out.push(finding('R-C-04', `能力越界：${power.name}`))
+        break
+      }
+    }
+  }
+  if (powers.length > 0) {
+    const abilityPattern =
+      /(?:施展|催动|运转|使出|发动|释放)(?:了|出)?([\u4e00-\u9fa5]{1,6})(诀|术|掌|拳|剑法|功法|神通)/gu
+    const unknownAbilities = new Set<string>()
+    for (const sentence of abilitySentences) {
+      if ([...registeredPowerNames].some((name) => sentence.includes(name))) continue
+      for (const match of sentence.matchAll(abilityPattern)) {
+        const name = `${match[1] ?? ''}${match[2] ?? ''}`.trim()
+        if (
+          name.length >= 2 &&
+          !registeredPowerNames.has(name) &&
+          ![...registeredPowerNames].some((registeredName) => name.includes(registeredName))
+        ) {
+          unknownAbilities.add(name)
+        }
+      }
+    }
+    for (const name of unknownAbilities) {
+      out.push(finding('R-C-04', `未登记能力：${name}`))
+    }
   }
   for (const faction of context.ledger?.factions ?? []) {
     if (
@@ -747,7 +904,9 @@ function detectCompliance(text: string, context: DetectionContext): DetectionFin
   if (REAL_PLACES.some((word) => text.includes(word))) out.push(finding('R-X-05', '真实地名敏感'))
   if (
     /未成年|高中生|初中生|小学生/u.test(text) &&
-    /(性|裸|床|强暴|情色|血腥|虐待|暴力)/u.test(text)
+    /性侵|猥亵|性骚扰|裸体|裸照|裸聊|强暴|强奸|轮奸|情色|床戏|性行为|性关系|性描写|做爱|虐待|施暴|暴力描写|血腥描写|残肢/u.test(
+      text,
+    )
   ) {
     out.push(finding('R-X-06', '未成年人保护'))
   }
@@ -763,7 +922,7 @@ export function detectAll(text: string, context: DetectionContext = {}): Detecti
   const all = DETECTORS.flatMap((detector) => detector(text, context))
   const seen = new Set<string>()
   const runtime = runtimeFor(context)
-  return all
+  const resolved = all
     .filter((item) => {
       const key = `${item.code}:${item.message}`
       if (seen.has(key)) return false
@@ -774,4 +933,5 @@ export function detectAll(text: string, context: DetectionContext = {}): Detecti
       const severity = runtime?.codes[item.code]?.severity
       return severity && severity !== item.severity ? { ...item, severity } : item
     })
+  return filterRulepackMutex(resolved, runtime)
 }
