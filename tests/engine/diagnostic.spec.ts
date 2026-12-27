@@ -160,7 +160,7 @@ describe('diagnostic bundle', () => {
     const json = JSON.stringify(report)
     expect(json).not.toContain(userData)
     expect(json).toContain('[path]')
-    expect(json).toContain('plugins/leaky/src/index.ts')
+    expect(json.replaceAll('\\', '/')).toContain('plugins/leaky/src/index.ts')
   })
 
   it('没有项目目录或数据库时仍生成基础诊断', async () => {
