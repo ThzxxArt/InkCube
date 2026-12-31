@@ -1,7 +1,14 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
-import { cancelBody, fetchWithRetry, resolveAuthHeaders, responseErrorDetail } from './request.js'
+import {
+  cancelBody,
+  fetchWithRetry,
+  providerHttpError,
+  readProviderJson,
+  resolveAuthHeaders,
+  responseErrorDetail,
+} from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -81,7 +88,15 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     const seenPages = new Set<string>()
     for (let page = 0; page < 20; page += 1) {
       const result = await this.fetchModelsPayload(pageUrl)
-      catalogUrl = result.url.split('?')[0]!
+      if (!catalogUrl) {
+        try {
+          const parsed = new URL(result.url)
+          parsed.searchParams.delete('after_id')
+          catalogUrl = parsed.toString()
+        } catch {
+          catalogUrl = result.url.split('?')[0]!
+        }
+      }
       models.push(...parseModelCatalogPayload(result.payload))
       const record =
         result.payload && typeof result.payload === 'object'
@@ -90,7 +105,15 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       const lastId = typeof record.last_id === 'string' ? record.last_id : undefined
       if (record.has_more !== true || !lastId || seenPages.has(lastId)) break
       seenPages.add(lastId)
-      pageUrl = `${catalogUrl}?after_id=${encodeURIComponent(lastId)}`
+      if (catalogUrl) {
+        try {
+          const next = new URL(catalogUrl)
+          next.searchParams.set('after_id', lastId)
+          pageUrl = next.toString()
+        } catch {
+          pageUrl = `${catalogUrl}${catalogUrl.includes('?') ? '&' : '?'}after_id=${encodeURIComponent(lastId)}`
+        }
+      }
     }
     const seen = new Set<string>()
     return models.filter((model) => {
@@ -113,18 +136,15 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
       )
       if (response.status === 401) {
         await cancelBody(response)
-        throw new InkError('INK_LLM_AUTH_FAILED')
+        throw providerHttpError(401, '', '模型列表请求失败')
       }
-      if (response.ok) return { payload: await response.json(), url }
+      if (response.ok) {
+        return { payload: await readProviderJson<unknown>(response, '模型列表响应'), url }
+      }
       lastStatus = response.status
       if (response.status !== 404 && response.status !== 405) {
         const detail = await responseErrorDetail(response)
-        throw new InkError(
-          'INK_LLM_UNAVAILABLE',
-          detail
-            ? `模型列表请求失败：${response.status} ${detail}`
-            : `模型列表请求失败：${response.status}`,
-        )
+        throw providerHttpError(response.status, detail, '模型列表请求失败')
       }
       await cancelBody(response)
     }
@@ -186,13 +206,14 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     }
     if (!response.ok) {
       const detail = await responseErrorDetail(response)
-      throw new InkError(
-        'INK_LLM_UNAVAILABLE',
-        detail ? `模型调用失败：${response.status} ${detail}` : `模型调用失败：${response.status}`,
-      )
+      throw providerHttpError(response.status, detail)
     }
     if (stream) return this.readStream(response, request)
-    const payload = (await response.json()) as AnthropicPayload
+    const payload = await readProviderJson<AnthropicPayload>(response, '模型响应')
+    return this.finishPayload(payload, request)
+  }
+
+  private finishPayload(payload: AnthropicPayload, request: CompletionRequest): CompletionResponse {
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const text = textFromContent(payload.content)
     const reasoning = reasoningFromContent(payload.content)
@@ -214,9 +235,15 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
     response: Response,
     request: CompletionRequest,
   ): Promise<CompletionResponse> {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!contentType.includes('text/event-stream')) {
+      const payload = await readProviderJson<AnthropicPayload>(response, '模型响应')
+      return this.finishPayload(payload, request)
+    }
     let text = ''
     let reasoning = ''
     let finishReason: string | null = null
+    let sawStop = false
     let nonCachedInputTokens = 0
     let cacheReadTokens = 0
     let cacheCreationTokens = 0
@@ -244,6 +271,10 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
         cacheReadTokens = usage?.cache_read_input_tokens ?? 0
         cacheCreationTokens = usage?.cache_creation_input_tokens ?? 0
         cachedTokens = usage?.cache_read_input_tokens
+        return
+      }
+      if (type === 'message_stop') {
+        sawStop = true
         return
       }
       if (type === 'content_block_delta') {
@@ -280,6 +311,12 @@ export class AnthropicCompatibleProvider implements ProviderTransport {
         }
       }
     })
+    if (text.trim() && !sawStop && !finishReason) {
+      throw new InkError('INK_LLM_UNAVAILABLE', '模型流式响应提前中断：未收到结束标记', {
+        textChars: text.length,
+        reasoningChars: reasoning.length,
+      })
+    }
     const inputTokens = nonCachedInputTokens + cacheReadTokens + cacheCreationTokens
     const usage: CompletionResponse['usage'] =
       inputTokens || outputTokens

@@ -28,8 +28,11 @@ describe('countChars（规则书 §11.1）', () => {
     expect(countChars('你 好\n世\t界')).toBe(4)
   })
 
-  it('统计段落数', () => {
+  it('统计段落数并剥离标题块', () => {
     expect(countParagraphs('a\n\nb\n\n\nc')).toBe(3)
+    expect(countParagraphs('# 第1章 雾\n\n第一段\n\n第二段')).toBe(2)
+    expect(countParagraphs('# 第1章 雾\n第一段\n\n第二段')).toBe(2)
+    expect(countParagraphs('# 第1章 雾')).toBe(0)
   })
 
   it('提取并规范化章节标题', () => {

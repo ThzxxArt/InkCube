@@ -558,6 +558,7 @@ describe('OpenAI-compatible provider', () => {
     const reasoningStream = await streamProvider([
       'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"摘要"}\n\n',
       'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"正文"}\n\n',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
     ]).complete({ model: 'x', messages: [], stream: true })
     expect(reasoningStream.reasoning).toBe('摘要')
 
@@ -1170,6 +1171,7 @@ describe('provider response reliability', () => {
             type: 'response.output_text.done',
             text: '最终正文',
           })}\n\n`,
+          'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
         ])) as typeof fetch,
     })
     const result = await provider.complete({
@@ -1203,6 +1205,7 @@ describe('provider response reliability', () => {
             type: 'response.reasoning_text.done',
             text: '思考二',
           })}\n\n`,
+          'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
         ])) as typeof fetch,
     })
     const result = await provider.complete({

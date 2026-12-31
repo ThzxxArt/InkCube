@@ -14,7 +14,12 @@ import type { Genre, LlmReasoningEffort, LlmThinkingMode, StylePackId } from '@i
 import { inspectWordCount } from '@inkcube/domain'
 import { WorkspaceService } from '@inkcube/engine'
 import { auditHumanTexture, detectAll } from '@inkcube/rules'
-import { defaultPrice, generateHeadless, initHeadlessProject } from '../apps/cli/src/headless.js'
+import {
+  defaultPrice,
+  defaultResourcesDir,
+  generateHeadless,
+  initHeadlessProject,
+} from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -26,7 +31,7 @@ if (!apiKey) {
 const model = process.env['INKCUBE_HUMAN_MODEL']?.trim() || 'deepseek-v4.1-flash'
 const baseUrl =
   process.env['INKCUBE_HUMAN_BASE']?.trim() || 'https://opencode.ai/inference/go/openai/v1'
-const context = Number(process.env['INKCUBE_HUMAN_CONTEXT'] ?? 1_048_576)
+const context = Number(process.env['INKCUBE_HUMAN_CONTEXT'] ?? 1_000_000)
 const maxOutput = Number(process.env['INKCUBE_HUMAN_MAX_OUTPUT'] ?? 128_000)
 const base = process.env['INKCUBE_HUMAN_ROOT']?.trim() || '/tmp/opencode/inkcube-human'
 
@@ -196,7 +201,7 @@ for (const scenario of scenarios) {
       })
       continue
     }
-    const service = new WorkspaceService(shelfPath)
+    const service = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
     let text = ''
     try {
       text = service.readChapter(rootPath, 1).text
@@ -222,6 +227,13 @@ for (const scenario of scenarios) {
     if (!text.trim()) failures.push('正文为空')
     if (machineCodes.includes('R-L-01')) failures.push('正文出现 AI 自述语 R-L-01')
     if (severe) failures.push('人味体检出现严重风险信号')
+    if (record.status !== 'done') {
+      failures.push(
+        `章节未归档（${record.status}）${
+          record.blockingCodes?.length ? `：${record.blockingCodes.join('、')}` : ''
+        }`,
+      )
+    }
     if (record.status === 'done' && inspection.gateState !== 'ok') {
       failures.push(`已归档但字数 ${record.words} 不在门控区间`)
     }

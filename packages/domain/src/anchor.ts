@@ -96,16 +96,36 @@ export function resolveAnchor(text: string, anchor: TextAnchor): ResolvedAnchor 
       }
     }
   }
-  const global = text.indexOf(quote)
-  if (global >= 0) {
-    const relocated = paragraphs.findIndex(
-      (item) => global >= item.start && global < item.start + item.text.length,
-    )
+  const candidates: Array<{ start: number; paragraph: number; local: number }> = []
+  for (const [index, item] of paragraphs.entries()) {
+    let cursor = 0
+    while (cursor <= item.text.length) {
+      const found = item.text.indexOf(quote, cursor)
+      if (found < 0) break
+      candidates.push({ start: item.start + found, paragraph: index, local: found })
+      cursor = found + 1
+    }
+  }
+  if (candidates.length > 0) {
+    const hintParagraph = Number.isInteger(anchor.paragraph) ? anchor.paragraph : 0
+    const hintOffset = Number.isInteger(anchor.offsetFrom) ? anchor.offsetFrom : 0
+    let best = candidates[0]!
+    let bestScore = Number.POSITIVE_INFINITY
+    for (const candidate of candidates) {
+      // 跨段重复引文按与原段号距离优先、原偏移次优选择最近一处，避免总跳回全文第一处。
+      const score =
+        Math.abs(candidate.paragraph - hintParagraph) * 1_000_000 +
+        Math.abs(candidate.local - hintOffset)
+      if (score < bestScore) {
+        bestScore = score
+        best = candidate
+      }
+    }
     return {
-      start: global,
-      end: global + quote.length,
+      start: best.start,
+      end: best.start + quote.length,
       valid: false,
-      paragraph: relocated,
+      paragraph: best.paragraph,
     }
   }
   return {

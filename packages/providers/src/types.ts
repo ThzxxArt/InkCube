@@ -58,7 +58,8 @@ export interface ProviderModelInfo {
   price?: {
     inputPerMTok: number
     outputPerMTok: number
-    cacheHitPerMTok: number
+    /** 目录未返回缓存价时缺省，合并本地能力配置时再回退。 */
+    cacheHitPerMTok?: number
   }
 }
 

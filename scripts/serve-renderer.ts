@@ -21,11 +21,19 @@ if (!existsSync(join(root, 'index.html'))) {
 }
 
 createServer((request, response) => {
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
-  const requested = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.(\/|\\|$))+/u, '')
+  let requested: string
+  try {
+    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+    requested = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.(\/|\\|$))+/u, '')
+  } catch {
+    response.statusCode = 400
+    response.end('bad request')
+    return
+  }
   let path = join(root, requested)
   if (!path.startsWith(root)) path = root
   if (!existsSync(path) || statSync(path).isDirectory()) path = join(root, 'index.html')
+  response.setHeader('x-inkcube-e2e-server', '1')
   response.setHeader('content-type', mime[extname(path)] ?? 'application/octet-stream')
   response.setHeader('cache-control', 'no-store')
   createReadStream(path).pipe(response)

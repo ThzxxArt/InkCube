@@ -1066,7 +1066,7 @@ countChars(text):
 | `trust.publicKey` | string | 否 | `ed25519:<SPKI DER base64>`；发布者公钥 |
 | `trust.keyId` | string | 否 | `ed25519:sha256:<DER 指纹>`；必须与公钥一致 |
 
-**清单完整性**：已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名的 `keyId`；启动时摘要或 keyId 变化会拒绝装载并要求重新安装。签名载荷为“去掉 `trust` 字段后的稳定键序 JSON”。未签名插件仍受摘要与权限审批保护，但完整供应链信任链（发布者公钥目录/强制签名）尚未启用，见 `docs/deviations.md` #9。
+**清单完整性**：已安装插件在安装成功时记录 `plugin.yaml` 字节摘要与签名的 `keyId`；启动时摘要或 keyId 变化会拒绝装载并要求重新安装。签名载荷为“仅排除 `trust.signature` 自身后的稳定键序 JSON”（`publicKey`/`keyId`/`checksum`/`packageChecksum` 均在签名覆盖内）。未签名插件仍受摘要与权限审批保护，但完整供应链信任链（发布者公钥目录/强制签名）尚未启用，见 `docs/deviations.md` #9。
 
 **SDK 定义校验**：`definePlugin` / `defineTool` / `defineAgent` / `defineGate` / `defineStage` / `defineUi` 在模块加载时校验必填字段、id/版本/kind、handler、预算、规则与 UI data；入口 `definePlugin` 的 `id` / `name` / `version` 必须与 `plugin.yaml` 一致。不一致或非法定义在装载阶段直接失败，不进入贡献点注册。
 
@@ -1465,6 +1465,8 @@ INV-TX   : 任意 committed 的 txid，其 manifest 中章节正文 hash
 > **0.1.71 文档同步**：规则包运行时 `exemptions`/`mutex` 与扩展词表/阈值/严重度覆盖统一在 `detectAll`/`lintText` 生效；`lintText`/`evaluateTextGates` 中 R-W-14 与 PG-03 的 blocking 口径对齐；R-F-01 容忍标题前空行；R-X-06 收窄到具体性/暴力词组；R-C-03 修复左右眼/年龄误判；R-C-04 按技能名所在句邻近匹配并解析中文/阿拉伯数字等级（未登记能力检测保持保守）；R-C-06 跳过同章时间线并支持 `HH:MM` 与日期；R-C-07 覆盖 destroyed/transferred/missing 状态并做否定匹配。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 >
 > **0.1.72 文档同步**：规则口径继续收敛——`R-C-11` 说话人识别排除旁白“他低声说道”并支持四字姓名；`R-C-07` 改为分句局部否定判定并去掉裸 `无/没/空`；`R-C-03` 仅属性/状态断言判相反眼漂移；`R-C-04` 等级单位与邻近绑定；`R-F-07` 识别 CRLF 连续空行；`R-L-11` 场景分隔重置且要求多个第三人称主语；`R-P-10` 使用情绪强度归一化方差；`R-P-11` 跳过视角描述词并按姓名/别称/第三人称代词句占比校验；`style-metrics`/`human-texture` 排除场景分隔符；`rulepack-runtime` 校验并合并 `exemptions`/`mutex`；锚点段落 diff 保留 CRLF/尾随空格且支持部分接受；规则包与 `lintText` 共享 AI/总结词表；CLI `lint` 初始化规则包；`ink-gatepack-webnovel` 附加词按转义长度截断并重新 seal。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
+>
+> **0.1.73 文档同步**：继续修正误报/漏报——`R-C-11` 识别动作+说道说话人；`R-C-03` 相反眼仅按直接属性/状态绑定判断并扩展年龄连接词；`R-C-04` 同名能力按 owner 绑定；`R-C-06` 夜间跨午夜不误报时间倒退；`R-C-10` 禁忌关键词行为触发并抑制规则复述；`R-X-03` 排除水果苹果并补品牌上下文/名人列表；`R-X-06` 改为同句共现并排除保护法语境；`R-F-02` 补数字/十六进制实体；`R-F-10` 补书名号/尖括号/引号括号与中英括号混用；`R-F-12` 扩展不可见控制符；`R-L-12` 移除“做作”并加混淆对模式；标题后无空行首段在规则/风格/人味统计中不再丢失；共享修辞标记排除“好像/画像/偶像”等假比喻；`lintText` 共享括号/段落/扩展 HTML/控制符检查；规则包空词表显式禁用、扩展词表追加合并去重且空词表不回退、`hasUnsafeRegexPattern` 覆盖嵌套量词/花括号/反向引用；`exemptions.allow` 与 `codes.exempt` 统一消费；PG-03 长段使用规则包 `paragraphMax`、PG-07 回退 `runtime.thresholds.minScore`；`countParagraphs` 剥离标题行，`scoreMachine` 消费 `avgSentenceLen`/`repeatNgram`/`paragraphMax`；`Trace` 请求 hash 统一 canonical 序列化；`estimateTokens` 对 CJK 标点/全角按保守计费。不改变 67 条机检码数量、26 blocking / 41 advisory、15 门控、15 维 150 分、任何判定阈值与 `rulepackVersion` `1.1.1`。
 
 ### C.0 编制期修订记录（v1.0.0 内合并，未升版）
 

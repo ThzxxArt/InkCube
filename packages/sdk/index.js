@@ -45,4 +45,4 @@ export function defineUi(contribution) {
   return contribution
 }
 
-export { assertPluginDefinitionMatchesManifest } from './validation.js'
+export { assertPluginDefinitionMatchesManifest, toolArgsPass } from './validation.js'

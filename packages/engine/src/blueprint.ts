@@ -133,6 +133,13 @@ export class BlueprintPipeline {
     model: BlueprintModel,
     options: BlueprintGenerateOptions,
   ): Promise<BlueprintReport> {
+    const checkpoint = this.workspace.checkpointStatus(root)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
     const chapterCount = Math.max(1, Math.min(50, Math.round(options.chapterCount)))
     const progress = options.onProgress ?? (() => undefined)
     let costCents = 0

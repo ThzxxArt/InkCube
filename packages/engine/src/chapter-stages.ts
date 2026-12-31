@@ -135,7 +135,34 @@ const SUMMARY_FIELDS = [
  * - finalize：模型生成摘要卡与交接，写 P8 产物并跑 P9 门控归档。
  */
 export class ChapterStageService {
-  constructor(private readonly workspace: WorkspaceService) {}
+  constructor(
+    private readonly workspace: WorkspaceService,
+    private readonly options: { contextTokens?: number } = {},
+  ) {}
+
+  private roleRequest(
+    role: Parameters<typeof buildRoleRequest>[0],
+    input: RoleContextInput,
+    options: NonNullable<Parameters<typeof buildRoleRequest>[2]>,
+  ): ReturnType<typeof buildRoleRequest> {
+    return buildRoleRequest(role, input, {
+      ...(this.options.contextTokens ? { contextTokens: this.options.contextTokens } : {}),
+      ...options,
+    })
+  }
+
+  private assertGatesOpen(root: string, requireBlueprint = false): void {
+    const checkpoint = this.workspace.checkpointStatus(root)
+    if (checkpoint.pending) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `G-C 待确认：第 ${checkpoint.chapterNo ?? '?'} 章归档抽查未通过`,
+      )
+    }
+    if (requireBlueprint && this.workspace.blueprintGate(root).pending) {
+      throw new InkError('INK_GATE_BLOCKED', 'G-B 蓝图待确认，请先在指挥台接受蓝图')
+    }
+  }
 
   /** 已归档章只读：任何阶段入口都不能在归档后消耗模型或覆盖产物。 */
   private assertNotArchived(root: string, chapterNo: number): void {
@@ -247,6 +274,7 @@ export class ChapterStageService {
     model: StageModel,
   ): Promise<ReviseReport> {
     this.assertNotArchived(root, chapterNo)
+    this.assertGatesOpen(root)
     const chapter = this.workspace.readChapter(root, chapterNo)
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法修订')
@@ -284,7 +312,7 @@ export class ChapterStageService {
       review.machine && typeof review.machine === 'object'
         ? (review.machine as Record<string, unknown>)
         : undefined
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'drafter',
       this.roleInput(root, project, chapterNo, {
         currentText: chapter.text,
@@ -339,13 +367,14 @@ export class ChapterStageService {
     chapterNo: number,
     model: StageModel,
   ): Promise<ChapterHumanPolishReport> {
+    this.assertGatesOpen(root)
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法做去 AI 味精修')
     if (chapter.status === 'done') {
       throw new InkError('INK_GATE_BLOCKED', '已归档章只读；请先重开后再做去 AI 味精修')
     }
     const before = summarizeHumanTextureAudit(auditHumanTexture(chapter.text))
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'humanizer',
       this.roleInput(root, project, chapterNo, {
         currentText: chapter.text,
@@ -439,7 +468,9 @@ export class ChapterStageService {
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     this.assertStageAllowed(root, chapterNo, 'P6')
     this.assertCanEnterP6(root, chapterNo)
+    this.assertGatesOpen(root)
     const settings = this.workspace.projectSettings(root)
+    const project = this.workspace.detail(root)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const target = resolveWordTarget(plan, settings)
     const ledger = this.workspace.ledgerSnapshot(root)
@@ -453,6 +484,10 @@ export class ChapterStageService {
       ledger,
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
+      genre: project.genre,
+      platform: project.platform,
+      stylePack: project.stylePack,
+      styleTargets: this.workspace.styleTargets(project.stylePack),
       wordsMin: target.min,
       wordsMax: target.max,
       entityNames,
@@ -500,6 +535,7 @@ export class ChapterStageService {
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法评审')
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     this.assertStageAllowed(root, chapterNo, 'P4')
+    this.assertGatesOpen(root)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const target = resolveWordTarget(plan, this.workspace.projectSettings(root))
@@ -511,6 +547,7 @@ export class ChapterStageService {
       chapterNo,
       ...(plan ? { plan } : {}),
       genre: project.genre,
+      platform: project.platform,
       stylePack: project.stylePack,
       styleTargets: this.workspace.styleTargets(project.stylePack),
       ledger,
@@ -520,7 +557,7 @@ export class ChapterStageService {
       wordsMax: target.max,
       entityNames,
     })
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'reviewer',
       this.roleInput(root, project, chapterNo, {
         currentText: chapter.text,
@@ -594,8 +631,9 @@ export class ChapterStageService {
     model: StageModel,
   ): Promise<WorldPlanReport> {
     this.assertStageAllowed(root, chapterNo, 'P1')
+    this.assertGatesOpen(root, true)
     const input = this.roleInput(root, project, chapterNo)
-    const request = buildRoleRequest('worldsmith', input, { reservedOut: 8000 })
+    const request = this.roleRequest('worldsmith', input, { reservedOut: 8000 })
     const worldStageRequest: StageModelRequest = {
       purpose: 'world',
       system: request.system,
@@ -634,6 +672,7 @@ export class ChapterStageService {
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
     this.assertStageAllowed(root, chapterNo, 'P6')
     this.assertCanEnterP6(root, chapterNo)
+    this.assertGatesOpen(root)
     const plan = this.workspace.readChapterPlan(root, chapterNo)
     const ledger = this.workspace.ledgerSnapshot(root)
     const settings = this.workspace.projectSettings(root)
@@ -646,6 +685,7 @@ export class ChapterStageService {
       chapterNo,
       ...(plan ? { plan } : {}),
       genre: project.genre,
+      platform: project.platform,
       stylePack: project.stylePack,
       styleTargets: this.workspace.styleTargets(project.stylePack),
       ledger,
@@ -655,7 +695,7 @@ export class ChapterStageService {
       wordsMax: target.max,
       entityNames,
     })
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'continuity',
       this.roleInput(root, project, chapterNo, {
         currentText: chapter.text,
@@ -734,6 +774,7 @@ export class ChapterStageService {
     chapterNo: number,
     model: StageModel,
   ): Promise<FinalizeReport> {
+    this.assertGatesOpen(root)
     const chapter = this.workspace.readChapter(root, chapterNo)
     if (!chapter.text.trim()) throw new InkError('INK_GATE_BLOCKED', '空章节无法定稿')
     const subjectHash = this.workspace.verifyChapterHash(root, chapterNo)
@@ -762,7 +803,7 @@ export class ChapterStageService {
       )
     }
     const summaryLedger = this.workspace.ledgerSnapshot(root)
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'archivist',
       this.roleInput(root, project, chapterNo, { currentText: chapter.text }),
       { archivistMode: 'summary', reservedOut: 6000 },
@@ -852,8 +893,9 @@ export class ChapterStageService {
     this.assertCanEnterP6(root, chapterNo)
     // 必须在 applyLedgerDelta 之前校验 P6；否则失败的一致性校验也会污染账本。
     this.workspace.assertP6Passed(root, chapterNo)
+    this.assertGatesOpen(root)
     const ledger = this.workspace.ledgerSnapshot(root)
-    const request = buildRoleRequest(
+    const request = this.roleRequest(
       'archivist',
       this.roleInput(root, project, chapterNo, {
         settings,

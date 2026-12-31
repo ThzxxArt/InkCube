@@ -115,13 +115,49 @@ const ADVERBS = ['非常', '十分', '极其', '十分地', '特别', '格外']
 const CONNECTORS = ['然后', '接着', '于是']
 const SENSITIVE = ['政治', '色情', '赌博', '毒品', '自杀']
 const PLATFORM_WORDS = ['政治', '色情', '赌博', '毒品']
-const BRANDS = ['苹果', '华为', '可口可乐', '耐克', '特斯拉']
+const BRANDS = ['华为', '可口可乐', '耐克', '特斯拉']
+const BRAND_PATTERNS = [
+  /苹果(?:公司|手机|电脑|笔记本|平板|手表|耳机|商店|发布会|产品|系统|芯片|旗舰店|生态|账号|支付|音乐|TV|Watch|Pay)/iu,
+  /\b(?:iPhone|iPad|MacBook|AirPods|iMac)\b/iu,
+  /任天堂|Nintendo|索尼|Sony|微软|Microsoft|谷歌|Google|三星|Samsung|奔驰|宝马|劳斯莱斯|路易威登|爱马仕|香奈儿|迪奥|星巴克|麦当劳|肯德基|迪士尼|漫威|耐克|阿迪达斯/u,
+]
+const CELEBRITY_NAMES = [
+  '周杰伦',
+  '王菲',
+  '刘德华',
+  '成龙',
+  '周星驰',
+  '林俊杰',
+  '陈奕迅',
+  '邓紫棋',
+  '易烊千玺',
+  '肖战',
+  '王一博',
+  '杨幂',
+  '赵丽颖',
+  '鲁迅',
+  '金庸',
+  '莫言',
+  '刘慈欣',
+]
 
 function runtimeFor(context: DetectionContext): RulepackRuntime | null {
   return context.rulepack ?? activeRulepack(context.platform)
 }
 const REAL_PLACES = ['北京', '上海', '纽约', '东京']
-const TYPOS = ['的地得', '在再', '做作', '象像']
+const TYPOS = ['的地得', '在再', '象像']
+const TYPO_PATTERNS: Array<{ pattern: RegExp; message: string }> = [
+  {
+    pattern:
+      /(?:做|跑|走|说|笑|唱|写|吃|睡|看|听|打|想|干|活|长|站|坐)的(?:很|非常|太|更|比|真|不|飞快|快|慢|好|多|少)/u,
+    message: '“的/得”混用',
+  },
+  { pattern: /好象|好象是/u, message: '“象/像”混用' },
+  {
+    pattern: /(?:再|在)(?:见|次)(?=[，。！？\s]|$)|明天在见|下次在来|在说一遍/u,
+    message: '“在/再”混用',
+  },
+]
 
 const SEVERITY: Record<string, GateSeverity> = {
   'R-F-01': 'blocking',
@@ -217,14 +253,22 @@ function isSceneSeparator(paragraph: string): boolean {
   return SCENE_SEPARATOR.test(paragraph.trim())
 }
 
-function paragraphs(text: string): string[] {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+}
+
+export function contentParagraphs(text: string): string[] {
   return text
-    .split(/\n\s*\n/)
+    .split(/\r?\n/u)
+    .filter((line) => !line.startsWith('# ') && !isSceneSeparator(line.trim()))
+    .join('\n')
+    .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
-    .filter(
-      (paragraph) =>
-        paragraph.length > 0 && !paragraph.startsWith('# ') && !isSceneSeparator(paragraph),
-    )
+    .filter((paragraph) => paragraph.length > 0 && !isSceneSeparator(paragraph))
+}
+
+function paragraphs(text: string): string[] {
+  return contentParagraphs(text)
 }
 
 function occurrences(text: string, word: string): number {
@@ -250,7 +294,8 @@ function detectFormat(text: string, _context: DetectionContext): DetectionFindin
     )
   )
     out.push(finding('R-F-01', 'Markdown 残留'))
-  if (/<[a-zA-Z/][^>]*>|&[a-z]+;/u.test(text)) out.push(finding('R-F-02', 'HTML 标签/实体'))
+  if (/<[a-zA-Z/][^>]*>|&(?:[a-zA-Z][a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/u.test(text))
+    out.push(finding('R-F-02', 'HTML 标签/实体'))
   if (text.includes('"') && (text.includes('“') || text.includes('”'))) {
     out.push(finding('R-F-03', '直/弯引号混用'))
   }
@@ -266,14 +311,27 @@ function detectFormat(text: string, _context: DetectionContext): DetectionFindin
     out.push(finding('R-F-08', '章节标题不合规'))
   }
   if (/！！|。。|，，|？？|；；/u.test(text)) out.push(finding('R-F-09', '重复标点'))
-  if (!balancedBrackets(text)) out.push(finding('R-F-10', '括号不配对'))
+  if (!bracketsValid(text)) out.push(finding('R-F-10', '括号不配对'))
   if (/[０-９]+|\d+万\s+字/u.test(text)) out.push(finding('R-F-11', '数字与单位混排'))
-  if (/[\u200B-\u200F\uFEFF]/u.test(text)) out.push(finding('R-F-12', '零宽字符'))
+  if (INVISIBLE_CONTROL_PATTERN.test(text)) out.push(finding('R-F-12', '零宽字符'))
   return out
 }
 
-function balancedBrackets(text: string): boolean {
-  const pairs: Record<string, string> = { '（': '）', '(': ')', '【': '】', '[': ']' }
+const INVISIBLE_CONTROL_PATTERN =
+  // eslint-disable-next-line no-control-regex -- 不可见控制符检查本身需要匹配 C0/C1 控制字符区间
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/u
+
+export function bracketsValid(text: string): boolean {
+  const pairs: Record<string, string> = {
+    '（': '）',
+    '(': ')',
+    '【': '】',
+    '[': ']',
+    '《': '》',
+    '〈': '〉',
+    '「': '」',
+    '『': '』',
+  }
   const closers = new Set(Object.values(pairs))
   const stack: string[] = []
   for (const char of text) {
@@ -283,15 +341,41 @@ function balancedBrackets(text: string): boolean {
       if (!open || pairs[open] !== char) return false
     }
   }
-  return stack.length === 0
+  if (stack.length > 0) return false
+  // 同一段内不得混用中文圆括号与半角圆括号（其他括号类型按用途区分）。
+  for (const paragraph of contentParagraphs(text).length ? contentParagraphs(text) : [text]) {
+    if (
+      (paragraph.includes('（') || paragraph.includes('）')) &&
+      (paragraph.includes('(') || paragraph.includes(')'))
+    ) {
+      return false
+    }
+  }
+  return true
 }
 
 function detectLanguage(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const words = sentences(text)
   const runtime = runtimeFor(context)
-  const aiPhrases = runtime?.words.aiPhrases.length ? runtime.words.aiPhrases : AI_PHRASES
-  const cliche = runtime?.words.cliche.length ? runtime.words.cliche : CLICHE
+  const aiPhrases = runtime
+    ? runtime.wordLists
+      ? runtime.wordLists.aiPhrases
+        ? runtime.words.aiPhrases
+        : AI_PHRASES
+      : runtime.words.aiPhrases.length
+        ? runtime.words.aiPhrases
+        : AI_PHRASES
+    : AI_PHRASES
+  const cliche = runtime
+    ? runtime.wordLists
+      ? runtime.wordLists.cliche
+        ? runtime.words.cliche
+        : CLICHE
+      : runtime.words.cliche.length
+        ? runtime.words.cliche
+        : CLICHE
+    : CLICHE
   if (aiPhrases.some((phrase) => text.includes(phrase))) out.push(finding('R-L-01', 'AI 自述语'))
   if (SUMMARY_PHRASES.some((phrase) => text.slice(-200).includes(phrase))) {
     out.push(finding('R-L-02', '总结式收尾'))
@@ -324,6 +408,8 @@ function detectLanguage(text: string, context: DetectionContext): DetectionFindi
   if (sixShortParagraphs(text)) out.push(finding('R-L-10', '段落过短刷屏'))
   if (povSwitches(text)) out.push(finding('R-L-11', '视角跳变'))
   if (TYPOS.some((typo) => text.includes(typo))) out.push(finding('R-L-12', '错别字/生造词'))
+  const typo = TYPO_PATTERNS.find((entry) => entry.pattern.test(text))
+  if (typo) out.push(finding('R-L-12', `错别字/生造词：${typo.message}`))
   const humanTexture = auditHumanTexture(text)
   if (humanTexture.counts.translationese > 0) {
     const first = humanTexture.hits.find((hit) => hit.kind === 'translationese')
@@ -669,7 +755,13 @@ function storyTimeRegressed(previous: string, current: string): boolean {
   }
   const previousClock = clock(previous)
   const currentClock = clock(current)
-  if (previousClock !== null && currentClock !== null) return previousClock > currentClock
+  if (previousClock !== null && currentClock !== null) {
+    if (previousClock <= currentClock) return false
+    // 没有日期时，夜间跨午夜（18:00 之后到次日 06:00 之前）按次日处理，不判倒退。
+    const previousHour = Math.floor(previousClock / 3600)
+    const currentHour = Math.floor(currentClock / 3600)
+    return !(previousHour >= 18 && currentHour <= 6)
+  }
   const dateTime = (value: string): number | null => {
     if (!/^\d{4}-\d{2}-\d{2}/u.test(value.trim())) return null
     const parsed = Date.parse(value)
@@ -682,9 +774,32 @@ function storyTimeRegressed(previous: string, current: string): boolean {
   return false
 }
 
-const EYE_STATE_PATTERN =
-  /(?:发亮|发光|闪着|失明|瞎|盲|看?不清|看不见|无神|有神|凹陷|空洞|浑浊|完好|睁不开|闭上|红肿|淤青|瘀青|流血|流脓|瞳孔|发红|发青|发白)/u
-
+const EYE_STATE_TERMS = [
+  '看不清',
+  '看不见',
+  '失明',
+  '瞎',
+  '盲',
+  '无神',
+  '有神',
+  '凹陷',
+  '空洞',
+  '浑浊',
+  '完好',
+  '睁不开',
+  '闭上',
+  '红肿',
+  '淤青',
+  '瘀青',
+  '流血',
+  '流脓',
+  '发亮',
+  '发光',
+  '闪着',
+  '发红',
+  '发青',
+  '发白',
+]
 const EYE_FEATURE_TERMS = [
   '白翳',
   '翳',
@@ -735,10 +850,22 @@ function lockedConflict(
       .split(/[。！？!?；;\n]/u)
       .map((clause) => clause.trim())
       .filter((clause) => clause.includes(opposite))
+    const directState = new RegExp(
+      `${opposite}(?:的)?(?:(?:已经|已|也|都|有些|有点|似乎|微微|忽然|突然)|在[^，,。；;!?]{0,4})?(?:${EYE_STATE_TERMS.join('|')})`,
+      'u',
+    )
     return clauses.some((clause) => {
+      // 相反侧必须直接绑定同类特征或状态；整句里无关的“流血/不清”不能算到眼睛上。
       const stated = featureTerms(clause)
-      if (canonicalFeatures.some((feature) => stated.includes(feature))) return true
-      return EYE_STATE_PATTERN.test(clause)
+      if (canonicalFeatures.some((feature) => stated.includes(feature))) {
+        const boundFeature = canonicalFeatures.some((feature) =>
+          new RegExp(`${opposite}(?:的)?[^，,。；;]{0,4}${escapeRegExp(feature)}`, 'u').test(
+            clause,
+          ),
+        )
+        if (boundFeature) return true
+      }
+      return directState.test(clause)
     })
   }
   if (field === 'age') {
@@ -767,11 +894,15 @@ function lockedConflict(
         const bound = nameStarts.some((name) => {
           if (matchStart >= name.end) {
             const between = clause.slice(name.end, matchStart).replace(/[\s，,、]/gu, '')
-            return /^(?:今年|年方|已经|已经年满|现年|刚满|刚|才|已|现|的)?$/u.test(between)
+            return /^(?:(?:今年|年方|现年|已经|已|刚满|刚|才|现|的|年满|已满|满|正好|刚好|快|将要|即将))*$/u.test(
+              between,
+            )
           }
           if (matchEnd <= name.start) {
             const between = clause.slice(matchEnd, name.start).replace(/[\s，,、]/gu, '')
-            return /^(?:的|今年|年方|已经|已经年满|现年|刚满|刚|才|已|现)?$/u.test(between)
+            return /^(?:(?:的|今年|年方|现年|已经|已|刚满|刚|才|现|年满|已满|满|正好|刚好))*$/u.test(
+              between,
+            )
           }
           // 年龄词与名字重叠/紧邻（如“三十岁的沈潮生”）
           return matchEnd === name.start
@@ -806,6 +937,59 @@ function deadNameActivelyMentioned(name: string, paragraphList: string[]): boole
     'u',
   )
   return paragraphList.some((paragraph) => active.test(paragraph))
+}
+
+function tabooRuleViolated(text: string, rule: string): boolean {
+  const trimmed = rule.trim()
+  if (!trimmed) return false
+  const escaped = escapeRegExp(trimmed)
+  if (text.includes(trimmed)) {
+    const recitation = new RegExp(
+      `(?:规矩|规则|禁忌|法条|条文|戒律|祖训|想起|记得|写着|规定|听说|提到)[^。！？\\n]{0,12}${escaped}`,
+      'u',
+    )
+    if (!recitation.test(text)) return true
+  }
+  if (/通讯|手机|电话/u.test(trimmed)) {
+    if (
+      /(?:拿出|掏出|拨通?|接听|拨打|使用|用|打开)[^。！？\n]{0,8}(?:手机|电话|对讲机|微信|短信|视频通话)|(?:手机|电话)(?:响|接通|拨打|响了)/u.test(
+        text,
+      )
+    ) {
+      return true
+    }
+  }
+  if (/真名/u.test(trimmed)) {
+    if (/(?:念出|说出|喊出|叫出|呼出)[^。！？\n]{0,10}真名/u.test(text)) return true
+  }
+  if (/第十盏灯/u.test(trimmed)) {
+    if (
+      /(?:点亮|点着|燃起|点燃)[^。！？\n]{0,10}第十盏灯|第十盏灯[^。！？\n]{0,10}(?:点亮|点着|燃起|点燃|亮起|亮)/u.test(
+        text,
+      )
+    ) {
+      return true
+    }
+  }
+  if (/活人/u.test(trimmed)) {
+    if (
+      /(?:把|将)[^。！？\n]{0,10}活人[^。！？\n]{0,10}(?:写|记|收)(?:进|入|封)|(?:写|记|收|封)[^。！？\n]{0,6}活人/u.test(
+        text,
+      )
+    ) {
+      return true
+    }
+  }
+  if (/明火|点燃/u.test(trimmed)) {
+    if (
+      /(?:点燃|点着|点火)[^。！？\n]{0,8}(?:明火|火把|油灯|灯)|明火[^。！？\n]{0,4}(?:点燃|点着)/u.test(
+        text,
+      )
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 function detectContinuity(text: string, context: DetectionContext): DetectionFinding[] {
@@ -889,12 +1073,24 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   const registeredPowerNames = new Set(
     powers.map((power) => power.name?.trim()).filter((name): name is string => Boolean(name)),
   )
+  const powerOwnersByName = new Map<string, Set<string>>()
+  for (const power of powers) {
+    if (!power.name) continue
+    const owners = powerOwnersByName.get(power.name) ?? new Set<string>()
+    owners.add(power.owner)
+    powerOwnersByName.set(power.name, owners)
+  }
   for (const power of powers) {
     if (!power.name || !text.includes(power.name) || !power.level) continue
     const registered = parseLevelValue(power.level)
     if (!registered) continue
+    const sharedName = (powerOwnersByName.get(power.name)?.size ?? 0) > 1
     const escapedName = power.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-    const related = abilitySentences.filter((sentence) => sentence.includes(power.name))
+    // 同名能力可能由不同角色掌握不同等级：只有正文能定位到对应 owner 时才按该角色等级判定。
+    const related = abilitySentences.filter(
+      (sentence) =>
+        sentence.includes(power.name) && (!sharedName || sentence.includes(power.owner)),
+    )
     const boundLevel = new RegExp(
       `${escapedName}(?:已经|已|突破到|突破至|达到|升至|提升到|晋级到|修到|练到|运转到|到|至|的|第)+([0-9]+|[一二三四五六七八九十百零两]+)\\s*(阶|级)`,
       'gu',
@@ -964,8 +1160,9 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
     }
   }
   for (const taboo of context.ledger?.taboos ?? []) {
-    if (taboo.rule && text.includes(taboo.rule))
+    if (taboo.rule && tabooRuleViolated(text, taboo.rule)) {
       out.push(finding('R-C-10', `世界硬规则违背：${taboo.rule}`))
+    }
   }
   const known = new Set(entities.flatMap((entity) => [entity.name, ...(entity.aliases ?? [])]))
   const knownNames = [...known].filter((name) => name && name.length >= 2)
@@ -994,18 +1191,37 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
   ])
   const speechTag =
     /(?:低声|沉声|冷声|轻声|高声|厉声|冷笑|笑着|微微笑着)?(?:说道|问道|答道|笑道|喊道|叫道|开口道|低声道|冷声道|沉声道|轻声道|厉声道)/gu
+  const predicate =
+    /(?:看着|望着|盯着|瞧|笑|叹|皱|点头|摇头|沉默|开口|低声|沉声|轻声|冷声|厉声|高声|说|问|答|喊|叫|道|站|走|转身|抬头|低头|抬起|放下|握|推|拉|瞥|看|听|想|忙|连忙|赶紧|也|又|便|就|才|却|缓缓|轻轻|忽然|突然|微微|淡淡)/u
   const unknown = [...text.matchAll(speechTag)]
     .map((match) => {
-      const before = text
-        .slice(0, match.index ?? 0)
-        .replace(/[\s，。！？；：""''「」『』、,.!?;:()（）]+$/gu, '')
-      const candidate = /([\u4e00-\u9fa5]{2,4})$/u.exec(before)?.[1] ?? ''
-      if (!candidate) return ''
-      // 已知实体/别称作为后缀命中时优先视为已登记（如“小沈砚说道”）。
-      if (knownNames.some((name) => candidate.endsWith(name))) return ''
-      return candidate
+      const start = match.index ?? 0
+      const beforeText = text.slice(Math.max(0, start - 32), start)
+      const clause =
+        beforeText
+          .split(/[，。！？；：,.!?;:…\s"'“”‘’「」『』（）()]+/u)
+          .filter(Boolean)
+          .pop() ?? ''
+      if (!clause) return ''
+      if (knownNames.some((name) => clause === name || clause.startsWith(name))) return ''
+      const marker = clause.search(predicate)
+      if (marker === 0) return ''
+      const raw = (marker > 0 ? clause.slice(0, marker) : clause).replace(
+        /^(?:这时|此时|随后|接着|然后|突然|忽然|只见|只听得|只见得)/u,
+        '',
+      )
+      if (raw.length < 2) return ''
+      if (knownNames.some((name) => raw === name || raw.endsWith(name))) return ''
+      return raw.slice(-4)
     })
-    .find((name) => name && !known.has(name) && !nonNames.has(name) && !nonNamePattern.test(name))
+    .find(
+      (name) =>
+        name &&
+        name.length >= 2 &&
+        !known.has(name) &&
+        !nonNames.has(name) &&
+        !nonNamePattern.test(name),
+    )
   if (unknown) out.push(finding('R-C-11', `引用未登记实体：${unknown}`, unknown))
   const numbers = [...text.matchAll(/([0-9一二三四五六七八九十百]+)\s*(米|人|岁|元|里|年)/gu)]
   const byUnit = new Map<string, Set<string>>()
@@ -1026,7 +1242,15 @@ function detectContinuity(text: string, context: DetectionContext): DetectionFin
 function detectCompliance(text: string, context: DetectionContext): DetectionFinding[] {
   const out: DetectionFinding[] = []
   const runtime = runtimeFor(context)
-  const platformWords = runtime?.words.platform.length ? runtime.words.platform : PLATFORM_WORDS
+  const platformWords = runtime
+    ? runtime.wordLists
+      ? runtime.wordLists.platform
+        ? runtime.words.platform
+        : PLATFORM_WORDS
+      : runtime.words.platform.length
+        ? runtime.words.platform
+        : PLATFORM_WORDS
+    : PLATFORM_WORDS
   // “自杀事件/自杀案/通报/调查/报道”是悬疑刑侦的常见背景事实，不是自伤
   // 内容本身；只有出现方法、教程、鼓励或具体细节时才按 R-X-01/02 阻断。
   const contextualSelfHarm =
@@ -1038,13 +1262,29 @@ function detectCompliance(text: string, context: DetectionContext): DetectionFin
     text.includes(word) && !(word === '自杀' && contextualSelfHarm)
   if (platformWords.some(hit)) out.push(finding('R-X-01', '平台禁词'))
   if (SENSITIVE.some(hit)) out.push(finding('R-X-02', '敏感内容'))
-  if (BRANDS.some((word) => text.includes(word))) out.push(finding('R-X-03', '侵权风险'))
+  if (
+    BRANDS.some((word) => text.includes(word)) ||
+    BRAND_PATTERNS.some((pattern) => pattern.test(text))
+  ) {
+    out.push(finding('R-X-03', '侵权风险'))
+  }
+  const knownCelebrity = CELEBRITY_NAMES.find((name) => text.includes(name))
+  if (knownCelebrity) out.push(finding('R-X-03', '侵权风险', knownCelebrity))
   if (/(QQ|微信|二维码)[:：]?\s*\d{5,}/u.test(text)) out.push(finding('R-X-04', '联系方式/广告'))
   if (REAL_PLACES.some((word) => text.includes(word))) out.push(finding('R-X-05', '真实地名敏感'))
+  const minorPattern = /未成年|高中生|初中生|小学生/u
+  const minorHarmPattern =
+    /性侵|猥亵|性骚扰|裸体|裸照|裸聊|强暴|强奸|轮奸|情色|床戏|性行为|性关系|性描写|做爱|虐待|施暴|暴力描写|血腥描写|残肢/u
+  const minorSentences = bodyOf(text)
+    .split(/[。！？!?\n]+/u)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
   if (
-    /未成年|高中生|初中生|小学生/u.test(text) &&
-    /性侵|猥亵|性骚扰|裸体|裸照|裸聊|强暴|强奸|轮奸|情色|床戏|性行为|性关系|性描写|做爱|虐待|施暴|暴力描写|血腥描写|残肢/u.test(
-      text,
+    minorSentences.some(
+      (sentence) =>
+        minorPattern.test(sentence) &&
+        minorHarmPattern.test(sentence) &&
+        !/未成年人保护法|禁止虐待|反对虐待|防范虐待/u.test(sentence),
     )
   ) {
     out.push(finding('R-X-06', '未成年人保护'))

@@ -17,6 +17,7 @@ import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useGateStore } from '@/stores/gates'
 import { useSyncStore } from '@/stores/sync'
 import { expandStageStatuses } from '@/utils/stage-progress'
+import { formatLocalDateTime } from '@/utils/time-format'
 
 const props = defineProps<{
   projectId: string
@@ -264,7 +265,7 @@ async function runStageAction(
       if (!isCurrentAction(action)) return
       gateStore.applyReport(result.report)
       await advanceAfterArchive()
-      note.value = `第 ${archivedChapter} 章 P8 定稿并归档 · ${result.receipt.committedAt}${
+      note.value = `第 ${archivedChapter} 章 P8 定稿并归档 · ${formatLocalDateTime(result.receipt.committedAt)}${
         chapterNo.value !== archivedChapter ? ` · 已切换到第 ${chapterNo.value} 章` : ''
       }`
       message.success(note.value)
@@ -353,7 +354,7 @@ async function archive(): Promise<void> {
     if (!isCurrentAction(action)) return
     const archivedChapter = action.chapterNo
     await advanceAfterArchive()
-    note.value = `第 ${archivedChapter} 章归档 committed · ${receipt.committedAt}${
+    note.value = `第 ${archivedChapter} 章归档 committed · ${formatLocalDateTime(receipt.committedAt)}${
       chapterNo.value !== archivedChapter ? ` · 已切换到第 ${chapterNo.value} 章` : ''
     }`
     message.success('本章已归档')
@@ -511,7 +512,9 @@ useDataRefresh(
         type="success"
         >评分 {{ status.score }}</n-tag
       >
-      <span class="ink-muted">{{ status?.updatedAt }}</span>
+      <span class="ink-muted">{{
+        status?.updatedAt ? formatLocalDateTime(status.updatedAt) : ''
+      }}</span>
     </div>
 
     <div class="pipeline-actions" :class="{ 'is-locked': operationBusy }">

@@ -35,7 +35,13 @@ export function countChars(text: string): number {
 export function countParagraphs(text: string): number {
   return text
     .split(/\n\s*\n/)
-    .map((paragraph) => paragraph.trim())
+    .map((paragraph) =>
+      paragraph
+        .split(/\r?\n/u)
+        .filter((line) => !/^#{1,6}\s+/u.test(line.trim()))
+        .join('\n')
+        .trim(),
+    )
     .filter(Boolean).length
 }
 

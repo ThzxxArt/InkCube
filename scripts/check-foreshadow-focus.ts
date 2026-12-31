@@ -11,7 +11,12 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
 import { WorkspaceService } from '@inkcube/engine'
-import { defaultPrice, generateHeadless, initHeadlessProject } from '../apps/cli/src/headless.js'
+import {
+  defaultPrice,
+  defaultResourcesDir,
+  generateHeadless,
+  initHeadlessProject,
+} from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -84,7 +89,7 @@ try {
   if (first.records[0]?.status !== 'done') {
     throw new Error(`第 1 章未归档：${first.error ?? first.records[0]?.status ?? 'unknown'}`)
   }
-  const seed = new WorkspaceService(shelfPath)
+  const seed = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     seed.saveForeshadow(rootPath, {
       code: 'FS-001',
@@ -104,12 +109,16 @@ try {
     seed.closeAll()
   }
   const second = await generateHeadless(rootPath, { ...common, chapters: 1 })
-  const service = new WorkspaceService(shelfPath)
+  const service = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const summary = service.readSummary(rootPath, 2)
     const actionText = String(summary?.summary?.['伏笔动作'] ?? '')
     const handoffText = JSON.stringify(summary?.handoff ?? {})
     const combined = `${actionText}\n${handoffText}`
+    const containsCode = (text: string, code: string): boolean =>
+      new RegExp(`(^|[^A-Za-z0-9])${code}(?![0-9])`, 'iu').test(text)
+    const mentionedOverdue = containsCode(combined, 'FS-001')
+    const mentionedDue = containsCode(combined, 'FS-002')
     const foreshadows = service.foreshadows(rootPath).map((item) => ({
       code: item.code,
       state: item.state,
@@ -126,15 +135,19 @@ try {
       second: second.records[0],
       actionText,
       handoff: summary?.handoff ?? null,
-      mentionedOverdue: combined.includes('FS-001'),
-      mentionedDue: combined.includes('FS-002'),
+      mentionedOverdue,
+      mentionedDue,
+      actionMentionsOverdue: containsCode(actionText, 'FS-001'),
+      actionMentionsDue: containsCode(actionText, 'FS-002'),
+      handoffMentionsOverdue: containsCode(handoffText, 'FS-001'),
+      handoffMentionsDue: containsCode(handoffText, 'FS-002'),
       foreshadows,
       failures: [
         ...(second.records[0]?.status === 'done'
           ? []
           : [`第 2 章未归档：${second.error ?? second.records[0]?.status ?? 'unknown'}`]),
-        ...(combined.includes('FS-001') ? [] : ['摘要/交接未点名逾期伏笔 FS-001']),
-        ...(combined.includes('FS-002') ? [] : ['摘要/交接未点名到期伏笔 FS-002']),
+        ...(mentionedOverdue ? [] : ['摘要/交接未点名逾期伏笔 FS-001']),
+        ...(mentionedDue ? [] : ['摘要/交接未点名到期伏笔 FS-002']),
       ],
     }
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)

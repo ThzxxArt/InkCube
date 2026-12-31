@@ -62,6 +62,23 @@ export interface RequestSnapshot {
   purpose?: string
 }
 
+/** 请求快照的稳定键序表示；appendRequest 与 rebuildRequest 必须共用同一序列化口径。 */
+function canonicalRequest(request: RequestSnapshot): RequestSnapshot {
+  return {
+    messages: request.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+    ...(request.model !== undefined ? { model: request.model } : {}),
+    ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+    ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+    ...(request.context_meta !== undefined ? { context_meta: request.context_meta } : {}),
+    ...(request.stream !== undefined ? { stream: request.stream } : {}),
+    ...(request.thinking !== undefined ? { thinking: request.thinking } : {}),
+    ...(request.purpose ? { purpose: request.purpose } : {}),
+  }
+}
+
 export class TraceService {
   constructor(private readonly database: InkDatabase) {}
 
@@ -157,19 +174,22 @@ export class TraceService {
   }
 
   appendRequest(runId: string, request: RequestSnapshot): TraceEvent {
-    for (const message of request.messages) {
+    const canonical = canonicalRequest(request)
+    for (const message of canonical.messages) {
       this.append(runId, message.role, { content: message.content })
     }
     return this.append(runId, 'inject', {
       kind: 'request',
-      model: request.model,
-      temperature: request.temperature,
-      maxOutputTokens: request.maxOutputTokens,
-      context_meta: request.context_meta,
-      stream: request.stream,
-      thinking: request.thinking,
-      ...(request.purpose ? { purpose: request.purpose } : {}),
-      requestHash: hash(JSON.stringify(request)),
+      ...(canonical.model !== undefined ? { model: canonical.model } : {}),
+      ...(canonical.temperature !== undefined ? { temperature: canonical.temperature } : {}),
+      ...(canonical.maxOutputTokens !== undefined
+        ? { maxOutputTokens: canonical.maxOutputTokens }
+        : {}),
+      ...(canonical.context_meta !== undefined ? { context_meta: canonical.context_meta } : {}),
+      ...(canonical.stream !== undefined ? { stream: canonical.stream } : {}),
+      ...(canonical.thinking !== undefined ? { thinking: canonical.thinking } : {}),
+      ...(canonical.purpose ? { purpose: canonical.purpose } : {}),
+      requestHash: hash(JSON.stringify(canonical)),
     })
   }
 
@@ -401,7 +421,7 @@ export class TraceService {
       if (!hasModelEvent) return
       throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', '缺少请求快照')
     }
-    if (storedHash !== hash(JSON.stringify(request))) {
+    if (storedHash !== hash(JSON.stringify(canonicalRequest(request)))) {
       throw new InkError('INK_SCHEMA_DIGEST_MISMATCH', 'INV-TRACE 重建请求不一致')
     }
   }

@@ -41,13 +41,10 @@ function sentencesOf(text: string): string[] {
 }
 
 function paragraphsOf(text: string): string[] {
-  return text
+  return bodyOf(text)
     .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
-    .filter(
-      (paragraph) =>
-        paragraph.length > 0 && !paragraph.startsWith('# ') && !SCENE_SEPARATOR.test(paragraph),
-    )
+    .filter((paragraph) => paragraph.length > 0 && !SCENE_SEPARATOR.test(paragraph))
 }
 
 function quotedChars(text: string): number {
@@ -281,15 +278,22 @@ export function idiomDensity(text: string): number {
   return density(positions.size, chars)
 }
 
+const XIANG_NON_METAPHOR =
+  /(?:好像|画像|偶像|图像|像素|肖像|雕像|塑像|影像|镜像|像样|不像|人像|录像|头像|佛像|神像|实像|虚像|像片|相像|像话)/gu
+const RHETORIC_MARKERS = ['仿佛', '如同', '宛如', '犹如', '好似', '恰似', '似的'] as const
+
+/** 修辞标记数：明确比喻词 + 独立作比喻的“像”（排除好像/画像等普通词）。 */
+export function countRhetoricMarkers(text: string): number {
+  const explicit = RHETORIC_MARKERS.reduce((sum, marker) => sum + occurrences(text, marker), 0)
+  const stripped = text.replace(XIANG_NON_METAPHOR, '')
+  return explicit + occurrences(stripped, '像')
+}
+
 /** 修辞标记密度：明确比喻词，不把普通“如果/如今”算进去。 */
 export function rhetoricDensity(text: string): number {
   const chars = countChars(text)
   if (chars === 0) return 0
-  const markers = ['仿佛', '如同', '宛如', '犹如', '好似', '恰似', '似的', '像']
-  return density(
-    markers.reduce((sum, marker) => sum + occurrences(text, marker), 0),
-    chars,
-  )
+  return density(countRhetoricMarkers(text), chars)
 }
 
 /** R-S-01/02/03/04/07/08 的原始值；R-S-05/06 是分类判断，不在此表。 */

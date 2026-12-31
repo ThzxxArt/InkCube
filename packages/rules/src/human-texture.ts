@@ -293,7 +293,7 @@ const CONTRAST_PATTERN = {
   advice: '改成直接陈述；不要让叙述者替人物做解释。',
 }
 
-const METAPHOR_MARKERS = ['仿佛', '如同', '宛如', '犹如', '好似', '恰似', '似的', '像'] as const
+import { countRhetoricMarkers } from './style-metrics.js'
 
 const QUOTE_PATTERN = /[“"「](.*?)[”"」]/gu
 
@@ -318,13 +318,10 @@ function isContentText(text: string): boolean {
 }
 
 function paragraphsOf(text: string): string[] {
-  return text
+  return bodyOf(text)
     .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
-    .filter(
-      (paragraph) =>
-        paragraph.length > 0 && !paragraph.startsWith('# ') && !SCENE_SEPARATOR.test(paragraph),
-    )
+    .filter((paragraph) => paragraph.length > 0 && !SCENE_SEPARATOR.test(paragraph))
 }
 
 function narrationSentencesOf(narration: string): string[] {
@@ -592,7 +589,7 @@ export function auditHumanTexture(text: string): HumanTextureAudit {
 
   const abstractDensity = chars === 0 ? 0 : (abstractCount / chars) * 1000
   const weakModifierDensity = chars === 0 ? 0 : (weakModifierCount / chars) * 1000
-  const metaphorCount = METAPHOR_MARKERS.reduce((sum, marker) => sum + occurrences(body, marker), 0)
+  const metaphorCount = countRhetoricMarkers(body)
   const metaphorDensity = chars === 0 ? 0 : (metaphorCount / chars) * 1000
 
   const signals: string[] = []

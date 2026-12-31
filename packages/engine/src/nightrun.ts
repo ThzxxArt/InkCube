@@ -158,11 +158,15 @@ export class NightRunService {
     }
     while (processed < options.chapters) {
       if (nextChapterNo > maxChapter) break
+      if (pauseForExternal() || pauseForBudget()) break
       scanned += 1
       if (scanned > 10_000) break
       const chapterNo = nextChapterNo
       nextChapterNo += 1
-      if (options.isChapterDone?.(chapterNo)) continue
+      if (options.isChapterDone?.(chapterNo)) {
+        if (pauseForExternal() || pauseForBudget()) break
+        continue
+      }
       processed += 1
       const baselineCost = safeChapterCost(options.costForChapter, chapterNo) ?? 0
       let reservation: string

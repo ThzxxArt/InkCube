@@ -30,6 +30,7 @@ import {
   type StageModel,
 } from '@inkcube/engine'
 import { createOpenCodeProvider } from '@inkcube/providers'
+import { defaultPrice, defaultResourcesDir } from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -128,7 +129,7 @@ for (const scenario of scenarios) {
   const rootPath = join(base, scenario.id.replace(/[/]/gu, '-'))
   const failures: string[] = []
   try {
-    const service = new WorkspaceService(shelfPath)
+    const service = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
     try {
       const project = service.create({
         title: `去 AI 味精修 ${scenario.id}`,
@@ -261,13 +262,19 @@ for (const scenario of scenarios) {
           if (!response) {
             throw lastError instanceof Error ? lastError : new Error('模型未返回正文')
           }
+          const input = response.usage?.promptTokens ?? 0
+          const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
+          const uncached = Math.max(0, input - cached)
+          const output = response.usage?.completionTokens ?? 0
+          const price = defaultPrice(model)
           return {
             text: response.text,
             costCents: Math.max(
               1,
-              Math.round(
-                (((response.usage?.promptTokens ?? 0) * 0.15 +
-                  (response.usage?.completionTokens ?? 0) * 0.6) /
+              Math.ceil(
+                ((uncached * price.inputPerMTok +
+                  cached * price.cacheHitPerMTok +
+                  output * price.outputPerMTok) /
                   1_000_000) *
                   100,
               ),

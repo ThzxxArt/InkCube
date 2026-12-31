@@ -25,6 +25,7 @@ import {
   type StageModel,
 } from '@inkcube/engine'
 import { createOpenCodeProvider } from '@inkcube/providers'
+import { defaultPrice, defaultResourcesDir } from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -151,8 +152,11 @@ const ALIGNED = `# 第1章 雾
 
 他摸了摸口袋，旧船票还在。可刚才递出去的那张，是什么？他低头看了一眼掌心，白灰下面多出一道细小的墨痕，像有人在他手心里写了一个字，又被雾水化开。`
 
-const service = new WorkspaceService(join(base, 'shelf.json'))
+const service = new WorkspaceService(join(base, 'shelf.json'), {
+  resourcesDir: defaultResourcesDir(),
+})
 const stages = new ChapterStageService(service)
+const price = defaultPrice(model)
 const progress: Array<{ at: string; message: string }> = []
 let lastSystem = ''
 
@@ -190,13 +194,18 @@ const stageModel: StageModel = {
       at: new Date().toISOString(),
       message: `${request.purpose}: ${response.text.length} chars / ${response.finishReason ?? '—'}`,
     })
+    const input = response.usage?.promptTokens ?? 0
+    const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
+    const uncached = Math.max(0, input - cached)
+    const output = response.usage?.completionTokens ?? 0
     return {
       text: response.text,
       costCents: Math.max(
         1,
-        Math.round(
-          (((response.usage?.promptTokens ?? 0) * 0.15 +
-            (response.usage?.completionTokens ?? 0) * 0.6) /
+        Math.ceil(
+          ((uncached * price.inputPerMTok +
+            cached * price.cacheHitPerMTok +
+            output * price.outputPerMTok) /
             1_000_000) *
             100,
         ),
@@ -292,10 +301,13 @@ try {
     result.offStyle.styleVerdict === 'deviates' &&
     result.offStyle.styleIssues > 0 &&
     result.offStyle.locatedIssues > 0 &&
+    result.offStyle.gatePass === false &&
     result.strict.styleGateBlocking > 0 &&
+    result.strict.gatePass === false &&
     result.aligned.styleVerdict === 'aligned' &&
     Boolean(result.aligned.styleSummary) &&
-    result.aligned.styleIssues === 0
+    result.aligned.styleIssues === 0 &&
+    result.aligned.gatePass === true
   if (!okay) process.exitCode = 1
 } finally {
   service.closeAll()

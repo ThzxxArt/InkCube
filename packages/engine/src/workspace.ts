@@ -75,10 +75,12 @@ import {
   STAGE_INDEX,
 } from '@inkcube/domain'
 import {
+  activeRulepack,
   configureRulepackRoot,
   detectAll,
   RULE_CODE_MAP,
   type LedgerSnapshot,
+  type RulepackRuntime,
 } from '@inkcube/rules'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ArchiveService } from './archive.js'
@@ -788,6 +790,20 @@ export class WorkspaceService {
     return this.recoveryStatus(root)
   }
 
+  recoverProject(rootPathInput: string): RecoveryStatus {
+    const { root, handle } = this.handleFor(rootPathInput)
+    const report = new ArchiveService(root, handle.database).recover()
+    if (report.partial.length > 0) {
+      this.writeYaml(root, 'state', 'recovery.json', {
+        schema: 'inkcube/recovery@1',
+        partial: report.partial,
+        at: new Date().toISOString(),
+        note: '崩溃恢复检测到半归档，已用备份回滚；请人工复核章节。',
+      })
+    }
+    return this.recoveryStatus(root)
+  }
+
   /**
    * 启动恢复：扫描所有书架项目的 journal.jsonl，补写 complete 或回滚 partial。
    * partial 项目写 state/recovery.json，供 UI 显示人工复核横幅。
@@ -960,9 +976,22 @@ export class WorkspaceService {
     })
     this.invalidateDerivedArtifacts(root, chapterNo)
     // 正文一旦变化，上一轮修订基线就不再对应当前稿；applyRevision 会在
-    // 保存成功后重新写入基线。
+    // 保存成功后重新写入基线。手工改稿/回滚清空修订轮次统计，自动/人工
+    // P5 修订（kind=revise）保留累计轮次。
     this.clearRevisionBaseline(root, chapterNo)
+    if (kind !== 'revise') this.clearRevisionRounds(root, chapterNo)
     return this.readChapter(root, chapterNo)
+  }
+
+  private clearRevisionRounds(root: string, chapterNo: number): void {
+    const base = join(root, 'state', `revise-${padded(chapterNo)}.json`)
+    for (const target of [base, `${base}.bak`]) {
+      try {
+        rmSync(target, { force: true })
+      } catch {
+        // 清理失败不阻塞主流程；下次写轮次会覆盖。
+      }
+    }
   }
 
   /** 正文变更后，摘要/交接/final 没有 subjectHash 可校验，必须直接失效。 */
@@ -1156,7 +1185,7 @@ export class WorkspaceService {
     this.invalidateDerivedArtifacts(root, chapterNo)
     // 恢复历史版本与 saveDraft/transition 回退一致：旧修订基线与修订轮次统计失效。
     this.clearRevisionBaseline(root, chapterNo)
-    rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
+    this.clearRevisionRounds(root, chapterNo)
     this.appendJournalNote(root, handle.id, 'revision.restore', reason || '恢复历史版本', {
       chapterNo,
       revisionId,
@@ -1225,6 +1254,7 @@ export class WorkspaceService {
     const { root, handle } = this.handleFor(rootPathInput)
     const chapter = this.readChapter(root, chapterNo)
     const text = chapter.text
+    const runtime = this.rulepackForRoot(root)
     const exemptions = new Map(
       this.exemptions(root, chapterNo).map((item) => [item.code, item.reason]),
     )
@@ -1277,7 +1307,7 @@ export class WorkspaceService {
         anchor: anchor ?? undefined,
         fixHint: typeof item.fixHint === 'string' ? item.fixHint : undefined,
         exempted: reason !== undefined,
-        exempt: RULE_CODE_MAP.get(code)?.exempt === true,
+        exempt: this.canExempt(code, root, runtime),
         exemptionReason: reason,
       })
     }
@@ -1353,10 +1383,26 @@ export class WorkspaceService {
       )
   }
 
+  private rulepackForRoot(root: string): RulepackRuntime | null {
+    try {
+      return activeRulepack(this.projects.summary(root).platform)
+    } catch {
+      return null
+    }
+  }
+
+  private canExempt(code: string, root: string, runtime = this.rulepackForRoot(root)): boolean {
+    const definition = RULE_CODE_MAP.get(code)
+    if (!definition) return false
+    if (!runtime) return definition.exempt
+    const allowed = runtime.codes[code]?.exempt ?? definition.exempt
+    if (!allowed) return false
+    return runtime.exemptions.length === 0 || runtime.exemptions.includes(code)
+  }
+
   saveExemption(rootPathInput: string, input: GateExemptionInput): GateExemption {
     const { root, handle } = this.handleFor(rootPathInput)
-    const definition = RULE_CODE_MAP.get(input.code)
-    if (!definition || !definition.exempt) {
+    if (!this.canExempt(input.code, root)) {
       throw new InkError(
         'INK_GATE_EXEMPTION_DENIED',
         `${input.code} 不允许豁免；只能修改正文或先解锁设定`,
@@ -1856,7 +1902,7 @@ export class WorkspaceService {
       to,
     })
     if (to === 'P3') {
-      rmSync(join(root, 'state', `revise-${padded(chapterNo)}.json`), { force: true })
+      this.clearRevisionRounds(root, chapterNo)
     }
     if (to === 'P3' || to === 'idle') {
       this.clearRevisionBaseline(root, chapterNo)
@@ -1947,11 +1993,29 @@ export class WorkspaceService {
     }
     const { root, handle } = this.handleFor(rootPathInput)
     const currentStage = this.pipelineStatus(root, chapterNo).stage as Stage
+    if (currentStage === 'done') {
+      throw new InkError('INK_GATE_BLOCKED', '已归档章只读；重开请通过阶段迁移（P3）并填写原因', {
+        from: currentStage,
+        to: stage,
+      })
+    }
     if (currentStage !== stage) {
       if (!isLegalTransition(currentStage, stage)) {
         throw new InkError(
           'INK_STAGE_ILLEGAL_TRANSITION',
           `当前阶段 ${currentStage} 不能提交 ${stage}`,
+          { from: currentStage, to: stage },
+        )
+      }
+      const backwardSubmission = STAGE_INDEX[stage] < STAGE_INDEX[currentStage]
+      if (
+        backwardSubmission &&
+        !(currentStage === 'P5' && stage === 'P4') &&
+        !(currentStage === 'P6' && stage === 'P5')
+      ) {
+        throw new InkError(
+          'INK_STAGE_ILLEGAL_TRANSITION',
+          `阶段回退/重开必须通过阶段迁移并填写原因：${currentStage} → ${stage}`,
           { from: currentStage, to: stage },
         )
       }
@@ -2014,6 +2078,7 @@ export class WorkspaceService {
       ledger,
       prevChapterText: chapterNo > 1 ? this.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
+      platform: project.platform,
       stylePack: project.stylePack,
       styleTargets: this.styleTargets(project.stylePack),
       wordsMin: wordTarget.min,
@@ -2021,25 +2086,27 @@ export class WorkspaceService {
       entityNames,
       semantic,
     })
-    const mergedReview: Record<string, unknown> | null = reviewRaw
-      ? {
-          ...reviewRaw,
-          // 只补齐缺失的绑定；已有 subjectHash 即使 stale 也必须保留，
-          // 让 PG-01/PG-12 能看见真实的快照不一致。
-          ...(typeof reviewRaw.subjectHash === 'string' && reviewRaw.subjectHash
-            ? {}
-            : { subjectHash }),
-          modelScores: reviewRaw.modelScores ?? reviewRaw.scores,
-          scores: mergeMachineScores(reviewRaw.scores, machine.dimensions),
-          machine: { dimensions: machine.dimensions, hits: machine.hits },
-          machineScoredAt: new Date().toISOString(),
-          reviewedAt: reviewRaw.reviewedAt ?? new Date().toISOString(),
-        }
-      : null
-    const review = toGateReview(mergedReview, subjectHash)
-    if (mergedReview) {
+    let review: GateReview | undefined
+    if (reviewRaw && stage === 'P4') {
+      const mergedReview: Record<string, unknown> = {
+        ...reviewRaw,
+        // 只补齐缺失的绑定；已有 subjectHash 即使 stale 也必须保留，
+        // 让 PG-01/PG-12 能看见真实的快照不一致。
+        ...(typeof reviewRaw.subjectHash === 'string' && reviewRaw.subjectHash
+          ? {}
+          : { subjectHash }),
+        modelScores: reviewRaw.modelScores ?? reviewRaw.scores,
+        scores: mergeMachineScores(reviewRaw.scores, machine.dimensions),
+        machine: { dimensions: machine.dimensions, hits: machine.hits },
+        machineScoredAt: new Date().toISOString(),
+        reviewedAt: reviewRaw.reviewedAt ?? new Date().toISOString(),
+      }
+      review = toGateReview(mergedReview, subjectHash)
       if (review?.scores) mergedReview.total = computeScore(chapterNo, review.scores).total
       if (!options.dryRun) this.saveReview(root, chapterNo, mergedReview)
+    } else if (reviewRaw) {
+      // P6/P7/P8/P9 只做门控校验，不能借机重算机检维度并覆盖 P4 评审记录。
+      review = toGateReview(reviewRaw, subjectHash)
     }
     const previousRow = handle.database.db
       .prepare(
@@ -2904,7 +2971,14 @@ export class WorkspaceService {
         : input.locked?.trim()
           ? JSON.stringify(input.locked.trim())
           : null
-    if (existing && (existing.locked_json ?? null) !== locked && !input.reason?.trim()) {
+    // 首次由蓝图/人工提供锁定字段属于初始化；已有锁定字段的修改仍必须走 G-D。
+    const settingInitialLock = !existing?.locked_json && locked !== null
+    if (
+      existing &&
+      !settingInitialLock &&
+      (existing.locked_json ?? null) !== locked &&
+      !input.reason?.trim()
+    ) {
       throw new InkError('INK_GATE_BLOCKED', '修改锁定字段必须走 G-D 并填写 reason')
     }
     const firstChapter =
@@ -4200,7 +4274,7 @@ export class WorkspaceService {
         pushIssue(row.chapterNo, issue.code, issue.severity, issue.message)
       }
     }
-    const currentChapter = Math.max(1, project.archivedChapters + 1)
+    const currentChapter = this.nextChapterNo(root)
     const overdue = collectForeshadowFocus(this.foreshadows(root), currentChapter).overdue.map(
       (item) => ({
         id: item.code,
@@ -5454,13 +5528,13 @@ export class WorkspaceService {
   private applyExemptions(root: string, chapterNo: number, report: GateReport): GateReport {
     const exemptions = this.exemptions(root, chapterNo)
     if (exemptions.length === 0) return report
+    const runtime = this.rulepackForRoot(root)
     const blocking: GateReport['blocking'] = []
     const advisory = [...report.advisory]
     const used: GateExemption[] = []
     for (const finding of report.blocking) {
       const exemption = exemptions.find((item) => item.code === finding.code)
-      const definition = RULE_CODE_MAP.get(finding.code)
-      if (exemption && definition?.exempt) {
+      if (exemption && this.canExempt(finding.code, root, runtime)) {
         used.push(exemption)
         advisory.push({
           ...finding,

@@ -74,5 +74,8 @@ describe('DOCX / EPUB export', () => {
     const ncxId = /content="([^"]+)"\/><\/head>/u.exec(ncx)?.[1]
     expect(opfId).toBe('urn:uuid:p1')
     expect(ncxId).toBe(opfId)
+    expect(opf).toMatch(
+      /<meta property="dcterms:modified">\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z<\/meta>/u,
+    )
   })
 })

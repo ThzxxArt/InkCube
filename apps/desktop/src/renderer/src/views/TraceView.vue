@@ -311,65 +311,91 @@ async function refresh(): Promise<void> {
   await traceStore.load(projectId.value)
 }
 
+let verifyToken = 0
+let replayToken = 0
+let forkToken = 0
+let diagnosticToken = 0
+let reportToken = 0
+
+function currentRunContext(): { projectId: string; runId: string } | null {
+  if (!projectId.value || !traceStore.selectedRun) return null
+  return { projectId: projectId.value, runId: traceStore.selectedRun }
+}
+
 async function replay(): Promise<void> {
-  if (!window.ink || !projectId.value || !traceStore.selectedRun || busy.value) return
+  const context = currentRunContext()
+  if (!window.ink || !context || busy.value) return
+  const token = ++replayToken
   busy.value = 'replay'
   try {
     const next = await traceStore.replay(
-      projectId.value,
-      traceStore.selectedRun,
+      context.projectId,
+      context.runId,
       replayModel.value.trim() || undefined,
     )
+    if (token !== replayToken || projectId.value !== context.projectId) return
     message.success(`已重放为 run ${next?.slice(0, 8)}`)
-    selectedEvent.value = null
+    if (traceStore.selectedRun === context.runId) selectedEvent.value = null
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === replayToken && projectId.value === context.projectId) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = ''
+    if (token === replayToken) busy.value = ''
   }
 }
 
 async function fork(): Promise<void> {
-  if (!window.ink || !projectId.value || !traceStore.selectedRun || busy.value) return
+  const context = currentRunContext()
+  if (!window.ink || !context || busy.value) return
   if (!forkSeq.value || forkSeq.value < 1) {
     message.warning('请输入有效的分叉事件序号')
     return
   }
+  const seq = forkSeq.value
+  const token = ++forkToken
   busy.value = 'fork'
   try {
     const next = await traceStore.fork(
-      projectId.value,
-      traceStore.selectedRun,
-      forkSeq.value,
+      context.projectId,
+      context.runId,
+      seq,
       replayModel.value.trim() || undefined,
     )
-    message.success(`已从 seq ${forkSeq.value} 分叉为 run ${next?.slice(0, 8)}`)
-    selectedEvent.value = null
+    if (token !== forkToken || projectId.value !== context.projectId) return
+    message.success(`已从 seq ${seq} 分叉为 run ${next?.slice(0, 8)}`)
+    if (traceStore.selectedRun === context.runId) selectedEvent.value = null
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === forkToken && projectId.value === context.projectId) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = ''
+    if (token === forkToken) busy.value = ''
   }
 }
 
 async function exportReport(): Promise<void> {
-  if (!window.ink || !projectId.value || !traceStore.selectedRun) return
+  const context = currentRunContext()
+  if (!window.ink || !context) return
+  const token = ++reportToken
   try {
-    const markdown = await window.ink.trace.report(projectId.value, traceStore.selectedRun)
+    const markdown = await window.ink.trace.report(context.projectId, context.runId)
+    if (token !== reportToken || projectId.value !== context.projectId) return
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `${traceStore.selectedRun}-run-report.md`
+    anchor.download = `${context.runId}-run-report.md`
     anchor.click()
     URL.revokeObjectURL(url)
     message.success('run 报告已生成')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === reportToken && projectId.value === context.projectId) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
-let verifyToken = 0
 async function verify(): Promise<void> {
   if (!window.ink || !projectId.value || !traceStore.selectedRun || busy.value) return
   const targetProject = projectId.value
@@ -401,14 +427,19 @@ async function verify(): Promise<void> {
 
 async function exportDiagnostic(): Promise<void> {
   if (!window.ink || !projectId.value || busy.value) return
+  const targetProject = projectId.value
+  const token = ++diagnosticToken
   busy.value = 'diagnostic'
   try {
-    const path = await window.ink.data.diagnostic(projectId.value)
+    const path = await window.ink.data.diagnostic(targetProject)
+    if (token !== diagnosticToken || projectId.value !== targetProject) return
     message.success(`诊断包：${path}`)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === diagnosticToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    busy.value = ''
+    if (token === diagnosticToken) busy.value = ''
   }
 }
 
@@ -432,7 +463,7 @@ async function pollEvents(): Promise<void> {
   } catch {
     // 轨迹轮询失败不打断页面；用户仍可手动刷新。
   } finally {
-    pollInFlight = false
+    if (token === pollToken) pollInFlight = false
   }
 }
 
@@ -459,7 +490,12 @@ onMounted(() => {
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
   verifyToken += 1
+  replayToken += 1
+  forkToken += 1
+  diagnosticToken += 1
+  reportToken += 1
   pollToken += 1
+  pollInFlight = false
   selectedEvent.value = null
   eventFilter.value = 'all'
   detailTab.value = 'request'
@@ -496,6 +532,13 @@ watch([statusFilter, kindFilter, agentFilter, chapterFilter], () => {
 })
 
 onBeforeUnmount(() => {
+  verifyToken += 1
+  replayToken += 1
+  forkToken += 1
+  diagnosticToken += 1
+  reportToken += 1
+  pollToken += 1
+  pollInFlight = false
   if (liveTimer) clearInterval(liveTimer)
 })
 </script>
@@ -626,9 +669,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="trace-tabs" role="tablist">
+          <div class="trace-tabs" role="tablist" aria-label="轨迹详情">
             <button
               type="button"
+              role="tab"
+              :aria-selected="detailTab === 'request'"
               :class="{ active: detailTab === 'request' }"
               @click="detailTab = 'request'"
             >
@@ -636,6 +681,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
+              role="tab"
+              :aria-selected="detailTab === 'response'"
               :class="{ active: detailTab === 'response' }"
               @click="detailTab = 'response'"
             >
@@ -643,6 +690,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
+              role="tab"
+              :aria-selected="detailTab === 'context'"
               :class="{ active: detailTab === 'context' }"
               @click="detailTab = 'context'"
             >
@@ -650,6 +699,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
+              role="tab"
+              :aria-selected="detailTab === 'events'"
               :class="{ active: detailTab === 'events' }"
               @click="detailTab = 'events'"
             >
@@ -657,6 +708,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
+              role="tab"
+              :aria-selected="detailTab === 'raw'"
               :class="{ active: detailTab === 'raw' }"
               @click="detailTab = 'raw'"
             >
@@ -871,7 +924,12 @@ onBeforeUnmount(() => {
                   :key="event.seq"
                   class="event-row"
                   :class="[event.kind, { selected: selectedEvent?.seq === event.seq }]"
+                  role="button"
+                  tabindex="0"
+                  :aria-current="selectedEvent?.seq === event.seq"
                   @click="selectedEvent = event"
+                  @keydown.enter.prevent="selectedEvent = event"
+                  @keydown.space.prevent="selectedEvent = event"
                 >
                   <span class="mono event-at">{{ event.seq }}</span>
                   <span class="mono event-at">{{ formatTime(event.at) }}</span>

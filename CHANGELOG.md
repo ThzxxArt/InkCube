@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.1.73] - 2026-12-31
+
+### Added
+
+- **全链路审查回归**：新增 `tests/providers/hardening.spec.ts`、`tests/rules/hardening.spec.ts`、`tests/engine/hardening.spec.ts`，并扩充 `tests/sdk/sdk.spec.ts`、`tests/agent/agent.spec.ts`、`tests/kernel/permissions.spec.ts`、`tests/engine/{chapter-stages,model-json,nightrun-pipeline,scoring}.spec.ts`、`tests/domain/{anchor,text}.spec.ts`、`tests/store/store.spec.ts`、`tests/export/docx-epub.spec.ts` 与 `tests/gates/gates.spec.ts`，覆盖 Provider 流式终态/HTTP 分类/目录缓存价、规则误报与规则包词表/正则安全、引擎阶段入口/轮次清理/质量报告/令牌估算、SDK 运行时导出、Agent 预算与工具错误、真实路径权限、迁移完整性与 EPUB/段落计数等回归。
+- **脚本与 CI 加固**：`scripts/check-provider-matrix.ts` 支持合法 `--json` 汇总输出、请求延迟与重试；`scripts/check-prompt-cache.ts` 默认 3 轮并逐轮要求第 2 章跨章缓存命中；`scripts/check-scale.ts` 使用 600 章真实 P4 负载并断言查询命中 200 行；`scripts/check-release.ts` 校验版本/CHANGELOG/README/发布说明结构与占位词；E2E 全局 setup 固定端口、检测残留服务并保证子进程失败清理，`scripts/serve-renderer.ts` 对畸形 URL 返回 400；Electron 真实 spec 按 provider 解析 Key 并在启动失败时关闭 app。
+- **真实模型探针断言**：风格/精修/开书/人味/伏笔/夜航/QA 探针统一 `defaultResourcesDir()`、CNY 价格与缓存成本；开书断言素材数/严格模式/标签/卷数/报告计数/章卡 5 拍/G-B 待确认；人味要求 `status=done` 归档；伏笔按 FS 编号边界分别检查 summary/handoff 点名；夜航要求摘要 ≥11 字段与交接 4 字段；QA 严格区分真实质量门控挂起与流水线异常。
+
+### Changed
+
+- **Provider / SDK / Agent / 导出**：流式缺少 `[DONE]`/`finish_reason`/`message_stop`/`response.completed` 且已有正文时抛 `INK_LLM_UNAVAILABLE`，2xx 非 JSON 响应包装为 `InkError`；`400/413/422` 上下文超限映射 `INK_LLM_CONTEXT_OVERFLOW`、`401/403` 映射 `INK_LLM_AUTH_FAILED`；流式请求收到非 SSE JSON 时回退解析；Anthropic 目录翻页保留原始查询参数并更新 `after_id`；目录缺缓存价回退本地价格、`effort.supported=false` 不推断支持思考、`mergeModelCatalog` 字段级补缓存价；SDK 运行时入口公开导出 `toolArgsPass`；`AgentRuntime` 执行 `maxCallsPerChapter` 上限、共享预算取 `min(shared, agent.maxTokens)`、dispatch 失败中止兄弟并发、保留业务 `InkError` 并将非 InkError 映射为 `INK_PLUGIN_CRASHED`；EPUB `dcterms:modified` 去除毫秒。
+- **引擎流水线与持久化**：人工阶段入口 `suggest/review/worldPlan/semantic/finalize/syncLedger/check/humanPolish` 在模型调用前统一做 G-C/G-B 预检，蓝图生成前检查 G-C；`ChapterStageService` 构造支持 `contextTokens`，`scoreMachine` 补齐 `platform`/`genre`/`stylePack`/`styleTargets`；`submitStage` 拒绝已归档章与非法回退；P4 评审只在 P4 阶段重算机检并保存 review；`clearRevisionRounds` 同步删除 `.bak`，手工 `saveDraft` 清空轮次而 `revise` 保留累计，`restore`/`transition` 同步清理；`qualityReport` 逾期按 `nextChapterNo`；`archive` 恢复路径 upsert `archive_digest`；`nightrun` 循环入口与跳过 done 分支补 `shouldPause`/预算检查；`import` 标题截断 200、最多 2000 章、单章 5M 字符上限；`estimateTokens` 对 CJK 标点/全角符号按保守 token 计；store 迁移要求 v1..`SCHEMA_VERSION` 文件齐全且最终 `user_version` 达标；`anchor` 跨段重复引文按段距与原偏移就近重定位；`model-json` 空 `handoff` 进入结构化修复；`trace` 请求快照统一 canonical 序列化 hash；`countParagraphs` 剥离标题行，`scoreMachine` 消费规则包 `avgSentenceLen`/`repeatNgram`/`paragraphMax`；PG-03 长段使用规则包 `paragraphMax`，PG-07 回退 `runtime.thresholds.minScore`。
+- **规则、风格与主题口径**：`R-C-11` 动作+说道说话人识别；`R-C-03` 相反眼直接属性/状态绑定与年龄连接词扩展；`R-C-04` 同名能力按 owner 绑定；`R-C-06` 夜间跨午夜不误报倒退；`R-C-10` 禁忌关键词触发并抑制规则复述；`R-X-03` 排除水果苹果并补品牌上下文/名人列表；`R-X-06` 同句共现并排除保护法语境；`R-F-02` 补数字/十六进制实体；`R-F-10` 补书名号/尖括号/引号括号与中英括号混用；`R-F-12` 扩展不可见控制符；`R-L-12` 移除“做作”并加混淆对模式；标题后无空行首段在规则/风格/人味统计中不再丢失；共享修辞标记排除“好像/画像/偶像”等假比喻；`lintText` 共享括号/段落/扩展 HTML/控制符检查；规则包空词表显式禁用、扩展词表追加合并去重与 `wordLists` 标记、空词表不回退、`hasUnsafeRegexPattern` 覆盖嵌套量词/花括号量词/反向引用；`exemptions.allow` 与 `codes.exempt` 统一消费。
+- **桌面主进程、CLI 与渲染层**：打包态移除 `cwd` 的模型配置/内置市场/插件路径/SDK 源码候选并优先资源目录；插件归档校验声明大小并按条目流式累计上限（200MB）；`createKernel` 使用真实 `SecretService`；项目创建/复制/示例/恢复拒绝目标落入插件安装目录；插件下载手动处理重定向（最多 3 跳，每跳校验 HTTPS 或本地白名单地址）；插件安装串行化，权限审批移至 staging 校验之后并失败恢复旧 approvals；`closePluginRuntime` 异步等待 dispose（8s 兜底），`before-quit` 阻止一次并清理后再退出，devMode 切换等待旧内核关闭；轨迹回放超预算检查前移到成功记账之前；`PathGuard.resolve` 对真实祖先/目标路径再次执行 glob 权限校验；`llmSave` 连续持久化让 `.bak` 同步当前 Key 并清理跨 Provider 旧 Key；CLI import 做正则安全校验与 20MB 大小限制；`SettingsView` 切项目重置加载状态/`loadedProjectId`、加载前/切换中禁保存并校验 token，`App.vue` 全局快捷键尊重 IME/keyCode 229/可编辑元素/模态框，`ManuscriptView` 快捷键与阶段按钮守卫/切章重置/路由 token/卸载防护/轮询泄漏修复，`QualityView` 移除硬编码简介并补加载/错误/重试与键盘无障碍，`WorldbookView`/`CommandView`/`TraceView` 操作 token 与 busy/finally 隔离，`PipelineBoard` 本地时间，`PluginsView` 加载/错误/重试与 `[::1]` 校验，`ProseRadarView` 改文清旧分析，`GateStrip`/`ModelActivity`/`ShelfView` 补键盘入口/focus/计时与 `aria-live`。
+- **CI 与文档**：CI 安装包 artifact 缺失即失败、Release 收集校验重名与必需资产集合、缺发布说明不再回退 CHANGELOG；四册文档与 `docs/provider-compatibility.md`、`docs/README.md`、README、CHANGELOG 同步 0.1.73；规则书修正签名载荷口径（仅排除 `trust.signature`），架构书修正 `models.yaml` 价格字段名。
+
+### Fixed
+
+- **Provider 半截响应与错误分类**：流式连接提前结束不再把半截正文当成功；2xx 非 JSON 不再泄漏 `SyntaxError`；上下文超限/鉴权失败映射到契约错误码；目录缓存价缺失不再被覆盖为 0，`effort.supported=false` 不再误判支持思考。
+- **规则误报/漏报与规则包边界**：修正 `R-C-03/04/06/10/11`、`R-X-03/06`、`R-F-02/10/12`、`R-L-12` 等误判与漏报；标题后无空行首段不再从统计中丢失；空词表不再回退内置词表，扩展词表正确追加合并去重；嵌套量词/花括号/反向引用正则被拒绝；`codes.exempt` 与 `exemptions.allow` 生效。
+- **流水线与桌面竞态**：人工阶段入口与蓝图生成在模型调用前拒绝挂起的 G-C/G-B；`submitStage` 不能重开已归档章或非法回退；P4 评审不再被 P6 提交覆盖；修订 `.bak` 随轮次清理；恢复归档补齐 `archive_digest`；跨项目异步响应不再覆盖当前项目或章节，快捷键在输入法/可编辑/模态框内不再误触发，质量台不再显示硬编码《雾港档案》简介。
+- **桌面供应链与密钥备份**：插件安装/下载/解压/退出清理边界收紧；keychain `.bak` 不再残留旧 Provider 密钥导致主文件损坏时误发凭据；轨迹回放超预算不再先记账。
+
+### Tests
+
+- Vitest **1171 个测试 / 114 个文件**全部通过；覆盖率语句 **95.17%**（10268/10789）/ 分支 **89.21%**（8454/9476）/ 函数 **97.4%**（1841/1890）/ 行 **96.46%**（9318/9659），per-file ≥85%。
+- Chromium E2E、Electron 本地与真实模型 opt-in、Provider 矩阵、专项探针、QA 矩阵与成本明细见 `docs/release/v0.1.73.md`。
+
+### Compatibility
+
+- 规则包保持 **1.1.1**；67 码 / **26 blocking / 41 advisory**、15 门控、15 维 150 分不变；不改变判定阈值。
+- 无数据库迁移；schema v2 / 26 表 / 5 显式索引不变；内置插件维持 12 个，智能体 YAML 仍为 8 个。
+- 公开 IPC/契约字段不变；`llmSave` 同步滚动 keychain `.bak` 并清理跨 Provider 旧 legacy 密钥。
+
 ## [0.1.72] - 2026-12-27
 
 ### Added

@@ -96,6 +96,15 @@ export class InkDatabase {
     if (files.length === 0) {
       throw new InkError('INK_SCHEMA_PARSE_FAILED', `迁移目录没有 SQL 文件：${migrationsDir}`)
     }
+    for (let version = 1; version <= SCHEMA_VERSION; version += 1) {
+      const prefix = String(version).padStart(4, '0')
+      if (!files.some((name) => name.startsWith(`${prefix}_`))) {
+        throw new InkError(
+          'INK_SCHEMA_PARSE_FAILED',
+          `迁移目录缺少 v${version} 迁移文件：${migrationsDir}`,
+        )
+      }
+    }
     for (const name of files) {
       const version = Number(name.slice(0, 4))
       if (!Number.isInteger(version) || version <= current || version > SCHEMA_VERSION) continue
@@ -123,6 +132,13 @@ export class InkDatabase {
       } catch (error) {
         throw new InkError('INK_SCHEMA_PARSE_FAILED', `迁移失败：${name}`, error)
       }
+    }
+    const finalVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (finalVersion !== SCHEMA_VERSION) {
+      throw new InkError(
+        'INK_SCHEMA_PARSE_FAILED',
+        `迁移未达到目标 schema v${SCHEMA_VERSION}（当前 v${finalVersion}）`,
+      )
     }
   }
 

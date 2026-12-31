@@ -247,7 +247,8 @@ let updaterConfigured = false
 let updateCheckPromise: Promise<UpdateCheckResult> | null = null
 let updateDownloadPromise: Promise<void> | null = null
 let updateState: UpdateState | null = null
-let appCleanedUp = false
+let quitCleanupStarted = false
+let cleanupPromise: Promise<void> | null = null
 const promptedUpdateVersions = new Set<string>()
 let nightRunActive = false
 const operationLocks = new ProjectOperationLocks()
@@ -839,6 +840,14 @@ function installedPluginsDirectory(): string {
   return join(app.getPath('userData'), 'plugins')
 }
 
+function assertNotPluginDirectory(path: string): void {
+  const pluginsRoot = resolve(installedPluginsDirectory())
+  const target = resolve(path)
+  if (target === pluginsRoot || isPathInside(pluginsRoot, target)) {
+    throw new InkError('INK_PATH_OUT_OF_SCOPE', '项目路径不能位于插件安装目录内')
+  }
+}
+
 function disabledPluginsPath(): string {
   return join(app.getPath('userData'), 'plugins.json')
 }
@@ -944,6 +953,7 @@ async function initPluginRuntime(): Promise<void> {
     pluginRoot: installedPluginsDirectory(),
     hostVersion: app.getVersion(),
     logLevel: appSettings?.logLevel ?? 'warn',
+    secrets,
     onPluginStatus: (info) => {
       pluginRuntimeInfo.set(info.id, info)
       appendPluginAudit('crash', info.id, info.error ?? '插件运行时退出')
@@ -1134,15 +1144,27 @@ function startPluginWatcher(): void {
   }
 }
 
-function closePluginRuntime(): void {
+async function closePluginRuntime(): Promise<void> {
   for (const watcher of pluginWatchers.splice(0)) watcher.close()
   if (pluginReloadTimer) {
     clearTimeout(pluginReloadTimer)
     pluginReloadTimer = null
   }
-  void pluginKernel?.dispose()
+  const kernel = pluginKernel
   pluginKernel = null
   pluginRuntimeInfo.clear()
+  if (!kernel) return
+  try {
+    await Promise.race([
+      kernel.dispose(),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 8_000)
+        timer.unref?.()
+      }),
+    ])
+  } catch {
+    // 退出/重启清理失败不能阻塞后续流程。
+  }
 }
 
 function readPluginJson(path: string): unknown {
@@ -2346,6 +2368,10 @@ async function installPlugin(): Promise<PluginSummary[]> {
 }
 
 async function extractPluginArchive(archive: string, destination: string): Promise<void> {
+  const archiveSize = statSync(archive).size
+  if (archiveSize > MAX_PLUGIN_ARCHIVE_BYTES) {
+    throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包超过 50MB 上限')
+  }
   const zip = await JSZip.loadAsync(readFileSync(archive))
   let extractedBytes = 0
   let extractedFiles = 0
@@ -2364,14 +2390,40 @@ async function extractPluginArchive(archive: string, destination: string): Promi
     if (extractedFiles > 5000) {
       throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包文件数超过 5000 上限')
     }
-    const target = join(destination, normalized)
-    mkdirSync(join(target, '..'), { recursive: true })
-    const buffer = await entry.async('nodebuffer')
-    extractedBytes += buffer.byteLength
-    if (extractedBytes > MAX_PLUGIN_EXTRACTED_BYTES) {
+    const declaredSize = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data
+      ?.uncompressedSize
+    if (
+      typeof declaredSize === 'number' &&
+      extractedBytes + declaredSize > MAX_PLUGIN_EXTRACTED_BYTES
+    ) {
       throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包解压后超过 200MB 上限')
     }
-    writeFileSync(target, buffer)
+    const target = join(destination, normalized)
+    mkdirSync(join(target, '..'), { recursive: true })
+    // 边流式解压边累计字节数，压缩炸弹不能在完整分配 buffer 后才检查上限。
+    const chunks: Buffer[] = []
+    let entryBytes = 0
+    const stream = entry.nodeStream()
+    try {
+      for await (const chunk of stream) {
+        const buffer = Buffer.isBuffer(chunk)
+          ? chunk
+          : typeof chunk === 'string'
+            ? Buffer.from(chunk, 'utf8')
+            : Buffer.from(chunk as unknown as Uint8Array)
+        entryBytes += buffer.byteLength
+        extractedBytes += buffer.byteLength
+        if (extractedBytes > MAX_PLUGIN_EXTRACTED_BYTES) {
+          throw new InkError('INK_PLUGIN_INCOMPATIBLE', '插件包解压后超过 200MB 上限')
+        }
+        chunks.push(buffer)
+      }
+    } catch (error) {
+      ;(stream as unknown as { destroy?: () => void }).destroy?.()
+      if (error instanceof InkError) throw error
+      throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件包条目解压失败：${name}`, error)
+    }
+    writeFileSync(target, Buffer.concat(chunks, entryBytes))
   }
 }
 
@@ -2379,7 +2431,7 @@ function pluginSdkSource(): string | undefined {
   const candidates = [
     join(process.resourcesPath, 'node_modules/@inkcube/sdk'),
     join(__dirname, '../../../..', 'packages/sdk'),
-    join(process.cwd(), 'packages/sdk'),
+    ...(app.isPackaged ? [] : [join(process.cwd(), 'packages/sdk')]),
   ]
   return candidates.find((path) => existsSync(join(path, 'package.json')))
 }
@@ -2417,7 +2469,24 @@ function copyPluginPackage(source: string, destination: string): void {
   walk(source, destination, true)
 }
 
+let pluginInstallQueue: Promise<unknown> = Promise.resolve()
+
 async function installPluginAt(
+  sourceInput: string,
+  options: { market?: MarketPlugin } = {},
+): Promise<PluginSummary[]> {
+  const run = pluginInstallQueue.then(
+    () => installPluginAtInner(sourceInput, options),
+    () => installPluginAtInner(sourceInput, options),
+  )
+  pluginInstallQueue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+async function installPluginAtInner(
   sourceInput: string,
   options: { market?: MarketPlugin } = {},
 ): Promise<PluginSummary[]> {
@@ -2440,18 +2509,14 @@ async function installPluginAt(
   assertPluginPackageIntegrity(parsed.manifest, source, parsed.entryPath)
   if (options.market) assertMarketManifestMatches(options.market, parsed.manifest)
   const relativeEntry = relative(source, parsed.entryPath)
-  await authorizePluginPermissions(
-    parsed.manifest.id,
-    parsed.manifest.name,
-    (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
-    parsed.manifest.author?.name,
-  )
   const previous = listPlugins().find((plugin) => plugin.id === parsed.manifest.id)
   const targetName = `${parsed.manifest.id}@${parsed.manifest.version}`
   const target = join(installedPluginsDirectory(), targetName)
   const stagingRoot = join(installedPluginsDirectory(), '.staging')
   const staging = join(stagingRoot, randomUUID())
   const backup = join(installedPluginsDirectory(), '.backup', randomUUID())
+  const approvalsBefore = loadPluginApprovals()
+  let permissionsAuthorized = false
   mkdirSync(installedPluginsDirectory(), { recursive: true })
   mkdirSync(stagingRoot, { recursive: true })
   let backupCreated = false
@@ -2464,6 +2529,13 @@ async function installPluginAt(
       throw new InkError('INK_PLUGIN_SIGNATURE_INVALID', '插件复制后入口文件缺失')
     }
     assertPluginPackageIntegrity(parsed.manifest, staging, stagedEntry)
+    await authorizePluginPermissions(
+      parsed.manifest.id,
+      parsed.manifest.name,
+      (parsed.manifest.permissions ?? {}) as Record<string, unknown>,
+      parsed.manifest.author?.name,
+    )
+    permissionsAuthorized = true
     if (existsSync(target)) {
       mkdirSync(dirname(backup), { recursive: true })
       renameSync(target, backup)
@@ -2476,6 +2548,7 @@ async function installPluginAt(
       renameSync(backup, target)
     }
     rmSync(staging, { recursive: true, force: true })
+    if (permissionsAuthorized) savePluginApprovals(approvalsBefore)
     throw error
   }
   // 先卸载正在运行的旧版本，再清理旧版本目录；Windows 不允许删除被进程占用的
@@ -2560,9 +2633,9 @@ let marketCache: { key: string; at: number; entries: MarketPlugin[] } | undefine
 
 function bundledMarketEntries(): MarketPlugin[] {
   const candidates = [
-    join(process.cwd(), 'resources/plugin-registry.json'),
-    join(app.getAppPath(), '../../resources/plugin-registry.json'),
     join(process.resourcesPath, 'resources/plugin-registry.json'),
+    join(app.getAppPath(), '../../resources/plugin-registry.json'),
+    ...(app.isPackaged ? [] : [join(process.cwd(), 'resources/plugin-registry.json')]),
   ]
   for (const path of candidates) {
     if (!existsSync(path)) continue
@@ -2642,10 +2715,10 @@ function isSecurePluginDownload(url: string): boolean {
 function bundledPluginPath(entry: MarketPlugin): string | undefined {
   if (!entry.localPath) return undefined
   const bases = [
-    process.cwd(),
+    process.resourcesPath,
     join(app.getAppPath(), '../..'),
     app.getAppPath(),
-    process.resourcesPath,
+    ...(app.isPackaged ? [] : [process.cwd()]),
   ]
   for (const base of bases) {
     const path = resolve(base, entry.localPath)
@@ -2680,7 +2753,25 @@ async function installMarketPlugin(id: string): Promise<PluginSummary[]> {
   const timer = setTimeout(() => controller.abort(), 30_000)
   let buffer: Buffer
   try {
-    const response = await fetch(entry.downloadUrl, { signal: controller.signal })
+    let downloadUrl = entry.downloadUrl
+    let response: Response | undefined
+    for (let hop = 0; hop <= 3; hop += 1) {
+      if (!isSecurePluginDownload(downloadUrl)) {
+        throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件 ${id} 下载地址必须使用 HTTPS`)
+      }
+      response = await fetch(downloadUrl, { signal: controller.signal, redirect: 'manual' })
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined)
+        const location = response.headers.get('location')
+        if (!location || hop === 3) {
+          throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载重定向异常：${id}`)
+        }
+        downloadUrl = new URL(location, downloadUrl).toString()
+        continue
+      }
+      break
+    }
+    if (!response) throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${id}`)
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined)
       throw new InkError('INK_PLUGIN_INCOMPATIBLE', `插件下载失败：${response.status}`)
@@ -2807,11 +2898,16 @@ function usageFromError(error: unknown): UsageLike | undefined {
 }
 
 function loadModelConfig(): ModelsConfig | null {
+  // 打包后只信任 userData 与安装资源目录；不能从任意可写 cwd 读入价格/能力配置。
   const candidates = [
     join(app.getPath('userData'), 'config', 'models.yaml'),
-    join(process.cwd(), 'config/models.example.yaml'),
-    join(app.getAppPath(), '../../config/models.example.yaml'),
     join(process.resourcesPath, 'config/models.example.yaml'),
+    ...(app.isPackaged
+      ? []
+      : [
+          join(process.cwd(), 'config/models.example.yaml'),
+          join(app.getAppPath(), '../../config/models.example.yaml'),
+        ]),
   ]
   for (const path of candidates) {
     if (!existsSync(path)) continue
@@ -2978,6 +3074,12 @@ function limitForModel(modelId: string, role: 'drafter' | 'reviewer'): LlmModelL
 
 function limitForAnyModel(modelId: string): LlmModelLimit {
   return limitForAnyModelWithSettings(modelId, loadLlmSettings(llmSettingsPath()))
+}
+
+function stageContextTokens(role: 'drafter' | 'reviewer', modelOverride?: string): number {
+  const settings = loadLlmSettings(llmSettingsPath())
+  const model = modelOverride?.trim() || settings.models[role]
+  return limitForModel(model, role).context
 }
 
 function limitForAnyModelWithSettings(modelId: string, settings: LlmSettings): LlmModelLimit {
@@ -4190,6 +4292,23 @@ async function executeReplayTraceRun(
           : {}),
       },
     })
+    if (costCents > replayBudget.limitCents) {
+      throw new InkError(
+        'INK_COST_BUDGET_EXCEEDED',
+        `回放实际成本 ${costCents} 分超过本次预算上限 ${replayBudget.limitCents} 分`,
+        {
+          costCents,
+          limitCents: replayBudget.limitCents,
+          usage: {
+            promptTokens: input,
+            completionTokens: output,
+            ...(response.usage?.cachedTokens !== undefined
+              ? { cachedTokens: response.usage.cachedTokens }
+              : {}),
+          },
+        },
+      )
+    }
     workspace.traceFinish(root, run.id, 'ok', {
       tokensIn: input,
       tokensOut: output,
@@ -4205,13 +4324,6 @@ async function executeReplayTraceRun(
       costCents,
     })
     broadcastDataChanged('ink:model:cost', [projectId, replay.run.chapterNo ?? 0], null)
-    if (costCents > replayBudget.limitCents) {
-      throw new InkError(
-        'INK_COST_BUDGET_EXCEEDED',
-        `回放实际成本 ${costCents} 分超过本次预算上限 ${replayBudget.limitCents} 分`,
-        { costCents, limitCents: replayBudget.limitCents },
-      )
-    }
     return run.id
   } catch (error) {
     const aborted = controller.signal.aborted
@@ -4414,7 +4526,9 @@ async function reviseChapter(
     const root = rootFor(projectId)
     const project = requireProject(projectId)
     return await runWithStage(projectId, chapterNo, 'P5', '定向修订', (activity, signal) =>
-      new ChapterStageService(workspace).revise(
+      new ChapterStageService(workspace, {
+        contextTokens: stageContextTokens('drafter', request.drafterModel),
+      }).revise(
         root,
         project,
         chapterNo,
@@ -4451,7 +4565,9 @@ async function suggestChapter(
     const root = rootFor(projectId)
     const project = requireProject(projectId)
     return await runWithStage(projectId, chapterNo, 'P5', '生成修订建议', (activity, signal) =>
-      new ChapterStageService(workspace).suggest(
+      new ChapterStageService(workspace, {
+        contextTokens: stageContextTokens('drafter', request.drafterModel),
+      }).suggest(
         root,
         project,
         chapterNo,
@@ -4488,7 +4604,9 @@ async function humanPolishChapter(
     const root = rootFor(projectId)
     const project = requireProject(projectId)
     return await runWithStage(projectId, chapterNo, 'P5', '去 AI 味精修', (activity, signal) =>
-      new ChapterStageService(workspace).suggestHumanPolish(
+      new ChapterStageService(workspace, {
+        contextTokens: stageContextTokens('drafter', request.drafterModel),
+      }).suggestHumanPolish(
         root,
         project,
         chapterNo,
@@ -4550,7 +4668,9 @@ async function reviewChapter(
       'P4',
       '评审与机检',
       (activity, signal) =>
-        new ChapterStageService(workspace).review(
+        new ChapterStageService(workspace, {
+          contextTokens: stageContextTokens('reviewer', request.reviewerModel),
+        }).review(
           root,
           project,
           chapterNo,
@@ -4594,7 +4714,9 @@ async function worldPlanChapter(
       'P1',
       '世界观与规则',
       (activity, signal) =>
-        new ChapterStageService(workspace).worldPlan(
+        new ChapterStageService(workspace, {
+          contextTokens: stageContextTokens('drafter', request.drafterModel),
+        }).worldPlan(
           root,
           project,
           chapterNo,
@@ -4638,7 +4760,9 @@ async function semanticCheckChapter(
       'P6',
       '语义一致性校验',
       (activity, signal) =>
-        new ChapterStageService(workspace).semanticCheck(
+        new ChapterStageService(workspace, {
+          contextTokens: stageContextTokens('reviewer', request.reviewerModel),
+        }).semanticCheck(
           root,
           project,
           chapterNo,
@@ -4714,7 +4838,9 @@ async function syncChapterLedger(
       'P7',
       '同步八类账本',
       (activity, signal) =>
-        new ChapterStageService(workspace).syncLedger(
+        new ChapterStageService(workspace, {
+          contextTokens: stageContextTokens('drafter', request.drafterModel),
+        }).syncLedger(
           root,
           project,
           workspace.projectSettings(root),
@@ -4758,7 +4884,9 @@ async function finalizeChapter(
       'P8',
       '摘要卡与定稿',
       (activity, signal) =>
-        new ChapterStageService(workspace).finalize(
+        new ChapterStageService(workspace, {
+          contextTokens: stageContextTokens('drafter', request.drafterModel),
+        }).finalize(
           root,
           project,
           chapterNo,
@@ -5011,6 +5139,7 @@ function registerIpc(): void {
   })
   handle(IPC_CHANNELS.projectCreate, (_event, input: CreateProjectInput) => {
     importPathAllowlist.assertAllowed(input.rootPath)
+    assertNotPluginDirectory(input.rootPath)
     const summary = workspace.create(input)
     return { id: summary.id }
   })
@@ -5031,12 +5160,16 @@ function registerIpc(): void {
   )
   handle(IPC_CHANNELS.projectCopy, (_event, input: ProjectCopyInput): ProjectSummary => {
     importPathAllowlist.assertAllowed(input.rootPath)
+    assertNotPluginDirectory(input.rootPath)
     return workspace.copyProject(input)
   })
   handle(
     IPC_CHANNELS.projectSample,
     (_event, input?: ProjectSampleInput): Promise<ProjectSummary> => {
-      if (input?.rootPath) importPathAllowlist.assertAllowed(input.rootPath)
+      if (input?.rootPath) {
+        importPathAllowlist.assertAllowed(input.rootPath)
+        assertNotPluginDirectory(input.rootPath)
+      }
       return workspace.createSampleProject(input?.rootPath)
     },
   )
@@ -5045,6 +5178,7 @@ function registerIpc(): void {
     async (_event, input: ProjectRestoreInput): Promise<ProjectSummary> => {
       const bundlePath = importPathAllowlist.assertAllowed(input.bundlePath)
       const targetPath = importPathAllowlist.assertAllowed(input.targetPath)
+      assertNotPluginDirectory(targetPath)
       const summary = await restoreProjectBundle(bundlePath, targetPath)
       workspace.open(summary.rootPath)
       return workspace.list().find((item) => item.id === summary.id) ?? summary
@@ -5660,13 +5794,26 @@ function registerIpc(): void {
     }
     // 先更新/清理密钥，再提交 llm.json：钥匙串写入失败时不能让磁盘配置
     // 先指向新端点而旧 Key 仍留在钥匙串里被发往新地址。
+    // 每次写入连续持久化两次，让 .bak 也滚动为当前值，避免主文件损坏回退时
+    // 把旧 Provider 的密钥发给新端点。
+    const publishSecret = (ref: string, value: string): void => {
+      secrets.set(ref, value)
+      secrets.set(ref, value)
+    }
+    const purgeSecret = (ref: string): void => {
+      if (!secrets.has(ref)) return
+      secrets.delete(ref)
+      secrets.delete(ref)
+    }
     try {
       if (key) {
-        secrets.set(LLM_SECRET_REF, key)
+        publishSecret(LLM_SECRET_REF, key)
+        if (next.provider === 'deepseek') publishSecret(LEGACY_SECRET_REF, key)
+        else purgeSecret(LEGACY_SECRET_REF)
       } else if (identityChanged) {
         // 端点/目录/认证方式变了却沿用旧 Key，等于把旧凭据发给新地址。
-        secrets.delete(LLM_SECRET_REF)
-        secrets.delete(LEGACY_SECRET_REF)
+        purgeSecret(LLM_SECRET_REF)
+        purgeSecret(LEGACY_SECRET_REF)
       }
       saveLlmSettings(llmSettingsPath(), next)
     } catch (error) {
@@ -6007,7 +6154,7 @@ function registerIpc(): void {
     if (appLogger) appLogger.level = saved.logLevel
     appLog('info', 'settings.saved', { logLevel: saved.logLevel, devMode: saved.devMode })
     if (previous.devMode !== saved.devMode) {
-      closePluginRuntime()
+      await closePluginRuntime()
       await initPluginRuntime().catch((error) => {
         smokeLog(`plugin runtime restart failed: ${String(error)}`)
       })
@@ -6150,36 +6297,45 @@ app
     }
   })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   isQuitting = true
   appLog('info', 'app.beforeQuit')
+  if (!quitCleanupStarted) {
+    // 异步等待插件运行时 dispose（超时兜底在 closePluginRuntime 内），再真正退出。
+    quitCleanupStarted = true
+    event.preventDefault()
+    void cleanupBeforeExit().finally(() => {
+      app.quit()
+    })
+  }
 })
 
 app.on('will-quit', () => {
-  cleanupBeforeExit()
+  void cleanupBeforeExit()
   tray?.destroy()
   tray = null
 })
 
-function cleanupBeforeExit(): void {
-  if (appCleanedUp) return
-  appCleanedUp = true
-  try {
-    workspace?.closeAll()
-  } catch {
-    // 退出清理失败不能阻塞进程退出。
-  }
-  try {
-    closePluginRuntime()
-  } catch {
-    // 插件清理失败不能阻塞进程退出。
-  }
+function cleanupBeforeExit(): Promise<void> {
+  if (cleanupPromise) return cleanupPromise
+  cleanupPromise = (async () => {
+    try {
+      await closePluginRuntime()
+    } catch {
+      // 插件清理失败不能阻塞进程退出。
+    }
+    try {
+      workspace?.closeAll()
+    } catch {
+      // 退出清理失败不能阻塞进程退出。
+    }
+  })()
+  return cleanupPromise
 }
 
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return
   // 托盘常驻时窗口全部关闭只代表“隐藏”，真正退出由托盘菜单或 app.quit() 触发。
   if (tray && !isQuitting) return
-  cleanupBeforeExit()
   app.quit()
 })

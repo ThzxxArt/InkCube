@@ -28,6 +28,10 @@ const saving = ref(false)
 const loading = ref(true)
 const loaded = ref(false)
 const loadError = ref('')
+const loadedProjectId = ref<string | null>(null)
+const projectLoading = ref(false)
+const projectLoadError = ref('')
+const projectReady = computed(() => !projectId.value || loadedProjectId.value === projectId.value)
 const checkpointEnabled = ref(true)
 const checkpointEvery = ref(10)
 const maintenance = ref<DataMaintenanceResult | null>(null)
@@ -53,13 +57,14 @@ const hasProjectMeta = computed(() => {
     meta.forbidden.length,
   )
 })
-const projectSettings = ref({
+const DEFAULT_PROJECT_SETTINGS = {
   budgetYuan: 30,
   minScore: 120,
   totalChapters: 120,
   wordsMin: 2600,
   wordsMax: 3400,
-})
+}
+const projectSettings = ref({ ...DEFAULT_PROJECT_SETTINGS })
 const settingsSections = [
   {
     id: 'settings-model',
@@ -130,8 +135,14 @@ const logLevelOptions = [
 let projectLoadToken = 0
 async function loadProject(): Promise<boolean> {
   const id = projectId.value
-  if (!window.ink || !id) return true
   const token = ++projectLoadToken
+  loadedProjectId.value = null
+  projectLoadError.value = ''
+  if (!window.ink || !id) {
+    projectLoading.value = false
+    return true
+  }
+  projectLoading.value = true
   try {
     const [detail, checkpoint] = await Promise.all([
       window.ink.project.detail(id),
@@ -141,14 +152,26 @@ async function loadProject(): Promise<boolean> {
     applyProjectDetail(detail)
     checkpointEnabled.value = checkpoint.enabled
     checkpointEvery.value = checkpoint.every
+    loadedProjectId.value = id
     return true
   } catch (error) {
     if (token === projectLoadToken && projectId.value === id) {
-      message.error(error instanceof Error ? error.message : String(error))
+      const text = error instanceof Error ? error.message : String(error)
+      projectLoadError.value = `项目设置加载失败：${text}`
+      message.error(text)
       return false
     }
     return true
+  } finally {
+    if (token === projectLoadToken && projectId.value === id) projectLoading.value = false
   }
+}
+
+function resetProjectForm(): void {
+  projectMeta.value = null
+  projectSettings.value = { ...DEFAULT_PROJECT_SETTINGS }
+  checkpointEnabled.value = true
+  checkpointEvery.value = 10
 }
 
 function applyProjectDetail(detail: ProjectDetail): void {
@@ -183,6 +206,10 @@ async function save(): Promise<void> {
     return
   }
   const targetProject = projectId.value
+  if (targetProject && (projectLoading.value || loadedProjectId.value !== targetProject)) {
+    message.warning(projectLoadError.value || '项目设置仍在加载，请稍候再保存')
+    return
+  }
   // 快照当前表单：保存期间切项目/继续编辑时，旧项目写入的仍是用户当时看到的值。
   const targetProjectSettings = { ...projectSettings.value }
   const targetCheckpoint = {
@@ -279,7 +306,7 @@ async function diagnostic(): Promise<void> {
   }
 }
 
-onMounted(async () => {
+async function loadAll(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
@@ -302,13 +329,16 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(loadAll)
 
 function onModelSummary(summary: { provider: string; drafter: string }): void {
   modelSummary.value = { provider: summary.provider, drafter: summary.drafter }
 }
 
 watch(projectId, () => {
+  resetProjectForm()
   void loadProject()
 })
 
@@ -359,15 +389,24 @@ watch(
       <div class="page-actions">
         <n-button
           type="primary"
-          :loading="saving || loading"
-          :disabled="!loaded || loading"
-          :title="!loaded ? loadError || '设置正在加载，请稍候' : ''"
+          :loading="saving || loading || projectLoading"
+          :disabled="!loaded || loading || !projectReady"
+          :title="
+            !loaded
+              ? loadError || '设置正在加载，请稍候'
+              : !projectReady
+                ? projectLoadError || '项目设置正在加载，请稍候'
+                : ''
+          "
           @click="save"
           >保存全部设置</n-button
         >
       </div>
     </header>
-    <p v-if="loadError" class="panel-note settings-load-error">{{ loadError }}</p>
+    <p v-if="loadError" class="panel-note settings-load-error">
+      {{ loadError }}
+      <n-button size="tiny" :loading="loading" @click="loadAll">重试</n-button>
+    </p>
 
     <div class="settings-shell">
       <aside class="settings-nav panel">
@@ -419,6 +458,11 @@ watch(
               <p>当前项目的字数区间、质量门槛、成本守卫与 G-C 归档抽查。</p>
             </div>
           </header>
+          <p v-if="projectLoadError" class="panel-note settings-load-error">
+            {{ projectLoadError }}
+            <n-button size="tiny" :loading="projectLoading" @click="loadProject">重试</n-button>
+          </p>
+          <p v-else-if="projectId && projectLoading" class="panel-note">正在加载当前项目设置…</p>
           <div class="settings-grid">
             <section class="panel">
               <div class="panel-head">
@@ -427,21 +471,41 @@ watch(
               </div>
               <label class="field"
                 ><span>单本预算（元）</span
-                ><n-input-number v-model:value="projectSettings.budgetYuan" :min="1" :step="5"
+                ><n-input-number
+                  v-model:value="projectSettings.budgetYuan"
+                  :min="1"
+                  :step="5"
+                  :disabled="!projectId || !projectReady"
               /></label>
               <label class="field"
                 ><span>评分门槛</span
-                ><n-input-number v-model:value="projectSettings.minScore" :min="90" :max="140"
+                ><n-input-number
+                  v-model:value="projectSettings.minScore"
+                  :min="90"
+                  :max="140"
+                  :disabled="!projectId || !projectReady"
               /></label>
               <label class="field"
                 ><span>目标章数</span
-                ><n-input-number v-model:value="projectSettings.totalChapters" :min="1" :max="2000"
+                ><n-input-number
+                  v-model:value="projectSettings.totalChapters"
+                  :min="1"
+                  :max="2000"
+                  :disabled="!projectId || !projectReady"
               /></label>
               <label class="field">
                 <span>单章字数区间</span>
                 <div style="display: flex; gap: 8px">
-                  <n-input-number v-model:value="projectSettings.wordsMin" :min="1" />
-                  <n-input-number v-model:value="projectSettings.wordsMax" :min="2" />
+                  <n-input-number
+                    v-model:value="projectSettings.wordsMin"
+                    :min="1"
+                    :disabled="!projectId || !projectReady"
+                  />
+                  <n-input-number
+                    v-model:value="projectSettings.wordsMax"
+                    :min="2"
+                    :disabled="!projectId || !projectReady"
+                  />
                 </div>
               </label>
               <p class="panel-note">预算耗尽立即挂起并保留断点，不降级质量继续生成。</p>
@@ -519,11 +583,19 @@ watch(
               </div>
               <div class="switch-row">
                 <span>每 N 章暂停抽查</span>
-                <n-switch v-model:value="checkpointEnabled" />
+                <n-switch
+                  v-model:value="checkpointEnabled"
+                  :disabled="!projectId || !projectReady"
+                />
               </div>
               <label class="field">
                 <span>抽查间隔（章）</span>
-                <n-input-number v-model:value="checkpointEvery" :min="1" :max="100" />
+                <n-input-number
+                  v-model:value="checkpointEvery"
+                  :min="1"
+                  :max="100"
+                  :disabled="!projectId || !projectReady"
+                />
               </label>
               <p class="panel-note">归档后暂停；通过 G-C 后才能继续下一章，夜航同样在此暂停。</p>
             </section>

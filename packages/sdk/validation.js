@@ -184,6 +184,20 @@ export function validateStageDefinition(stage) {
   return stage
 }
 
+export function toolArgsPass(tool, args) {
+  if (!tool.validate) return true
+  const result = tool.validate(args)
+  if (
+    result &&
+    (typeof result === 'object' || typeof result === 'function') &&
+    typeof result.then === 'function'
+  ) {
+    void Promise.resolve(result).catch(() => undefined)
+    return false
+  }
+  return result === true
+}
+
 export function validateUiContribution(contribution) {
   requireRecord(contribution, 'defineUi(contribution)')
   requireString(contribution.id, 'ui.id', 200)

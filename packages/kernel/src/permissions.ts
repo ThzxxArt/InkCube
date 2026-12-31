@@ -332,12 +332,14 @@ export class PathGuard {
       // 目标文件尚未创建时，最近存在的祖先可能就是根目录本身。
       if (realAncestor !== realRoot) {
         this.assertInside(realRoot, realAncestor)
+        this.assertPattern(relative(realRoot, realAncestor).split(sep).join('/'), mode, kind)
         this.assertNotProtectedWrite(realRoot, realAncestor, mode, kind)
       }
     }
     if (existsSync(candidate)) {
       const realTarget = realpathSync.native(candidate)
       this.assertInside(realRoot, realTarget)
+      this.assertPattern(relative(realRoot, realTarget).split(sep).join('/'), mode, kind)
       this.assertNotProtectedWrite(realRoot, realTarget, mode, kind)
     }
     return candidate

@@ -302,7 +302,7 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
     const cases: Array<[string, string]> = [
       ['R-X-01', `${title}政治`],
       ['R-X-02', `${title}色情`],
-      ['R-X-03', `${title}苹果`],
+      ['R-X-03', `${title}她拿出苹果手机打电话`],
       ['R-X-04', `${title}微信：123456`],
       ['R-X-05', `${title}北京`],
       ['R-X-06', `${title}未成年性描写`],
@@ -311,6 +311,8 @@ describe('59 条机检码逐码夹具 + R-S P4 评审边界', () => {
       ['R-X-09', `${title}https://example.com`],
     ]
     for (const [code, text] of cases) expect(codes(text).has(code), code).toBe(true)
+    expect(codes(`${title}她削了一个苹果，咬了一口。`).has('R-X-03')).toBe(false)
+    expect(codes(`${title}周杰伦这个名字出现在海报上。`).has('R-X-03')).toBe(true)
   })
 
   it('R-X-01/02 自伤词按上下文判断：背景事件放行，方法与教程阻断', () => {

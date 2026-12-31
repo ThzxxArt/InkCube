@@ -120,6 +120,12 @@ export interface RulepackRuntime {
     cliche: string[]
     platform: string[]
   }
+  /** 词表是否由规则包显式声明；声明为空数组时不得回退内置常量。 */
+  wordLists?: {
+    aiPhrases: boolean
+    cliche: boolean
+    platform: boolean
+  }
   thresholds: RulepackThresholds
   /** 规则包声明的评分目标；未声明时由 scoring.ts 使用内置默认值。 */
   scores: Record<string, { max?: number; target?: [number, number] }>
@@ -145,8 +151,72 @@ const SEVERITY_RANK: Record<GateSeverity, number> = {
   blocking: 2,
 }
 
-/** 嵌套量词是灾难性回溯的典型来源，例如 `(a+)+` 或 `(\w*)*`。 */
-const NESTED_QUANTIFIER = /\([^()]*[+*][^()]*\)\s*(?:[+*?]|\{\d*,?\d*\})/u
+/** 嵌套量词是灾难性回溯的典型来源，例如 `(a+)+`、`((a+))*`、`(a+){1,}` 或反向引用。 */
+export function hasUnsafeRegexPattern(pattern: string): boolean {
+  const stack: boolean[] = [false]
+  let inClass = false
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index] ?? ''
+    if (char === '\\') {
+      const next = pattern[index + 1] ?? ''
+      if (/[1-9]/u.test(next)) return true
+      index += 1
+      continue
+    }
+    if (inClass) {
+      if (char === ']') inClass = false
+      continue
+    }
+    if (char === '[') {
+      inClass = true
+      continue
+    }
+    if (char === '(') {
+      // 跳过非捕获组/断言前缀，不把其中的 `?` 误当成量词。
+      let cursor = index + 1
+      if (pattern[cursor] === '?') {
+        const next = pattern[cursor + 1] ?? ''
+        if (next === ':' || next === '=' || next === '!') {
+          cursor += 2
+        } else if (next === '<' && ['=', '!'].includes(pattern[cursor + 2] ?? '')) {
+          cursor += 3
+        } else if (next === '<') {
+          const end = pattern.indexOf('>', cursor + 2)
+          cursor = end >= 0 ? end + 1 : cursor + 2
+        }
+      }
+      index = cursor - 1
+      stack.push(false)
+      continue
+    }
+    if (char === ')') {
+      const inner = stack.pop() ?? false
+      if (stack.length === 0) stack.push(false)
+      const next = pattern[index + 1] ?? ''
+      let quantified = false
+      if (next === '*' || next === '+' || next === '?') quantified = true
+      else if (next === '{') {
+        const match = /^\{\d+(?:,\d*)?\}/u.exec(pattern.slice(index + 1))
+        if (match) quantified = true
+      }
+      if (inner && quantified) return true
+      if (inner || quantified) stack[stack.length - 1] = true
+      continue
+    }
+    if (char === '*' || char === '+' || char === '?') {
+      stack[stack.length - 1] = true
+      continue
+    }
+    if (char === '{') {
+      const match = /^\{\d+(?:,\d*)?\}/u.exec(pattern.slice(index))
+      if (match) {
+        stack[stack.length - 1] = true
+        index += match[0].length - 1
+      }
+    }
+  }
+  return false
+}
 
 let configuredRoot: string | undefined
 const cache = new Map<string, RulepackRuntime>()
@@ -188,10 +258,24 @@ export function loadRulepackRuntime(
   }
 
   const codes = compileRulepackCodes(base, extension, extPath ?? basePath)
+  const aiSpecs = [base.words?.ai_phrases, extension?.words?.ai_phrases].filter(
+    (spec): spec is NonNullable<typeof spec> => Boolean(spec),
+  )
+  const clicheSpecs = [base.words?.cliche, extension?.words?.cliche].filter(
+    (spec): spec is NonNullable<typeof spec> => Boolean(spec),
+  )
+  const platformSpecs = [base.words?.platform, extension?.words?.platform].filter(
+    (spec): spec is NonNullable<typeof spec> => Boolean(spec),
+  )
   const words = {
-    aiPhrases: readWords(rulepackRoot, extension?.words?.ai_phrases ?? base.words?.ai_phrases),
-    cliche: readWords(rulepackRoot, extension?.words?.cliche ?? base.words?.cliche),
-    platform: readWords(rulepackRoot, extension?.words?.platform ?? base.words?.platform),
+    aiPhrases: readMergedWords(rulepackRoot, aiSpecs),
+    cliche: readMergedWords(rulepackRoot, clicheSpecs),
+    platform: readMergedWords(rulepackRoot, platformSpecs),
+  }
+  const wordLists = {
+    aiPhrases: aiSpecs.length > 0,
+    cliche: clicheSpecs.length > 0,
+    platform: platformSpecs.length > 0,
   }
   const thresholds: RulepackThresholds = {
     ...DEFAULT_THRESHOLDS,
@@ -204,6 +288,7 @@ export function loadRulepackRuntime(
     locale: base.locale ?? 'zh-CN',
     ...(platform && platform !== 'none' ? { platform } : {}),
     words,
+    wordLists,
     thresholds,
     scores: {
       ...(base.scores ?? {}),
@@ -366,11 +451,13 @@ function assertSafeRegex(name: string, pattern: string, invalid: (message: strin
   } catch (error) {
     invalid(`正则 ${name} 无法编译：${error instanceof Error ? error.message : String(error)}`)
   }
-  if (NESTED_QUANTIFIER.test(pattern)) {
-    invalid(`正则 ${name} 含嵌套量词，存在灾难性回溯风险`)
+  if (hasUnsafeRegexPattern(pattern)) {
+    invalid(`正则 ${name} 含嵌套量词/反向引用，存在灾难性回溯风险`)
   }
   const started = performance.now()
   compiled.test('a'.repeat(1000))
+  const probe = `${'a'.repeat(256)}!`
+  compiled.test(probe)
   const elapsed = performance.now() - started
   if (elapsed >= 5) {
     invalid(`正则 ${name} 在 1000 字符压测耗时 ${elapsed.toFixed(2)}ms，超过 5ms 上限`)
@@ -401,6 +488,26 @@ function readYaml(path: string): unknown {
   } catch (error) {
     throw new InkError('INK_RULEPACK_INVALID', `规则包 YAML 解析失败：${path}`, error)
   }
+}
+
+function readMergedWords(
+  rulepackRoot: string,
+  specs: Array<{ file: string; maxLen?: number }>,
+): string[] {
+  if (specs.length <= 1) return readWords(rulepackRoot, specs[0])
+  const seen = new Set<string>()
+  const merged: string[] = []
+  for (const spec of specs) {
+    for (const word of readWords(rulepackRoot, spec)) {
+      if (seen.has(word)) continue
+      seen.add(word)
+      merged.push(word)
+    }
+  }
+  if (merged.length > 5000) {
+    throw new InkError('INK_RULEPACK_INVALID', `合并后的词表超过 5000 条上限（${specs[0]?.file}）`)
+  }
+  return merged
 }
 
 function readWords(

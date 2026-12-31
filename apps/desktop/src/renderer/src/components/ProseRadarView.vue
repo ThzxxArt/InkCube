@@ -60,6 +60,7 @@ const loadingChapter = ref(false)
 const analyzing = ref(false)
 const error = ref('')
 const result = ref<RadarResult | null>(null)
+const analyzedText = ref<string | null>(null)
 let chapterRequest = 0
 let analysisRequest = 0
 
@@ -131,6 +132,7 @@ async function loadChapter(): Promise<void> {
   text.value = ''
   loadedChapter.value = null
   result.value = null
+  analyzedText.value = null
   try {
     const snapshot = await window.ink.chapter.read(project, chapter)
     if (request !== chapterRequest || project !== projectId.value) return
@@ -194,6 +196,7 @@ async function analyze(): Promise<void> {
     if (!value || typeof value.score !== 'number' || !Array.isArray(value.warnings)) {
       throw new Error('工具返回结构不符合预期')
     }
+    analyzedText.value = input
     result.value = value
     message.success(`文风雷达完成：${value.score} 分 · ${value.label}`)
   } catch (cause) {
@@ -214,9 +217,17 @@ watch(chapterNo, () => {
   analysisRequest += 1
   analyzing.value = false
   result.value = null
+  analyzedText.value = null
   text.value = ''
   loadedChapter.value = null
   error.value = ''
+})
+
+watch(text, (next) => {
+  if (result.value && analyzedText.value !== next) {
+    result.value = null
+    analyzedText.value = null
+  }
 })
 
 watch(projectId, async () => {
@@ -225,6 +236,7 @@ watch(projectId, async () => {
   loadingChapter.value = false
   analyzing.value = false
   result.value = null
+  analyzedText.value = null
   text.value = ''
   loadedChapter.value = null
   error.value = ''

@@ -26,6 +26,15 @@ function providerFromEnv(): 'deepseek' | 'opencode' {
   return process.env['DEEPSEEK_TEST_PROVIDER']?.trim() === 'opencode' ? 'opencode' : 'deepseek'
 }
 
+/** 与主进程 envApiKey 一致的解析顺序，供真实 Electron opt-in 测试判断是否跳过。 */
+export function deepseekTestApiKey(): string | undefined {
+  const explicit = process.env['INKCUBE_LLM_API_KEY']?.trim()
+  if (explicit) return explicit
+  return providerFromEnv() === 'opencode'
+    ? process.env['OPENCODE_API_KEY']?.trim() || undefined
+    : process.env['DEEPSEEK_API_KEY']?.trim() || undefined
+}
+
 function thinkingModeFromEnv(): LlmThinkingMode {
   const value = process.env['DEEPSEEK_TEST_THINKING']?.trim()
   if (value === 'off' || value === 'on' || value === 'adaptive') return value

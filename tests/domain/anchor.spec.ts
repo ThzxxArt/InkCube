@@ -174,6 +174,33 @@ describe('text anchors', () => {
     expect(merged).not.toContain('新增段')
   })
 
+  it('空 hunks、无 token 的旧结构与非法段落号都能安全降级', () => {
+    expect(applyParagraphHunks([], [])).toBe('')
+    const legacy = { before: ['甲'], after: ['乙'], changed: true }
+    expect(applyParagraphHunks([legacy], [false])).toBe('甲')
+    expect(applyParagraphHunks([legacy], [true])).toBe('乙')
+    const dup = '重复句。\n\n中间。\n\n重复句。'
+    const base = { paragraph: 1, offsetFrom: 0, offsetTo: 3, quote: '重复句' }
+    // 同段偏移不匹配时按最近出现位置选；跨段同分时优先原顺序第一处。
+    expect(resolveAnchor(dup, base)).toMatchObject({ valid: false, paragraph: 0 })
+    const multiple = '重复句。\n\n重复句。\n\n重复句。'
+    expect(
+      resolveAnchor(multiple, { paragraph: 1, offsetFrom: 0, offsetTo: 3, quote: '重复句' }),
+    ).toMatchObject({ valid: true, paragraph: 1 })
+    const later = '开头。\n\n重复句。\n\n重复句。'
+    expect(
+      resolveAnchor(later, { paragraph: 0, offsetFrom: 0, offsetTo: 3, quote: '重复句' }),
+    ).toMatchObject({ valid: false, paragraph: 1 })
+    expect(
+      resolveAnchor(multiple, {
+        paragraph: Number.NaN,
+        offsetFrom: Number.NaN,
+        offsetTo: Number.NaN,
+        quote: '重复句',
+      }),
+    ).toMatchObject({ valid: false, paragraph: 0 })
+  })
+
   it('CRLF 大文本与尾随空格在段落 diff/部分接受中不丢失', () => {
     const paragraphs = Array.from({ length: 20 }, (_, index) => `第${index}段${'雾'.repeat(400)}`)
     const before = paragraphs.join('\r\n\r\n')

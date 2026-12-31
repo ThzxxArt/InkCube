@@ -7,10 +7,11 @@ import type { InkBridge, LlmSaveRequest } from '@inkcube/contract'
 import {
   deepseekScenarioLabel,
   deepseekSettings as buildDeepseekSettings,
+  deepseekTestApiKey,
   deepseekTestConfig,
 } from './deepseek-settings.js'
 
-const apiKey = process.env['DEEPSEEK_API_KEY']?.trim()
+const apiKey = deepseekTestApiKey()
 const config = deepseekTestConfig()
 const scenario = deepseekScenarioLabel(config)
 
@@ -39,9 +40,14 @@ async function launchApp(userData: string): Promise<{ app: ElectronApplication; 
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     },
   })
-  const page = await app.firstWindow({ timeout: 60_000 })
-  await page.waitForSelector('.app-shell')
-  return { app, page }
+  try {
+    const page = await app.firstWindow({ timeout: 60_000 })
+    await page.waitForSelector('.app-shell')
+    return { app, page }
+  } catch (error) {
+    await app.close().catch(() => undefined)
+    throw error
+  }
 }
 
 type ElectronApplication = Awaited<ReturnType<typeof electron.launch>>

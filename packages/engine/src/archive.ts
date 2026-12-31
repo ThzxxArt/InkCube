@@ -488,9 +488,10 @@ export class ArchiveService {
         )
       this.database.db
         .prepare(
-          `INSERT OR IGNORE INTO archive_digest
-           (project_id, chapter_no, content_hash, txid, created_at)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO archive_digest (project_id, chapter_no, content_hash, txid, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(project_id, chapter_no, content_hash) DO UPDATE SET
+             txid = excluded.txid, created_at = excluded.created_at`,
         )
         .run(record.projectId, record.chapterNo, hash, record.txid, archivedAt)
       this.database.db

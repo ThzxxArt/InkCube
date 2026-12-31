@@ -762,6 +762,7 @@ export class NightChapterPipeline {
       prevChapterText:
         chapterNo > 1 ? this.workspace.readChapter(root, chapterNo - 1).text : undefined,
       genre: project.genre,
+      platform: project.platform,
       stylePack: project.stylePack,
       styleTargets: this.workspace.styleTargets(project.stylePack),
       wordsMin: wordTarget.min,

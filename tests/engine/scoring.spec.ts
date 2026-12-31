@@ -56,7 +56,7 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
   })
 
   it('单场景章节不再因场景数扣 R-W-14', () => {
-    const singleScene = text.replace('\n\n……\n\n', '\n\n')
+    const singleScene = text.replace('……', '沈砚又看了一眼码头。')
     const result = scoreMachine(singleScene, context)
     expect(result.dimensions['R-W-14']).toBe(5)
     expect(result.hits.some((hit) => hit.evidence === '场景 < 2')).toBe(false)
@@ -104,6 +104,38 @@ describe('machine scoring (R-W-08/10/13/14/15)', () => {
       semantic: [{ id: 'SEM-01', pass: false }],
     })
     expect(semantic.dimensions['R-W-15']).toBeLessThan(4)
+  })
+
+  it('R-W-10/R-W-14 消费规则包阈值而不是只认常量', () => {
+    const runtime = loadRulepackRuntime(resolve('resources/rulepacks'), 'fanqie')!
+    const custom = {
+      ...runtime,
+      thresholds: {
+        ...runtime.thresholds,
+        avgSentenceMin: 8,
+        avgSentenceMax: 12,
+        repeatNgram: 0.05,
+        paragraphMax: 80,
+      },
+    }
+    const shortBody = Array.from({ length: 12 }, () => '短句一行。').join('\n\n')
+    const comfortable = scoreMachine(`# 第1章 雾\n\n${shortBody}`, {
+      wordsMin: 10,
+      wordsMax: 2000,
+      stylePack: 'none',
+      rulepack: custom,
+      platform: 'fanqie',
+    })
+    expect(comfortable.hits.some((hit) => hit.evidence === 's1 不满足')).toBe(false)
+    expect(comfortable.hits.some((hit) => hit.evidence.startsWith('长段落'))).toBe(false)
+    const longOne = scoreMachine(`# 第1章 雾\n\n${'雾'.repeat(81)}\n\n${shortBody}`, {
+      wordsMin: 10,
+      wordsMax: 2000,
+      stylePack: 'none',
+      rulepack: custom,
+      platform: 'fanqie',
+    })
+    expect(longOne.hits.some((hit) => hit.evidence === '长段落 1')).toBe(true)
   })
 
   it('语言流畅度与信息密度可扣分', () => {

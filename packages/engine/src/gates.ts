@@ -17,7 +17,9 @@ import {
   validWordTarget,
 } from '@inkcube/domain'
 import {
+  activeRulepack,
   detectAll,
+  hasUnsafeRegexPattern,
   matchesPlanPhrase,
   type DetectionContext,
   type LedgerSnapshot,
@@ -301,10 +303,23 @@ function gate03(context: GateContext): GateFinding[] {
   if (paragraphCount < 12 || paragraphCount > 80) {
     findings.push(finding('PG-03', 'R-W-14', 'blocking', `段落数 ${paragraphCount} 不在 [12,80]`))
   }
+  const runtime = activeRulepack(
+    context.project?.platform as DetectionContext['platform'] | undefined,
+  )
+  const paragraphMax = runtime?.thresholds.paragraphMax ?? 260
   const longParagraph = context.text
     .split(/\n\s*\n/)
-    .find((paragraph) => countChars(paragraph) > 260)
-  if (longParagraph) findings.push(finding('PG-03', 'R-W-14', 'blocking', '单段超过 260 字'))
+    .map((paragraph) =>
+      paragraph
+        .split(/\r?\n/u)
+        .filter((line) => !line.startsWith('# '))
+        .join('\n')
+        .trim(),
+    )
+    .find((paragraph) => paragraph && countChars(paragraph) > paragraphMax)
+  if (longParagraph) {
+    findings.push(finding('PG-03', 'R-W-14', 'blocking', `单段超过 ${paragraphMax} 字`))
+  }
   // 场景数量不是门控项：单场景章节只要字数、段落与内容完整即可通过。
   // 真实转场仍由 R-F-01/R-P-02 约束格式，不强制每章插入 `……`。
   return findings
@@ -403,7 +418,14 @@ function gate07(context: GateContext): GateFinding[] {
     return [finding('PG-07', 'INK_SCORE_BELOW_THRESHOLD', 'blocking', '缺少评审分数')]
   }
   const score = computeScore(context.chapterNo, review.scores)
-  const minScore = context.minScore ?? context.project?.minScore ?? DEFAULT_MIN_SCORE
+  const runtime = activeRulepack(
+    context.project?.platform as DetectionContext['platform'] | undefined,
+  )
+  const minScore =
+    context.minScore ??
+    context.project?.minScore ??
+    runtime?.thresholds.minScore ??
+    DEFAULT_MIN_SCORE
   const findings: GateFinding[] = []
   if (score.total < minScore) {
     findings.push(
@@ -830,11 +852,8 @@ const GATES = [
 
 export function isUnsafePluginPattern(pattern: string): boolean {
   if (pattern.length > 500) return true
-  // 拒绝 `(a+)+`、`(a*)*` 这类嵌套量词，以及被 * / + 包裹的交替组；
-  // `{n}` 固定重复不在此列，避免误伤正常规则。
-  if (/\([^()]*[*+][^()]*\)\s*[*+]/u.test(pattern)) return true
-  if (/\([^()]*\|[^()]*\)\s*[*+]/u.test(pattern)) return true
-  return false
+  // 覆盖嵌套量词（含嵌套分组/花括号量词）与反向引用，避免灾难性回溯。
+  return hasUnsafeRegexPattern(pattern)
 }
 
 export function evaluatePluginGates(context: GateContext): GateFinding[] {

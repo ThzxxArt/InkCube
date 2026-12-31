@@ -1,7 +1,14 @@
 import type { LlmThinkingSettings } from '@inkcube/contract'
 import { InkError } from '@inkcube/contract'
 import { modelCatalogUrls, parseModelCatalogPayload } from './catalog.js'
-import { cancelBody, fetchWithRetry, resolveAuthHeaders, responseErrorDetail } from './request.js'
+import {
+  cancelBody,
+  fetchWithRetry,
+  providerHttpError,
+  readProviderJson,
+  resolveAuthHeaders,
+  responseErrorDetail,
+} from './request.js'
 import {
   consumeSse,
   trimBaseUrl,
@@ -127,18 +134,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       )
       if (response.status === 401) {
         await cancelBody(response)
-        throw new InkError('INK_LLM_AUTH_FAILED')
+        throw providerHttpError(401, '', '模型列表请求失败')
       }
-      if (response.ok) return response.json()
+      if (response.ok) return readProviderJson<unknown>(response, '模型列表响应')
       lastStatus = response.status
       if (response.status !== 404 && response.status !== 405) {
         const detail = await responseErrorDetail(response)
-        throw new InkError(
-          'INK_LLM_UNAVAILABLE',
-          detail
-            ? `模型列表请求失败：${response.status} ${detail}`
-            : `模型列表请求失败：${response.status}`,
-        )
+        throw providerHttpError(response.status, detail, '模型列表请求失败')
       }
       await cancelBody(response)
     }
@@ -200,7 +202,11 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     )
     await this.assertOk(response)
     if (stream) return this.readChatStream(response, request)
-    const payload = (await response.json()) as ChatPayload
+    const payload = await readProviderJson<ChatPayload>(response, '模型响应')
+    return this.finishChatPayload(payload, request)
+  }
+
+  private finishChatPayload(payload: ChatPayload, request: CompletionRequest): CompletionResponse {
     if (payload.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
     const choice = payload.choices?.[0]
     const text = choice?.message?.content ?? ''
@@ -227,12 +233,22 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     response: Response,
     request: CompletionRequest,
   ): Promise<CompletionResponse> {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!contentType.includes('text/event-stream')) {
+      const payload = await readProviderJson<ChatPayload>(response, '模型响应')
+      return this.finishChatPayload(payload, request)
+    }
     let text = ''
     let reasoning = ''
     let finishReason: string | null = null
+    let sawDone = false
     let usage: CompletionResponse['usage']
     await consumeSse(response, ({ data }) => {
-      if (!data || data === '[DONE]') return
+      if (!data) return
+      if (data === '[DONE]') {
+        sawDone = true
+        return
+      }
       const payload = parseSseJson<ChatPayload>(data)
       if (payload?.error?.message) {
         throw new InkError('INK_LLM_UNAVAILABLE', payload.error.message)
@@ -252,6 +268,13 @@ export class OpenAICompatibleProvider implements ProviderTransport {
       if (choice?.finish_reason) finishReason = choice.finish_reason
       if (payload?.usage) usage = mapChatUsage(payload.usage)
     })
+    if (text.trim() && !sawDone && !finishReason) {
+      throw new InkError('INK_LLM_UNAVAILABLE', '模型流式响应提前中断：未收到结束标记', {
+        textChars: text.length,
+        reasoningChars: reasoning.length,
+        usage: usage ?? null,
+      })
+    }
     if (!text.trim()) {
       throw new InkError('INK_LLM_OUTPUT_TRUNCATED', '模型返回空内容', {
         finishReason,
@@ -313,7 +336,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     )
     await this.assertOk(response)
     if (stream) return this.readResponsesStream(response, request)
-    const payload = (await response.json()) as ResponsesPayload
+    const payload = await readProviderJson<ResponsesPayload>(response, '模型响应')
     const parsed = parseResponsesPayload(payload)
     if (parsed.reasoning) request.onDelta?.({ type: 'reasoning', text: parsed.reasoning })
     request.onDelta?.({ type: 'text', text: parsed.text })
@@ -324,11 +347,20 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     response: Response,
     request: CompletionRequest,
   ): Promise<CompletionResponse> {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!contentType.includes('text/event-stream')) {
+      const payload = await readProviderJson<ResponsesPayload>(response, '模型响应')
+      const parsed = parseResponsesPayload(payload)
+      if (parsed.reasoning) request.onDelta?.({ type: 'reasoning', text: parsed.reasoning })
+      request.onDelta?.({ type: 'text', text: parsed.text })
+      return parsed
+    }
     let text = ''
     let reasoning = ''
     let refusal = ''
     let sawTextDelta = false
     let sawReasoningDelta = false
+    let sawTerminal = false
     let final: ResponsesPayload | undefined
     await consumeSse(response, ({ data, event }) => {
       if (!data || data === '[DONE]') return
@@ -391,9 +423,16 @@ export class OpenAICompatibleProvider implements ProviderTransport {
         type === 'response.incomplete' ||
         type === 'response.failed'
       ) {
+        sawTerminal = true
         final = (payload.response as ResponsesPayload | undefined) ?? (payload as ResponsesPayload)
       }
     })
+    if (text.trim() && !sawTerminal) {
+      throw new InkError('INK_LLM_UNAVAILABLE', '模型流式响应提前中断：未收到结束事件', {
+        textChars: text.length,
+        reasoningChars: reasoning.length,
+      })
+    }
     if (final?.error?.message) throw new InkError('INK_LLM_UNAVAILABLE', final.error.message)
     if (!text.trim() && refusal.trim()) {
       throw new InkError('INK_LLM_UNAVAILABLE', `模型拒绝回答：${refusal.trim().slice(0, 200)}`)
@@ -421,10 +460,7 @@ export class OpenAICompatibleProvider implements ProviderTransport {
     }
     if (!response.ok) {
       const detail = await responseErrorDetail(response)
-      throw new InkError(
-        'INK_LLM_UNAVAILABLE',
-        detail ? `模型调用失败：${response.status} ${detail}` : `模型调用失败：${response.status}`,
-      )
+      throw providerHttpError(response.status, detail)
     }
   }
 }

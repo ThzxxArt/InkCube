@@ -22,6 +22,7 @@ import {
   inspectMaterialFile,
 } from '@inkcube/engine'
 import { createOpenCodeProvider } from '@inkcube/providers'
+import { defaultPrice, defaultResourcesDir } from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -42,7 +43,7 @@ const effort: LlmReasoningEffort =
       ? 'high'
       : 'max'
 const stream = process.env['INKCUBE_ONBOARDING_STREAM'] !== '0'
-const contextTokens = Number(process.env['INKCUBE_ONBOARDING_CONTEXT'] ?? 1_048_576)
+const contextTokens = Number(process.env['INKCUBE_ONBOARDING_CONTEXT'] ?? 1_000_000)
 const maxOutputTokens = Number(process.env['INKCUBE_ONBOARDING_MAX_OUTPUT'] ?? 128_000)
 const materialPaths = (process.env['INKCUBE_ONBOARDING_MATERIALS'] ?? '')
   .split(',')
@@ -112,7 +113,10 @@ const thinking = {
   budgetTokens: null,
   display: 'summarized' as const,
 }
-const service = new WorkspaceService(join(base, 'shelf.json'))
+const service = new WorkspaceService(join(base, 'shelf.json'), {
+  resourcesDir: defaultResourcesDir(),
+})
+const price = defaultPrice(model)
 const progress: Array<{ at: string; message: string }> = []
 try {
   const project = service.create({
@@ -182,13 +186,18 @@ try {
           at: new Date().toISOString(),
           message: `${request.purpose}: ${response.text.length} chars / ${response.finishReason ?? '—'}`,
         })
+        const input = response.usage?.promptTokens ?? 0
+        const cached = Math.min(input, response.usage?.cachedTokens ?? 0)
+        const uncached = Math.max(0, input - cached)
+        const output = response.usage?.completionTokens ?? 0
         return {
           text: response.text,
           costCents: Math.max(
             1,
-            Math.round(
-              (((response.usage?.promptTokens ?? 0) * 0.15 +
-                (response.usage?.completionTokens ?? 0) * 0.6) /
+            Math.ceil(
+              ((uncached * price.inputPerMTok +
+                cached * price.cacheHitPerMTok +
+                output * price.outputPerMTok) /
                 1_000_000) *
                 100,
             ),
@@ -259,6 +268,38 @@ try {
   )
   if (plans.length !== chapterCards) process.exitCode = 1
   if (missingFacts.length > 0) process.exitCode = 1
+  if (materials.length !== materialPaths.length) {
+    process.stderr.write(`素材数不符：期望 ${materialPaths.length}，实际 ${materials.length}\n`)
+    process.exitCode = 1
+  }
+  if (service.styleStrict(root) !== true) {
+    process.stderr.write('严格模式未生效\n')
+    process.exitCode = 1
+  }
+  const savedTags = detail.meta?.tags ?? []
+  if (savedTags.length !== tags.length || tags.some((tag) => !savedTags.includes(tag))) {
+    process.stderr.write(`作品标签未完整保存：${savedTags.join('、')}\n`)
+    process.exitCode = 1
+  }
+  if (!blueprint || blueprint.volumes.length !== volumeCount) {
+    process.stderr.write(`卷数不符：期望 ${volumeCount}，实际 ${blueprint?.volumes.length ?? 0}\n`)
+    process.exitCode = 1
+  }
+  if (report.chapters !== chapterCards || report.volumes !== volumeCount) {
+    process.stderr.write(
+      `蓝图报告计数不符：chapters=${report.chapters}, volumes=${report.volumes}\n`,
+    )
+    process.exitCode = 1
+  }
+  if (plans.some((plan) => plan.beats !== 5)) {
+    process.stderr.write('存在节拍数不为 5 的章卡\n')
+    process.exitCode = 1
+  }
+  const gate = service.blueprintGate(root)
+  if (!gate.exists || !gate.pending) {
+    process.stderr.write('G-B 蓝图门控未停在待确认状态\n')
+    process.exitCode = 1
+  }
 } finally {
   service.closeAll()
 }

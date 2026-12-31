@@ -69,8 +69,11 @@ const fallback: PluginSummary[] = [
 
 const plugins = ref<PluginSummary[]>([])
 const market = ref<MarketPlugin[]>([])
+const loadLoading = ref(false)
+const loadError = ref('')
 const marketLoading = ref(false)
 const marketLoaded = ref(false)
+const marketError = ref('')
 const installing = ref<string | null>(null)
 const uninstalling = ref<string | null>(null)
 const reloading = ref<string | null>(null)
@@ -134,7 +137,10 @@ const marketCategories = computed(() => {
 const filteredMarket = computed(() =>
   market.value.filter((entry) => {
     if (marketCategory.value !== '全部' && entry.category !== marketCategory.value) return false
-    if (marketOnlyAvailable.value && !updateAvailable(entry) && installed(entry.id)) return false
+    if (marketOnlyAvailable.value) {
+      if (marketInstallIssue(entry)) return false
+      if (installed(entry.id) && !updateAvailable(entry)) return false
+    }
     const query = marketSearch.value.trim().toLowerCase()
     if (!query) return true
     return [entry.name, entry.id, entry.description, entry.author ?? '', ...(entry.tags ?? [])]
@@ -146,26 +152,37 @@ const filteredMarket = computed(() =>
 
 let loadToken = 0
 let logsToken = 0
+let marketToken = 0
 
 async function load(): Promise<void> {
   const token = ++loadToken
   if (typeof window !== 'undefined' && window.ink) {
-    const nextVersion = (await window.ink.app.info()).version
-    const nextPlugins = await window.ink.plugins.list()
-    const nextRuntime = await window.ink.plugins.runtime()
-    await pluginStore.refresh(true)
-    if (token !== loadToken) return
-    appVersion.value = nextVersion
-    plugins.value = nextPlugins
-    runtime.value = nextRuntime
-    // 插件并发装载时注册顺序可能变化；按 slot/plugin/id 固定排序，
-    // 页面与视觉基线才不会因加载时序抖动。
-    contributions.value = [...pluginStore.contributions].sort(
-      (left, right) =>
-        left.slot.localeCompare(right.slot) ||
-        left.pluginId.localeCompare(right.pluginId) ||
-        left.id.localeCompare(right.id),
-    )
+    loadLoading.value = true
+    loadError.value = ''
+    try {
+      const nextVersion = (await window.ink.app.info()).version
+      const nextPlugins = await window.ink.plugins.list()
+      const nextRuntime = await window.ink.plugins.runtime()
+      await pluginStore.refresh(true)
+      if (token !== loadToken) return
+      appVersion.value = nextVersion
+      plugins.value = nextPlugins
+      runtime.value = nextRuntime
+      // 插件并发装载时注册顺序可能变化；按 slot/plugin/id 固定排序，
+      // 页面与视觉基线才不会因加载时序抖动。
+      contributions.value = [...pluginStore.contributions].sort(
+        (left, right) =>
+          left.slot.localeCompare(right.slot) ||
+          left.pluginId.localeCompare(right.pluginId) ||
+          left.id.localeCompare(right.id),
+      )
+    } catch (error) {
+      if (token === loadToken) {
+        loadError.value = error instanceof Error ? error.message : String(error)
+      }
+    } finally {
+      if (token === loadToken) loadLoading.value = false
+    }
   } else {
     plugins.value = fallback
   }
@@ -198,14 +215,22 @@ async function loadMarket(force = false): Promise<void> {
     marketLoaded.value = true
     return
   }
+  const token = ++marketToken
   marketLoading.value = true
+  marketError.value = ''
   try {
-    market.value = await window.ink.plugins.market(force)
-  } catch {
+    const entries = await window.ink.plugins.market(force)
+    if (token !== marketToken) return
+    market.value = entries
+  } catch (error) {
+    if (token !== marketToken) return
     market.value = []
+    marketError.value = error instanceof Error ? error.message : String(error)
   } finally {
-    marketLoading.value = false
-    marketLoaded.value = true
+    if (token === marketToken) {
+      marketLoading.value = false
+      marketLoaded.value = true
+    }
   }
 }
 
@@ -285,7 +310,8 @@ function isSecureDownload(url: string): boolean {
     const parsed = new URL(url)
     if (parsed.protocol === 'https:') return true
     return (
-      parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)
+      parsed.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)
     )
   } catch {
     return false
@@ -698,6 +724,10 @@ useDataRefresh(['plugins'], load, 120)
 
     <n-tabs v-model:value="activeTab" type="line" animated class="plugin-tabs">
       <n-tab-pane name="installed" tab="已安装">
+        <p v-if="loadError" class="panel-note settings-load-error" role="alert">
+          插件列表加载失败：{{ loadError }}
+          <n-button size="tiny" :loading="loadLoading" @click="load">重试</n-button>
+        </p>
         <div class="plugin-toolbar">
           <n-input
             v-model:value="search"
@@ -724,7 +754,13 @@ useDataRefresh(['plugins'], load, 120)
           >
         </div>
 
-        <div v-if="installedPlugins.length" class="plugin-grid">
+        <div v-if="loadLoading && plugins.length === 0" class="command-empty">
+          <n-spin size="small" /> 加载已安装插件…
+        </div>
+        <div v-else-if="loadError && plugins.length === 0" class="panel-note">
+          插件列表加载失败，请点击上方“重试”。
+        </div>
+        <div v-else-if="installedPlugins.length" class="plugin-grid">
           <article
             v-for="plugin in installedPlugins"
             :key="plugin.id"
@@ -840,7 +876,11 @@ useDataRefresh(['plugins'], load, 120)
           >
         </div>
 
-        <div v-if="marketLoading && !marketLoaded" class="command-empty">
+        <div v-if="marketError" class="panel-note settings-load-error" role="alert">
+          插件市场加载失败：{{ marketError }}
+          <n-button size="tiny" :loading="marketLoading" @click="loadMarket(true)">重试</n-button>
+        </div>
+        <div v-else-if="marketLoading && !marketLoaded" class="command-empty">
           <n-spin size="small" /> 加载市场…
         </div>
         <div v-else-if="filteredMarket.length === 0" class="panel-note">

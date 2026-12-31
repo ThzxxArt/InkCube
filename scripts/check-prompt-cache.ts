@@ -24,7 +24,7 @@ const baseUrl =
   process.env['INKCUBE_CACHE_BASE']?.trim() || 'https://opencode.ai/inference/go/openai/v1'
 const model = process.env['INKCUBE_CACHE_MODEL']?.trim() || 'deepseek-v4.1-flash'
 const rawRounds = process.env['INKCUBE_CACHE_ROUNDS']
-const parsedRounds = rawRounds === undefined ? 2 : Number(rawRounds)
+const parsedRounds = rawRounds === undefined ? 3 : Number(rawRounds)
 if (!Number.isInteger(parsedRounds) || parsedRounds < 1 || parsedRounds > 5) {
   process.stderr.write('INKCUBE_CACHE_ROUNDS 必须是 1–5 的整数\n')
   process.exit(2)
@@ -206,11 +206,14 @@ async function main(): Promise<number> {
     .flatMap((role) => role.calls)
     .reduce((sum, call) => sum + call.cachedTokens, 0)
   const systemIdentical = roles.every((role) => role.systemIdentical)
-  const cacheHitOk = roles.every(
-    (role) =>
+  const cacheHitOk = roles.every((role) => {
+    const chapterTwo = role.calls.filter((call) => call.chapter === 2)
+    return (
       role.systemIdentical &&
-      (role.calls.length <= 1 || role.calls.slice(1).some((call) => call.cachedTokens > 0)),
-  )
+      chapterTwo.length > 0 &&
+      chapterTwo.every((call) => call.cachedTokens > 0)
+    )
+  })
   const result = {
     model,
     rounds,
@@ -224,9 +227,11 @@ async function main(): Promise<number> {
       process.stderr.write(`${role.role} 跨章 system 前缀不一致；缓存无法命中\n`)
       return 1
     }
-    const laterCalls = role.calls.slice(1)
-    if (laterCalls.length > 0 && laterCalls.every((call) => call.cachedTokens === 0)) {
-      process.stderr.write(`${role.role} 真实请求未返回缓存命中；请检查网关缓存策略或 cacheKey\n`)
+    const chapterTwo = role.calls.filter((call) => call.chapter === 2)
+    if (chapterTwo.length > 0 && chapterTwo.some((call) => call.cachedTokens === 0)) {
+      process.stderr.write(
+        `${role.role} 跨章第 2 章请求未命中稳定前缀缓存；请检查网关缓存策略或 cacheKey\n`,
+      )
       return 1
     }
   }

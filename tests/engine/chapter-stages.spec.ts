@@ -2002,6 +2002,24 @@ describe('P5/P6/P7/P8 chapter stages', () => {
     }
   })
 
+  it('P4 评审记录不会被 P6 提交重算机检分覆盖', async () => {
+    const { service, root, project } = setup()
+    try {
+      const stages = new ChapterStageService(service)
+      const result = await stages.review(root, project, 1, fakeModel({ review: reviewPayload }))
+      expect(result.report.pass).toBe(true)
+      const before = service.readReview(root, 1)
+      try {
+        service.submitStage(root, 1, 'P6')
+      } catch {
+        // 即使 P6 门控阻断，也不能改写 P4 评审文件。
+      }
+      expect(service.readReview(root, 1)).toEqual(before)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('已归档章与非法阶段的模型入口在调用模型前被拒绝', async () => {
     const { service, root, project } = setup()
     try {

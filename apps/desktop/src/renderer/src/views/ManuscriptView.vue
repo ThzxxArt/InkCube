@@ -83,8 +83,11 @@ function chapterContext(): ChapterContext {
   return { projectId: projectId.value, chapterNo: chapterNo.value }
 }
 
+let disposed = false
+
 function isContextCurrent(context: ChapterContext): boolean {
   return (
+    !disposed &&
     Boolean(context.projectId) &&
     projectId.value === context.projectId &&
     chapterNo.value === context.chapterNo
@@ -128,7 +131,7 @@ const showRevision = ref(false)
 const revisionBusy = ref(false)
 const chars = computed(() => countChars(text.value))
 const status = computed(() => chapterStore.current?.status ?? 'idle')
-const pipelineStage = ref('P4')
+const pipelineStage = ref('')
 const isDone = computed(() => status.value === 'done')
 const currentStage = computed(() => pipelineStage.value || status.value)
 const needsReReview = computed(() => currentStage.value === 'P5')
@@ -210,6 +213,16 @@ const operationBusy = computed(
     pipelineRunning.value ||
     projectOperationBusy.value,
 )
+function canRunStage(): boolean {
+  return Boolean(
+    window.ink &&
+    projectId.value &&
+    ready.value &&
+    !disposed &&
+    !isDone.value &&
+    !operationBusy.value,
+  )
+}
 const totalChapters = computed(() =>
   Math.max(1, projectStore.activeProject?.totalChapters ?? chapterNo.value),
 )
@@ -449,7 +462,7 @@ let refreshReadToken = 0
 
 let ancillaryToken = 0
 async function refreshAncillary(): Promise<void> {
-  if (!window.ink || !projectId.value) return
+  if (!window.ink || !projectId.value || disposed) return
   const token = ++ancillaryToken
   const targetProject = projectId.value
   const targetChapter = chapterNo.value
@@ -468,6 +481,7 @@ async function refreshAncillary(): Promise<void> {
     window.ink.pipeline.status(targetProject, targetChapter),
   ])
   if (
+    disposed ||
     token !== ancillaryToken ||
     projectId.value !== targetProject ||
     chapterNo.value !== targetChapter
@@ -502,9 +516,8 @@ async function refreshAncillary(): Promise<void> {
   if (nextReview?.status === 'fulfilled') reviewDetail.value = nextReview.value
   if (nextCheckpoint?.status === 'fulfilled') checkpoint.value = nextCheckpoint.value
   if (nextBlueprint?.status === 'fulfilled') blueprintGate.value = nextBlueprint.value
-  if (nextPipeline?.status === 'fulfilled' && nextPipeline.value?.stage) {
-    pipelineStage.value = nextPipeline.value.stage
-  }
+  pipelineStage.value =
+    nextPipeline?.status === 'fulfilled' ? (nextPipeline.value?.stage ?? '') : ''
   try {
     await loadRevisions()
   } catch {
@@ -628,7 +641,7 @@ function flushAutosave(): void {
 }
 
 async function submit(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value || submitting.value) return
+  if (!canRunStage() || submitting.value) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再提交 P4 门控')
     return
@@ -665,7 +678,7 @@ async function submit(): Promise<void> {
 }
 
 async function review(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再运行 P4 评审')
     return
@@ -695,7 +708,7 @@ async function review(): Promise<void> {
 }
 
 async function revise(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再运行 P5 修订')
     return
@@ -725,7 +738,7 @@ async function revise(): Promise<void> {
 }
 
 async function humanPolish(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再运行去 AI 味精修')
     return
@@ -764,7 +777,7 @@ async function humanPolish(): Promise<void> {
 }
 
 async function acceptPolish(): Promise<void> {
-  if (!projectId.value || !window.ink || polishApplying.value || operationBusy.value) return
+  if (!canRunStage() || polishApplying.value) return
   const selected = selectedPolishEdits.value
   if (selected.length === 0) {
     message.warning('至少接受一处修改，或取消关闭')
@@ -986,7 +999,7 @@ async function saveSnapshot(): Promise<void> {
 }
 
 async function acceptSuggestion(): Promise<void> {
-  if (!projectId.value || !window.ink || suggestionApplying.value || operationBusy.value) return
+  if (!canRunStage() || suggestionApplying.value) return
   if (acceptedChanges.value === 0) {
     message.warning('至少接受一个修改段落，或全部拒绝')
     return
@@ -1051,7 +1064,7 @@ async function confirmReject(): Promise<void> {
 }
 
 async function check(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再运行 P6 一致性校验')
     return
@@ -1081,7 +1094,7 @@ async function check(): Promise<void> {
 }
 
 async function semanticCheck(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再运行 P6 语义校验')
     return
@@ -1114,7 +1127,7 @@ async function semanticCheck(): Promise<void> {
 }
 
 async function syncLedger(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再同步 P7 账本')
     return
@@ -1146,7 +1159,7 @@ async function syncLedger(): Promise<void> {
 }
 
 async function finalize(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value) return
+  if (!canRunStage()) return
   if (!hasText.value) {
     message.warning('正文为空：先生成或粘贴正文，再定稿 P8')
     return
@@ -1167,7 +1180,7 @@ async function finalize(): Promise<void> {
     await refreshAncillary()
     await projectStore.load()
     if (!isContextCurrent(context)) return
-    stageMessage.value = `P8 定稿完成 · 归档于 ${result.receipt.committedAt}`
+    stageMessage.value = `P8 定稿完成 · 归档于 ${formatLocalDateTime(result.receipt.committedAt)}`
     message.success('本章已定稿归档')
   } catch (error) {
     if (token === stageToken && isContextCurrent(context)) {
@@ -1186,13 +1199,14 @@ async function finalize(): Promise<void> {
 async function loadGenerationState(): Promise<void> {
   const targetProject = projectId.value
   const targetChapter = chapterNo.value
-  if (!targetProject || !window.ink?.chapter.generation) return
+  if (!targetProject || !window.ink?.chapter.generation || disposed) return
   const token = ++generationStateToken
   try {
     const state = await window.ink.chapter.generation(targetProject, targetChapter)
     // 快速切章/轮询乱序时，旧响应不能覆盖当前章状态。
     if (
       token !== generationStateToken ||
+      disposed ||
       projectId.value !== targetProject ||
       chapterNo.value !== targetChapter
     ) {
@@ -1219,12 +1233,13 @@ function syncGenerationPolling(): void {
     clearInterval(generationPoll)
     generationPoll = undefined
   }
+  if (disposed) return
   if (!pipelineRunning.value && !generating.value && !generationStateRunning.value) return
   generationPoll = setInterval(() => void loadGenerationState(), 2000)
 }
 
 async function generate(): Promise<void> {
-  if (!projectId.value || !window.ink || operationBusy.value || isDone.value) return
+  if (!projectId.value || !window.ink || operationBusy.value || isDone.value || !ready.value) return
   if (generationBlockedReason.value) {
     message.warning(generationBlockedReason.value)
     return
@@ -1357,26 +1372,34 @@ function consumeReviewQuery(): void {
 }
 
 function onShortcut(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey)) return
+  if (!(event.ctrlKey || event.metaKey) || event.defaultPrevented) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (document.querySelector('[role="dialog"], .n-modal, .n-drawer')) return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  const editable = Boolean(
+    target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
+  )
   if (event.key.toLowerCase() === 's') {
     event.preventDefault()
-    void saveWithFeedback()
+    if (ready.value && !isDone.value && canEdit.value) void saveWithFeedback()
     return
   }
+  if (editable) return
   if (event.key === 'Enter') {
     event.preventDefault()
-    void submit()
+    if (canRunStage()) void submit()
     return
   }
   if (event.shiftKey && event.key.toLowerCase() === 'r') {
     event.preventDefault()
-    void review()
+    if (canRunStage()) void review()
   }
 }
 
 // 下一章开写时，如果当前章已经归档且没有未保存修改，稿件台自动跟随生成章。
 watch(runningPipeline, (event) => {
   if (!event || event.status !== 'running') return
+  if (route.name !== 'manuscript' || !ready.value || disposed) return
   if (event.chapterNo !== chapterNo.value + 1) return
   const archived =
     isDone.value || (projectStore.activeProject?.archivedChapters ?? 0) >= chapterNo.value
@@ -1390,7 +1413,7 @@ useDataRefresh(
   async () => {
     const targetProject = projectId.value
     const targetChapter = chapterNo.value
-    if (!targetProject || !window.ink || !ready.value) return
+    if (!targetProject || !window.ink || !ready.value || disposed) return
     const last = sync.lastByProject[targetProject] ?? sync.last
     if (last?.chapterNo !== undefined && last.chapterNo !== targetChapter) return
     const readToken = ++refreshReadToken
@@ -1441,9 +1464,10 @@ useDataRefresh(
 )
 
 onMounted(async () => {
+  disposed = false
   window.addEventListener('keydown', onShortcut)
   unsubscribeActivity = window.ink?.model?.onActivity((activity) => {
-    if (!activity) return
+    if (!activity || disposed) return
     if (activity.scope !== 'chapter') return
     if (projectId.value && activity.projectId !== projectId.value) return
     if (activity.chapterNo !== undefined && activity.chapterNo !== chapterNo.value) return
@@ -1454,6 +1478,7 @@ onMounted(async () => {
   const initialProject = projectId.value
   const initialChapter = chapterNo.value
   const isInitialCurrent = (): boolean =>
+    !disposed &&
     token === chapterLoadToken &&
     projectId.value === initialProject &&
     chapterNo.value === initialChapter
@@ -1505,14 +1530,18 @@ watch(text, (next, previous) => {
 watch(
   [projectId, () => route.params.chapterNo],
   async ([nextProject, _nextChapterRaw], [previousProject, previousChapterRaw]) => {
-    if (!nextProject) return
+    if (route.name !== 'manuscript' || !nextProject || disposed) return
     const nextChapter = chapterNo.value
     const previousChapter = Number(previousChapterRaw ?? 1)
     if (nextProject === previousProject && nextChapter === previousChapter) return
     const token = ++chapterLoadToken
     submitToken += 1
+    stageToken += 1
+    ancillaryToken += 1
+    refreshReadToken += 1
     submitting.value = false
     const isCurrent = (): boolean =>
+      !disposed &&
       token === chapterLoadToken &&
       projectId.value === nextProject &&
       chapterNo.value === nextChapter
@@ -1556,6 +1585,7 @@ watch(
     rejecting.value = false
     reopening.value = false
     plan.value = null
+    pipelineStage.value = ''
     chapterRows.value = []
     issues.value = []
     reviewDetail.value = null
@@ -1668,6 +1698,13 @@ onBeforeRouteUpdate(async (to) => {
 onBeforeRouteLeave(async () => saveBeforeChapterChange())
 
 onBeforeUnmount(() => {
+  disposed = true
+  chapterLoadToken += 1
+  refreshReadToken += 1
+  ancillaryToken += 1
+  stageToken += 1
+  submitToken += 1
+  generationStateToken += 1
   window.removeEventListener('keydown', onShortcut)
   unsubscribeActivity?.()
   if (generationPoll) {
@@ -1748,9 +1785,11 @@ onBeforeUnmount(() => {
           >
           <n-button
             secondary
-            :disabled="operationBusy || !hasText"
+            :disabled="operationBusy || !hasText || !ready"
             :loading="submitting"
-            :title="hasText ? '提交本章 P4 门控' : '正文为空，先生成或粘贴正文'"
+            :title="
+              !ready ? '章节仍在加载' : hasText ? '提交本章 P4 门控' : '正文为空，先生成或粘贴正文'
+            "
             @click="submit"
             >提交 P4 门控</n-button
           >
@@ -1948,28 +1987,28 @@ onBeforeUnmount(() => {
       <n-button
         size="small"
         :type="needsReReview ? 'primary' : 'default'"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !ready"
         :loading="stageBusy === 'review'"
         @click="review"
         >评审 P4</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !ready"
         :loading="stageBusy === 'revise'"
         @click="revise"
         >修订 P5</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText"
+        :disabled="isDone || operationBusy || !hasText || !ready"
         :loading="stageBusy === 'polish'"
         @click="humanPolish"
         >去 AI 味</n-button
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText || !canEnterP6"
+        :disabled="isDone || operationBusy || !hasText || !canEnterP6 || !ready"
         :loading="stageBusy === 'check'"
         :title="!canEnterP6 ? '请先完成 P4 评审' : ''"
         @click="check"
@@ -1977,7 +2016,7 @@ onBeforeUnmount(() => {
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText || !canEnterP6"
+        :disabled="isDone || operationBusy || !hasText || !canEnterP6 || !ready"
         :loading="stageBusy === 'semantic'"
         :title="!canEnterP6 ? '请先完成 P4 评审' : ''"
         @click="semanticCheck"
@@ -1985,7 +2024,7 @@ onBeforeUnmount(() => {
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText || !canSyncP7"
+        :disabled="isDone || operationBusy || !hasText || !canSyncP7 || !ready"
         :loading="stageBusy === 'ledger'"
         :title="!canSyncP7 ? '请先完成 P6 一致性校验' : ''"
         @click="syncLedger"
@@ -1993,7 +2032,7 @@ onBeforeUnmount(() => {
       >
       <n-button
         size="small"
-        :disabled="isDone || operationBusy || !hasText || !canFinalizeP8"
+        :disabled="isDone || operationBusy || !hasText || !canFinalizeP8 || !ready"
         :loading="stageBusy === 'finalize'"
         :title="!canFinalizeP8 ? '请先完成 P7 账本同步' : ''"
         @click="finalize"

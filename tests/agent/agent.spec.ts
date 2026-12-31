@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { InkError } from '@inkcube/contract'
 import { AgentRuntime, createAgentRuntime } from '@inkcube/agent'
 import type { AgentDefinition, AgentMessage, AgentModel, AgentModelRequest } from '@inkcube/agent'
 
@@ -33,12 +34,12 @@ describe('agent runtime', () => {
     expect(result).toMatchObject({ text: '正文', steps: 1, usedTokens: 15, stoppedBy: 'completed' })
   })
 
-  it('空输出达到 maxSteps 终止', async () => {
+  it('空输出达到配置的调用次数上限终止', async () => {
     const fake = model([{ text: '' }])
     const result = await new AgentRuntime(fake).run(agent, [], { maxSteps: 3 })
-    expect(result.stoppedBy).toBe('max-steps')
-    expect(result.steps).toBe(3)
-    expect(fake.calls).toBe(3)
+    expect(result.stoppedBy).toBe('budget')
+    expect(result.steps).toBe(2)
+    expect(fake.calls).toBe(2)
   })
 
   it('预算耗尽终止', async () => {
@@ -531,5 +532,77 @@ describe('agent runtime', () => {
     expect(all).not.toContain('\\n### 指令')
     expect(all).toContain('\\### 指令')
     expect(all).toContain('已转义标记')
+  })
+
+  it('工具 handler 抛业务 InkError 时保留错误码与提示', async () => {
+    const captured: string[] = []
+    let calls = 0
+    const result = await new AgentRuntime({
+      async complete(request) {
+        calls += 1
+        for (const message of request.messages) {
+          if (message.role === 'tool') captured.push(message.content)
+        }
+        if (calls === 1) {
+          return { text: '', toolCalls: [{ id: '1', name: 'guarded', args: {} }] }
+        }
+        return { text: 'done' }
+      },
+    }).run({ ...agent, allowedTools: ['guarded'] }, [], {
+      tools: {
+        guarded: {
+          name: 'guarded',
+          title: 'Guarded',
+          description: 'guarded',
+          scopes: [],
+          async handler() {
+            throw new InkError('INK_WRITE_FORBIDDEN', '禁止写入章节')
+          },
+        },
+      },
+    })
+    expect(result.text).toBe('done')
+    expect(captured.join('\n')).toContain('INK_WRITE_FORBIDDEN')
+  })
+
+  it('dispatch 同时遵守子代理自身 token 上限，并在失败时中止兄弟', async () => {
+    const limited = await new AgentRuntime({
+      async complete() {
+        return { text: 'ok', usage: { inputTokens: 10, outputTokens: 0 } }
+      },
+    }).dispatch(
+      [{ ...agent, id: 'limited', budget: { maxCallsPerChapter: 3, maxTokensPerChapter: 5 } }],
+      [],
+      { budgetTokens: 1000 },
+    )
+    expect(limited[0]?.stoppedBy).toBe('budget')
+
+    let siblingAborted = false
+    const runtime = new AgentRuntime({
+      async complete(request) {
+        if (request.agent.id === 'boom') throw new Error('boom')
+        return await new Promise((_resolve, reject) => {
+          request.signal?.addEventListener(
+            'abort',
+            () => {
+              siblingAborted = true
+              reject(new DOMException('aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        })
+      },
+    })
+    await expect(
+      runtime.dispatch(
+        [
+          { ...agent, id: 'boom' },
+          { ...agent, id: 'slow' },
+        ],
+        [],
+      ),
+    ).rejects.toThrow('boom')
+    await Promise.resolve()
+    expect(siblingAborted).toBe(true)
   })
 })

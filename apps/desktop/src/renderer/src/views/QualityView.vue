@@ -191,7 +191,7 @@ const submissionPath = ref('')
 const submissionReport = ref<SubmissionReport | null>(null)
 const submission = reactive({
   synopsis: '',
-  tags: '悬疑,雾港,长篇',
+  tags: '',
   updatePlan: '每周更新 3 章',
   copyright: '作者保留全部版权',
   notes: '本书使用 AI 辅助，最终由作者审核。',
@@ -201,10 +201,36 @@ const submission = reactive({
   hookScore: 0,
 })
 
+function defaultSubmissionTags(): string {
+  const genre = projectStore.activeProject?.genre
+  const tags = [
+    ...new Set(
+      [...(projectStore.detail?.meta?.tags ?? []), genre ?? '']
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ]
+  if (tags.length < 3) {
+    for (const fallback of ['长篇', '连载']) {
+      if (tags.length >= 3) break
+      if (!tags.includes(fallback)) tags.push(fallback)
+    }
+  }
+  return tags.slice(0, 5).join(',')
+}
+
+function defaultSubmissionSynopsis(): string {
+  const meta = projectStore.detail?.meta
+  if (!meta) return ''
+  return [meta.premise, meta.sellingPoint, meta.mainline]
+    .map((part) => part?.trim())
+    .filter((part): part is string => Boolean(part))
+    .join('。')
+}
+
 function openSubmission(): void {
-  submission.synopsis =
-    submission.synopsis ||
-    '雾港的巡夜人沈砚替人跑码头，却在账本最后一页看见自己的名字。他必须在码头公会封锁全城之前，查清妹妹失踪与这本账的关系。码头的雾一年比一年重，东区断电的夜里，旧船票、失踪名单与欠款账页把他推向更深的水面。沈砚必须在天亮前决定：交出账本，还是把自己的名字写进最后一页。他知道，名字一旦被写进账本，就再也擦不掉。'
+  submission.synopsis = submission.synopsis || defaultSubmissionSynopsis()
+  submission.tags = submission.tags.trim() || defaultSubmissionTags()
   submissionPath.value = ''
   submissionReport.value = null
   showSubmission.value = true
@@ -219,7 +245,7 @@ let submissionToken = 0
 function resetSubmissionForm(): void {
   Object.assign(submission, {
     synopsis: '',
-    tags: '悬疑,雾港,长篇',
+    tags: defaultSubmissionTags(),
     updatePlan: '每周更新 3 章',
     copyright: '作者保留全部版权',
     notes: '本书使用 AI 辅助，最终由作者审核。',
@@ -270,8 +296,13 @@ async function createSubmission(): Promise<void> {
 }
 
 onMounted(() => {
+  resetSubmissionForm()
   if (projectId.value) void qualityStore.load(projectId.value)
 })
+
+function reloadQuality(): void {
+  if (projectId.value) void qualityStore.load(projectId.value)
+}
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
@@ -311,7 +342,7 @@ useDataRefresh(
         >
         <n-tag :bordered="false">成本 {{ formatCents(totalCostCents) }}</n-tag>
         <n-tag :bordered="false">修订 {{ totalRounds }} 轮</n-tag>
-        <n-button secondary @click="projectId && qualityStore.load(projectId)">刷新</n-button>
+        <n-button secondary :loading="qualityStore.loading" @click="reloadQuality">刷新</n-button>
         <n-button
           secondary
           :disabled="!qualityStore.selectedChapter"
@@ -325,6 +356,11 @@ useDataRefresh(
         <n-button type="primary" @click="openSubmission">生成投稿包</n-button>
       </div>
     </header>
+
+    <p v-if="qualityStore.error" class="panel-note settings-load-error" role="alert">
+      质量台加载失败：{{ qualityStore.error }}
+      <n-button size="tiny" :loading="qualityStore.loading" @click="reloadQuality">重试</n-button>
+    </p>
 
     <div class="stat-grid">
       <div class="stat-card">
@@ -369,6 +405,8 @@ useDataRefresh(
           </span>
         </div>
         <score-radar v-if="qualityStore.detail" :values="values" :max="radarMax" />
+        <div v-else-if="qualityStore.loading" class="empty-panel">正在加载质量数据…</div>
+        <div v-else-if="qualityStore.error" class="empty-panel">质量数据加载失败，请重试。</div>
         <div v-else class="empty-panel">该章还没有 review.yaml；完成 P4 评审后出现。</div>
       </section>
     </div>
@@ -464,16 +502,76 @@ useDataRefresh(
       <table class="data-table">
         <thead>
           <tr>
-            <th @click="toggleSort('chapter')">章</th>
+            <th
+              :aria-sort="
+                sortBy === 'chapter'
+                  ? sortDirection === 'asc'
+                    ? 'ascending'
+                    : 'descending'
+                  : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('chapter')">
+                章{{ sortBy === 'chapter' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
             <th>标题</th>
             <th>状态</th>
-            <th @click="toggleSort('words')">字数</th>
-            <th @click="toggleSort('score')">总分</th>
+            <th
+              :aria-sort="
+                sortBy === 'words' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('words')">
+                字数{{ sortBy === 'words' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
+            <th
+              :aria-sort="
+                sortBy === 'score' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('score')">
+                总分{{ sortBy === 'score' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
             <th>A / B / C</th>
             <th>自评 / 机检</th>
-            <th @click="toggleSort('blocking')">阻断</th>
-            <th @click="toggleSort('rounds')">修订(人/自)</th>
-            <th @click="toggleSort('cost')">成本</th>
+            <th
+              :aria-sort="
+                sortBy === 'blocking'
+                  ? sortDirection === 'asc'
+                    ? 'ascending'
+                    : 'descending'
+                  : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('blocking')">
+                阻断{{ sortBy === 'blocking' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
+            <th
+              :aria-sort="
+                sortBy === 'rounds'
+                  ? sortDirection === 'asc'
+                    ? 'ascending'
+                    : 'descending'
+                  : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('rounds')">
+                修订(人/自){{ sortBy === 'rounds' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
+            <th
+              :aria-sort="
+                sortBy === 'cost' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'
+              "
+            >
+              <button type="button" class="sort-button" @click="toggleSort('cost')">
+                成本{{ sortBy === 'cost' ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '' }}
+              </button>
+            </th>
             <th v-for="column in qualityColumns" :key="`${column.pluginId}:${column.id}`">
               {{ column.title }}
             </th>
@@ -484,7 +582,11 @@ useDataRefresh(
             v-for="row in filteredRows"
             :key="row.chapterNo"
             :class="{ selected: qualityStore.selectedChapter === row.chapterNo }"
+            :aria-selected="qualityStore.selectedChapter === row.chapterNo"
+            tabindex="0"
             @click="selectChapter(row.chapterNo)"
+            @keydown.enter.prevent="selectChapter(row.chapterNo)"
+            @keydown.space.prevent="selectChapter(row.chapterNo)"
           >
             <td class="mono">#{{ String(row.chapterNo).padStart(3, '0') }}</td>
             <td>{{ row.title }}</td>
@@ -519,7 +621,13 @@ useDataRefresh(
           </tr>
           <tr v-if="filteredRows.length === 0">
             <td :colspan="10 + qualityColumns.length" class="ink-muted">
-              没有符合筛选条件的章节。
+              {{
+                qualityStore.loading
+                  ? '正在加载章节质量数据…'
+                  : qualityStore.error
+                    ? '加载失败，请点击上方“重试”。'
+                    : '没有符合筛选条件的章节。'
+              }}
             </td>
           </tr>
         </tbody>
@@ -574,7 +682,11 @@ useDataRefresh(
             v-for="row in anomalies"
             :key="`anomaly-${row.chapterNo}`"
             class="issue-card advisory"
+            role="button"
+            tabindex="0"
             @click="selectChapter(row.chapterNo)"
+            @keydown.enter.prevent="selectChapter(row.chapterNo)"
+            @keydown.space.prevent="selectChapter(row.chapterNo)"
           >
             <div class="issue-code">#{{ row.chapterNo }} · 自评 {{ row.modelScore }}</div>
             <p>最终分 {{ row.score }}，自评与机检背离超过 10 分，需人工复核。</p>
@@ -583,7 +695,11 @@ useDataRefresh(
             v-for="row in highScoreBlocked"
             :key="`blocked-${row.chapterNo}`"
             class="issue-card advisory"
+            role="button"
+            tabindex="0"
             @click="selectChapter(row.chapterNo)"
+            @keydown.enter.prevent="selectChapter(row.chapterNo)"
+            @keydown.space.prevent="selectChapter(row.chapterNo)"
           >
             <div class="issue-code">#{{ row.chapterNo }} · {{ row.score }} 分</div>
             <p>评分过线，但门控仍有 {{ row.blockingCount }} 个阻断项。</p>
@@ -630,7 +746,12 @@ useDataRefresh(
       <div class="nightrun-form">
         <label class="field">
           <span>简介 / 导语（150–300 字）</span>
-          <n-input v-model:value="submission.synopsis" type="textarea" :rows="5" />
+          <n-input
+            v-model:value="submission.synopsis"
+            type="textarea"
+            :rows="5"
+            placeholder="请输入 150–300 字作品简介与导语"
+          />
         </label>
         <label class="field">
           <span>标签（3–5 个，逗号分隔）</span>
@@ -708,3 +829,15 @@ useDataRefresh(
     </n-modal>
   </section>
 </template>
+
+<style scoped>
+.sort-button {
+  all: unset;
+  cursor: pointer;
+}
+.sort-button:focus-visible {
+  outline: 2px solid var(--n-primary-color, #c8a15a);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+</style>

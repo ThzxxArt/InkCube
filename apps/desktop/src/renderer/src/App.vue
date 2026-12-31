@@ -496,11 +496,20 @@ watch(
 )
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing) return
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   const target = event.target instanceof HTMLElement ? event.target : null
   const editable = Boolean(
     target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
   )
+  // 输入框/文本域与模态框/浮层打开时，全局导航与阶段动作快捷键不能抢键（避免误跳转/误发付费评审）。
+  if (editable) return
+  if (
+    document.querySelector(
+      '[role="dialog"], .n-modal, .n-drawer, .command-overlay, .project-switcher-panel',
+    )
+  ) {
+    return
+  }
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
     event.preventDefault()
     ui.commandOpen = false
@@ -534,8 +543,6 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && route.name !== 'manuscript') {
-    // 输入框/文本域里 Ctrl+Enter 是编辑操作；模态框/抽屉打开时也不能向后端提交阶段门控。
-    if (editable || document.querySelector('[role="dialog"], .n-modal, .n-drawer')) return
     event.preventDefault()
     window.dispatchEvent(new CustomEvent('inkcube:submit-stage'))
     return

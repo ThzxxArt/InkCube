@@ -23,7 +23,7 @@ if (!apiKey) {
 const model = process.env['INKCUBE_QA_MODEL']?.trim() || 'deepseek-v4.1-flash'
 const baseUrl =
   process.env['INKCUBE_QA_BASE']?.trim() || 'https://opencode.ai/inference/go/openai/v1'
-const context = Number(process.env['INKCUBE_QA_CONTEXT'] ?? 1_048_576)
+const context = Number(process.env['INKCUBE_QA_CONTEXT'] ?? 1_000_000)
 const maxOutput = Number(process.env['INKCUBE_QA_MAX_OUTPUT'] ?? 128_000)
 const reviseRounds = Math.max(0, Math.min(5, Number(process.env['INKCUBE_QA_REVISE_ROUNDS'] ?? 0)))
 const base = process.env['INKCUBE_QA_ROOT']?.trim() || '/tmp/opencode/inkcube-v0150-qa'
@@ -331,13 +331,25 @@ for (const scenario of selected) {
         }
         continue
       }
-      if (record.status === 'paused' || record.status === 'skipped') {
-        blocked += 1
-        const actionable =
+      if (record.status === 'paused') {
+        const qualityPause = report.pauseReason === undefined || report.pauseReason === 'quality'
+        const hasGateEvidence =
           (record.blockingCodes?.length ?? 0) > 0 ||
           record.scoreAvailable === false ||
-          record.score < scenario.minScore
-        if (!actionable) failures.push(`ch${record.chapterNo} ${record.status} 但无阻断原因`)
+          (record.score > 0 && record.score < scenario.minScore)
+        if (!qualityPause || !hasGateEvidence) {
+          failures.push(
+            `ch${record.chapterNo} 异常挂起（pauseReason=${report.pauseReason ?? 'unknown'}）${
+              report.error ? `：${report.error}` : '：缺少门控阻断证据'
+            }`,
+          )
+          continue
+        }
+        blocked += 1
+        continue
+      }
+      if (record.status === 'skipped') {
+        failures.push(`ch${record.chapterNo} 被意外跳过`)
         continue
       }
       failures.push(`ch${record.chapterNo} 非法状态 ${String(record.status)}`)
@@ -345,7 +357,21 @@ for (const scenario of selected) {
     if (records.length < expectedCount && blocked === 0 && failures.length === 0) {
       failures.push(`completed ${records.length}/${expectedCount} 但没有门控阻断`)
     }
-    if (report.error && blocked === 0) failures.push(`run error: ${report.error}`)
+    if (
+      report.error &&
+      blocked === 0 &&
+      report.pauseReason !== 'checkpoint' &&
+      report.pauseReason !== 'blueprint'
+    ) {
+      failures.push(`run error: ${report.error}`)
+    }
+    if (
+      report.error &&
+      report.pauseReason &&
+      !['quality', 'checkpoint', 'blueprint'].includes(report.pauseReason)
+    ) {
+      failures.push(`run error (${report.pauseReason}): ${report.error}`)
+    }
     const outcome: QaOutcome =
       failures.length > 0
         ? 'failed'

@@ -6,6 +6,7 @@ import {
   defineStage,
   defineTool,
   defineUi,
+  toolArgsPass,
 } from '@inkcube/sdk'
 import type { PluginDefinition, ToolDefinition } from '@inkcube/sdk'
 
@@ -93,6 +94,18 @@ describe('plugin SDK', () => {
     expect(() => definePlugin({ ...base, kinds: [] })).toThrow('plugin.kinds')
     expect(() => definePlugin({ ...base, kinds: ['unknown' as never] })).toThrow('未知值')
     expect(() => definePlugin({ ...base, apply: undefined as never })).toThrow('plugin.apply')
+  })
+
+  it('toolArgsPass 严格校验布尔结果并在运行时入口导出', async () => {
+    expect(toolArgsPass(tool, {})).toBe(true)
+    expect(toolArgsPass({ validate: () => true }, {})).toBe(true)
+    expect(toolArgsPass({ validate: () => 1 as unknown as boolean }, {})).toBe(false)
+    expect(toolArgsPass({ validate: async () => true }, {})).toBe(false)
+    const runtime = (await import(
+      new URL('../../packages/sdk/index.js', import.meta.url).href
+    )) as { toolArgsPass?: typeof toolArgsPass }
+    expect(typeof runtime.toolArgsPass).toBe('function')
+    expect(runtime.toolArgsPass?.({ validate: () => true }, {})).toBe(true)
   })
 
   it('defineTool 拒绝重复/缺失字段与非法 validate', () => {

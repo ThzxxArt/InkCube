@@ -237,12 +237,12 @@ test('轨迹台展示模型请求、响应、用量与上下文装配', async ({
   await expect(page.locator('.trace-message.system')).toContainText('你是 InkCube 的执笔')
   await expect(page.locator('.trace-message.user')).toContainText('雾里的第七码头')
 
-  await page.getByRole('button', { name: '响应' }).click()
+  await page.getByRole('tab', { name: '响应' }).click()
   await expect(page.locator('.trace-response-view')).toContainText('第4章 雾里的第七码头')
   await expect(page.locator('.trace-usage-grid')).toContainText('1,240')
   await expect(page.locator('.trace-reasoning')).toContainText('推理内容')
 
-  await page.getByRole('button', { name: '上下文' }).click()
+  await page.getByRole('tab', { name: '上下文' }).click()
   await expect(page.locator('.trace-context-row', { hasText: 'ledger' })).toContainText(
     '超预算保留',
   )
@@ -250,16 +250,16 @@ test('轨迹台展示模型请求、响应、用量与上下文装配', async ({
     'over_budget',
   )
 
-  await page.getByRole('button', { name: '事件流' }).click()
+  await page.getByRole('tab', { name: '事件流' }).click()
   await page.locator('.event-row').first().click()
   await expect(page.locator('.trace-event-payload')).toContainText('你是 InkCube 的执笔')
 
-  await page.getByRole('button', { name: '原始 JSON' }).click()
+  await page.getByRole('tab', { name: '原始 JSON' }).click()
   await expect(page.locator('.trace-raw-grid')).toContainText('requestHash')
 
   const failedRun = page.locator('.trace-run-card', { hasText: 'run-000002' })
   await failedRun.click()
-  await page.getByRole('button', { name: '响应' }).click()
+  await page.getByRole('tab', { name: '响应' }).click()
   await expect(page.locator('.trace-error-box')).toContainText('429')
   await expect(page.locator('.trace-error-box')).toContainText('INK_LLM_UNAVAILABLE')
 })
@@ -1682,6 +1682,12 @@ test('质量台生成投稿包并展示 13 项自查', async ({ page }) => {
   await page.waitForSelector('.data-table')
   await page.getByRole('button', { name: '生成投稿包' }).click()
   await page.waitForSelector('.submission-modal')
+  await page
+    .locator('.submission-modal textarea')
+    .first()
+    .fill(
+      '雾港的巡夜人替人跑码头，却在账本最后一页看见自己的名字。他必须在码头公会封锁全城之前，查清妹妹失踪与这本旧账的关系。浓雾一年比一年重，断电的夜里，旧船票、失踪名单与欠款账页把他推向更深的水面；天亮之前，他必须决定交出账本还是把自己的名字写进最后一页。',
+    )
   await page.locator('.submission-modal').getByRole('button', { name: '生成投稿包' }).click()
   await expect(page.locator('.submit-summary')).toContainText('19/19')
   await expect(page.locator('.submission-modal')).toContainText('SC-01')

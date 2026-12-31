@@ -317,6 +317,13 @@ export async function generateHeadless(
   try {
     const root = resolve(rootPath)
     const project = workspace.open(root)
+    const recovery = workspace.recoverProject(root)
+    if (recovery.needsHumanReview) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `项目存在待人工复核的半归档恢复（${recovery.partial.join('、') || '未知章节'}）；请先在桌面端确认恢复状态后再继续`,
+      )
+    }
     const settings = workspace.projectSettings(root)
     const minScore = options.minScore ?? settings.minScore
     if (!Number.isInteger(minScore) || minScore < 90 || minScore > 140) {
@@ -448,6 +455,13 @@ export async function polishHeadless(
   try {
     const root = resolve(rootPath)
     const project = workspace.open(root)
+    const recovery = workspace.recoverProject(root)
+    if (recovery.needsHumanReview) {
+      throw new InkError(
+        'INK_GATE_BLOCKED',
+        `项目存在待人工复核的半归档恢复（${recovery.partial.join('、') || '未知章节'}）；请先在桌面端确认恢复状态后再继续`,
+      )
+    }
     const settings = workspace.projectSettings(root)
     const currentCost = workspace.costSummary(root)
     const remaining = Math.max(0, settings.budgetCents - currentCost.projectCents)
@@ -502,7 +516,7 @@ export async function polishHeadless(
         },
       }
       options.onProgress?.(`第 ${chapterNo} 章：生成去 AI 味逐字修改对`)
-      const stages = new ChapterStageService(workspace)
+      const stages = new ChapterStageService(workspace, { contextTokens: options.context })
       const report: ChapterHumanPolishReport = await stages.suggestHumanPolish(
         root,
         project,

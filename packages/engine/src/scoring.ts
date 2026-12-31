@@ -72,7 +72,7 @@ export function scoreMachine(
     'R-W-08': scoreInfoDensity(text, effective, hits),
     'R-W-10': scoreLanguage(text, findings, hits, effective),
     'R-W-13': scoreFormat(findings, hits),
-    'R-W-14': scoreStructure(text, context, hits),
+    'R-W-14': scoreStructure(text, effective, hits),
     'R-W-15': scoreContinuity(findings, context.semantic ?? [], hits),
   }
   return { dimensions, hits, findings }
@@ -148,12 +148,15 @@ function scoreLanguage(
   const sentences = sentencesOf(text)
   const prose = proseOf(text)
   const avg = sentences.length === 0 ? 0 : countChars(prose) / sentences.length
-  // 句长目标优先用项目风格包实测目标；没有目标时回退通用区间。
+  // 句长目标优先用项目风格包实测目标；没有目标时回退规则包阈值/通用区间。
   // 古风/武侠的平均句长天然偏短，不能用 18–34 一刀切。
+  const thresholds = context.rulepack?.thresholds
   const fallbackRange: [number, number] =
     context.stylePack === 'ancient-elegant' || context.stylePack === 'wuxia-classic'
       ? [12, 28]
-      : [18, 34]
+      : thresholds
+        ? [thresholds.avgSentenceMin, thresholds.avgSentenceMax]
+        : [18, 34]
   const [sentenceMin, sentenceMax] = context.styleTargets?.['R-S-01'] ?? fallbackRange
   // 风格包区间是“常态参考”，对话密集或摊牌场景允许短句临时压低均值。
   // 这里给 ±3 字容差，避免“P4 判贴合、机检仍扣分”的自相矛盾。
@@ -161,7 +164,7 @@ function scoreLanguage(
   // 2-gram 重复只看叙述层：短对白里的“他说/我说/老刁”是人物语言，不是
   // 叙述模板；把对话算进去会让对话驱动章节被稳定误扣。
   const narration = text.replace(/[“"「][^”"」]*[”"」]/gu, '')
-  const s2 = ngramRepeatRate(narration) <= 0.06
+  const s2 = ngramRepeatRate(narration) <= (thresholds?.repeatNgram ?? 0.06)
   const s3 = sentences.filter((sentence) => occurrences(sentence, '的') >= 3).length <= 2
   const s4 = !findings.some((finding) => finding.code === 'R-F-09' || finding.code === 'R-F-10')
   let score = 0
@@ -256,9 +259,17 @@ function scoreStructure(
     score -= 1
     hits.push({ dimension: 'R-W-14', code: 'R-W-14', deduction: 1, evidence: `段落 ${paragraphs}` })
   }
+  const paragraphMax = context.rulepack?.thresholds.paragraphMax ?? 260
   const longParagraphs = text
     .split(/\n\s*\n/)
-    .filter((paragraph) => countChars(paragraph) > 260).length
+    .map((paragraph) =>
+      paragraph
+        .split(/\r?\n/u)
+        .filter((line) => !/^#{1,6}\s+/u.test(line.trim()))
+        .join('\n')
+        .trim(),
+    )
+    .filter((paragraph) => paragraph && countChars(paragraph) > paragraphMax).length
   if (longParagraphs > 0) {
     const deduction = Math.min(1, longParagraphs * 0.5)
     score -= deduction

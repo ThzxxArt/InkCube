@@ -273,6 +273,55 @@ export async function cancelBody(response: Response): Promise<void> {
   }
 }
 
+/** 非 2xx 响应统一错误分类：403 鉴权、上下文超限与其余不可用错误。 */
+export function providerHttpError(
+  status: number,
+  detail: string,
+  prefix = '模型调用失败',
+): InkError {
+  const message = detail ? `${prefix}：${status} ${detail}` : `${prefix}：${status}`
+  const lower = detail.toLowerCase()
+  const contextOverflow =
+    [400, 413, 422].includes(status) &&
+    /(context[_ ]length|maximum context|context window|too many tokens|token limit|prompt is too long|exceed.*context|context.*exceed)/u.test(
+      lower,
+    )
+  if (contextOverflow) return new InkError('INK_LLM_CONTEXT_OVERFLOW', message, { status })
+  if (status === 401 || status === 403) {
+    return new InkError('INK_LLM_AUTH_FAILED', message, { status })
+  }
+  return new InkError('INK_LLM_UNAVAILABLE', message, { status })
+}
+
+/** 读取 2xx JSON 响应体；网关错误页/空 body 统一收敛为可重试的 InkError。 */
+export async function readProviderJson<T>(response: Response, label = '模型响应'): Promise<T> {
+  let raw: string
+  try {
+    raw = await response.text()
+  } catch (error) {
+    throw new InkError('INK_LLM_UNAVAILABLE', `${label}读取失败`, {
+      status: response.status,
+      cause: error instanceof Error ? error.message : String(error),
+    })
+  }
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+  if (!raw.trim()) {
+    throw new InkError('INK_LLM_UNAVAILABLE', `${label}为空（HTTP ${response.status}）`, {
+      status: response.status,
+      contentType,
+    })
+  }
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    throw new InkError('INK_LLM_UNAVAILABLE', `${label}不是有效 JSON（HTTP ${response.status}）`, {
+      status: response.status,
+      contentType,
+      preview: raw.slice(0, 160).replace(/\s+/gu, ' '),
+    })
+  }
+}
+
 function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {

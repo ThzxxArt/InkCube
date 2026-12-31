@@ -8,6 +8,7 @@ import { defaultMigrationsDir, openDatabase } from '@inkcube/store'
 function migrationDir(sql: string): string {
   const directory = mkdtempSync(join(tmpdir(), 'inkcube-schema-'))
   writeFileSync(join(directory, '0001_init.sql'), sql, 'utf8')
+  writeFileSync(join(directory, '0002_noop.sql'), 'SELECT 1;', 'utf8')
   return directory
 }
 
@@ -28,6 +29,29 @@ describe('store branches', () => {
   it('迁移文件缺失与自定义 migration', () => {
     expect(() => openDatabase({ migrationsDir: '/nonexistent' })).toThrow(InkError)
     const database = openDatabase({ migrationsDir: migrationDir(syntheticSql(26, 5, 8)) })
+    try {
+      expect(database.assertSchema().tables).toBe(26)
+    } finally {
+      database.close()
+    }
+  })
+
+  it('迁移目录缺少高版本迁移文件时给出明确错误', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'inkcube-schema-missing-'))
+    writeFileSync(join(directory, '0001_init.sql'), 'CREATE TABLE only_one (id INTEGER);', 'utf8')
+    expect(() =>
+      openDatabase({ path: join(directory, 'db.sqlite'), migrationsDir: directory }),
+    ).toThrow(/缺少 v2 迁移文件/)
+  })
+
+  it('空迁移目录与超出当前版本的迁移文件安全处理', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'inkcube-schema-empty-'))
+    expect(() => openDatabase({ path: join(empty, 'db.sqlite'), migrationsDir: empty })).toThrow(
+      /没有 SQL 文件/,
+    )
+    const directory = migrationDir(syntheticSql(26, 5, 8))
+    writeFileSync(join(directory, '0003_future.sql'), 'SELECT 1;', 'utf8')
+    const database = openDatabase({ migrationsDir: directory })
     try {
       expect(database.assertSchema().tables).toBe(26)
     } finally {

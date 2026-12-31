@@ -90,7 +90,11 @@ const DEFAULT_RESERVED_OUT = 128_000
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0
-  const cjk = (text.match(/[\u3400-\u9fff\uf900-\ufaff]/gu) ?? []).length
+  const cjk = (
+    text.match(
+      /[\u2010-\u2027\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu,
+    ) ?? []
+  ).length
   const rest = text.length - cjk
   return Math.max(1, cjk + Math.ceil(rest / 4))
 }

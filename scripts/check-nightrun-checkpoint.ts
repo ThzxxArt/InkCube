@@ -12,7 +12,12 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
 import { WorkspaceService } from '@inkcube/engine'
-import { defaultPrice, generateHeadless, initHeadlessProject } from '../apps/cli/src/headless.js'
+import {
+  defaultPrice,
+  defaultResourcesDir,
+  generateHeadless,
+  initHeadlessProject,
+} from '../apps/cli/src/headless.js'
 
 const apiKey =
   process.env['OPENCODE_API_KEY']?.trim() || process.env['INKCUBE_LLM_API_KEY']?.trim() || ''
@@ -57,7 +62,7 @@ initHeadlessProject({
   shelfPath,
 })
 {
-  const service = new WorkspaceService(shelfPath)
+  const service = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     service.saveCheckpointSettings(rootPath, { enabled: true, every: 1 })
   } finally {
@@ -166,7 +171,7 @@ try {
     failures.push(`首次夜航记录异常：${JSON.stringify(first.records[0] ?? null)}`)
   }
 
-  const before = new WorkspaceService(shelfPath)
+  const before = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   let beforeCost = 0
   let beforeRuns = 0
   try {
@@ -189,14 +194,16 @@ try {
   if (!blocked.paused || blocked.pauseReason !== 'checkpoint') {
     failures.push(`G-C 未通过时夜航未挂起：paused=${blocked.paused}, reason=${blocked.pauseReason}`)
   }
-  if (!/G-C/u.test(blocked.error ?? '')) {
-    failures.push(`G-C 未通过时错误信息缺少 G-C：${blocked.error ?? '（空）'}`)
+  // 引擎在循环入口就因 G-C 挂起时不会产生 error（这是期望的无调用暂停）；
+  // 若携带错误信息则必须明确指向 G-C，不能是其他异常。
+  if (blocked.error && !/G-C/u.test(blocked.error)) {
+    failures.push(`G-C 未通过时错误信息缺少 G-C：${blocked.error}`)
   }
   if (blocked.completed !== 0 || blocked.records.some((record) => record.status === 'done')) {
     failures.push(`G-C 未通过时不应归档任何章节：${JSON.stringify(blocked.records)}`)
   }
 
-  const afterBlocked = new WorkspaceService(shelfPath)
+  const afterBlocked = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const afterCost = afterBlocked.costSummary(rootPath).projectCents
     const afterRuns = afterBlocked.runs(rootPath).length
@@ -244,7 +251,7 @@ try {
     }
   }
 
-  const finalService = new WorkspaceService(shelfPath)
+  const finalService = new WorkspaceService(shelfPath, { resourcesDir: defaultResourcesDir() })
   try {
     const chapter2 = finalService.readChapter(rootPath, 2)
     const gate = finalService.checkpointStatus(rootPath)
@@ -262,11 +269,14 @@ try {
       if (!gate.pending || gate.chapterNo !== 2) {
         failures.push(`第 2 章归档后 G-C 未挂起在第 2 章：${JSON.stringify(gate)}`)
       }
-      if (Object.keys(sample.summary ?? {}).length < 10) {
-        failures.push('第 2 章摘要卡字段不足 10 个')
+      if (Object.keys(sample.summary ?? {}).length < 11) {
+        failures.push('第 2 章摘要卡字段不足 11 个')
       }
-      if (Object.keys(sample.handoff ?? {}).length === 0) {
-        failures.push('第 2 章交接卡为空')
+      const handoffKeys = ['nextChapter', 'openThreads', 'notes', 'subjectHash'] as const
+      const handoff = (sample.handoff ?? {}) as Record<string, unknown>
+      const missingHandoff = handoffKeys.filter((key) => handoff[key] === undefined)
+      if (missingHandoff.length > 0) {
+        failures.push(`第 2 章交接卡缺少字段：${missingHandoff.join('、')}`)
       }
     } else if (chapter2.status === 'done') {
       // 防御：报告未归档但库里已经 done 属于状态不一致。

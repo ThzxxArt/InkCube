@@ -54,9 +54,10 @@ describe('摘要卡结构归一化', () => {
     expect(nested).not.toHaveProperty('handoff')
   })
 
-  it('缺 summary 或 handoff 无法还原时拒绝', () => {
+  it('缺 summary 或 handoff 无法还原/为空对象时拒绝', () => {
     expect(() => normalizeSummaryPayload({ handoff })).toThrow(InkError)
     expect(() => normalizeSummaryPayload({ summary, handoff: 'bad' })).toThrow(InkError)
+    expect(() => normalizeSummaryPayload({ summary, handoff: {} })).toThrow(/handoff 不能为空/)
     expect(() => normalizeSummaryPayload(null)).toThrow(InkError)
   })
 })

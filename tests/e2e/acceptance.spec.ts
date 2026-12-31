@@ -411,6 +411,10 @@ test('质量台：筛选、导出报告与投稿包自查', async ({ page }) => 
   await page.getByRole('button', { name: '生成投稿包' }).click()
   const submission = page.locator('.submission-modal')
   await expect(submission).toBeVisible()
+  const synopsisInput = submission.locator('textarea').first()
+  await synopsisInput.fill(
+    '雾港的巡夜人替人跑码头，却在账本最后一页看见自己的名字。他必须在码头公会封锁全城之前，查清妹妹失踪与这本旧账的关系。浓雾一年比一年重，断电的夜里，旧船票、失踪名单与欠款账页把他推向更深的水面；天亮之前，他必须决定交出账本还是把自己的名字写进最后一页。',
+  )
   await submission.getByRole('button', { name: '生成投稿包' }).click()
   await expect(submission.locator('.submit-summary')).toContainText('19/19')
   await expect(submission).toContainText('书名与标签')
@@ -426,7 +430,7 @@ test('轨迹台：筛选、不变量、回放与报告', async ({ page }) => {
   await expect(page.locator('.trace-run-card')).toHaveCount(1)
   await expect(page.locator('.trace-run-card')).toContainText('run-000002')
 
-  await page.getByRole('button', { name: '事件流', exact: true }).click()
+  await page.getByRole('tab', { name: '事件流', exact: true }).click()
   await expect(page.locator('.event-list')).toContainText('429')
   await page.getByRole('button', { name: '校验不变量' }).click()
   await expect(page.locator('.n-message').last()).toContainText('INV-TRACE / INV-SEQ / INV-TX 通过')

@@ -13,7 +13,7 @@ import {
 } from '@inkcube/contract'
 import type { LlmReasoningEffort, LlmThinkingMode } from '@inkcube/contract'
 import { countChars } from '@inkcube/domain'
-import { readProjectExport } from '@inkcube/engine'
+import { isUnsafePluginPattern, readProjectExport } from '@inkcube/engine'
 import { createProjectBundle, restoreProjectBundle } from '@inkcube/engine'
 import { createSubmissionPackage } from '@inkcube/engine'
 import { splitManuscript, WorkspaceService } from '@inkcube/engine'
@@ -764,7 +764,14 @@ async function main(): Promise<number> {
     case 'import': {
       const file = args[0]
       if (!file) throw new Error('缺少文件路径')
-      const pattern = values['chapter-regex'] ? new RegExp(values['chapter-regex'], 'u') : undefined
+      if (statSync(file).size > 20 * 1024 * 1024) {
+        throw new Error('导入文件超过 20MB，请先拆分')
+      }
+      const rawPattern = values['chapter-regex']
+      if (rawPattern && (rawPattern.length > 500 || isUnsafePluginPattern(rawPattern))) {
+        throw new Error('章节标题正则过于复杂或存在嵌套量词回溯风险，请简化后重试')
+      }
+      const pattern = rawPattern ? new RegExp(rawPattern, 'u') : undefined
       const chapters = splitManuscript(readFileSync(file, 'utf8'), {
         headingPattern: pattern,
         includePreamble: !values['no-preamble'],

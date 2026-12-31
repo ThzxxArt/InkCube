@@ -28,18 +28,20 @@ describe('SQLite schema（架构书 §9.2）', () => {
       'CREATE TABLE good (id INTEGER);\nCREATE TABLE bad (',
       'utf8',
     )
+    writeFileSync(join(broken, '0002_noop.sql'), 'SELECT 1;', 'utf8')
     expect(() => openDatabase({ path: databasePath, migrationsDir: broken })).toThrow(InkError)
 
     const valid = join(root, 'valid')
     mkdirSync(valid)
     writeFileSync(join(valid, '0001_ok.sql'), 'CREATE TABLE ok (id INTEGER);', 'utf8')
+    writeFileSync(join(valid, '0002_noop.sql'), 'SELECT 1;', 'utf8')
     const database = openDatabase({ path: databasePath, migrationsDir: valid })
     try {
       const leaked = database.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'good'")
         .get()
       expect(leaked).toBeUndefined()
-      expect(database.db.pragma('user_version', { simple: true })).toBe(1)
+      expect(database.db.pragma('user_version', { simple: true })).toBe(2)
     } finally {
       database.close()
       rmSync(root, { recursive: true, force: true })

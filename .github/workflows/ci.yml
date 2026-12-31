@@ -276,7 +276,7 @@ jobs:
             apps/desktop/release/*.deb
             apps/desktop/release/latest-linux.yml
             apps/desktop/release/*.blockmap
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: AppImage launch smoke
         run: |
@@ -396,7 +396,7 @@ jobs:
         with:
           name: macos-installers-${{ matrix.runner }}
           path: apps/desktop/release/*.dmg
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: Mount DMG, install, launch and remove app
         run: |
@@ -524,7 +524,7 @@ jobs:
             apps/desktop/release/*.exe
             apps/desktop/release/latest.yml
             apps/desktop/release/*.blockmap
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: Install, launch and uninstall
         shell: pwsh
@@ -694,10 +694,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          dups=$(find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -printf '%f\n' | sort | uniq -d)
+          if [ -n "$dups" ]; then echo "duplicate release asset names: $dups" >&2; exit 1; fi
           find release-assets -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp -v {} dist/ \;
           ls -lh dist
-          test -n "$(find dist -maxdepth 1 -type f -print -quit)"
-          test -n "$(find dist -maxdepth 1 -name 'latest*.yml' -print -quit)"
+          test "$(find dist -maxdepth 1 -name '*.AppImage' | wc -l)" -ge 1
+          test "$(find dist -maxdepth 1 -name '*.deb' | wc -l)" -ge 1
+          test "$(find dist -maxdepth 1 -name '*.dmg' | wc -l)" -ge 2
+          test "$(find dist -maxdepth 1 -name '*.exe' | wc -l)" -ge 1
+          test "$(find dist -maxdepth 1 -name '*.exe.blockmap' | wc -l)" -ge 1
+          test -s dist/latest-linux.yml
+          test -s dist/latest.yml
 
       - name: Generate SHA256 checksums
         run: |
@@ -713,7 +720,7 @@ jobs:
         run: |
           set -euo pipefail
           NOTES="docs/release/${TAG}.md"
-          if [ ! -f "$NOTES" ]; then NOTES="CHANGELOG.md"; fi
+          if [ ! -f "$NOTES" ]; then echo "missing release notes: $NOTES" >&2; exit 1; fi
           TITLE="InkCube ${TAG}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"

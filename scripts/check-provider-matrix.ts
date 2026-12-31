@@ -70,6 +70,7 @@ const maxTokensProbe = Number(
   process.env['INKCUBE_MATRIX_MAX_TOKENS'] ?? (matrixProvider === 'opencode' ? 128_000 : 393_216),
 )
 const sessionId = process.env['INKCUBE_MATRIX_SESSION']?.trim()
+const delayMs = Math.max(0, Number(process.env['INKCUBE_MATRIX_DELAY_MS'] ?? 0) || 0)
 const jsonOutput = process.argv.includes('--json')
 
 const scenarios: Scenario[] = []
@@ -97,6 +98,7 @@ scenarios.push({
 async function runFamily(family: string, provider: ProviderTransport): Promise<MatrixResult[]> {
   const results: MatrixResult[] = []
   for (const scenario of scenarios) {
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs))
     let textDeltas = 0
     let reasoningDeltas = 0
     const started = Date.now()
@@ -170,8 +172,8 @@ async function main(): Promise<number> {
     requestPolicy: {
       timeoutMs: 600_000,
       catalogTimeoutMs: 30_000,
-      maxRetries: 0,
-      retryDelayMs: 200,
+      maxRetries: Math.max(0, Number(process.env['INKCUBE_MATRIX_RETRIES'] ?? 2) || 0),
+      retryDelayMs: 1200,
     },
   }
   const families: Array<[string, ProviderTransport]> =
@@ -222,8 +224,23 @@ async function main(): Promise<number> {
   for (const [family, provider] of families) {
     results.push(...(await runFamily(family, provider)))
   }
+  const failed = results.filter((result) => !result.ok)
   if (jsonOutput) {
-    process.stdout.write(`${JSON.stringify({ model, baseUrl, anthropicBase, results }, null, 2)}\n`)
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          model,
+          baseUrl,
+          anthropicBase,
+          total: results.length,
+          passed: results.length - failed.length,
+          failed: failed.length,
+          results,
+        },
+        null,
+        2,
+      )}\n`,
+    )
   } else {
     for (const result of results) {
       const usage = result.usage
@@ -233,9 +250,8 @@ async function main(): Promise<number> {
         `[${result.ok ? 'OK' : 'FAIL'}] ${result.family} · ${result.scenario} · ${result.elapsedMs}ms · text=${result.textChars} reasoning=${result.reasoningChars} deltas=${result.textDeltas}/${result.reasoningDeltas}${usage}${result.error ? ` · ${result.error}` : ''}\n`,
       )
     }
+    process.stdout.write(`\n矩阵：${results.length - failed.length}/${results.length} 通过\n`)
   }
-  const failed = results.filter((result) => !result.ok)
-  process.stdout.write(`\n矩阵：${results.length - failed.length}/${results.length} 通过\n`)
   return failed.length === 0 ? 0 : 1
 }
 

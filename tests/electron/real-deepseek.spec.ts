@@ -4,9 +4,14 @@ import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
 import type { InkBridge } from '@inkcube/contract'
-import { deepseekScenarioLabel, deepseekSettings, deepseekTestConfig } from './deepseek-settings.js'
+import {
+  deepseekScenarioLabel,
+  deepseekSettings,
+  deepseekTestApiKey,
+  deepseekTestConfig,
+} from './deepseek-settings.js'
 
-const apiKey = process.env['DEEPSEEK_API_KEY']?.trim()
+const apiKey = deepseekTestApiKey()
 const config = deepseekTestConfig()
 const settings = deepseekSettings(config)
 const testModel = config.model

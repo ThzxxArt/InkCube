@@ -145,6 +145,9 @@ export function normalizeSummaryPayload(raw: unknown): {
   if (!handoffValue || typeof handoffValue !== 'object' || Array.isArray(handoffValue)) {
     throw new InkError('INK_SCHEMA_FIELD_MISSING', '摘要卡缺 handoff')
   }
+  if (Object.keys(handoffValue as Record<string, unknown>).length === 0) {
+    throw new InkError('INK_SCHEMA_FIELD_MISSING', 'handoff 不能为空')
+  }
   return { summary, handoff: handoffValue as Record<string, unknown> }
 }
 

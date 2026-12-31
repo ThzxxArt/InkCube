@@ -1666,3 +1666,53 @@ v0.1.72 继续对内核/插件安全、桌面主进程/CLI、引擎流水线与�
   - 夜航连续 3 章：3/3 归档，得分 130.5 / 133.5 / 127，成本 34 分，`completed=3, skipped=0, paused=false`，质量台 3 章 done，62 条轨迹。
   - 夜航中断续跑：第 3 章中断后 `completed=2, paused=true`（第 3 章已发生成本 1 分，总成本 22 分）；重启后从第 3 章续跑并归档（127.5 分 / 925 字 / 22 分），最终三章 113.5 / 130 / 127.5 全部 done，成本 44 分。
 - 规则包、67 码（26 blocking / 41 advisory）、15 门控、15 维 150 分与 `1.1.1` 全程未变；无数据库迁移；内置插件 12 个、智能体 YAML 8 个。
+
+## 42. v0.1.73 全链路审查修复：Provider 终态、门控前置与跨项目隔离（2026-12-31）
+
+v0.1.73 继续对内核/桌面主进程、引擎流水线与持久化、规则/风格/插件、Provider/Agent/SDK/导出、真实模型探针与测试 CI/文档做全量只读审查并逐项修复，同时用真实付费模型复跑 Provider 矩阵、专项探针、QA 矩阵、夜航 G-C 闸门与真实 Electron opt-in。使用 OpenCode Go（OpenAI Base `https://opencode.ai/inference/go/openai/v1`、Anthropic Base `/go/anthropic/v1`）与 `deepseek-v4.1-flash`（1,000,000 上下文 / 128,000 最大输出）；密钥仅作为进程环境变量传入，不写入仓库、文档、日志或截图。
+
+### 42.1 代码修复与回归
+
+- **Provider/SDK/Agent/导出**：流式缺少 `[DONE]`/`finish_reason`/`message_stop`/`response.completed` 且已有正文时抛 `INK_LLM_UNAVAILABLE`，不再把半截响应当成功；2xx 非 JSON 响应包装为 `InkError`；`400/413/422` 上下文超限映射 `INK_LLM_CONTEXT_OVERFLOW`、`401/403` 映射 `INK_LLM_AUTH_FAILED`；流式请求收到非 SSE JSON 时回退解析；Anthropic 目录翻页保留原始查询参数并更新 `after_id`；目录缺缓存价回退本地价格、`effort.supported=false` 不推断支持思考、`mergeModelCatalog` 字段级补缓存价；SDK 运行时入口公开导出 `toolArgsPass`；`AgentRuntime` 执行 `maxCallsPerChapter` 上限、共享预算取 `min(shared, agent.maxTokens)`、dispatch 失败中止兄弟并发、保留业务 `InkError` 并将非 InkError 映射为 `INK_PLUGIN_CRASHED`；EPUB `dcterms:modified` 去除毫秒。
+- **引擎流水线/持久化**：人工阶段入口 `suggest/review/worldPlan/semantic/finalize/syncLedger/check/humanPolish` 在模型调用前统一做 G-C/G-B 预检，蓝图生成前检查 G-C；`ChapterStageService` 构造支持 `contextTokens`，`scoreMachine` 补齐 `platform`/`genre`/`stylePack`/`styleTargets`；`submitStage` 拒绝已归档章与非法回退；P4 评审只在 P4 阶段重算机检并保存 review；`clearRevisionRounds` 同步删除 `.bak`，手工 `saveDraft` 清空轮次而 `revise` 保留累计，`restore`/`transition` 同步清理；`qualityReport` 逾期按 `nextChapterNo`；`archive` 恢复路径 upsert `archive_digest`；`nightrun` 循环入口与跳过 done 分支补 `shouldPause`/预算检查；`import` 标题截断 200、最多 2000 章、单章 5M 字符上限；`estimateTokens` 对 CJK 标点/全角符号按保守 token 计；store 迁移要求 v1..`SCHEMA_VERSION` 文件齐全且最终 `user_version` 达标；`anchor` 跨段重复引文按段距与原偏移就近重定位；`model-json` 空 `handoff` 进入结构化修复；`trace` 请求快照统一 canonical 序列化 hash；`countParagraphs` 剥离标题行，`scoreMachine` 消费规则包 `avgSentenceLen`/`repeatNgram`/`paragraphMax`；PG-03 长段使用规则包 `paragraphMax`，PG-07 回退 `runtime.thresholds.minScore`。
+- **规则/领域**：`R-C-11` 动作+说道说话人识别；`R-C-03` 相反眼直接属性/状态绑定与年龄连接词扩展；`R-C-04` 同名能力按 owner 绑定；`R-C-06` 夜间跨午夜不误报倒退；`R-C-10` 禁忌关键词触发并抑制规则复述；`R-X-03` 排除水果苹果并补品牌上下文/名人列表；`R-X-06` 同句共现并排除保护法语境；`R-F-02` 补数字/十六进制实体；`R-F-10` 补书名号/尖括号/引号括号与中英括号混用；`R-F-12` 扩展不可见控制符；`R-L-12` 移除“做作”并加混淆对模式；标题后无空行首段在规则/风格/人味统计中不再丢失；共享修辞标记排除“好像/画像/偶像”；`lintText` 共享括号/段落/扩展 HTML/控制符检查；规则包空词表显式禁用、扩展词表追加合并去重与 `wordLists` 标记、空词表不回退、`hasUnsafeRegexPattern` 覆盖嵌套量词/花括号量词/反向引用；`exemptions.allow` 与 `codes.exempt` 统一消费。
+- **桌面/CLI/安全/渲染层**：打包态移除 `cwd` 的模型配置/内置市场/插件路径/SDK 源码候选并优先资源目录；插件归档校验声明大小并按条目流式累计上限（200MB）；`createKernel` 使用真实 `SecretService`；项目创建/复制/示例/恢复拒绝目标落入插件安装目录；插件下载手动处理重定向（最多 3 跳，每跳校验 HTTPS 或本地白名单地址）；插件安装串行化，权限审批移至 staging 校验之后并失败恢复旧 approvals；`closePluginRuntime` 异步等待 dispose（8s 兜底），`before-quit` 阻止一次并清理后再退出，devMode 切换等待旧内核关闭；轨迹回放超预算检查前移到成功记账之前；`PathGuard.resolve` 对真实祖先/目标路径再次执行 glob 权限校验；`llmSave` 连续持久化让 `.bak` 同步当前 Key 并清理跨 Provider 旧 Key；CLI import 做正则安全校验与 20MB 大小限制；`SettingsView` 切项目重置加载状态/`loadedProjectId`、加载前/切换中禁保存并校验 token，`App.vue` 全局快捷键尊重 IME/keyCode 229/可编辑元素/模态框，`ManuscriptView` 快捷键与阶段按钮守卫/切章重置/路由 token/卸载防护/轮询泄漏修复，`QualityView` 移除硬编码简介并补加载/错误/重试与键盘无障碍，`WorldbookView`/`CommandView`/`TraceView` 操作 token 与 busy/finally 隔离，`PipelineBoard` 本地时间，`PluginsView` 加载/错误/重试与 `[::1]` 校验，`ProseRadarView` 改文清旧分析，`GateStrip`/`ModelActivity`/`ShelfView` 补键盘入口/focus/计时与 `aria-live`。
+- **探针/CI/文档**：`check-provider-matrix` 支持合法 `--json` 输出、延迟与重试；缓存探针默认 3 轮并逐轮验证第 2 章跨章命中；风格/精修/开书/人味/伏笔/夜航探针统一 `defaultResourcesDir()`、CNY 价格与缓存成本、补齐归档/字段/标签/卷数/门禁/点名断言；QA 与夜航脚本严格区分真实质量门控挂起与流水线异常；`check-scale` 以 600 章真实 P4 负载并断言查询返回 200 行；`check-release` 校验版本/CHANGELOG/README/发布说明结构与占位词；CI 安装包 artifact 缺失即失败、Release 收集校验重名与必需资产集合、缺发布说明不再回退 CHANGELOG；E2E 全局 setup 固定端口/防残留服务/清理，`serve-renderer` 对畸形 URL 返回 400，Electron 真实 spec 按 provider 解析 Key 并在启动失败时关闭 app。
+
+### 42.2 Provider 矩阵、缓存、风格、开书、精修与人味
+
+- Provider 矩阵：OpenAI Chat / OpenAI Responses / Anthropic Messages × 流式/非流式 × 思考 off/low/high/max + 128K 输出探测，**27/27 通过**。
+- P4 风格评审 `stream/on/max`：跑偏稿 **37.5 分 / deviates / 4 条定位 R-S**（`locatedIssues=4`）；严格模式 **27.5 分 / 3 条 R-S-01/02/04（PG-14 blocking）/ gatePass=false**；贴合稿 **132 分 / aligned / 0 条 R-S / gatePass=true**；`promptHasGuidance=true`、`promptHasReferenceMetrics=true`；三段成本 5 / 7 / 9 分。
+- 缓存探针 3 轮 **81.1%**（drafter 80.6% / reviewer 81.5%），两侧 `systemIdentical=true`，逐轮验证第 2 章 `cachedTokens>0`，`ok=true`。
+- 开书 `stream/on/max`（无素材）：**52 秒**，3 张章卡（各 5 拍）/ 6 卷 / 22 个实体 / 8 个标签，严格模式生效，`missingFacts=[]`，G-B 待确认，成本 6 分。
+- 开书 `stream/on/max`（带 2 份作者素材 `world-setting.md` / `outline.md`）：**49 秒**，3 张章卡（各 5 拍）/ 6 卷 / 21 个实体，素材 2 份 / 312 字 / 316 tokens，`missingFacts=[]`（核对「沈雾舟 / 顾潮生 / 鲸油」），严格模式生效，G-B 待确认，成本 5 分。
+- 定点去 AI 味精修探针 `pnpm check:polish` **5/5 通过**（均 `applied=true`、`rejected=0`、`factsMissing=[]`、`failures=[]`）：`stream/on/low` 9 修改 / 套话 21→1（3 分）；`non-stream/on/high` 7 修改 / 套话 21→2（3 分）；`stream/on/max` 10 修改 / 套话 21→1（7 分）；`stream/off` 6 修改 / 套话 21→4（2 分）；`non-stream/off` 7 修改 / 套话 21→4（2 分）；翻译腔 4→0、上帝视角 3→0、弱化副词 10.4→0.0/千字。
+- 人味探针 `pnpm check:human` 4 场景全部 `severe=false`、`failures=[]`、**4 归档**：冷硬悬疑 1500–1800/流式/on/low 1543 字 / 131 分；都市现实 1500–1800/非流式/on/high 1466 字 / 127 分；甜宠言情 900–1200/流式/on/max 1085 字 / 124.5 分；冷硬悬疑 900–1200/非流式/off 1234 字 / 121 分；四份均无翻译腔/AI 套话/空泛大词/弱化副词/上帝视角信号。
+- 伏笔焦点探针 `pnpm check:foreshadow`：`stream/on/low` 第 1 章 1244 字 / 121.5 分（14 分）、第 2 章 1224 字 / 132 分（15 分）均归档（214 秒），`mentionedOverdue=true`、`mentionedDue=true`，FS-002 保持 planted（plannedPayoff=2）、FS-001 保持 advanced，`failures=[]`；`non-stream/on/high` 第 1 章 876 字 / 129 分（14 分）、第 2 章 983 字 / 121.5 分（24 分）均归档（278 秒），`mentionedOverdue=true`、`mentionedDue=true`，FS-002 标 paid（paidChapter=2）、FS-001 保持 advanced，`failures=[]`。
+- 夜航 G-C 闸门探针 `pnpm check:nightrun-gate`：`stream/on/low` 通过（249 秒）：第 1 章 119.5 分 / 12 分归档后 `pauseReason=checkpoint`，未通过 G-C 再启动在循环入口零成本零轨迹阻断，通过后续跑第 2 章 134 分 / 14 分归档并再次挂起，摘要 11 字段 / 交接 4 字段（含 `subjectHash`），`failures=[]`；`non-stream/off` 通过（87 秒）：第 1 章 128.5 分 / 10 分归档后挂起、未通过 G-C 阻断，通过后续跑第 2 章 130 分 / 9 分归档并再次挂起，摘要 11 字段 / 交接 4 字段，`failures=[]`。重跑中两次模型首章触发真实质量门控未到 G-C 时脚本按真实失败退出且未伪造归档，重跑后通过并适配循环入口无 `error` 暂停行为。
+
+### 42.3 15 场景 QA 矩阵
+
+| 场景 | 字数 / 分数 | 结果 |
+| --- | --- | --- |
+| `micro-300-off-nonstream` | 436 / 124.5 | GATED：N-02 |
+| `tiny-600-off-nonstream` | 792 / 118.5 | GATED：R-P-05、N-02、N-20 |
+| `tiny-600-low-stream` | 726 / 130.5 | 归档 |
+| `short-900-low-stream` | 1215 / 117 | 归档 |
+| `short-900-high-nonstream` | 974 / 119 | GATED：N-19 |
+| `medium-1500-off-nonstream` | 1490 / 113 | GATED：N-02 |
+| `medium-1500-high-stream` | 1475 / 124.5 | 归档 |
+| `standard-2200-low-stream` | 2677 / 136.5 | 归档 |
+| `standard-2200-max-stream` | 2631 / 128.5 | 归档 |
+| `long-3500-low-stream` | 3513 / 122 | 归档 |
+| `long-3500-high-nonstream` | 3423 / 133 | GATED：R-C-06 |
+| `extralong-4800-off-nonstream` | 4949 / 122.5 | 归档 |
+| `extralong-4800-high-stream` | 4946 / 131 | 归档 |
+| `huge-8000-off-nonstream` | 7884 / 105.5 | GATED：R-C-07 |
+| `continuity-900-low-stream-2ch` | 第 1 章 1055 / 127.5；第 2 章 1133 / 125.25 | 第 1 章归档；第 2 章 GATED：R-C-06、N-02 |
+
+**15/15 流水线正确：8 归档 / 7 个可行动质量门控阻断，0 个流水线故障或伪造归档。** `INKCUBE_QA_REVISE_ROUNDS=0`，只跑首轮；脚本账面成本约 **242 分（约 ¥2.42）**，15 场景累计耗时约 **35.6 分钟**；所有阻断均保留真实原因与产物，没有为凑归档数放行。
+
+### 42.4 真实 Electron opt-in
+
+- 真实 Electron opt-in `opencode/chat/stream/on/low` **4/4 通过**（19.5 分钟）：指挥台闭环真实生成蓝图与章卡 → 接受 G-B → 从指挥台生成第 1 章并显示结果卡通过；单章回归 124.5 分 / 884 字，P0–P9 全通过并归档，成本 15 分，无 blocking code，2 条 advisory（R-L-04、R-P-10）；夜航连续 3 章 3/3 归档（122.5 / 131 / 129.5 分，成本 48 分，`skipped=0, paused=false`，质量台 3 章 done，59 条轨迹）；夜航中断续跑第 2 章完成后中断（`completed=2, paused=true`，第 3 章已发生成本 2 分、总成本 30 分），重启后从第 3 章续跑归档（125.5 分 / 782 字 / 10 分），最终三章 126 / 123.5 / 125.5 全部 done，成本 40 分。

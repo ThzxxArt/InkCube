@@ -1,4 +1,4 @@
-import type { AgentId } from '@inkcube/contract'
+import { InkError, type AgentId } from '@inkcube/contract'
 import { toolArgsPass } from '@inkcube/sdk'
 import type { ToolContext, ToolDefinition, ToolResult } from '@inkcube/sdk'
 
@@ -85,8 +85,11 @@ export class AgentRuntime {
     shared?: { used: number; limit: number },
   ): Promise<AgentRunResult> {
     const maxSteps = options.maxSteps ?? 12
+    const callLimit = Number.isFinite(agent.budget.maxCallsPerChapter)
+      ? Math.max(0, Math.floor(agent.budget.maxCallsPerChapter))
+      : maxSteps
     const budget = shared
-      ? shared.limit
+      ? Math.min(shared.limit, agent.budget.maxTokensPerChapter)
       : (options.budgetTokens ?? agent.budget.maxTokensPerChapter)
     const history = [...messages]
     const allowed = new Set(agent.allowedTools)
@@ -103,6 +106,9 @@ export class AgentRuntime {
     for (let step = 1; step <= maxSteps; step += 1) {
       if (options.signal?.aborted) {
         return { text, steps: step - 1, usedTokens, toolCalls: toolCallCount, stoppedBy: 'aborted' }
+      }
+      if (step > callLimit) {
+        return { text, steps: step - 1, usedTokens, toolCalls: toolCallCount, stoppedBy: 'budget' }
       }
       if (usedTokens >= budget || (shared && shared.used >= shared.limit)) {
         return { text, steps: step - 1, usedTokens, toolCalls: toolCallCount, stoppedBy: 'budget' }
@@ -175,21 +181,39 @@ export class AgentRuntime {
           } else {
             try {
               if (!toolArgsPass(tool, call.args)) {
-                throw new Error(`工具参数不符合 schema：${call.name}`)
+                result = {
+                  ok: false,
+                  error: {
+                    code: 'INK_SCHEMA_FIELD_MISSING',
+                    message: `工具参数不符合 schema：${call.name}`,
+                    hint: '修正参数后重试',
+                  },
+                }
+              } else {
+                result = await tool.handler(
+                  call.args,
+                  options.toolContext ?? { projectId: 'unknown', traceId: 'unknown' },
+                )
               }
-              result = await tool.handler(
-                call.args,
-                options.toolContext ?? { projectId: 'unknown', traceId: 'unknown' },
-              )
             } catch (error) {
-              result = {
-                ok: false,
-                error: {
-                  code: 'INK_SCHEMA_FIELD_MISSING',
-                  message: error instanceof Error ? error.message : String(error),
-                  hint: '修正参数后重试',
-                },
-              }
+              result =
+                error instanceof InkError
+                  ? {
+                      ok: false,
+                      error: {
+                        code: error.code,
+                        message: error.message,
+                        hint: error.hint,
+                      },
+                    }
+                  : {
+                      ok: false,
+                      error: {
+                        code: 'INK_PLUGIN_CRASHED',
+                        message: error instanceof Error ? error.message : String(error),
+                        hint: '查看插件日志',
+                      },
+                    }
             }
           }
           history.push({
@@ -218,7 +242,19 @@ export class AgentRuntime {
       options.budgetTokens !== undefined
         ? { used: 0, limit: Math.max(0, options.budgetTokens) }
         : undefined
-    return Promise.all(agents.map((agent) => this.runInternal(agent, messages, options, shared)))
+    const controller = new AbortController()
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal
+    try {
+      return await Promise.all(
+        agents.map((agent) => this.runInternal(agent, messages, { ...options, signal }, shared)),
+      )
+    } catch (error) {
+      // 一个子代理失败时中止兄弟调用，避免继续消耗成本。
+      controller.abort()
+      throw error
+    }
   }
 }
 

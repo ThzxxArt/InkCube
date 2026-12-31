@@ -138,7 +138,7 @@ export async function exportEpub(
     <dc:identifier id="book-id">urn:uuid:${escapeXml(bookId)}</dc:identifier>
     <dc:title>${escapeXml(project.title)}</dc:title>
     <dc:language>zh-CN</dc:language>
-    <meta property="dcterms:modified">${new Date().toISOString()}</meta>
+    <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z')}</meta>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>

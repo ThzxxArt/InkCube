@@ -84,7 +84,7 @@ export function parseModelInfo(raw: unknown): ProviderModelInfo | null {
   const cacheCost = objectOf(inputCost?.cache)
   const inputPrice = numberOf(inputCost?.price)
   const outputPrice = numberOf(outputCost?.price)
-  const cachePrice = numberOf(cacheCost?.read) ?? 0
+  const cachePrice = numberOf(cacheCost?.read)
   // Provider 目录（OpenCode / OpenRouter / LiteLLM）价格是美元/百万 token；
   // InkCube 内部统一用人民币元/百万 token。DeepSeek 官方价直接写在 models.yaml。
   const toCny = (value: number): number => Math.round(value * USD_TO_CNY * 10_000) / 10_000
@@ -133,7 +133,13 @@ export function parseModelInfo(raw: unknown): ProviderModelInfo | null {
       objectOf(value.effort)?.supported_levels,
       value.reasoning_efforts,
     ) ?? effortLevels(effortCapability)
-  const supportsThinking = reasoningMarker ?? (reasoningEfforts ? true : undefined)
+  const supportsThinking =
+    reasoningMarker ??
+    (reasoningEfforts && reasoningEfforts.length > 0
+      ? true
+      : effortCapability?.supported === true
+        ? true
+        : undefined)
   return {
     id,
     ...(typeof value.type === 'string' ? { type: value.type } : {}),
@@ -148,7 +154,7 @@ export function parseModelInfo(raw: unknown): ProviderModelInfo | null {
           price: {
             inputPerMTok: toCny(inputPrice),
             outputPerMTok: toCny(outputPrice),
-            cacheHitPerMTok: toCny(cachePrice),
+            ...(cachePrice !== undefined ? { cacheHitPerMTok: toCny(cachePrice) } : {}),
           },
         }
       : {}),
@@ -202,7 +208,7 @@ function effortLevels(capability: Record<string, unknown> | undefined): string[]
     if (support?.supported === true) levels.push(level)
   }
   if (levels.length) return levels
-  if (capability.supported === true || capability.supported === false) return []
+  if (capability.supported === true) return []
   return undefined
 }
 
@@ -230,6 +236,14 @@ export function mergeModelCatalog(
     const maxOutput = entry.maxOutput ?? base.maxOutput
     const supportsThinking = entry.supportsThinking ?? base.supportsThinking
     const efforts = reasoningEfforts(entry, base, supportsThinking)
+    const catalogPrice = entry.price
+    const price = catalogPrice
+      ? {
+          inputPerMTok: catalogPrice.inputPerMTok,
+          outputPerMTok: catalogPrice.outputPerMTok,
+          cacheHitPerMTok: catalogPrice.cacheHitPerMTok ?? base.price.cacheHitPerMTok,
+        }
+      : base.price
     models.push({
       id,
       context: local ? Math.min(context, local.context) : context,
@@ -238,7 +252,7 @@ export function mergeModelCatalog(
       supportsJson: entry.supportsJson ?? base.supportsJson,
       supportsThinking,
       ...(efforts !== undefined ? { reasoningEfforts: efforts } : {}),
-      price: entry.price ?? base.price,
+      price,
     })
   }
   return models

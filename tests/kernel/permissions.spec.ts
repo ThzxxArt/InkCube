@@ -117,6 +117,24 @@ describe('permissions', () => {
   })
 
   it.skipIf(process.platform === 'win32')(
+    'PathGuard 也拒绝指向授权 glob 之外的项目内符号链接（读/写）',
+    () => {
+      const root = tempProject()
+      mkdirSync(join(root, 'outline'), { recursive: true })
+      mkdirSync(join(root, 'state'), { recursive: true })
+      writeFileSync(join(root, 'state', 'style-gate.yaml'), 'strict: true\n')
+      symlinkSync(join(root, 'state', 'style-gate.yaml'), join(root, 'outline/leak.yaml'))
+      symlinkSync(join(root, 'state'), join(root, 'outline/state-link'))
+      const guard = new PathGuard(
+        permissionSet({ fs: { read: ['$project/outline/**'], write: ['$project/outline/**'] } }),
+        { projectRoot: root },
+      )
+      expect(() => guard.resolve('$project/outline/leak.yaml', 'read')).toThrow(InkError)
+      expect(() => guard.resolve('$project/outline/state-link/new.yaml', 'write')).toThrow(InkError)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
     'PathGuard 写模式拒绝内部指向 chapters/ledger 的符号链接',
     () => {
       const root = tempProject()

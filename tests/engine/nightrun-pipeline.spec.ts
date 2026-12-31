@@ -1538,6 +1538,35 @@ describe('night chapter pipeline', () => {
     }
   })
 
+  it('字数修复轮遇预算硬停止时直接中止，不吞掉异常继续门控', async () => {
+    const { service, root, project } = setup()
+    try {
+      let draftCalls = 0
+      const model: NightModel = {
+        async complete(request) {
+          if (request.purpose === 'draft') {
+            draftCalls += 1
+            if (draftCalls === 1) {
+              return { text: '# 第1章 雾\n\n雾里有人。', costCents: 1 }
+            }
+            throw new InkError('INK_COST_BUDGET_EXCEEDED', '预算耗尽')
+          }
+          return fakeModel().complete(request)
+        },
+      }
+      await expect(
+        new NightChapterPipeline(service).run(
+          root,
+          { project, chapterNo: 1, attempt: 1, model },
+          service.projectSettings(root),
+        ),
+      ).rejects.toMatchObject({ code: 'INK_COST_BUDGET_EXCEEDED' })
+      expect(draftCalls).toBe(2)
+    } finally {
+      service.closeAll()
+    }
+  })
+
   it('连续截断时明确失败，不把半章落盘归档', async () => {
     const { service, root, project } = setup()
     try {

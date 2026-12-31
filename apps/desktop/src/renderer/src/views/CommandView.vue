@@ -109,6 +109,11 @@ const generationReport = ref<ChapterGenerateReport | null>(null)
 const generationActivity = ref<ModelActivity | null>(null)
 let unsubscribeGeneration: (() => void) | null = null
 let generationRunToken = 0
+let blueprintRunToken = 0
+let blueprintConfirmToken = 0
+let blueprintOpenToken = 0
+let blueprintSaveToken = 0
+let checkpointActionToken = 0
 
 const archived = computed(() => store.activeProject?.archivedChapters ?? 0)
 const pendingForeshadows = computed(() =>
@@ -464,19 +469,20 @@ async function loadData(): Promise<void> {
 async function acceptBlueprint(): Promise<void> {
   if (!window.ink || !projectId.value || confirmingBlueprint.value || operationBusy.value) return
   const targetProject = projectId.value
+  const token = ++blueprintConfirmToken
   confirmingBlueprint.value = true
   try {
     const gate = await window.ink.blueprint.confirm(targetProject)
-    if (projectId.value !== targetProject) return
+    if (token !== blueprintConfirmToken || projectId.value !== targetProject) return
     blueprintGate.value = gate
     message.success('G-B 已确认，P1/P2 可以继续')
     await loadData()
   } catch (error) {
-    if (projectId.value === targetProject) {
+    if (token === blueprintConfirmToken && projectId.value === targetProject) {
       message.error(error instanceof Error ? error.message : String(error))
     }
   } finally {
-    if (projectId.value === targetProject) confirmingBlueprint.value = false
+    if (token === blueprintConfirmToken) confirmingBlueprint.value = false
   }
 }
 
@@ -523,12 +529,13 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
     return
   }
   const targetProject = projectId.value
+  const token = ++blueprintRunToken
   blueprintLoading.value = true
   blueprintActivity.value = null
   blueprintResult.value = ''
   blueprintProgress.value = preserveEdits ? '保留已改条目并重新生成…' : '准备生成蓝图…'
   const unsubscribe = window.ink.blueprint.onProgress((event) => {
-    if (!isBlueprintProgressFor(event, targetProject)) return
+    if (token !== blueprintRunToken || !isBlueprintProgressFor(event, targetProject)) return
     if (projectId.value !== targetProject) return
     blueprintProgress.value = event.message
   })
@@ -537,14 +544,15 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
       chapterCount: plannedBlueprintChapterCount(),
       preserveEdits,
     })
-    if (projectId.value !== targetProject) return
+    if (token !== blueprintRunToken || projectId.value !== targetProject) return
     blueprintResult.value = `${report.volumes} 卷 · ${report.chapters} 张章卡 · ${report.entities} 个实体 · ${report.logline}`
     blueprintProgress.value = '蓝图与章卡已生成'
     message.success('蓝图与章卡已生成，可在章卡表查看')
     await store.refresh()
+    if (token !== blueprintRunToken || projectId.value !== targetProject) return
     await loadData()
   } catch (error) {
-    if (projectId.value !== targetProject) return
+    if (token !== blueprintRunToken || projectId.value !== targetProject) return
     const messageText = error instanceof Error ? error.message : String(error)
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
@@ -553,7 +561,7 @@ async function runBlueprintGeneration(preserveEdits: boolean): Promise<void> {
     message[aborted ? 'info' : 'error'](aborted ? '蓝图生成已中止' : messageText)
   } finally {
     unsubscribe()
-    if (projectId.value === targetProject) blueprintLoading.value = false
+    if (token === blueprintRunToken) blueprintLoading.value = false
   }
 }
 
@@ -572,10 +580,11 @@ function editableBlueprint(document: BlueprintDocument): Record<string, unknown>
 async function openBlueprint(): Promise<void> {
   if (!window.ink || !projectId.value) return
   const targetProject = projectId.value
+  const token = ++blueprintOpenToken
   blueprintError.value = ''
   try {
     const detail = await window.ink.blueprint.detail(targetProject)
-    if (projectId.value !== targetProject) return
+    if (token !== blueprintOpenToken || projectId.value !== targetProject) return
     blueprintDraft.value = detail
     if (!blueprintDraft.value) {
       message.warning('蓝图尚未生成')
@@ -584,7 +593,7 @@ async function openBlueprint(): Promise<void> {
     blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
     showBlueprint.value = true
   } catch (error) {
-    if (projectId.value === targetProject) {
+    if (token === blueprintOpenToken && projectId.value === targetProject) {
       message.error(error instanceof Error ? error.message : String(error))
     }
   }
@@ -602,21 +611,24 @@ async function saveAndRegenerate(): Promise<void> {
 async function saveBlueprint(): Promise<void> {
   if (!window.ink || !projectId.value || blueprintSaving.value || operationBusy.value) return
   const targetProject = projectId.value
+  const token = ++blueprintSaveToken
   blueprintSaving.value = true
   blueprintError.value = ''
   try {
     const parsed = JSON.parse(blueprintJson.value) as BlueprintDocument
     const saved = await window.ink.blueprint.save(targetProject, parsed)
     const gate = await window.ink.blueprint.gate(targetProject)
-    if (projectId.value !== targetProject) return
+    if (token !== blueprintSaveToken || projectId.value !== targetProject) return
     blueprintDraft.value = saved
     blueprintGate.value = gate
     blueprintJson.value = JSON.stringify(editableBlueprint(blueprintDraft.value), null, 2)
     message.success('蓝图已保存；G-B digest 已更新，需要重新确认')
   } catch (error) {
-    if (projectId.value === targetProject) blueprintError.value = friendlyError(error)
+    if (token === blueprintSaveToken && projectId.value === targetProject) {
+      blueprintError.value = friendlyError(error)
+    }
   } finally {
-    if (projectId.value === targetProject) blueprintSaving.value = false
+    if (token === blueprintSaveToken) blueprintSaving.value = false
   }
 }
 
@@ -643,6 +655,7 @@ async function openCheckpointSample(): Promise<void> {
   if (!window.ink || !projectId.value || checkpointBusy.value) return
   const targetProject = projectId.value
   const chapterNo = checkpoint.value?.chapterNo
+  const token = ++checkpointActionToken
   if (!chapterNo) {
     message.warning('当前没有可抽查的归档章')
     return
@@ -650,35 +663,36 @@ async function openCheckpointSample(): Promise<void> {
   checkpointBusy.value = true
   try {
     const sample = await window.ink.checkpoint.sample(targetProject, chapterNo)
-    if (projectId.value !== targetProject) return
+    if (token !== checkpointActionToken || projectId.value !== targetProject) return
     checkpointSample.value = sample
     showCheckpoint.value = true
   } catch (error) {
-    if (projectId.value === targetProject) {
+    if (token === checkpointActionToken && projectId.value === targetProject) {
       message.error(error instanceof Error ? error.message : String(error))
     }
   } finally {
-    if (projectId.value === targetProject) checkpointBusy.value = false
+    if (token === checkpointActionToken) checkpointBusy.value = false
   }
 }
 
 async function passCheckpoint(note?: string): Promise<void> {
   if (!window.ink || !projectId.value || checkpointBusy.value || operationBusy.value) return
   const targetProject = projectId.value
+  const token = ++checkpointActionToken
   checkpointBusy.value = true
   try {
     const status = await window.ink.checkpoint.pass(targetProject, note?.trim() || undefined)
-    if (projectId.value !== targetProject) return
+    if (token !== checkpointActionToken || projectId.value !== targetProject) return
     checkpoint.value = status
     showCheckpoint.value = false
     message.success('G-C 归档抽查已通过')
     await loadData()
   } catch (error) {
-    if (projectId.value === targetProject) {
+    if (token === checkpointActionToken && projectId.value === targetProject) {
       message.error(error instanceof Error ? error.message : String(error))
     }
   } finally {
-    if (projectId.value === targetProject) checkpointBusy.value = false
+    if (token === checkpointActionToken) checkpointBusy.value = false
   }
 }
 
@@ -848,6 +862,12 @@ function consumeNightrunQuery(): void {
 }
 
 onBeforeUnmount(() => {
+  blueprintRunToken += 1
+  blueprintConfirmToken += 1
+  blueprintOpenToken += 1
+  blueprintSaveToken += 1
+  checkpointActionToken += 1
+  generationRunToken += 1
   unsubscribeActivity?.()
   unsubscribeGeneration?.()
 })
@@ -863,6 +883,11 @@ useDataRefresh(
 
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
+  blueprintRunToken += 1
+  blueprintConfirmToken += 1
+  blueprintOpenToken += 1
+  blueprintSaveToken += 1
+  checkpointActionToken += 1
   dataReady.value = false
   foreshadows.value = []
   qualityRows.value = []

@@ -1,8 +1,14 @@
 import { DEFAULT_MIN_SCORE, RULEPACK_VERSION } from '@inkcube/contract'
-import type { GateFinding, GateReport, GateSeverity, RuleCodeGroup } from '@inkcube/contract'
+import type {
+  GateFinding,
+  GateReport,
+  GateSeverity,
+  Platform,
+  RuleCodeGroup,
+} from '@inkcube/contract'
 import { SCORE_DIMENSIONS, countChars, countParagraphs } from '@inkcube/domain'
 import type { RuleConsumer } from './guidance.js'
-import { AI_PHRASES, SUMMARY_PHRASES } from './detectors.js'
+import { AI_PHRASES, SUMMARY_PHRASES, bracketsValid, contentParagraphs } from './detectors.js'
 import { activeRulepack, filterRulepackMutex, type RulepackRuntime } from './rulepack-runtime.js'
 
 export interface RuleCodeDefinition {
@@ -539,6 +545,8 @@ export interface LintOptions {
   wordsMin?: number
   wordsMax?: number
   minScore?: number
+  /** 平台扩展选择；缺省时只加载主规则包。 */
+  platform?: Platform
   /** 已加载的规则包运行时；缺省时使用全局配置根。 */
   rulepack?: RulepackRuntime
 }
@@ -551,8 +559,10 @@ export interface LintFinding {
 }
 
 const HALF_WIDTH_PUNCT = /[\u4e00-\u9fff][,.?!:;][\u4e00-\u9fff]/u
-const ZERO_WIDTH = /[\u200B-\u200F\uFEFF]/u
-const HTML_TAG = /<[a-zA-Z/][^>]*>|&[a-z]+;/u
+const ZERO_WIDTH =
+  // eslint-disable-next-line no-control-regex -- 不可见控制符检查本身需要匹配 C0/C1 控制字符区间
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/u
+const HTML_TAG = /<[a-zA-Z/][^>]*>|&(?:[a-zA-Z][a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/u
 const MARKDOWN_RESIDUE =
   /((?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|```|^\s*[-+*]\s|^\s*\d+[.)]\s|^\s*>|^\s*#{1,6}\s|^\s*(?:\*{3,}|-{3,}|_{3,}|\*\s+\*\s+\*)\s*$|`|!\[[^\]]*\]\(|\[[^\]]+\]\(|^\s*\|)/mu
 const CHAPTER_TITLE = /^# 第[0-9]+章\s+.+/u
@@ -569,25 +579,23 @@ function finding(code: string, message: string, quote?: string): LintFinding {
 }
 
 function checkBrackets(text: string): boolean {
-  const pairs: Record<string, string> = { '（': '）', '(': ')', '【': '】', '[': ']' }
-  const closers = new Set(Object.values(pairs))
-  const stack: string[] = []
-  for (const char of text) {
-    if (char in pairs) stack.push(char)
-    else if (closers.has(char)) {
-      const open = stack.pop()
-      if (!open || pairs[open] !== char) return false
-    }
-  }
-  return stack.length === 0
+  return bracketsValid(text)
 }
 
 /** 确定性的基础 lint；语义类检查由模型/引擎在后续阶段补足。 */
 export function lintText(text: string, options: LintOptions = {}): LintFinding[] {
   const findings: LintFinding[] = []
-  const runtime = options.rulepack ?? activeRulepack()
+  const runtime = options.rulepack ?? activeRulepack(options.platform)
   const paragraphMax = options.paragraphMax ?? runtime?.thresholds.paragraphMax ?? 260
-  const aiPhrases = runtime?.words.aiPhrases.length ? runtime.words.aiPhrases : AI_PHRASES
+  const aiPhrases = runtime
+    ? runtime.wordLists
+      ? runtime.wordLists.aiPhrases
+        ? runtime.words.aiPhrases
+        : AI_PHRASES
+      : runtime.words.aiPhrases.length
+        ? runtime.words.aiPhrases
+        : AI_PHRASES
+    : AI_PHRASES
   const firstLine =
     text
       .split('\n')
@@ -635,7 +643,7 @@ export function lintText(text: string, options: LintOptions = {}): LintFinding[]
     findings.push(finding('R-X-04', '正文含联系方式或广告'))
   }
 
-  for (const paragraph of text.split(/\n\s*\n/)) {
+  for (const paragraph of contentParagraphs(text)) {
     if (countChars(paragraph) > paragraphMax) {
       findings.push(finding('R-L-09', `单段超过 ${paragraphMax} 字`))
       break

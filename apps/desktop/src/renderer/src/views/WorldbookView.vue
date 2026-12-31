@@ -26,6 +26,7 @@ const conflicts = ref<LedgerConflict[]>([])
 const chapterNo = ref(1)
 const reconciling = ref(false)
 const reconciled = ref(false)
+const reconciledChapter = ref<number | null>(null)
 const show = ref(false)
 const saving = ref(false)
 const form = reactive({
@@ -97,6 +98,9 @@ async function reconcile(): Promise<void> {
   const targetChapter = chapterNo.value
   const token = ++reconcileToken
   reconciling.value = true
+  conflicts.value = []
+  reconciled.value = false
+  reconciledChapter.value = null
   try {
     const nextConflicts = await window.ink.worldbook.reconcile(targetProject, targetChapter)
     if (
@@ -108,6 +112,7 @@ async function reconcile(): Promise<void> {
     }
     conflicts.value = nextConflicts
     reconciled.value = true
+    reconciledChapter.value = targetChapter
     message[nextConflicts.length > 0 ? 'warning' : 'success'](
       nextConflicts.length > 0
         ? `第 ${targetChapter} 章发现 ${nextConflicts.length} 处连续性冲突`
@@ -115,6 +120,9 @@ async function reconcile(): Promise<void> {
     )
   } catch (error) {
     if (token === reconcileToken && projectId.value === targetProject) {
+      conflicts.value = []
+      reconciled.value = false
+      reconciledChapter.value = null
       message.error(error instanceof Error ? error.message : String(error))
     }
   } finally {
@@ -160,14 +168,18 @@ function openEdit(entity: WorldEntity): void {
   show.value = true
 }
 
+let saveToken = 0
 async function save(): Promise<void> {
-  if (!window.ink || !projectId.value || !form.name.trim()) {
+  if (!window.ink || !projectId.value || saving.value) return
+  if (!form.name.trim()) {
     message.warning('实体名称不能为空')
     return
   }
+  const targetProject = projectId.value
+  const token = ++saveToken
   saving.value = true
   try {
-    await window.ink.worldbook.save(projectId.value, {
+    await window.ink.worldbook.save(targetProject, {
       id: form.id || undefined,
       kind: form.kind,
       name: form.name.trim(),
@@ -181,13 +193,17 @@ async function save(): Promise<void> {
       status: form.status,
       reason: form.reason.trim() || undefined,
     })
+    if (token !== saveToken || projectId.value !== targetProject) return
     show.value = false
     await load()
+    if (token !== saveToken || projectId.value !== targetProject) return
     message.success('实体已保存')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === saveToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    saving.value = false
+    if (token === saveToken) saving.value = false
   }
 }
 
@@ -226,6 +242,7 @@ function openForeshadow(item?: ForeshadowLedgerRow): void {
   showForeshadow.value = true
 }
 
+let foreshadowToken = 0
 async function saveForeshadow(): Promise<void> {
   if (!window.ink || !projectId.value || foreshadowSaving.value) return
   if (!foreshadowForm.code.trim() || !foreshadowForm.title.trim()) {
@@ -236,9 +253,11 @@ async function saveForeshadow(): Promise<void> {
     message.warning('放弃伏笔必须填写至少 10 个字的理由')
     return
   }
+  const targetProject = projectId.value
+  const token = ++foreshadowToken
   foreshadowSaving.value = true
   try {
-    await window.ink.worldbook.saveForeshadow(projectId.value, {
+    await window.ink.worldbook.saveForeshadow(targetProject, {
       code: foreshadowForm.code.trim(),
       title: foreshadowForm.title.trim(),
       state: foreshadowForm.state,
@@ -248,13 +267,17 @@ async function saveForeshadow(): Promise<void> {
       weight: foreshadowForm.weight,
       reason: foreshadowForm.reason.trim() || undefined,
     })
+    if (token !== foreshadowToken || projectId.value !== targetProject) return
     showForeshadow.value = false
     await load()
+    if (token !== foreshadowToken || projectId.value !== targetProject) return
     message.success('伏笔状态已更新并写入审计')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (token === foreshadowToken && projectId.value === targetProject) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    foreshadowSaving.value = false
+    if (token === foreshadowToken) foreshadowSaving.value = false
   }
 }
 
@@ -295,25 +318,32 @@ function openLedgerEdit(table: LedgerTable, row?: Record<string, unknown>): void
   showLedgerEdit.value = true
 }
 
+let ledgerToken = 0
 async function saveLedgerEdit(): Promise<void> {
   if (!window.ink || !projectId.value || ledgerSaving.value) return
+  const targetProject = projectId.value
+  const token = ++ledgerToken
   ledgerSaving.value = true
   ledgerError.value = ''
   try {
     const data = JSON.parse(ledgerEdit.json) as Record<string, unknown>
-    await window.ink.worldbook.saveLedger(projectId.value, {
+    await window.ink.worldbook.saveLedger(targetProject, {
       table: ledgerEdit.table,
       id: ledgerEdit.id || undefined,
       data,
       reason: ledgerEdit.reason.trim() || undefined,
     })
+    if (token !== ledgerToken || projectId.value !== targetProject) return
     showLedgerEdit.value = false
     await load()
+    if (token !== ledgerToken || projectId.value !== targetProject) return
     message.success('账本条目已纠正并写入审计')
   } catch (error) {
-    ledgerError.value = error instanceof Error ? error.message : String(error)
+    if (token === ledgerToken && projectId.value === targetProject) {
+      ledgerError.value = error instanceof Error ? error.message : String(error)
+    }
   } finally {
-    ledgerSaving.value = false
+    if (token === ledgerToken) ledgerSaving.value = false
   }
 }
 
@@ -351,10 +381,17 @@ onMounted(() => {
 watch(projectId, async (next, previous) => {
   if (!next || next === previous) return
   reconcileToken += 1
+  saveToken += 1
+  foreshadowToken += 1
+  ledgerToken += 1
   reconciling.value = false
+  saving.value = false
+  foreshadowSaving.value = false
+  ledgerSaving.value = false
   entities.value = []
   ledger.value = null
   conflicts.value = []
+  reconciledChapter.value = null
   query.value = ''
   kindFilter.value = 'all'
   show.value = false
@@ -364,6 +401,14 @@ watch(projectId, async (next, previous) => {
   reconciled.value = false
   chapterNo.value = Math.max(1, projectStore.activeProject?.archivedChapters ?? 1)
   await load()
+})
+
+watch(chapterNo, () => {
+  reconcileToken += 1
+  reconciling.value = false
+  conflicts.value = []
+  reconciled.value = false
+  reconciledChapter.value = null
 })
 </script>
 
@@ -665,7 +710,9 @@ watch(projectId, async (next, previous) => {
           </p>
         </article>
       </div>
-      <p v-else-if="reconciled" class="panel-note">第 {{ chapterNo }} 章未发现连续性冲突。</p>
+      <p v-else-if="reconciled && reconciledChapter === chapterNo" class="panel-note">
+        第 {{ reconciledChapter }} 章未发现连续性冲突。
+      </p>
       <p v-else class="panel-note">
         选择章节后扫描：人物状态、锁定字段、时间线、物品、能力、势力、称谓与禁忌。
       </p>

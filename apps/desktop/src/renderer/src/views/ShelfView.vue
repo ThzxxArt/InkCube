@@ -660,7 +660,11 @@ function consumeImportQuery(): void {
           v-for="project in projects"
           :key="project.id"
           class="project-card"
+          tabindex="0"
+          :aria-label="`打开《${project.title}》`"
           @click="openProject(project.id)"
+          @keydown.enter.self.prevent="openProject(project.id)"
+          @keydown.space.self.prevent="openProject(project.id)"
         >
           <div class="project-cover" :data-genre="project.genre">
             <span>{{ project.title.slice(0, 1) }}</span>

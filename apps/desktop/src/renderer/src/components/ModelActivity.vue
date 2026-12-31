@@ -24,15 +24,25 @@ const now = ref(Date.now())
 const receivedAt = ref(Date.now())
 let timer: number | undefined
 
-onMounted(() => {
-  timer = window.setInterval(() => {
-    now.value = Date.now()
-  }, 250)
-})
+function stopClock(): void {
+  if (timer !== undefined) {
+    window.clearInterval(timer)
+    timer = undefined
+  }
+}
 
-onBeforeUnmount(() => {
-  if (timer !== undefined) window.clearInterval(timer)
-})
+function syncClock(): void {
+  if (running.value) {
+    if (timer === undefined) {
+      timer = window.setInterval(() => {
+        now.value = Date.now()
+      }, 250)
+    }
+  } else {
+    stopClock()
+    now.value = Date.now()
+  }
+}
 
 watch(
   () => props.activity,
@@ -43,6 +53,16 @@ watch(
 )
 
 const running = computed(() => props.activity?.active === true || props.active)
+
+onMounted(syncClock)
+
+watch(running, () => {
+  receivedAt.value = Date.now()
+  syncClock()
+})
+
+onBeforeUnmount(stopClock)
+
 const stage = computed(() => props.activity?.stage || props.fallback)
 const textChars = computed(() => props.activity?.textChars ?? 0)
 const reasoningChars = computed(() => props.activity?.reasoningChars ?? 0)
@@ -73,12 +93,12 @@ const state = computed(() => {
 </script>
 
 <template>
-  <section class="model-activity" :class="`is-${state}`" aria-live="polite">
+  <section class="model-activity" :class="`is-${state}`">
     <header class="model-activity-head">
       <span class="model-activity-pulse" aria-hidden="true"><i /></span>
       <strong class="model-activity-title">{{ title }}</strong>
       <span class="model-activity-stage">{{ stage }}</span>
-      <span class="model-activity-clock">{{ elapsed }}</span>
+      <span class="model-activity-clock" aria-hidden="true">{{ elapsed }}</span>
     </header>
     <div class="model-activity-rail" aria-hidden="true"><i /></div>
     <div v-if="Object.keys(stages).length" class="model-activity-stages">
@@ -90,7 +110,7 @@ const state = computed(() => {
         >{{ stage }}</span
       >
     </div>
-    <div class="model-activity-meta">
+    <div class="model-activity-meta" aria-live="polite" aria-atomic="true">
       <span
         >正文 <b>{{ textChars.toLocaleString() }}</b> 字</span
       >

@@ -174,7 +174,7 @@ const fixtures: Fixture[] = [
     c.text = `# 第1章 雾\n\n${QUOTE}`
   }),
   fixture('PG-03', '单场景不阻断', 'pass', (c) => {
-    c.text = c.text.replace('……', '')
+    c.text = c.text.replace('……', '沈砚又看了一眼码头。')
   }),
 
   fixture('PG-04', '通过', 'pass'),
@@ -275,7 +275,7 @@ const fixtures: Fixture[] = [
     c.text += '\n\n政治。'
   }),
   fixture('PG-11', '侵权品牌', 'blocking', (c) => {
-    c.text += '\n\n苹果。'
+    c.text += '\n\n苹果手机。'
   }),
   fixture('PG-11', '未成年人保护', 'blocking', (c) => {
     c.text += '\n\n未成年性描写。'
@@ -931,7 +931,7 @@ describe('15 门控 × 4 夹具', () => {
       expect(blocking, separator).toHaveLength(0)
     }
     const singleScene = baseContext()
-    singleScene.text = singleScene.text.replace('\n\n……\n\n', '\n\n')
+    singleScene.text = singleScene.text.replace('……', '沈砚又看了一眼码头。')
     expect(
       evaluateGate('PG-03', singleScene).filter((item) => item.severity === 'blocking'),
     ).toHaveLength(0)
